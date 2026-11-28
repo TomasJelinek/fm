@@ -86,6 +86,32 @@ class Logic(unittest.TestCase):
         with self.assertRaises(ValueError):
             msi_test.msiexec_arguments("install", "a.msi", "a.log", "everyone")
 
+    def test_a_file_still_open_elsewhere_is_deleted_once_released_within_the_bound(self):
+        class Held:
+            def __init__(self, refusals):
+                self.refusals = refusals
+                self.deleted = False
+
+            def unlink(self):
+                if self.refusals:
+                    self.refusals -= 1
+                    raise PermissionError(32, "The process cannot access the file")
+                self.deleted = True
+
+        now = [0.0]
+        def sleep(seconds):
+            now[0] += seconds
+        def clock():
+            return now[0]
+        released = Held(3)
+        msi_test.unlink_released(released, timeout=5, sleep=sleep, clock=clock)
+        self.assertTrue(released.deleted)
+        self.assertEqual(now[0], 0.75)
+        held = Held(1000)
+        with self.assertRaises(PermissionError):
+            msi_test.unlink_released(held, timeout=5, sleep=sleep, clock=clock)
+        self.assertFalse(held.deleted)
+
     def test_a_downgrade_is_refused_by_the_launch_condition(self):
         text = f"MSI (c) ... {msi_test.DOWNGRADE_TEXT}. Uninstall it first to install this one."
         expected = msi_test.refusal_text("downgrade", "user")

@@ -712,7 +712,9 @@ and this run's plugin packages. Its commands, in order:
    6. It starts the installed `midnight-explorer.exe --smoke-test`, which must report a
       private installation, and `--ui-smoke-test --software`.
    7. It deletes the executable, `README.txt` and the deepest file and repairs the
-      installation (`/fomus`).
+      installation (`/fomus`). A file that another process still has open (the program
+      that has just exited, or an antivirus scan of it) is deleted once released, waiting
+      at most 30 s.
    8. It removes each scope's installation before the next is installed, leaving no
       files, folders, shortcut, key or entry.
    9. It installs each published MSI (per user), checks that the release for all users

@@ -41,6 +41,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import time
 import zipfile
 from pathlib import Path
 
@@ -87,6 +88,9 @@ SUCCESS = (0, 3010)
 ERROR_INSTALL_FAILURE = 1603
 MSIEXEC_TIMEOUT = 900
 SMOKE_TIMEOUT = 180
+# How long a deletion waits for a file that another process still has open: a program
+# that has just exited, or the antivirus scan of a file that has just run, can hold it.
+RELEASE_TIMEOUT = 30
 STAND_IN_NOTICE = ("Stand-in THIRD-PARTY.txt of the MSI installation test "
                    "(scripts/test-msi-install.py); not a release.\n")
 SCENARIOS = ("scopes", "previous", "ui")
@@ -152,6 +156,20 @@ def scope_properties(scope):
     if scope is None:
         return []
     raise ValueError(f"Unknown scope: {scope}")
+
+
+def unlink_released(path, timeout=RELEASE_TIMEOUT, sleep=time.sleep, clock=time.monotonic):
+    """Delete `path`, waiting up to `timeout` seconds while another process still has it
+    open (a sharing violation, which Python raises as PermissionError)."""
+    deadline = clock() + timeout
+    while True:
+        try:
+            path.unlink()
+            return
+        except PermissionError:
+            if clock() >= deadline:
+                raise
+            sleep(0.25)
 
 
 def msiexec_arguments(operation, package, log, scope=None):
@@ -825,7 +843,7 @@ class Run:
         self.say(f"    deleting {', '.join(removed)}")
         if not self.dry_run:
             for name in removed:
-                (folder / name).unlink()
+                unlink_released(folder / name)
         self.succeed("repair", package)
 
     def check_permissions(self, scope):
