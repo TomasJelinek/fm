@@ -831,7 +831,8 @@ does the per-application graphics preference in Windows Settings. An explicit
 `WGPU_BACKEND`, such as `dx12`, replaces the backend choice. On Linux the renderer uses
 Vulkan (`WGPU_BACKEND=gl` selects OpenGL). Windows and Linux share one hardware device
 across windows to shorten viewer startup. Windows checks that the adapter can present a
-window on each attached display. If that check or device creation fails, Slint selects
+window on each attached display; with that device, new windows (a job's progress window,
+a viewer) also skip Slint's own GPU check, which took about 165 ms per window. If that check or device creation fails, Slint selects
 a device per window. Set `MIDNIGHT_SHARED_WGPU=0` to use per-window devices for a run.
 
 When default GPU selection or initial window/device setup fails before the first

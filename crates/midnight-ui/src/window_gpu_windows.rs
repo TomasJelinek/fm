@@ -7,16 +7,102 @@ use std::sync::OnceLock;
 /// When a shared device cannot present on the desktop, Slint selects per window.
 pub fn windows_gpu_configuration(share: bool) -> WGPUConfiguration {
     static SHARED: OnceLock<WGPUConfiguration> = OnceLock::new();
+    if let Some(configuration) = SHARED.get().filter(|_| share) {
+        return configuration.clone();
+    }
+    adapter_check::forget_inherited();
     let settings = graphics_settings();
-    if share {
-        if let Some(configuration) = SHARED.get() {
-            return configuration.clone();
-        }
-        if let Some(configuration) = shared_device(&settings) {
-            return SHARED.get_or_init(|| configuration).clone();
-        }
+    if share && let Some(configuration) = shared_device(&settings) {
+        adapter_check::skip();
+        return SHARED.get_or_init(|| configuration).clone();
     }
     WGPUConfiguration::Automatic(settings)
+}
+
+/// Slint's FemtoVG-WGPU renderer asks, for every window it creates, whether any GPU
+/// adapter exists. Given the shared device's instance, it enumerates every adapter of
+/// every backend again: about 165 ms on the UI thread for each new window, a job's
+/// progress window included (docs/verification/2026-11-28-job-window-opening.md).
+/// The shared device's adapter was already found not to be a CPU adapter, so the answer
+/// cannot change. Slint's own `SLINT_WGPU_CPU` switch skips the question; with a shared
+/// device it changes nothing else (Slint reads it only there). Without a shared device
+/// (Slint's automatic selection) the question stays, as upstream.
+#[allow(unsafe_code)]
+mod adapter_check {
+    const SKIP: &str = "SLINT_WGPU_CPU";
+    /// Names the process that set `SKIP`, so that a Midnight Explorer started from it (a
+    /// restart after an update) does not take the inherited setting for the user's own.
+    const MARKER: &str = "MIDNIGHT_SET_SLINT_WGPU_CPU";
+
+    pub(super) fn skip() {
+        if std::env::var_os(SKIP).is_none() {
+            // SAFETY: on Windows, changing the process environment is safe in single- and
+            // multi-threaded programs alike (`std::env::set_var`); the process environment
+            // block is synchronized by the system.
+            unsafe {
+                std::env::set_var(SKIP, "1");
+                std::env::set_var(MARKER, "1");
+            }
+        }
+    }
+
+    /// Once per process, before this process can set `SKIP` itself.
+    pub(super) fn forget_inherited() {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(clear_inherited);
+    }
+
+    fn clear_inherited() {
+        if std::env::var_os(MARKER).is_some() {
+            // SAFETY: as in `skip`, always safe on Windows.
+            unsafe {
+                std::env::remove_var(SKIP);
+                std::env::remove_var(MARKER);
+            }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn state() -> (Option<std::ffi::OsString>, Option<std::ffi::OsString>) {
+            (std::env::var_os(SKIP), std::env::var_os(MARKER))
+        }
+
+        fn set(skip: Option<&str>, marker: Option<&str>) {
+            // SAFETY: always safe on Windows; no other test of this binary reads them.
+            unsafe {
+                for (name, value) in [(SKIP, skip), (MARKER, marker)] {
+                    match value {
+                        Some(value) => std::env::set_var(name, value),
+                        None => std::env::remove_var(name),
+                    }
+                }
+            }
+        }
+
+        /// One test, so that no other test changes the two variables meanwhile.
+        #[test]
+        fn the_check_is_skipped_by_this_process_and_never_taken_from_its_parent() {
+            let saved = state();
+            // Set here: both, and the next start of the application forgets both.
+            set(None, None);
+            skip();
+            assert_eq!(state(), (Some("1".into()), Some("1".into())));
+            clear_inherited();
+            assert_eq!(state(), (None, None));
+            // The user's own setting is neither marked nor forgotten.
+            set(Some("yes"), None);
+            skip();
+            clear_inherited();
+            assert_eq!(state(), (Some("yes".into()), None));
+            set(
+                saved.0.as_deref().and_then(|value| value.to_str()),
+                saved.1.as_deref().and_then(|value| value.to_str()),
+            );
+        }
+    }
 }
 
 fn graphics_settings() -> WGPUSettings {

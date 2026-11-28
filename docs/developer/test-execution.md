@@ -783,6 +783,7 @@ variables that a test sets only for a child process it starts are not listed.
 | `midnight-engine` `src/hot_path_measure_tests.rs` (Find), `src/folder_sizes/native_tests.rs` (deep tree), `src/checksum_worker_tests.rs` (large file) | `MIDNIGHT_HOT_PATH_ROOT`, `MIDNIGHT_MEASURE_RUNS`, `MIDNIGHT_CHECKSUM_LARGE_MIB` |
 | `midnight-engine` `src/copy_streamed_tests.rs` | `MIDNIGHT_STREAMED_DIR`, `MIDNIGHT_STREAMED_ITEMS`, `MIDNIGHT_STREAMED_INTENT`, `MIDNIGHT_STREAMED_MOVE_TO`, `MIDNIGHT_STREAMED_FOLDER`, `MIDNIGHT_STREAMED_SECONDS` |
 | `midnight-engine` `src/copy_timing_tests.rs` | `MIDNIGHT_TIMING_MOVES`, `MIDNIGHT_TIMING_FILES` |
+| `midnight-engine` `src/copy_start_latency_tests.rs`, `src/delete_start_latency_tests.rs` (one-file Copy, Move and Delete from submission to each state) | `MIDNIGHT_TIMING_RUNS` |
 | `midnight-engine` `src/copy_unprotected_source_tests.rs` | `MIDNIGHT_TEST_UNQUALIFIED_ROOT` |
 | `midnight-engine` `src/checksum_worker_tests.rs` | `MIDNIGHT_CHECKSUM_LISTING_FILES` |
 | `midnight-engine` `src/comparison/native_bench_tests.rs` | `MIDNIGHT_COMPARE_BENCH_DIR` |
@@ -803,12 +804,15 @@ variables that a test sets only for a child process it starts are not listed.
 | `midnight-platform-linux` `src/sort_keys_tests.rs` | `MIDNIGHT_COLLATION_TIMING_LOCALE` |
 | `midnight-platform-linux` `src/file_drag_drop_tests.rs` | `MIDNIGHT_DND_IDLE_MEASUREMENT` ([Isolated X11 tests](#isolated-x11-tests)) |
 | `midnight-platform-windows` `src/open_junction_tests.rs` | `MIDNIGHT_TEST_COMPATIBILITY_JUNCTION` |
+| `midnight-platform-windows` `src/storage_kind.rs` (`probe_timing`: the destination checks of a Copy/Move confirmation) | `MIDNIGHT_TIMING_PATH` |
 | `midnight-thumbnail-host` `tests/deployment.rs` | `MIDNIGHT_DEPLOYMENT_TEST_ROOT` |
 | `midnight-thumbnail-host` `tests/native_image.rs` | `MIDNIGHT_IMAGE_TEST_HELPER`, `MIDNIGHT_HANG_TEST_HELPER` |
 | `midnight-thumbnail-host` `tests/native_video.rs` | `MIDNIGHT_VIDEO_TEST_HELPER`, `MIDNIGHT_PLATFORM_VIDEO_TEST_HELPER`, `MIDNIGHT_PLATFORM_VIDEO_TEST_FIXTURES` |
 | `midnight-ui` `tests/busy_folder_native.rs` | `MIDNIGHT_BUSY_FILES`, `MIDNIGHT_BUSY_SECONDS` |
 | `midnight-ui` `tests/delete_latency_native.rs` | `MIDNIGHT_DELETE_ROUNDS` |
 | `midnight-ui` `tests/native_job_windows.rs` | `MIDNIGHT_MEASURE_JOBS` |
+| `midnight-ui` `tests/operation_start_latency.rs` (F5, F6 and Shift+F8 through the UI and production engine) | `MIDNIGHT_TIMING_RUNS` |
+| `midnight-ui` `examples/job_window_latency.rs` (opening a job's progress window on the GPU) | `MIDNIGHT_PROBE_ADAPTER_CHECK`, `MIDNIGHT_PROBE_REPEAT` |
 | `midnight-viewer-engine` `src/office_preview_native_tests.rs` | `MIDNIGHT_OFFICE_VIEWER_TEST_APPLICATION`, `MIDNIGHT_OFFICE_NATIVE_TEST_REPORT` |
 | `midnight-viewer-engine` `src/pdf_scroll_probe_tests.rs` | `MIDNIGHT_PDF_SCROLL_FIXTURES` |
 | `midnight-viewer-engine` `examples/seek_latency.rs` | `MIDNIGHT_VIEWER_SEEK_SCALE` |

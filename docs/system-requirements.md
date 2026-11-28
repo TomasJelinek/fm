@@ -96,7 +96,8 @@ library for Vulkan, Direct3D 12 and OpenGL):
   adapter; `WGPU_POWER_PREF=high` prefers a discrete GPU for a run, as does the
   per-application graphics preference in Windows Settings. The application reuses one
   hardware device when it can present on every attached display. Otherwise each window
-  selects its own device.
+  selects its own device. While it reuses one, it also skips Slint's check for a GPU
+  that would otherwise run again for every new window (see `SLINT_WGPU_CPU` below).
 - On Linux it uses Vulkan and shares one GPU device across windows.
 - Set `MIDNIGHT_SHARED_WGPU=0` on either platform to select a device per window.
 - An explicit `WGPU_BACKEND` (for example `dx12`, or `gl` for OpenGL on Linux) replaces
@@ -362,7 +363,7 @@ wgpu, its graphics library, read the others.
 | `WGPU_POWER_PREF` | `high`, `low`, `none` | No preference: the first suitable adapter | `high` prefers a discrete GPU, `low` an integrated one | Windows, Linux |
 | `WGPU_DEBUG`, `WGPU_VALIDATION` | `0` turns off, any other value on | Windows: off; Linux: wgpu's build default, on in debug builds | The graphics driver's debug layer and wgpu's API validation, for driver diagnosis | Windows, Linux |
 | `SLINT_BACKEND` | Slint backend and renderer, such as `winit-software` | The application chooses FemtoVG-WGPU | Replaces the application's renderer choice and turns off the automatic retry with the software renderer | Windows, Linux |
-| `SLINT_WGPU_CPU` | Any value, such as `1` | Off | Lets the WGPU renderer use a CPU adapter, for diagnostics; unlike `--software`, it keeps the WGPU renderer | Windows, Linux |
+| `SLINT_WGPU_CPU` | Any value, such as `1` | Off | Lets the WGPU renderer use a CPU adapter, for diagnostics; unlike `--software`, it keeps the WGPU renderer. On Windows the application sets it itself while it shares one hardware device, whose adapter it has already checked: it then only skips Slint's GPU check for each new window (about 165 ms each). Programs it starts inherit it with `MIDNIGHT_SET_SLINT_WGPU_CPU=1`; a Midnight Explorer started that way removes both | Windows, Linux |
 | `MIDNIGHT_GLYPH_FITTING` | `fitted`, `snapped`, `subpixel` | The **Text rendering** choice in Options › Appearance | Overrides how glyphs meet the pixel grid; other values are ignored | Windows, Linux |
 | `MIDNIGHT_WAYLAND_DND` | `1` | Off | Turns on drag and drop with other applications through the native Wayland data device, which is not yet qualified on a compositor (PLAT-03); X11 and XWayland need nothing | Linux (Wayland) |
 | `MIDNIGHT_VERIFY_RUNTIME_SHA256` | `0` or `1` | `0` | `1` hashes the running executable at startup to select a [private installation](glossary.md#private-installation-root) registered by `build.bat`; any other value is refused with `MIDNIGHT_VERIFY_RUNTIME_SHA256 must be exactly 0 or 1; unset defaults to 0` | Windows |

@@ -134,6 +134,7 @@ mod network_path_omission;
 mod network_sign_in_dialog;
 mod notice_choices;
 mod operation_defaults;
+mod operation_start_latency;
 mod operations_native_ui;
 mod options;
 mod options_caption_fit;

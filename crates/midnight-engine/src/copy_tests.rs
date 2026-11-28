@@ -63,6 +63,9 @@ mod scheduler;
 mod small_files_measure;
 #[path = "copy_stage_retry_tests.rs"]
 mod stage_retry;
+// Manual timings of one-file jobs from submission to each state (ignored).
+#[path = "copy_start_latency_tests.rs"]
+mod start_latency;
 #[path = "copy_streamed_tests.rs"]
 mod streamed;
 #[path = "copy_throughput_tests.rs"]

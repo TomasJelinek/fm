@@ -19,6 +19,9 @@ mod pause;
 mod residue;
 #[path = "operation_retirement_tests.rs"]
 mod retirement;
+// Manual timings of a one-file Delete (ignored).
+#[path = "delete_start_latency_tests.rs"]
+mod start_latency;
 #[path = "operation_summary_tests.rs"]
 mod summary;
 #[path = "delete_throughput_tests.rs"]

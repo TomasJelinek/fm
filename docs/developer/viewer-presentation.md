@@ -160,7 +160,11 @@ how much text it holds. An empty file copies empty text.
   it on exit.
 - Why: creating a component creates its window renderer. Slint's winit backend then
   enumerates every graphics adapter to check for a GPU, even with the application's
-  shared device, which took 150–180 ms on Windows.
+  shared device, which took 150–180 ms on Windows. Since 0.6.5 the application skips
+  that check on Windows while it shares a device (see the
+  [job window opening record](../verification/2026-11-28-job-window-opening.md)), so
+  there a component is built in well under a millisecond and the spare saves little;
+  on Linux the check remains.
 - Cost: an idle spare held 36–39 MB of private memory in the opening probe.
 - Measurements and the remaining window-creation cost are in the
   [viewer startup record](../verification/2026-11-26-viewer-startup.md).

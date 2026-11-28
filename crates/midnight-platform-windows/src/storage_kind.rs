@@ -576,4 +576,36 @@ mod tests {
         let _ = detect(directory.path());
         assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
     }
+
+    /// Manual timing of the destination probes a Copy/Move confirmation runs:
+    /// `cargo test -p midnight-platform-windows --lib storage_kind::tests::probe_timing -- --ignored --nocapture`
+    /// `MIDNIGHT_TIMING_PATH` names the folder (default: a temporary one).
+    #[test]
+    #[ignore = "manual timing"]
+    fn probe_timing() {
+        use midnight_core::TransferService;
+        let directory = crate::test_fixtures::build_temp("fixture-");
+        let path = std::env::var_os("MIDNIGHT_TIMING_PATH")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| directory.path().to_owned());
+        let service = crate::WindowsFileSystem::new(None);
+        let cancel = midnight_core::Cancellation::default();
+        for round in 0..5 {
+            let at = std::time::Instant::now();
+            let _ = network(&path);
+            let network_took = at.elapsed();
+            let at = std::time::Instant::now();
+            let _ = removable(&path);
+            let removable_took = at.elapsed();
+            let at = std::time::Instant::now();
+            let _ = detect(&path);
+            let detect_took = at.elapsed();
+            let at = std::time::Instant::now();
+            let _ = service.link_destination(&path, &cancel);
+            let link_took = at.elapsed();
+            println!(
+                "{round}: network {network_took:?}, removable {removable_took:?},                  detect {detect_took:?}, link_destination {link_took:?}"
+            );
+        }
+    }
 }
