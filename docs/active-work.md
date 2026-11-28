@@ -8,7 +8,14 @@ remain in the Git history (`git log -p -- docs/active-work.md`).
 
 ## Current checkpoint
 
-Main of 28 November 2026, after the [0.6.4 preview](releases/0.6.4.md), published that day
+Main of 28 November 2026, after the [0.6.5 preview](releases/0.6.5.md), published that day
+from `70d04255` (tag `v0.6.5`, with a signed `SHA256SUMS`;
+[release record](verification/2026-11-28-release-0.6.5.md)): Copy refuses a folder's own
+subfolder again on FAT32, exFAT, CD and DVD drives, the authorization helper never opens a
+file, a Copy or Move no longer hangs on another job's folder change, every leftover staging
+folder is reported, and Copy, Move and Delete open their progress window without a pause.
+Main also holds a smoke-start, acceptance-wait and MSI-test fix (`125a4558`, `3bff609b`)
+that is not in 0.6.5. The [0.6.4 preview](releases/0.6.4.md) was published the same day
 from `921a400b` (tag `v0.6.4`, with a signed `SHA256SUMS`;
 [release record](verification/2026-11-28-release-0.6.4.md)): one authorization for a
 folder and its subfolders, selection keys that include folders, FAT32, exFAT, CD/DVD and
