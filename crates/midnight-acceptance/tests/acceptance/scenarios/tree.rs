@@ -145,9 +145,12 @@ fn nested(app: &App) -> (usize, i32) {
     )
 }
 
-/// Wait until the recursive expansion is done: no row is loading and the nested rows
-/// have not changed for 3 s (it publishes in batches); their count and depth.
-fn expansion_done(app: &mut App, limit: std::time::Duration) -> (usize, i32) {
+/// Wait until the recursive expansion is done: at least `expected` nested rows, no row
+/// loading, and no change for 3 s (it publishes in batches); their count and depth. A
+/// pause with fewer rows is not taken for the end: on a busy machine, queued folder reads
+/// can keep the tree unchanged for longer without showing a loading row. `limit` bounds
+/// the wait either way.
+fn expansion_done(app: &mut App, expected: usize, limit: std::time::Duration) -> (usize, i32) {
     use std::time::{Duration, Instant};
     let loading = |app: &App| {
         app.rows(PaneId::Left)
@@ -163,7 +166,7 @@ fn expansion_done(app: &mut App, limit: std::time::Duration) -> (usize, i32) {
         if now != last || loading(app) {
             last = now;
             still = Instant::now();
-        } else if now.0 > 0 && still.elapsed() >= Duration::from_secs(3) {
+        } else if now.0 >= expected.max(1) && still.elapsed() >= Duration::from_secs(3) {
             break;
         }
     }
@@ -203,7 +206,8 @@ fn tree_limits(context: &mut Context) -> Result<(), String> {
     panel::focus_list(&mut app, PaneId::Left)?;
 
     expand_recursively(&mut app, "chain")?;
-    let (rows, deepest) = expansion_done(&mut app, std::time::Duration::from_secs(60));
+    // The chain shows down to level 64: 64 nested rows.
+    let (rows, deepest) = expansion_done(&mut app, 64, std::time::Duration::from_secs(60));
     let deepest_name = app
         .rows(PaneId::Left)
         .iter()
@@ -283,7 +287,7 @@ fn tree_limits(context: &mut Context) -> Result<(), String> {
         app.settle();
     }
     expand_recursively(&mut app, "wide")?;
-    let (rows, deepest) = expansion_done(&mut app, std::time::Duration::from_secs(120));
+    let (rows, deepest) = expansion_done(&mut app, 5_000, std::time::Duration::from_secs(120));
     context.note(format!(
         "Ctrl+click on 101 folders of 100 folders each: {rows} nested rows (before {before}), \
          the deepest at depth {deepest}; the panel's error line {:?}",

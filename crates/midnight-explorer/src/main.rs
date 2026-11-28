@@ -918,13 +918,17 @@ fn run_window(
                 std::env::var("MIDNIGHT_UI_SMOKE_DWELL_MS").ok().as_deref(),
             );
             slint::Timer::single_shot(dwell, move || {
+                // The first failure is the one reported: a later check often fails only
+                // because of it (no filesystem plugin, so no list to focus).
+                let fail = |message: String| {
+                    errors.borrow_mut().get_or_insert(message);
+                };
                 if state.borrow().has_errors() {
-                    *errors.borrow_mut() =
-                        Some("UI smoke test encountered a listing/volume error".into());
+                    fail("UI smoke test encountered a listing/volume error".into());
                 }
                 if let Some(window) = weak.upgrade() {
                     if window.get_message_generation() != 0 {
-                        *errors.borrow_mut() = Some(format!(
+                        fail(format!(
                             "UI smoke test reported {}: {}",
                             window.get_message_title(),
                             window.get_message_body()
@@ -934,21 +938,17 @@ fn run_window(
                     // empty Back history still uses the toolbar action callback.
                     window.invoke_action(1, 0);
                     if window.get_focused_pane() != 1 {
-                        *errors.borrow_mut() =
-                            Some("Right toolbar action did not focus the right list".into());
+                        fail("Right toolbar action did not focus the right list".into());
                     }
                     window.invoke_action(0, 0);
                     if window.get_focused_pane() != 0 {
-                        *errors.borrow_mut() =
-                            Some("Left toolbar action did not focus the left list".into());
+                        fail("Left toolbar action did not focus the left list".into());
                     }
                 }
                 if capture && let Some(window) = weak.upgrade() {
                     match window.window().take_snapshot() {
                         Ok(pixels) => *output.borrow_mut() = Some(pixels),
-                        Err(error) => {
-                            *errors.borrow_mut() = Some(format!("Snapshot failed: {error}"))
-                        }
+                        Err(error) => fail(format!("Snapshot failed: {error}")),
                     }
                 }
                 state
