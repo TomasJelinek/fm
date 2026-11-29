@@ -225,9 +225,11 @@ and `.cmd` files using its batch syntax.
   in a new console (Windows, `CREATE_NEW_CONSOLE`, without inherited handles) or in the
   terminal emulator the Run in terminal mode already uses (Linux, after its execute
   option). Each argument is one native argv element of the launcher, which starts the
-  program with the same elements (`std::process::Command`), shows the command line,
-  waits, shows the exit code and duration and waits for a key (Windows: console input
-  without Shift/Ctrl/Alt alone; Linux: one byte with the terminal out of line mode).
+  program with the same elements (`std::process::Command`), shows the command line
+  after the command's folder as a shell prompt does (`console_prompt_line`:
+  `C:\Projects\site> npm run build`), waits, shows the exit code and duration and waits
+  for a key (Windows: console input without Shift/Ctrl/Alt alone; Linux: one byte with
+  the terminal out of line mode).
   Ctrl+C reaches the program, not the launcher. The application sets the launcher at
   startup (`set_console_launcher`); without it the mode reports Unsupported. The
   program can read the console's input.

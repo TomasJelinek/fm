@@ -348,7 +348,8 @@ fn the_launcher_runs_the_literal_argv_and_reports_how_it_ended() {
     let report = String::from_utf8(report).unwrap();
     assert!(
         report.starts_with(&format!(
-            "> {}\n",
+            "{}> {}\n",
+            directory.path().display(),
             midnight_core::display_command_line(Path::new(&program[0]), &program[1..])
         )),
         "{report}"

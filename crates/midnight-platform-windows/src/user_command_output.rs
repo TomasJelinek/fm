@@ -4,7 +4,7 @@
 use crate::terminal_process::{LaunchSpec, terminated};
 use midnight_core::{
     CapturedStreams, CapturedUserProgram, ConsoleLauncher, ProgramExit, TerminalProcess,
-    describe_duration, display_command_line,
+    console_prompt_line, describe_duration, display_command_line,
 };
 use std::{
     ffi::OsString,
@@ -450,7 +450,13 @@ pub(crate) fn run_program(arguments: Vec<OsString>, output: &mut dyn Write, titl
     if title {
         set_title(&line);
     }
-    let _ = writeln!(output, "> {line}\n");
+    // The console started in the command's folder: show it as a prompt would.
+    let directory = std::env::current_dir().ok();
+    let _ = writeln!(
+        output,
+        "{}\n",
+        console_prompt_line(directory.as_deref(), &line)
+    );
     let _ = output.flush();
     let started = Instant::now();
     let status = std::process::Command::new(&program).args(&rest).status();

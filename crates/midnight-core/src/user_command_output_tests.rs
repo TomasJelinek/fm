@@ -207,6 +207,19 @@ fn session_notifies_once_until_read_and_reports_runs() {
 }
 
 #[test]
+fn a_console_prompt_shows_the_folder_before_the_command_line() {
+    let folder = PathBuf::from(r"C:\Projects\site");
+    assert_eq!(
+        console_prompt_line(Some(&folder), "npm run build"),
+        format!("{}> npm run build", folder.display())
+    );
+    assert_eq!(
+        console_prompt_line(None, "npm run build"),
+        "> npm run build"
+    );
+}
+
+#[test]
 fn command_lines_are_shown_with_display_quotes_only() {
     let program = PathBuf::from(r"C:\Program Files\Git\bin\git.exe");
     let arguments: Vec<OsString> = ["clean", "-fxd", "", "two words", "say \"hi\"", r"dir\"]

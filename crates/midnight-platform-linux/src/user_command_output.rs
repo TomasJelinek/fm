@@ -2,8 +2,8 @@
 //! in the configured terminal emulator through the app's own launcher. Both pass the
 //! literal argv; neither builds shell source.
 use midnight_core::{
-    CapturedStreams, CapturedUserProgram, ConsoleLauncher, ProgramExit, describe_duration,
-    display_command_line,
+    CapturedStreams, CapturedUserProgram, ConsoleLauncher, ProgramExit, console_prompt_line,
+    describe_duration, display_command_line,
 };
 use std::{
     ffi::OsString,
@@ -168,7 +168,15 @@ pub(crate) fn run_program(
         // The terminal's title (OSC 0), as the Windows console shows its program.
         let _ = write!(output, "\x1b]0;{}\x07", line.replace(['\x07', '\x1b'], " "));
     }
-    let _ = writeln!(output, "> {line}\n");
+    // The command's folder, as a shell's prompt shows it.
+    let folder = directory
+        .map(Path::to_path_buf)
+        .or_else(|| std::env::current_dir().ok());
+    let _ = writeln!(
+        output,
+        "{}\n",
+        console_prompt_line(folder.as_deref(), &line)
+    );
     let _ = output.flush();
     let started = Instant::now();
     let mut command = Command::new(&program);

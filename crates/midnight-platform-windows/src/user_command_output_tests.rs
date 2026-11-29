@@ -388,11 +388,18 @@ fn console_window_passes_the_literal_argv_through_the_launcher() {
         listed(&arguments)
     );
     let report = fs::read_to_string(directory.path().join("report.txt")).unwrap();
-    assert!(
-        report.starts_with(&format!(
-            "> {}\n",
-            midnight_core::display_command_line(&executable, &program_arguments)
-        )),
+    // The first line is a prompt: the console's folder, then the command line.
+    let shown = format!(
+        "> {}",
+        midnight_core::display_command_line(&executable, &program_arguments)
+    );
+    let first = report.lines().next().unwrap_or_default();
+    let folder = first
+        .strip_suffix(&shown)
+        .unwrap_or_else(|| panic!("{report}"));
+    assert_eq!(
+        fs::canonicalize(folder).unwrap(),
+        fs::canonicalize(directory.path()).unwrap(),
         "{report}"
     );
     assert!(report.contains("\nExit code 0 · "), "{report}");

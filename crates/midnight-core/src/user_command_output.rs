@@ -350,6 +350,16 @@ pub fn describe_duration(duration: Duration) -> String {
     }
 }
 
+/// The first line a console window shows for a command, as a shell's prompt shows it:
+/// the folder it runs in, then the command line (`display_command_line`), for example
+/// `C:\Projects\site> npm run build`. Without a known folder, only `> ` precedes it.
+pub fn console_prompt_line(directory: Option<&Path>, line: &str) -> String {
+    match directory {
+        Some(directory) => format!("{}> {line}", directory.display()),
+        None => format!("> {line}"),
+    }
+}
+
 /// The program and its arguments as one line, for display only: an argument that is
 /// empty or contains a space, tab or quote is shown in double quotes, inner quotes and
 /// backslashes before them escaped. Nothing parses this text; the program receives
