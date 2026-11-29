@@ -553,13 +553,19 @@ The actions act on the real files through the ordinary backend flows:
 - Folder sizes measure captured shown folders, or the marked folders when there
   is a selection. A files-only selection never falls back to the hidden folder.
   Results retain the existing partial totals, warnings, cancellation and shared
-  storage-admission bounds.
+  storage-admission bounds. As in a panel, Space measures its folder beside that
+  scan (`Command::MeasureFindFeedEntry`, up to 64 at once per list): it cancels
+  neither the scan nor an earlier Space, and the folder-sizes command starts or
+  cancels only the scan.
 - Headers and ordinary sort shortcuts sort the results. The panel filter,
   Show hidden files, and Select/Deselect by mask also act on the list. Matching,
   sorting and index construction run on coalescing backend workers. Captured
   source, view and selection revisions reject late results; newer explicit marks
-  supersede a pending mask. Filtered-out source rows remain available when the
-  filter is cleared, while rows removed after file changes cannot reappear.
+  supersede a pending mask. The selection revision counts marks only: holding a
+  cursor key does not restart a pending sort or filter, and the result puts the
+  cursor back on the entry it has reached since, when that entry is still shown.
+  Filtered-out source rows remain available when the filter is cleared, while rows
+  removed after file changes cannot reappear.
 
 Not available in the list, and explained with a notice instead of acting on the
 folder hidden underneath: create folder or file, paste, and Compare directories.

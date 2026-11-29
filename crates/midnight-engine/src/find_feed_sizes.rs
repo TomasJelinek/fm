@@ -1,4 +1,6 @@
-//! At most one active and one coalesced folder-size request per Find-fed pane.
+//! Folder sizes of Find-fed panes: per pane, at most one active and one coalesced full
+//! scan, and beside it up to `MAX_ENTRY_SCANS` Space measurements of single folders,
+//! which neither cancel the full scan nor each other.
 use crate::{Outbox, ReportArena, folder_sizes, task_lifetime::TaskLifetime};
 use midnight_core::*;
 use std::sync::{
@@ -31,10 +33,15 @@ impl Drop for Active {
     }
 }
 
+/// Space measurements one pane runs at once; a further one finishes as cancelled.
+pub(crate) const MAX_ENTRY_SCANS: usize = 64;
+
 #[derive(Default)]
 struct Slot {
     active: Option<Active>,
     pending: Option<Arc<FindFeedSizeRequest>>,
+    /// Space measurements, each of one folder.
+    entries: Vec<Active>,
 }
 
 pub(crate) struct Controller {
@@ -83,9 +90,26 @@ impl Controller {
         self.tick(tasks);
     }
 
+    /// Space on one folder: starts at once, beside the pane's full scan and its other
+    /// measurements. Over `MAX_ENTRY_SCANS` the request finishes as cancelled.
+    pub(crate) fn measure(&mut self, request: Arc<FindFeedSizeRequest>, tasks: &mut JoinSet<()>) {
+        let pane = request.pane.index();
+        self.slots[pane]
+            .entries
+            .retain(|active| !active.done.load(Ordering::Acquire));
+        if self.slots[pane].entries.len() >= MAX_ENTRY_SCANS {
+            // Its scan only reports it finished as cancelled.
+            request.cancel.cancel();
+        }
+        let active = self.spawn(request, tasks);
+        self.slots[pane].entries.push(active);
+    }
+
     pub(crate) fn tick(&mut self, tasks: &mut JoinSet<()>) {
         for pane in [PaneId::Left, PaneId::Right] {
             let slot = &mut self.slots[pane.index()];
+            slot.entries
+                .retain(|active| !active.done.load(Ordering::Acquire));
             if slot
                 .active
                 .as_ref()
@@ -102,61 +126,63 @@ impl Controller {
             if request.cancel.is_cancelled() {
                 continue;
             }
-            let done = Arc::new(AtomicBool::new(false));
-            let done_guard = Done(done.clone());
-            let cancel = request.cancel.clone();
-            let filesystem = self.filesystem.clone();
-            let outbox = self.outbox.clone();
-            let budget = self.budget.clone();
-            let delivery_cancel = self.delivery_cancel.clone();
-            let io_budget = self.io_budget.clone();
-            let reports = self.reports.clone();
-            let scope = self.scope.clone();
-            let final_outbox = outbox.clone();
-            let identity = (request.pane, request.id, request.rows_serial);
-            let task = tasks.spawn(self.scope.future(async move {
-                let Ok(permit) = budget.acquire_owned().await else {
-                    return;
-                };
-                let result = tokio::task::spawn_blocking(scope.blocking(move || {
-                    let _done = done_guard;
-                    let _permit = permit;
-                    scan(
-                        &request,
-                        filesystem.as_ref(),
-                        &io_budget,
-                        &reports,
-                        &mut |event| {
-                            outbox.blocking_send(
-                                Event::FindFeedSize(Box::new(event)),
-                                &delivery_cancel,
-                            )
-                        },
-                    );
-                }))
-                .await;
-                if result.is_err() {
-                    final_outbox
-                        .send(Event::FindFeedSize(Box::new(FindFeedSizeEvent {
-                            pane: identity.0,
-                            id: identity.1,
-                            rows_serial: identity.2,
-                            update: FindFeedSizeUpdate::Finished {
-                                cancelled: true,
-                                error: Some(FsError::from_io(
-                                    "measure Find folders",
-                                    std::path::Path::new(""),
-                                    std::io::Error::other(
-                                        "The folder size worker stopped before it finished.",
-                                    ),
-                                )),
-                            },
-                        })))
-                        .await;
-                }
-            }));
-            slot.active = Some(Active { cancel, done, task });
+            let active = self.spawn(request, tasks);
+            self.slots[pane.index()].active = Some(active);
         }
+    }
+
+    fn spawn(&self, request: Arc<FindFeedSizeRequest>, tasks: &mut JoinSet<()>) -> Active {
+        let done = Arc::new(AtomicBool::new(false));
+        let done_guard = Done(done.clone());
+        let cancel = request.cancel.clone();
+        let filesystem = self.filesystem.clone();
+        let outbox = self.outbox.clone();
+        let budget = self.budget.clone();
+        let delivery_cancel = self.delivery_cancel.clone();
+        let io_budget = self.io_budget.clone();
+        let reports = self.reports.clone();
+        let scope = self.scope.clone();
+        let final_outbox = outbox.clone();
+        let identity = (request.pane, request.id, request.rows_serial);
+        let task = tasks.spawn(self.scope.future(async move {
+            let Ok(permit) = budget.acquire_owned().await else {
+                return;
+            };
+            let result = tokio::task::spawn_blocking(scope.blocking(move || {
+                let _done = done_guard;
+                let _permit = permit;
+                scan(
+                    &request,
+                    filesystem.as_ref(),
+                    &io_budget,
+                    &reports,
+                    &mut |event| {
+                        outbox.blocking_send(Event::FindFeedSize(Box::new(event)), &delivery_cancel)
+                    },
+                );
+            }))
+            .await;
+            if result.is_err() {
+                final_outbox
+                    .send(Event::FindFeedSize(Box::new(FindFeedSizeEvent {
+                        pane: identity.0,
+                        id: identity.1,
+                        rows_serial: identity.2,
+                        update: FindFeedSizeUpdate::Finished {
+                            cancelled: true,
+                            error: Some(FsError::from_io(
+                                "measure Find folders",
+                                std::path::Path::new(""),
+                                std::io::Error::other(
+                                    "The folder size worker stopped before it finished.",
+                                ),
+                            )),
+                        },
+                    })))
+                    .await;
+            }
+        }));
+        Active { cancel, done, task }
     }
 
     pub(crate) fn cancel_all(&mut self) {
@@ -165,7 +191,7 @@ impl Controller {
                 request.cancel.cancel();
             }
             // Retain an active worker's slot until its blocking scan really leaves.
-            if let Some(active) = &slot.active {
+            for active in slot.active.iter().chain(&slot.entries) {
                 active.cancel.cancel();
                 active.task.abort();
             }
@@ -177,8 +203,9 @@ impl Controller {
             slot.pending.is_some()
                 || slot
                     .active
-                    .as_ref()
-                    .is_some_and(|active| !active.done.load(Ordering::Acquire))
+                    .iter()
+                    .chain(&slot.entries)
+                    .any(|active| !active.done.load(Ordering::Acquire))
         })
     }
 }

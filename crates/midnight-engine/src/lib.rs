@@ -1120,6 +1120,7 @@ impl EngineServices {
                         Some(Command::ProjectFindFeed(request)) => filters.project_feed(request, self.locale.clone()),
                         Some(Command::BuildFindFeed(request)) => filters.build_feed(request),
                         Some(Command::ComputeFindFeedSizes(request)) => feed_sizes.compute(request,&mut tasks),
+                        Some(Command::MeasureFindFeedEntry(request)) => feed_sizes.measure(request,&mut tasks),
                         Some(Command::ValidateFilenameColors(request)) => filename_colors.validate(request),
                         Some(Command::MatchFilenameColors(request)) => filename_colors.matches(request),
                         Some(Command::ClearFilenameColors { pane, id }) => filename_colors.clear(pane, id),

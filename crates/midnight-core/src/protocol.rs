@@ -203,7 +203,12 @@ pub enum Command {
     /// Rebuild a fed result view on a bounded, coalescing worker for its pane.
     ProjectFindFeed(Arc<crate::FindFeedProjectionRequest>),
     BuildFindFeed(Arc<crate::FindFeedBuildRequest>),
+    /// The full folder-size scan of a fed result list (or of its marked folders); a newer
+    /// one replaces it.
     ComputeFindFeedSizes(Arc<crate::FindFeedSizeRequest>),
+    /// Space on one folder of a fed result list: runs beside the full scan and the pane's
+    /// other measurements, cancelling neither.
+    MeasureFindFeedEntry(Arc<crate::FindFeedSizeRequest>),
     ValidateFilenameColors(crate::FilenameColorsValidation),
     MatchFilenameColors(crate::FilenameColorsRequest),
     ClearFilenameColors {

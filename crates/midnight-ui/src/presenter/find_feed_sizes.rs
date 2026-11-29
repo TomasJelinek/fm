@@ -206,7 +206,14 @@ impl Presenter {
         let Some(feed) = self.feed_mut(request.pane) else {
             return;
         };
-        if !send(Command::ComputeFindFeedSizes(request.clone())) {
+        // The engine keeps the two kinds apart as well: a full scan replaces the
+        // previous full scan, and a Space measurement runs beside both.
+        let command = if full {
+            Command::ComputeFindFeedSizes(request.clone())
+        } else {
+            Command::MeasureFindFeedEntry(request.clone())
+        };
+        if !send(command) {
             self.retired.push(Box::new(request));
             self.desktop.report(
                 "Folder size queue busy",

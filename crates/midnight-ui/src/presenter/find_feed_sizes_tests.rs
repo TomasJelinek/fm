@@ -132,8 +132,8 @@ fn space_measures_only_the_focused_folder_and_advances_while_insert_and_files_on
     p.feed_click(PaneId::Left, 0, false, false);
     let requests = RefCell::new(Vec::new());
     let send = |command| {
-        let Command::ComputeFindFeedSizes(request) = command else {
-            panic!("no hidden-folder action")
+        let Command::MeasureFindFeedEntry(request) = command else {
+            panic!("no hidden-folder action, and Space measures beside the full scan")
         };
         requests.borrow_mut().push(request);
         true
@@ -175,11 +175,15 @@ fn space_scans_and_the_full_scan_run_side_by_side() {
     p.folder_sizes(PaneId::Left, &|_| panic!("cancel is token-only"));
     assert!(first_full.cancel.is_cancelled());
     let requests = RefCell::new(Vec::new());
+    // Each scan with whether it went to the engine as a Space measurement, which runs
+    // beside the full scan there too (a second full scan request replaces the first).
     let send = |command| {
-        let Command::ComputeFindFeedSizes(request) = command else {
-            panic!("only folder size scans")
+        let scan = match command {
+            Command::MeasureFindFeedEntry(request) => (true, request),
+            Command::ComputeFindFeedSizes(request) => (false, request),
+            _ => panic!("only folder size scans"),
         };
-        requests.borrow_mut().push(request);
+        requests.borrow_mut().push(scan);
         true
     };
     // Space on the first folder, then on the third.
@@ -189,7 +193,11 @@ fn space_scans_and_the_full_scan_run_side_by_side() {
     p.feed_action(PaneId::Left, FeedAction::Toggle { advance: false }, &send);
     let spaces = std::mem::take(&mut *requests.borrow_mut());
     assert_eq!(spaces.len(), 2, "each Space starts its own scan");
-    assert!(spaces.iter().all(|request| !request.cancel.is_cancelled()));
+    assert!(
+        spaces
+            .iter()
+            .all(|(space, request)| *space && !request.cancel.is_cancelled())
+    );
 
     // A full scan of the marked first folder, then Space on the unmarked third one.
     let (mut p, first_full) = fixture();
@@ -197,14 +205,16 @@ fn space_scans_and_the_full_scan_run_side_by_side() {
     assert!(first_full.cancel.is_cancelled());
     p.feed_click(PaneId::Left, 0, true, false);
     p.folder_sizes(PaneId::Left, &send);
-    let marked = requests.borrow_mut().pop().expect("the marked full scan");
+    let (space, marked) = requests.borrow_mut().pop().expect("the marked full scan");
+    assert!(!space);
     assert!(p.feed(PaneId::Left).unwrap().sizes.running());
     p.feed_click(PaneId::Left, 2, false, false);
     p.feed_action(PaneId::Left, FeedAction::Toggle { advance: false }, &send);
-    let space = requests
+    let (measured, space) = requests
         .borrow_mut()
         .pop()
         .expect("Space on the unmarked folder");
+    assert!(measured);
     assert!(!marked.cancel.is_cancelled(), "Space keeps the full scan");
     // The Calculate key stops the full scan alone.
     p.folder_sizes(PaneId::Left, &|_| panic!("cancel is token-only"));

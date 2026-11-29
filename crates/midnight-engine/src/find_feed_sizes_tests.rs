@@ -83,6 +83,68 @@ async fn replacements_coalesce_and_cancel_without_spawning_a_task_per_root() {
     assert!(!controller.busy());
 }
 
+/// Space measurements run beside the full scan: a newer full scan replaces only the
+/// full scan, and no measurement cancels another; beyond the bound one finishes as
+/// cancelled.
+#[tokio::test]
+async fn space_measurements_neither_cancel_nor_are_cancelled_by_the_full_scan() {
+    let (sender, _receiver) = tokio::sync::mpsc::channel(8);
+    let budget = Arc::new(Semaphore::new(0));
+    let mut controller = Controller::new(
+        Arc::new(LocalFileSystem::new(None)),
+        Outbox {
+            sender,
+            wakeup: Arc::new(|| {}),
+        },
+        budget.clone(),
+        Cancellation::default(),
+        Arc::new(folder_sizes::IoBudget::new()),
+        TaskLifetime::testing(()),
+        ReportArena::testing(),
+    );
+    let mut tasks = JoinSet::new();
+    let root = std::env::temp_dir();
+    let full = request(&root, 1);
+    controller.compute(full.clone(), &mut tasks);
+    let measurements: Vec<_> = (2..2 + MAX_ENTRY_SCANS as u64)
+        .map(|id| request(&root, id))
+        .collect();
+    for measurement in &measurements {
+        controller.measure(measurement.clone(), &mut tasks);
+    }
+    assert!(!full.cancel.is_cancelled());
+    assert!(
+        measurements
+            .iter()
+            .all(|request| !request.cancel.is_cancelled())
+    );
+    let replacement = request(&root, 100);
+    controller.compute(replacement.clone(), &mut tasks);
+    assert!(full.cancel.is_cancelled());
+    assert!(
+        measurements
+            .iter()
+            .all(|request| !request.cancel.is_cancelled())
+    );
+    let over = request(&root, 101);
+    controller.measure(over.clone(), &mut tasks);
+    assert!(
+        over.cancel.is_cancelled(),
+        "over the bound, it only reports"
+    );
+    assert!(controller.busy());
+    controller.cancel_all();
+    assert!(
+        measurements
+            .iter()
+            .all(|request| request.cancel.is_cancelled())
+    );
+    budget.close();
+    while tasks.join_next().await.is_some() {}
+    controller.tick(&mut tasks);
+    assert!(!controller.busy());
+}
+
 #[test]
 fn cancelled_capture_publishes_no_values() {
     let request = request(&std::env::temp_dir(), 1);
