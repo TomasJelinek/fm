@@ -287,6 +287,14 @@ fn conflicts_by_keys(app: &mut App, journey: &mut Journey, other: &Path) -> Resu
             continue;
         }
         match files::job(app, start).map(|job| job.state) {
+            // A job waits for a decision as soon as its next question is asked, before
+            // that question's window shows (later on a busy machine). Only the question
+            // Escape left for later is resolved from Jobs; another one's window is awaited.
+            Some(CopyOperationState::WaitingForDecision) if !deferred => {
+                wait(app, "the next question's window", STEP, |app| {
+                    files::decision_window(app).is_some()
+                })?;
+            }
             Some(CopyOperationState::WaitingForDecision) if !resolved => {
                 resolve_from_jobs(app)?;
                 resolved = true;
