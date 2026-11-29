@@ -302,6 +302,9 @@ fn initial_snapshot(environment: &Environment) -> Snapshot {
         (None, Some(Outcome::RolledBack { to, reason, .. })) => Some(format!(
             "Version {to} did not start correctly, so the previous version was restored. {reason}"
         )),
+        (None, Some(Outcome::RestoreIncomplete { to, reason, .. })) => Some(format!(
+            "Version {to} could not be installed, and the previous version could not be put back completely: some of its files are still in this installation's .update folder. Install Midnight Explorer again. {reason}"
+        )),
         (None, Some(Outcome::NotApplied { reason })) => {
             Some(format!("The update was not installed. {reason}"))
         }

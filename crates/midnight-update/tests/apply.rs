@@ -32,6 +32,10 @@ pub enum Behaviour {
     Crashes,
     /// Keeps running without confirming in time, like a slow first start.
     Slow,
+    /// Exits before its startup check, having left a `viewers` folder of its own where
+    /// the rollback sets the new version aside: that folder can then be neither set
+    /// aside nor replaced by the previous version's, as with files still held open.
+    CrashesHoldingViewers,
 }
 
 /// One program the updater started.
@@ -95,6 +99,14 @@ impl Launcher for FakeLauncher {
             }
             (Some(_), Behaviour::Crashes) => Ok(Box::new(Exited(Some(3)))),
             (Some(_), Behaviour::Slow) => Ok(Box::new(Exited(None))),
+            (Some(_), Behaviour::CrashesHoldingViewers) => {
+                let held = work_folder(&self.installation)
+                    .join("failed")
+                    .join("viewers");
+                std::fs::create_dir_all(&held)?;
+                std::fs::write(held.join("held.txt"), b"held")?;
+                Ok(Box::new(Exited(Some(3))))
+            }
             // The previous version started again after a rollback.
             (None, _) => Ok(Box::new(Exited(None))),
         }
@@ -393,4 +405,48 @@ fn an_unconfirmed_update_is_confirmed_by_a_later_start() {
     let report = apply::startup(&setup.installation, "0.5.1");
     assert_eq!(report.confirm.as_deref(), Some("0.5.1"));
     assert!(work_folder(&setup.installation).join("backup").exists());
+}
+
+/// A rollback that cannot put every previous file back says so, and keeps what it
+/// could not move: the backup and the set-aside files stay, a later start leaves them
+/// alone, and no update starts until the installation is installed again.
+#[test]
+fn an_incomplete_rollback_keeps_its_backup_and_blocks_further_updates() {
+    let setup = setup("me.exe");
+    let launcher = launcher(&setup, Behaviour::CrashesHoldingViewers);
+    let outcome = apply::apply(&setup.request, &launcher, fast());
+    match &outcome {
+        Outcome::RestoreIncomplete { from, to, reason } => {
+            assert_eq!((from.as_str(), to.as_str()), ("0.5.0", "0.5.1"));
+            assert!(reason.contains("startup check"), "{reason}");
+        }
+        other => panic!("expected an incomplete restore, got {other:?}"),
+    }
+    let work = work_folder(&setup.installation);
+    // Everything else came back; the previous version's viewers wait in the backup.
+    assert_eq!(read(&setup.installation.join("me.exe")), "executable 0.5.0");
+    assert_eq!(
+        read(&work.join("backup/viewers/old/plugin.dll")),
+        "old plugin"
+    );
+    let report = apply::startup(&setup.installation, "0.5.0");
+    assert!(matches!(
+        report.outcome,
+        Some(Outcome::RestoreIncomplete { .. })
+    ));
+    assert!(
+        work.join("backup/viewers").exists(),
+        "a start keeps the backup"
+    );
+    assert!(work.join("failed").exists(), "and the set-aside files");
+    match apply::apply(&setup.request, &launcher, fast()) {
+        Outcome::NotApplied { reason } => {
+            assert!(
+                reason.contains("could not be undone completely"),
+                "{reason}"
+            )
+        }
+        other => panic!("a further update must not start, got {other:?}"),
+    }
+    assert!(work.join("backup/viewers").exists());
 }

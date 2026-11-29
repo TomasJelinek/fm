@@ -141,7 +141,20 @@ pub enum Outcome {
         from: String,
         to: String,
     },
+    /// The new version did not start correctly, or could not be moved in, and the
+    /// previous version could not be put back completely: some files are still held.
+    /// What could not be moved stays in the update folder (`RESTORE_INCOMPLETE`).
+    RestoreIncomplete {
+        from: String,
+        to: String,
+        reason: String,
+    },
 }
+
+/// Marks an installation whose previous version could not be put back completely:
+/// while it exists, startup keeps the update folder's backup and set-aside files, and
+/// no update starts (it would delete them).
+const RESTORE_INCOMPLETE: &str = "restore-incomplete";
 
 /// Marks the update in progress; the new version confirms when `to` is its version.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -243,7 +256,7 @@ pub fn apply(request: &ApplyRequest, launcher: &dyn Launcher, timings: Timings) 
     let _ = write_json(&work.join("result.json"), &outcome);
     if matches!(
         outcome,
-        Outcome::NotApplied { .. } | Outcome::RolledBack { .. }
+        Outcome::NotApplied { .. } | Outcome::RolledBack { .. } | Outcome::RestoreIncomplete { .. }
     ) {
         relaunch_previous(request, launcher, &mut log);
     }
@@ -283,6 +296,13 @@ fn apply_logged(
         return not_applied(
             log,
             "the staged release is not in this installation's update folder".into(),
+        );
+    }
+    if work.join(RESTORE_INCOMPLETE).exists() {
+        return not_applied(
+            log,
+            "An earlier update could not be undone completely; its files are kept in this installation's .update folder. Install Midnight Explorer again before updating."
+                .into(),
         );
     }
     let previous = match BuildInfo::read(&request.installation) {
@@ -341,12 +361,13 @@ fn apply_logged(
     let new_entries = match move_entries(&request.staged, &request.installation, timings, log) {
         Ok(moved) => moved,
         Err(error) => {
-            restore(&backup, &request.installation, &old_entries, timings, log);
+            let reason = format!("The new version's files cannot be moved in: {error}");
+            let unrestored = restore(&backup, &request.installation, &old_entries, timings, log);
             let _ = fs::remove_file(work.join("pending.json"));
-            return not_applied(
-                log,
-                format!("The new version's files cannot be moved in: {error}"),
-            );
+            if !unrestored.is_empty() {
+                return restore_incomplete(&work, log, from, to, reason, &unrestored);
+            }
+            return not_applied(log, reason);
         }
     };
     log.line(&format!("installed {to} in place of {from}"));
@@ -398,13 +419,63 @@ fn apply_logged(
     if lock.is_none() {
         log.line("the new version still holds the folder; rollback continues regardless");
     }
-    if let Err(error) = move_named(&request.installation, &failed, &new_entries, timings, log) {
-        log.line(&format!("cannot move the new version aside: {error}"));
-    }
-    restore(&backup, &request.installation, &old_entries, timings, log);
+    let unrestored = roll_back(
+        &request.installation,
+        &failed,
+        &backup,
+        (&new_entries, &old_entries),
+        timings,
+        log,
+    );
     let _ = fs::remove_file(work.join("pending.json"));
     drop(lock);
+    if !unrestored.is_empty() {
+        return restore_incomplete(&work, log, from, to, reason, &unrestored);
+    }
     Outcome::RolledBack { from, to, reason }
+}
+
+/// Moves the new version's entries aside into `failed` and the previous version's back
+/// from `backup`, each name on its own: a name that cannot be moved (still held) does
+/// not undo the others. Returns the names of either kind that stayed where they were.
+fn roll_back(
+    installation: &Path,
+    failed: &Path,
+    backup: &Path,
+    (new_entries, old_entries): (&[OsString], &[OsString]),
+    timings: Timings,
+    log: &mut Log,
+) -> Vec<OsString> {
+    let mut unmoved = Vec::new();
+    for name in new_entries {
+        if let Err(error) = rename_retrying(&installation.join(name), &failed.join(name), timings) {
+            log.line(&format!(
+                "cannot move the new version's {} aside: {error}",
+                name.to_string_lossy()
+            ));
+            unmoved.push(name.clone());
+        }
+    }
+    unmoved.extend(restore(backup, installation, old_entries, timings, log));
+    unmoved
+}
+
+/// Records an installation whose previous version is not back completely and the
+/// outcome that says so.
+fn restore_incomplete(
+    work: &Path,
+    log: &mut Log,
+    from: String,
+    to: String,
+    reason: String,
+    unmoved: &[OsString],
+) -> Outcome {
+    let names: Vec<_> = unmoved.iter().map(|name| name.to_string_lossy()).collect();
+    log.line(&format!("restore incomplete: {}", names.join(", ")));
+    if let Err(error) = fs::write(work.join(RESTORE_INCOMPLETE), names.join("\n")) {
+        log.line(&format!("cannot record the incomplete restore: {error}"));
+    }
+    Outcome::RestoreIncomplete { from, to, reason }
 }
 
 fn wait_until(limit: Duration, poll: Duration, mut done: impl FnMut() -> bool) -> bool {
@@ -476,21 +547,26 @@ fn move_named(
     Ok(())
 }
 
+/// Moves the previous version's entries back from `backup`; returns those that could
+/// not be moved.
 fn restore(
     backup: &Path,
     installation: &Path,
     names: &[OsString],
     timings: Timings,
     log: &mut Log,
-) {
+) -> Vec<OsString> {
+    let mut unrestored = Vec::new();
     for name in names {
         if let Err(error) = rename_retrying(&backup.join(name), &installation.join(name), timings) {
             log.line(&format!(
                 "cannot restore {}: {error}",
                 name.to_string_lossy()
             ));
+            unrestored.push(name.clone());
         }
     }
+    unrestored
 }
 
 /// What a starting copy learns about an update.
@@ -527,6 +603,8 @@ pub fn startup(installation: &Path, version: &str) -> StartupReport {
         Some(pending) if pending.to == version && !finished => report.confirm = Some(pending.to),
         // The updater is still at work (or stopped mid-way): leave its folders alone.
         Some(_) if !finished => return report,
+        // A restore left files in the update folder: they stay for recovery.
+        _ if work.join(RESTORE_INCOMPLETE).exists() => {}
         _ => {
             let _ = remove_tree(&work.join("failed"));
             let _ = remove_tree(&work.join("updater"));

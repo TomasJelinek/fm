@@ -270,6 +270,14 @@ to 180 s:
   the previous version with the same arguments, which reads it and says "Version Y did
   not start correctly, so the previous version was restored." with the reason. That
   start also removes `failed/`.
+- **Rollback incomplete:** a name that cannot be set aside or moved back (a file still
+  held open) does not undo the others; the updater keeps going and, when any name
+  stayed where it was, writes `.update/restore-incomplete` (the names, one per line)
+  and the outcome `"restore-incomplete"`. The previous version, started again, says
+  that the previous version could not be put back completely and asks to install
+  Midnight Explorer again. While the marker exists, a start keeps `backup/` and
+  `failed/`, and no update starts (it would delete the backup). The same applies when
+  the new version's files cannot be moved in and the backup cannot be moved back.
 - **No answer in time while the new version runs:** the backup is kept, the updater
   marks `pending.json` unattended and exits. Until the new version confirms, each of
   its starts confirms (and says "Updated to version Y."); the first start that finds
@@ -277,8 +285,8 @@ to 180 s:
 
 `update.log` in `.update/` records every step with Unix timestamps (at most 1 MiB).
 A start that finds no `pending.json` removes what earlier updates left (`failed/`,
-`updater/`, a backup whose update was confirmed). While `pending.json` names another
-version, a start leaves the updater's folders alone.
+`updater/`, a backup whose update was confirmed), unless `restore-incomplete` exists.
+While `pending.json` names another version, a start leaves the updater's folders alone.
 
 If the computer loses power during steps 4 and 5 of the swap, the folder can hold a mix
 of both versions; the previous version's files are in `.update/backup/` and the new
@@ -300,6 +308,7 @@ UTF-8, written to a `.tmp` file, synced and renamed into place.
 | `.update/backup/`, `.update/failed/` | the updater | The previous version's files while the new one proves it starts; the new version's files after a rollback. |
 | `.update/confirmed` | the new version | Its own version as plain text, for example `0.6.3`, once its main window shows and its event loop runs. |
 | `.update/result.json` | the updater | How the update went ([result.json](#resultjson)). |
+| `.update/restore-incomplete` | the updater | The names a rollback could not move, one per line; while it exists, `backup/` and `failed/` are kept and no update starts. |
 | `.update/update.log` | the updater | Every step with Unix timestamps, at most 1 MiB. |
 | `<private folder>/instances/<key>.lock` | every running copy of an MSI installation | Lock file of one installation; the key is 16 hexadecimal digits of the SHA-256 of the lowercase installation folder without a trailing separator. |
 | `<private folder>/installer/` | the application before the hand-off | The copy of the executable that runs the hand-off; the next start removes it. |
@@ -334,6 +343,7 @@ One object whose `outcome` names what happened; the other fields depend on it.
 | `"rolled-back"` | `from`, `to`, `reason` | The new version did not pass its startup check; the previous one is back. |
 | `"not-applied"` | `reason` | Nothing changed, for example because another window stayed open. |
 | `"unconfirmed"` | `from`, `to` | The new version runs but did not confirm in time; the backup is kept. |
+| `"restore-incomplete"` | `from`, `to`, `reason` | The new version did not start or could not be moved in, and the previous one could not be put back completely; `restore-incomplete` lists what stayed. |
 
 ### installer-result.json
 
@@ -510,7 +520,8 @@ injected):
 - `archive`: extraction and `BUILD-INFO.json` checks: renamed executables, another
   version, a changed module or executable, escaping entries, no `BUILD-INFO.json`.
 - `apply`: in temporary folders, a confirmed update, a renamed executable, a rollback
-  when the new version exits before confirming, a late confirmation finished by the
+  when the new version exits before confirming, an incomplete rollback that keeps its
+  backup and blocks further updates, a late confirmation finished by the
   next start, another running copy, a staged copy
   changed after staging, a staged folder elsewhere, settings outside the installation
   untouched. `apply_windows`: a file held open without delete sharing (as a running
