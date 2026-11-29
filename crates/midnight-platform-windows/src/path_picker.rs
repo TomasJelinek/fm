@@ -285,8 +285,8 @@ fn choose(
     request: &PathPickerRequest,
     cancel: &Cancellation,
 ) -> windows::core::Result<Option<PathBuf>> {
-    let _com = ComGuard::initialize(COINIT_APARTMENTTHREADED.0 as u32)
-        .ok_or_else(windows::core::Error::from_thread)?;
+    let _com = ComGuard::initialize_or_error(COINIT_APARTMENTTHREADED.0 as u32)
+        .map_err(|code| windows::core::Error::from_hresult(windows::core::HRESULT(code)))?;
     let dialog = create_dialog(request)?;
     // SAFETY: every COM object and borrowed string remains alive on this STA.
     unsafe {

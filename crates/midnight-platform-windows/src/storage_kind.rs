@@ -88,6 +88,12 @@ pub(crate) fn detect(path: &Path) -> StorageKind {
     detect_local(&canonical).unwrap_or(StorageKind::Unknown)
 }
 
+/// Whether `path` has a drive letter that a network share is mapped to, from the drive
+/// type alone: unlike `network`, it never reads the path, which can wait on the server.
+pub(crate) fn mapped_network_drive(path: &Path) -> bool {
+    drive_root(path).is_some_and(|root| drive_type(&root) == Some(DRIVE_REMOTE))
+}
+
 /// Whether `path` is on a network location: a UNC path or a mapped network drive.
 pub(crate) fn network(path: &Path) -> bool {
     unc(path)

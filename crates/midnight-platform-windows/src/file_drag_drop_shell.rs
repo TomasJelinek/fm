@@ -89,6 +89,11 @@ fn item_ids(files: &FileClipboard) -> Option<ItemIds> {
     if files.paths.iter().any(|path| path.parent() != Some(folder)) {
         return None;
     }
+    // A drive letter mapped to a share is a network path too: the UNC check in `parse`
+    // does not see it.
+    if crate::storage_kind::mapped_network_drive(folder) {
+        return None;
+    }
     let mut ids = ItemIds(Vec::with_capacity(files.paths.len() + 1));
     // Every path lies directly in `folder` (checked above) and each converts back to
     // exactly its own path, so each item's last ID is that folder's child. Item IDs from

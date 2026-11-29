@@ -32,9 +32,18 @@ use windows_sys::{
 pub(crate) struct ComGuard(std::marker::PhantomData<std::rc::Rc<()>>);
 impl ComGuard {
     pub(crate) fn initialize(mode: u32) -> Option<Self> {
+        Self::initialize_or_error(mode).ok()
+    }
+    /// `initialize`, with the failing HRESULT (`CoInitializeEx` sets no thread error,
+    /// so an error built from the thread's last error would name something unrelated).
+    pub(crate) fn initialize_or_error(mode: u32) -> Result<Self, i32> {
         // SAFETY: reserved pointer is null; initialization and its guard stay on this thread.
         let result = unsafe { CoInitializeEx(ptr::null(), mode | COINIT_DISABLE_OLE1DDE as u32) };
-        (result >= 0).then(|| Self(std::marker::PhantomData))
+        if result >= 0 {
+            Ok(Self(std::marker::PhantomData))
+        } else {
+            Err(result)
+        }
     }
 }
 impl Drop for ComGuard {
