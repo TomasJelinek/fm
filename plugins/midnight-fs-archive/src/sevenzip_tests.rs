@@ -240,3 +240,24 @@ fn dictionary_budget_uses_public_coder_properties() {
     assert_eq!(coder_dictionary(EncoderMethod::ID_LZMA, &lzma[..4], 0), 0);
     assert_eq!(coder_dictionary(EncoderMethod::ID_COPY, &[], 1 << 40), 0);
 }
+
+/// When the unlocked names of a 7z archive cannot be indexed (a damaged header behind a
+/// correct password), nothing indexed in part stays: listing, reading and unlocking
+/// again all report that failure instead of a partial list or "no byte content".
+#[test]
+fn a_failed_index_after_unlock_leaves_the_archive_reporting_its_damage() {
+    let mut archive = solid();
+    assert!(archive.list(1, 0).is_ok());
+    archive.discard_failed_index(&Error::new(ErrorCode::Corrupt, "damaged header"));
+    for error in [
+        archive.list(1, 0).err().unwrap(),
+        archive.prepare(2).err().unwrap(),
+        archive
+            .unlock(midnight_filesystem_api::Password::new(b"secret".to_vec()))
+            .err()
+            .unwrap(),
+    ] {
+        assert_eq!(error.code, ErrorCode::Corrupt);
+        assert_eq!(error.message, "damaged header");
+    }
+}

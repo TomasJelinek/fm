@@ -179,6 +179,10 @@ pub struct Archive {
     password: Option<Password>,
     /// The source of a 7z archive whose names are encrypted, until it is unlocked.
     locked_names: Option<Reader>,
+    /// Why the archive's index could not be built after its names were unlocked: every
+    /// later list, read and unlock reports it, as opening reports an archive with the
+    /// same damage and plain names.
+    damaged: Option<(ErrorCode, String)>,
 }
 impl Archive {
     /// Owned in-memory fixtures. The executable uses `open_stream` with the host broker.
@@ -212,6 +216,15 @@ impl Archive {
             methods: Vec::new(),
             password: None,
             locked_names: None,
+            damaged: None,
+        }
+    }
+
+    /// The failure that left this archive without an index (`damaged`).
+    fn damage(&self) -> Result<(), Error> {
+        match &self.damaged {
+            Some((code, message)) => Err(Error::new(*code, message.clone())),
+            None => Ok(()),
         }
     }
 
@@ -318,6 +331,7 @@ impl Archive {
 
     /// Children of `directory` with IDs above `after`, in increasing ID order.
     fn children_after(&self, directory: u64, after: u64) -> Result<&[usize], Error> {
+        self.damage()?;
         if self.locked_names.is_some() {
             return Err(Error::new(
                 ErrorCode::PasswordRequired,
@@ -374,6 +388,7 @@ impl Archive {
     }
 
     fn prepare_member(&mut self, entry: u64) -> Result<Content, Error> {
+        self.damage()?;
         let member = self
             .member(entry)
             .ok_or_else(|| Error::new(ErrorCode::NotFound, "Unknown archive member"))?;
@@ -456,6 +471,7 @@ impl Archive {
     /// verification value) of the first `UNLOCK_CHECKS` encrypted members: all of
     /// them must accept the password.
     fn verify_password(&mut self, password: &Password) -> Result<UnlockStatus, Error> {
+        self.damage()?;
         if self.locked_names.is_some() {
             return self.unlock_names(password);
         }

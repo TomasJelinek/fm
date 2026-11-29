@@ -80,6 +80,21 @@ impl Archive {
         }
     }
 
+    /// Forget what a failed index of the unlocked names added (members, names, folders,
+    /// staged content) and keep `error` as the archive's state: its source is used up,
+    /// so it can be neither listed in part nor unlocked again.
+    pub(crate) fn discard_failed_index(&mut self, error: &Error) {
+        self.members = Vec::new();
+        self.names = Vec::new();
+        self.contents = std::collections::HashMap::new();
+        self.directories = std::collections::HashMap::new();
+        self.last_folder = (Vec::new(), 0);
+        self.children = std::collections::HashMap::new();
+        self.sevenzip_content = None;
+        self.total = 0;
+        self.damaged = Some((error.code, error.message.clone()));
+    }
+
     /// Unlock a 7z archive whose names are encrypted: a password that decrypts and
     /// verifies its header (CRC-32) indexes it. Any other outcome of decoding the
     /// header with it is a wrong password, unless reading the source failed.
@@ -96,7 +111,10 @@ impl Archive {
         };
         match sevenz_rust2::Archive::read(&mut source, &password) {
             Ok(metadata) => {
-                self.index_sevenzip(source, metadata)?;
+                if let Err(error) = self.index_sevenzip(source, metadata) {
+                    self.discard_failed_index(&error);
+                    return Err(error);
+                }
                 self.finish_index();
                 Ok(UnlockStatus::Unlocked)
             }
