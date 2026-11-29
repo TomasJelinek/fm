@@ -263,6 +263,8 @@ impl Presenter {
             return None;
         }
         let FindFeedProjectionResult { result, .. } = *receipt;
+        // The row the cursor is on now: it may have moved since the request was made.
+        let focused = feed.focused().map(|entry| entry.id);
         let pending = feed.projection.pending.take();
         let Some((request, _)) = &pending else {
             return None;
@@ -282,7 +284,11 @@ impl Presenter {
                 );
                 feed.selected_count = view.selected_count;
                 feed.selected_bytes = view.selected_bytes;
-                feed.cursor = view.cursor;
+                // The cursor stays on the entry it is on now; where that entry is
+                // filtered out, it goes where the worker placed the request's cursor.
+                feed.cursor = focused
+                    .and_then(|id| feed.index.by_id.get(&id).copied())
+                    .unwrap_or(view.cursor);
                 feed.projection.options = request.options.clone();
                 feed.projection.view_revision = feed.projection.view_revision.wrapping_add(1);
                 let sizes = if !request.removed.is_empty() {
@@ -404,6 +410,39 @@ mod tests {
         assert!(first.cancel.is_cancelled());
         assert!(second.selected[0]);
     }
+    /// Moving the cursor (keys or a plain click) leaves a pending sort alone: holding a
+    /// cursor key over many results never restarts the worker's sort before it lands.
+    #[test]
+    fn cursor_moves_keep_a_pending_sort() {
+        use crate::presenter::find::feed::{FeedAction, FeedMove};
+        let (mut p, _) = fed();
+        let sort = FindSortSpec {
+            column: FindSortColumn::Name,
+            descending: true,
+        };
+        let commands = RefCell::new(vec![]);
+        assert!(p.request_feed_sort(PaneId::Left, sort, &|command| offer(&commands, command)));
+        p.flush_feed_projections(&|command| offer(&commands, command));
+        let pending = commands.borrow_mut().pop().expect("the sort request");
+        for step in [
+            FeedMove::Down,
+            FeedMove::Up,
+            FeedMove::Last,
+            FeedMove::First,
+        ] {
+            p.feed_action(PaneId::Left, FeedAction::Move(step), &|_| true);
+        }
+        p.feed_click(PaneId::Left, 0, false, false);
+        p.flush_feed_projections(&|command| offer(&commands, command));
+        assert!(commands.borrow().is_empty(), "no new request");
+        assert!(!pending.cancel.is_cancelled(), "the pending sort runs on");
+        // A mark is a change of the rows' state: the sort is made again for it.
+        p.feed_click(PaneId::Left, 0, true, false);
+        p.flush_feed_projections(&|command| offer(&commands, command));
+        assert!(pending.cancel.is_cancelled());
+        assert_eq!(commands.borrow().len(), 1);
+    }
+
     #[test]
     fn replaced_feed_ignores_old_reply_and_pruning_captures_original_source() {
         let (mut p, id) = fed();

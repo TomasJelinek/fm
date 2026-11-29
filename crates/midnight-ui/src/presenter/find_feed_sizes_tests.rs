@@ -87,7 +87,7 @@ fn fed_folder_sizes_reject_foreign_tags_and_keep_partial_totals_after_completion
         feed.sizes.folder_size_text(&feed.entries[0], &p).as_deref(),
         Some("≈ 9")
     );
-    assert!(!feed.sizes.running);
+    assert!(!feed.sizes.running());
 }
 
 #[test]
@@ -162,4 +162,53 @@ fn space_measures_only_the_focused_folder_and_advances_while_insert_and_files_on
         &**p.feed(PaneId::Left).unwrap().selected,
         &[true, true, false]
     );
+}
+
+/// Space on one folder and then on another measures both: the second scan does not
+/// cancel the first. A full scan of the marked folders and Space on an unmarked one run
+/// side by side too, and the Calculate key then stops only the full scan.
+#[test]
+fn space_scans_and_the_full_scan_run_side_by_side() {
+    use crate::presenter::find::feed::FeedAction;
+    let (mut p, first_full) = fixture();
+    // The fixture's full scan covers every folder: stop it first.
+    p.folder_sizes(PaneId::Left, &|_| panic!("cancel is token-only"));
+    assert!(first_full.cancel.is_cancelled());
+    let requests = RefCell::new(Vec::new());
+    let send = |command| {
+        let Command::ComputeFindFeedSizes(request) = command else {
+            panic!("only folder size scans")
+        };
+        requests.borrow_mut().push(request);
+        true
+    };
+    // Space on the first folder, then on the third.
+    p.feed_click(PaneId::Left, 0, false, false);
+    p.feed_action(PaneId::Left, FeedAction::Toggle { advance: false }, &send);
+    p.feed_click(PaneId::Left, 2, false, false);
+    p.feed_action(PaneId::Left, FeedAction::Toggle { advance: false }, &send);
+    let spaces = std::mem::take(&mut *requests.borrow_mut());
+    assert_eq!(spaces.len(), 2, "each Space starts its own scan");
+    assert!(spaces.iter().all(|request| !request.cancel.is_cancelled()));
+
+    // A full scan of the marked first folder, then Space on the unmarked third one.
+    let (mut p, first_full) = fixture();
+    p.folder_sizes(PaneId::Left, &|_| panic!("cancel is token-only"));
+    assert!(first_full.cancel.is_cancelled());
+    p.feed_click(PaneId::Left, 0, true, false);
+    p.folder_sizes(PaneId::Left, &send);
+    let marked = requests.borrow_mut().pop().expect("the marked full scan");
+    assert!(p.feed(PaneId::Left).unwrap().sizes.running());
+    p.feed_click(PaneId::Left, 2, false, false);
+    p.feed_action(PaneId::Left, FeedAction::Toggle { advance: false }, &send);
+    let space = requests
+        .borrow_mut()
+        .pop()
+        .expect("Space on the unmarked folder");
+    assert!(!marked.cancel.is_cancelled(), "Space keeps the full scan");
+    // The Calculate key stops the full scan alone.
+    p.folder_sizes(PaneId::Left, &|_| panic!("cancel is token-only"));
+    assert!(marked.cancel.is_cancelled());
+    assert!(!space.cancel.is_cancelled());
+    assert!(!p.feed(PaneId::Left).unwrap().sizes.running());
 }

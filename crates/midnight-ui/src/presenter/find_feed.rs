@@ -64,6 +64,9 @@ impl FeedPane {
         self.revision = self.revision.wrapping_add(1);
     }
 
+    /// The marks changed: a pending sort, filter or mask was made for the old marks and
+    /// is made again. A cursor move alone does not call this (a projection keeps the
+    /// cursor's entry when it lands), so moving through the rows never restarts one.
     pub(in crate::presenter) fn selection_changed(&mut self) {
         self.selection_revision = self.selection_revision.wrapping_add(1);
     }
@@ -327,7 +330,9 @@ impl Presenter {
             feed.set_mark(row, mark);
         }
         feed.cursor = row;
-        feed.selection_changed();
+        if shift || control {
+            feed.selection_changed();
+        }
     }
 
     pub(crate) fn feed_action(
@@ -363,7 +368,6 @@ impl Presenter {
                         .find(|row| feed.selected[*row])
                         .unwrap_or(feed.cursor),
                 };
-                feed.selection_changed();
             }
             A::Toggle { advance } => {
                 let feed = self.feed_mut(pane).expect("shown feed");
