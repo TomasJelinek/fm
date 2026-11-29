@@ -18,12 +18,12 @@ if ($Variant) {
     $assets = Join-Path $assets "variants/$Variant"
 }
 $uiDir = [IO.Directory]::CreateDirectory((Join-Path $assets 'ui'))
-# Source rectangles in master-image pixels. The wider rectangles give the two
-# folders a taller profile when rendered into a square taskbar icon.
+# Fit the sides to the visible artwork, including its antialiased edge pixels.
+# Keep the vertical margins that center each design in its taskbar slot.
 $crop = switch ($Variant) {
-    'origami-trail' { [Drawing.Rectangle]::new(63, 135, 1128, 938) }
-    'interleave'    { [Drawing.Rectangle]::new(146, 126, 966, 966) }
-    default         { [Drawing.Rectangle]::new(90, 123, 1076, 956) }
+    'origami-trail' { [Drawing.Rectangle]::new(68, 184, 1118, 876) }
+    'interleave'    { [Drawing.Rectangle]::new(165, 169, 928, 914) }
+    default         { [Drawing.Rectangle]::new(94, 169, 1067, 900) }
 }
 $source = [Drawing.Image]::FromFile((Join-Path $assets 'master.png'))
 try {
