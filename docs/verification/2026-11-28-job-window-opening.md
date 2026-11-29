@@ -92,9 +92,22 @@ application, viewers included, opens about 165 ms sooner too.
   of the process may read the environment, which is not safe there. It needs a Slint
   change: `new_suspended` should skip the check for a `WGPUConfiguration::Manual` request,
   or cache its answer. Linux was not measured for this record.
-- **The viewer spare window** on Windows now saves little (a component builds in well under
-  a millisecond) while it holds 36–39 MB when idle; whether to keep it there needs a
-  measurement of viewer openings without it.
 - **Window creation itself**, about 35–60 ms to the first frame (native window, DX12
   surface, the renderer's pipelines and the first frame), and about 20 ms to close, are
   paid for every job.
+
+## Follow-up, 29 November: the viewer spare
+
+The viewer spare (`ViewerWindows::prepare_spare_window`) builds the next viewer's component
+while the application is idle, only to move this check off a viewer's opening; an idle
+spare holds 36–39 MB. `midnight-viewer-ui` `examples/viewer_component_cost.rs` (release
+build, nothing shown) timed `ViewerWindow::new()` with the application's renderer, eight
+components per process, three rounds of each configuration:
+
+| Slint's adapter check | `ViewerWindow::new()` |
+| --- | ---: |
+| Per window (before 0.6.5) | 148–178 ms |
+| Skipped (0.6.5 on Windows) | 0.1 ms; 1.6 ms for a process's first |
+
+The spare would now save at most 1.6 ms per opening on Windows, so `ViewerWindows` builds
+none while `SLINT_WGPU_CPU` is set. On Linux the check, and so the spare, remain.

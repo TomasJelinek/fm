@@ -212,8 +212,18 @@ fn a_released_spare_is_dropped_and_not_refilled_by_an_opening() {
 }
 
 #[test]
+fn no_spare_is_scheduled_while_slint_skips_its_adapter_check() {
+    let spare = Rc::new(SpareWindow::new(std::rc::Weak::new(), false));
+    spare.schedule();
+    assert!(
+        !spare.timer.running() && spare.window.borrow().is_none(),
+        "a component builds in a fraction of a millisecond; an idle spare would only hold memory"
+    );
+}
+
+#[test]
 fn recent_input_defers_the_spare_until_the_application_is_quiet() {
-    let spare = SpareWindow::new(std::rc::Weak::new());
+    let spare = SpareWindow::new(std::rc::Weak::new(), true);
     let now = std::time::Instant::now();
     note_user_input_at(now);
     assert_eq!(spare.attempt(now), SpareAttempt::Wait(SPARE_QUIET));
@@ -228,7 +238,7 @@ fn recent_input_defers_the_spare_until_the_application_is_quiet() {
 
 #[test]
 fn a_closed_gate_defers_the_spare_and_attempts_are_bounded() {
-    let spare = SpareWindow::new(std::rc::Weak::new());
+    let spare = SpareWindow::new(std::rc::Weak::new(), true);
     let open = Rc::new(Cell::new(false));
     let gate = open.clone();
     *spare.gate.borrow_mut() = Some(Rc::new(move || gate.get()));

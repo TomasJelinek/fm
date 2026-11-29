@@ -818,6 +818,7 @@ variables that a test sets only for a child process it starts are not listed.
 | `midnight-viewer-engine` `examples/seek_latency.rs` | `MIDNIGHT_VIEWER_SEEK_SCALE` |
 | `midnight-viewer-ui` `src/raster_render_tests.rs` | `MIDNIGHT_RETAINED_RENDER_DIR` (writes the rendered images there) |
 | `midnight-viewer-ui` `tests/wrap_control.rs` | `MIDNIGHT_VIEWER_TOOLBAR_SCREENSHOTS` (writes the toolbar images there) |
+| `midnight-viewer-ui` `examples/viewer_component_cost.rs` (building a viewer component, the spare's work) | `MIDNIGHT_PROBE_ADAPTER_CHECK`, `MIDNIGHT_PROBE_REPEAT` |
 | `midnight-viewer-ui` `examples/open_latency.rs` | `MIDNIGHT_PROBE_PARENT`, `MIDNIGHT_PROBE_REPEAT`, `MIDNIGHT_PROBE_SETTLE_MS`, `MIDNIGHT_PROBE_PAUSE_MS`, `MIDNIGHT_PROBE_SCROLL_MS`, `MIDNIGHT_PROBE_NATIVE_CAPTURE` |
 | `midnight-viewer-ui` `examples/performance_probe.rs` | `MIDNIGHT_VIEWER_PROBE_EXPLICIT_RUNTIME`, `MIDNIGHT_VIEWER_PROBE_FOCUS_CLICK`, `MIDNIGHT_VIEWER_PROBE_MODE_INDEX`, `MIDNIGHT_VIEWER_PROBE_SIZE`, `MIDNIGHT_VIEWER_PROBE_START`, `MIDNIGHT_VIEWER_PROBE_UI_FAMILY`, `MIDNIGHT_VIEWER_PROBE_UI_SIZE`, `MIDNIGHT_VIEWER_PROBE_WHEEL_MS`, `MIDNIGHT_VIEWER_PROBE_SPATIAL_PROOF` |
 | `midnight-viewer-ui` `examples/html_performance.rs` | `MIDNIGHT_HTML_PROBE_TIMELINE`, `MIDNIGHT_HTML_PROBE_RENDER_MARKERS` |

@@ -150,8 +150,9 @@ pub(crate) fn install(
     *retirement = Some(service.image_spare_retirement());
     let image_preparation = Rc::new(ImagePreparation::new(service.clone()));
     let viewers = Rc::new(ViewerWindows::new(service));
-    // The next viewer's component is built while the application is idle, and never
-    // while its main window is hidden or minimized.
+    // Where Slint checks for a graphics adapter per window (not on Windows with the
+    // shared device), the next viewer's component is built while the application is
+    // idle, and never while its main window is hidden or minimized.
     let main = window.as_weak();
     viewers.set_spare_window_gate(Rc::new(move || {
         main.upgrade()

@@ -144,7 +144,8 @@ how much text it holds. An empty file copies empty text.
 
 ## Opening a viewer window
 
-`ViewerWindows` keeps at most one viewer component built ahead of the next opening.
+`ViewerWindows` keeps at most one viewer component built ahead of the next opening, and
+none while Slint skips its adapter check (below).
 - It is built on the UI thread after `prepare_spare_window` (the application calls it
   when it installs its viewers) and after each opening takes it, once the application is
   idle:
@@ -161,10 +162,11 @@ how much text it holds. An empty file copies empty text.
 - Why: creating a component creates its window renderer. Slint's winit backend then
   enumerates every graphics adapter to check for a GPU, even with the application's
   shared device, which took 150–180 ms on Windows. Since 0.6.5 the application skips
-  that check on Windows while it shares a device (see the
-  [job window opening record](../verification/2026-11-28-job-window-opening.md)), so
-  there a component is built in well under a millisecond and the spare saves little;
-  on Linux the check remains.
+  that check on Windows while it shares a device (`SLINT_WGPU_CPU`; see the
+  [job window opening record](../verification/2026-11-28-job-window-opening.md)). A
+  component is then built in about 0.1 ms (1.6 ms the first time), so no spare is built
+  while that variable is set, which on Windows is whenever the application shares a
+  device. On Linux the check remains and so does the spare.
 - Cost: an idle spare held 36–39 MB of private memory in the opening probe.
 - Measurements and the remaining window-creation cost are in the
   [viewer startup record](../verification/2026-11-26-viewer-startup.md).

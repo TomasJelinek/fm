@@ -160,7 +160,14 @@ pub struct ViewerWindows {
 /// until the next opening. It is a component only: no native window, surface, backend
 /// session or helper process exists until an opening shows it. `release_spare_window`
 /// drops it and stops refilling.
+///
+/// When Slint skips that check (`SLINT_WGPU_CPU`, which the application sets on Windows
+/// while it shares one hardware device), a component is built in about 0.1 ms (1.6 ms the
+/// first time) and an idle spare would only hold 36-39 MB, so none is built
+/// (docs/verification/2026-11-28-job-window-opening.md).
 struct SpareWindow {
+    /// Whether Slint checks for an adapter per window, the cost the spare exists to move.
+    useful: bool,
     window: RefCell<Option<ViewerWindow>>,
     timer: Timer,
     released: Cell<bool>,
@@ -209,9 +216,16 @@ enum SpareAttempt {
     Stop,
 }
 
+/// Whether Slint's renderer checks for a hardware adapter each time a window component is
+/// built: it skips the check while `SLINT_WGPU_CPU` is set.
+fn slint_checks_adapters() -> bool {
+    std::env::var_os("SLINT_WGPU_CPU").is_none()
+}
+
 impl SpareWindow {
-    fn new(windows: std::rc::Weak<WindowList>) -> Self {
+    fn new(windows: std::rc::Weak<WindowList>, useful: bool) -> Self {
         Self {
+            useful,
             window: RefCell::default(),
             timer: Timer::default(),
             released: Cell::new(false),
@@ -221,8 +235,12 @@ impl SpareWindow {
         }
     }
 
-    /// Start a new series of attempts, the first after `SPARE_QUIET`.
+    /// Start a new series of attempts, the first after `SPARE_QUIET`; none when a spare
+    /// would save nothing.
     fn schedule(self: &Rc<Self>) {
+        if !self.useful {
+            return;
+        }
         self.attempts.set(0);
         self.arm(SPARE_QUIET);
     }
@@ -461,7 +479,10 @@ impl ViewerWindows {
             appearance: RefCell::new(None),
             motion_preference: Rc::new(RefCell::new(Rc::new(|| false))),
             link_listener: links::relay(),
-            spare: Rc::new(SpareWindow::new(Rc::downgrade(&windows))),
+            spare: Rc::new(SpareWindow::new(
+                Rc::downgrade(&windows),
+                slint_checks_adapters(),
+            )),
             windows,
         }
     }
