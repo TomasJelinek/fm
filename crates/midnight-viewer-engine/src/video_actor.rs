@@ -331,6 +331,13 @@ impl VideoView {
             }
         }
         if self.finished() && !self.cancelled.load(Ordering::Acquire) {
+            // The broker publishes its failure before it finishes, so the reason can
+            // arrive after the drain above: it explains the exit better than this text.
+            while let Ok(reply) = self.replies.try_recv() {
+                if let Reply::Failed(error) = reply {
+                    return Err(error);
+                }
+            }
             return Err("Video decoder exited before the current session closed".into());
         }
         let Some(session) = self.session.as_mut() else {

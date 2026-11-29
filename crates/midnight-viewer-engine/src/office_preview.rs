@@ -263,8 +263,10 @@ impl Parent {
     }
 
     fn release_on_worker(self: Arc<Self>) -> Result<(), Error> {
-        match Arc::try_unwrap(self) {
-            Ok(parent) => {
+        // Atomic: of two concurrent releases exactly one gets the value (`ArchiveMount`'s
+        // release contract); `try_unwrap` could fail for both and leave an ordinary drop.
+        match Arc::into_inner(self) {
+            Some(parent) => {
                 let mut parent = Retained::new(parent);
                 let file = parent
                     .get_mut()
@@ -283,10 +285,7 @@ impl Parent {
                 drop(parent.take());
                 Ok(())
             }
-            Err(shared) => {
-                drop(shared);
-                Ok(())
-            }
+            None => Ok(()),
         }
     }
 }
@@ -547,8 +546,10 @@ impl Resources for Scope {
     }
 
     fn release_on_worker(self: Arc<Self>) -> Result<(), String> {
-        match Arc::try_unwrap(self) {
-            Ok(scope) => {
+        // Atomic: of two concurrent releases exactly one gets the value (`ArchiveMount`'s
+        // release contract); `try_unwrap` could fail for both and leave an ordinary drop.
+        match Arc::into_inner(self) {
+            Some(scope) => {
                 let mut scope = Retained::new(scope);
                 // Drop OfficeSession while the separately retained Parent still
                 // pins its captured reader. The reader's Arc can never be last.
@@ -568,10 +569,7 @@ impl Resources for Scope {
                 drop(scope.take());
                 Ok(())
             }
-            Err(shared) => {
-                drop(shared);
-                Ok(())
-            }
+            None => Ok(()),
         }
     }
 }
@@ -670,8 +668,10 @@ impl ContentSource for Generated {
             .is_some_and(|parent| parent.cleanup_unconfirmed.load(Ordering::Acquire))
     }
     fn release_on_worker(self: Arc<Self>) -> Result<(), Error> {
-        match Arc::try_unwrap(self) {
-            Ok(source) => {
+        // Atomic: of two concurrent releases exactly one gets the value (`ArchiveMount`'s
+        // release contract); `try_unwrap` could fail for both and leave an ordinary drop.
+        match Arc::into_inner(self) {
+            Some(source) => {
                 let mut source = Retained::new(source);
                 let parent = source
                     .get_mut()
@@ -683,10 +683,7 @@ impl ContentSource for Generated {
                 drop(source.take());
                 Ok(())
             }
-            Err(shared) => {
-                drop(shared);
-                Ok(())
-            }
+            None => Ok(()),
         }
     }
 }
