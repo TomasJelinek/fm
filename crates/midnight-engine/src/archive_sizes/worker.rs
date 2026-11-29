@@ -1,8 +1,6 @@
 use super::{Event, Lane, Observation, Request, cache, publish, published, reject, scan};
 use crate::{Outbox, Snapshots};
-use midnight_core::{
-    ArchiveMount, ArchiveSizeSnapshot, Cancellation, FolderSizeScanId, NavigationId, PaneId,
-};
+use midnight_core::{ArchiveMount, Cancellation, FolderSizeScanId, NavigationId, PaneId};
 use std::{
     sync::{Arc, Weak},
     time::{Duration, Instant},
@@ -112,7 +110,7 @@ impl Worker {
     }
     fn invalidate(&mut self, mount: &Arc<dyn ArchiveMount>, pane: PaneId) {
         published::invalidate(&self.snapshots, pane, mount);
-        self.store.get(mount, self.active_mount).values.clear();
+        self.store.get(mount, self.active_mount).clear();
         if self
             .deferred
             .as_ref()
@@ -288,11 +286,7 @@ impl Worker {
             return false;
         };
         let cache = self.store.get(&mount, self.active_mount);
-        let sizes = Arc::new(ArchiveSizeSnapshot::new(
-            mount.id(),
-            version,
-            cache.values.clone(),
-        ));
+        let sizes = Arc::new(cache.snapshot(version));
         let selected = self.observer.as_ref().and_then(|observer| {
             let ready = observer.ready.upgrade()?;
             let source = ready.archive()?.mount.as_ref()?;
@@ -420,7 +414,7 @@ impl Worker {
             &mut |id, size| {
                 // One size per folder met, however many folders the archive holds.
                 let cache = self.store.get(&mount, self.active_mount);
-                cache.values.insert(id, size);
+                cache.insert(id, size);
                 if throttle.due(Instant::now()) {
                     self.observe();
                     return self.snapshot(&mount, pane, Some(request.scan), navigation, cancel);

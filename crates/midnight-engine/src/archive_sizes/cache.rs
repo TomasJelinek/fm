@@ -1,7 +1,8 @@
 use super::Observation;
 use crate::tree_roots::ReadyRoot;
 use midnight_core::{
-    ArchiveMount, ArchiveNode, EntryId, EntryKind, FolderSize, SelectedFolderSizes, VirtualEntryId,
+    ArchiveMount, ArchiveNode, ArchiveSizeSnapshot, EntryId, EntryKind, FolderSize,
+    SelectedFolderSizes, SizeColumnSamples, VirtualEntryId,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -11,7 +12,58 @@ use std::{
 pub(super) struct Cache {
     pub mount: Weak<dyn ArchiveMount>,
     pub id: u64,
+    /// Every folder size the scans met (read here; changed through `insert`/`clear`).
     pub values: HashMap<VirtualEntryId, FolderSize>,
+    /// The base layer of the snapshots published since it was built (`snapshot`).
+    published: Arc<HashMap<VirtualEntryId, FolderSize>>,
+    /// Sizes set since `published` was built.
+    changed: HashMap<VirtualEntryId, FolderSize>,
+    /// Of every size set since the cache was cleared: the column only grows wider.
+    samples: SizeColumnSamples,
+}
+
+/// Changed sizes kept beside the published base before it is rebuilt: at least this
+/// many, and up to an eighth of the base, so a publication copies at most that many
+/// sizes and a rebuild (a copy of every size) comes only after as many changes.
+const MIN_CHANGES_BEFORE_REBUILD: usize = 4096;
+
+impl Cache {
+    fn new(mount: &Arc<dyn ArchiveMount>) -> Self {
+        Self {
+            mount: Arc::downgrade(mount),
+            id: mount.id(),
+            values: HashMap::new(),
+            published: Arc::default(),
+            changed: HashMap::new(),
+            samples: SizeColumnSamples::default(),
+        }
+    }
+    pub fn insert(&mut self, id: VirtualEntryId, size: FolderSize) {
+        self.samples.observe(size.bytes);
+        self.changed.insert(id, size.clone());
+        self.values.insert(id, size);
+    }
+    pub fn clear(&mut self) {
+        self.values.clear();
+        self.changed.clear();
+        self.published = Arc::default();
+        self.samples = SizeColumnSamples::default();
+    }
+    /// A snapshot of every size: the shared base and the sizes changed since it, the
+    /// base rebuilt first once those changes outgrow their bound.
+    pub fn snapshot(&mut self, version: u64) -> ArchiveSizeSnapshot {
+        if self.changed.len() > MIN_CHANGES_BEFORE_REBUILD.max(self.published.len() / 8) {
+            self.published = Arc::new(self.values.clone());
+            self.changed.clear();
+        }
+        ArchiveSizeSnapshot::layered(
+            self.id,
+            version,
+            self.published.clone(),
+            self.changed.clone(),
+            self.samples.clone(),
+        )
+    }
 }
 #[derive(Default)]
 pub(super) struct Store {
@@ -26,7 +78,7 @@ impl Store {
                 .upgrade()
                 .is_some_and(|old| Arc::ptr_eq(&old, mount))
             {
-                cache.values.clear();
+                cache.clear();
                 cache.mount = Arc::downgrade(mount);
             }
             return cache;
@@ -39,11 +91,7 @@ impl Store {
                 .unwrap_or(0);
             self.caches.remove(index);
         }
-        self.caches.push(Cache {
-            mount: Arc::downgrade(mount),
-            id: mount.id(),
-            values: HashMap::new(),
-        });
+        self.caches.push(Cache::new(mount));
         let index = self.caches.len() - 1;
         &mut self.caches[index]
     }
@@ -141,4 +189,80 @@ pub(super) fn summary(observation: &Observation, cache: &Cache) -> SelectedFolde
     result.complete_bytes = u64::try_from(complete).ok();
     result.partial_bytes = u64::try_from(partial).ok();
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use midnight_core::{Cancellation, FsError};
+
+    #[derive(Debug)]
+    struct Mount;
+    impl ArchiveMount for Mount {
+        fn id(&self) -> u64 {
+            9
+        }
+        fn list(&self, _: u64, _: &Cancellation) -> Result<Vec<ArchiveNode>, FsError> {
+            Ok(Vec::new())
+        }
+        fn read(&self, _: u64, _: u64, _: u32, _: &Cancellation) -> Result<Vec<u8>, FsError> {
+            Ok(Vec::new())
+        }
+        fn validate(&self) -> Result<(), FsError> {
+            Ok(())
+        }
+    }
+
+    fn id(entry: u64) -> VirtualEntryId {
+        VirtualEntryId { mount: 9, entry }
+    }
+
+    fn size(bytes: u64) -> FolderSize {
+        FolderSize {
+            bytes,
+            ..FolderSize::default()
+        }
+    }
+
+    /// A publication copies only the sizes changed since the shared base; the base is
+    /// rebuilt once they outgrow their bound, and a published snapshot never changes.
+    #[test]
+    fn snapshots_share_their_base_and_copy_only_the_changes() {
+        let mount: Arc<dyn ArchiveMount> = Arc::new(Mount);
+        let mut cache = Cache::new(&mount);
+        cache.insert(id(2), size(10));
+        let first = cache.snapshot(1);
+        assert_eq!(first.get(id(2)).map(|size| size.bytes), Some(10));
+        assert_eq!(cache.changed.len(), 1, "a small change set is not rebuilt");
+        cache.insert(id(2), size(30));
+        cache.insert(id(3), size(5));
+        let second = cache.snapshot(2);
+        assert_eq!(
+            first.get(id(2)).map(|size| size.bytes),
+            Some(10),
+            "unchanged"
+        );
+        assert_eq!(second.get(id(2)).map(|size| size.bytes), Some(30));
+        assert_eq!((second.len(), first.len()), (2, 1));
+        // More changes than the bound: the base is rebuilt and holds every size.
+        for entry in 10..(10 + MIN_CHANGES_BEFORE_REBUILD as u64) {
+            cache.insert(id(entry), size(entry));
+        }
+        let third = cache.snapshot(3);
+        assert!(cache.changed.is_empty());
+        assert_eq!(cache.published.len(), cache.values.len());
+        assert_eq!(third.len(), cache.values.len());
+        assert_eq!(third.get(id(2)).map(|size| size.bytes), Some(30));
+        assert_eq!(
+            second.get(id(10)),
+            None,
+            "earlier snapshots stay as they were"
+        );
+        let samples: Vec<_> = third.column_samples.values().collect();
+        // The column samples keep each unit's largest size, here of every size set.
+        let largest = 10 + MIN_CHANGES_BEFORE_REBUILD as u64 - 1;
+        assert!(samples.contains(&largest), "{samples:?}");
+        cache.clear();
+        assert!(cache.snapshot(4).is_empty());
+    }
 }

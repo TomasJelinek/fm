@@ -43,12 +43,18 @@ pub enum ArchiveSizeCommand {
 
 /// Immutable backend-produced lookup. Replacing a large snapshot must transfer
 /// its old Arc to backend reclamation, never walk/drop its map on the UI thread.
+///
+/// A snapshot is layered: `values`, shared with the backend's cache and with earlier
+/// snapshots until the cache rebuilds it, and `changes`, the sizes set since. A scan
+/// publishing several times a second then copies only what changed, not every folder
+/// size of a large archive.
 #[derive(Clone, Debug, Default)]
 pub struct ArchiveSizeSnapshot {
     pub mount: u64,
     pub version: u64,
     pub column_samples: crate::SizeColumnSamples,
-    values: HashMap<VirtualEntryId, FolderSize>,
+    values: Arc<HashMap<VirtualEntryId, FolderSize>>,
+    changes: HashMap<VirtualEntryId, FolderSize>,
 }
 impl ArchiveSizeSnapshot {
     pub fn new(mount: u64, version: u64, values: HashMap<VirtualEntryId, FolderSize>) -> Self {
@@ -56,21 +62,43 @@ impl ArchiveSizeSnapshot {
         for value in values.values() {
             column_samples.observe(value.bytes);
         }
+        Self::layered(
+            mount,
+            version,
+            Arc::new(values),
+            HashMap::new(),
+            column_samples,
+        )
+    }
+    /// `values` with `changes` over it; `column_samples` must cover both.
+    pub fn layered(
+        mount: u64,
+        version: u64,
+        values: Arc<HashMap<VirtualEntryId, FolderSize>>,
+        changes: HashMap<VirtualEntryId, FolderSize>,
+        column_samples: crate::SizeColumnSamples,
+    ) -> Self {
         Self {
             column_samples,
             mount,
             version,
             values,
+            changes,
         }
     }
     pub fn get(&self, id: VirtualEntryId) -> Option<&FolderSize> {
-        self.values.get(&id)
+        self.changes.get(&id).or_else(|| self.values.get(&id))
     }
     pub fn len(&self) -> usize {
         self.values.len()
+            + self
+                .changes
+                .keys()
+                .filter(|id| !self.values.contains_key(id))
+                .count()
     }
     pub fn is_empty(&self) -> bool {
-        self.values.is_empty()
+        self.values.is_empty() && self.changes.is_empty()
     }
 }
 

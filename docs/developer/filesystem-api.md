@@ -236,7 +236,11 @@ selected-folder totals; no unknown-size placeholder is added.
 
 Progress is presented at most four times per second. Snapshot publication is
 bounded to one unacknowledged map per pane, with later changes coalesced; the UI
-acknowledges stale snapshots too and retires large maps on backend workers.
+acknowledges stale snapshots too and retires large maps on backend workers. A snapshot
+shares its base map with the cache and earlier snapshots and copies only the sizes set
+since (`ArchiveSizeSnapshot::layered`); the cache rebuilds the base once those exceed
+4,096 or an eighth of it (`archive_sizes/cache.rs`), so a publication of a large
+archive copies a bounded number of sizes rather than all of them.
 Invalidated mounts lose their cached totals. Idle observers retain weak authority
 so they cannot keep a closed archive's host mount permit alive. Inline expanded
 tree selections require separate captured tree authority and are not yet admitted
