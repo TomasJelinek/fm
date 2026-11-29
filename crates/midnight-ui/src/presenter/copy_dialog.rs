@@ -257,6 +257,17 @@ pub(crate) const DESTINATION_FOLDER_REQUIRED: &str =
 
 /// A typed destination that no panel shows, while the backend checks that it is an
 /// existing folder. Its answer resumes the confirmation with these choices.
+/// Cancel and forget a pending destination check unless it checks `keep`.
+fn supersede_destination_check(check: &mut Option<DestinationCheck>, keep: Option<&Path>) {
+    if check
+        .as_ref()
+        .is_some_and(|pending| keep != Some(pending.path.as_path()))
+        && let Some(pending) = check.take()
+    {
+        pending.cancel.cancel();
+    }
+}
+
 pub(crate) struct DestinationCheck {
     pub(crate) token: String,
     request: DesktopRequestId,
@@ -603,6 +614,7 @@ impl Presenter {
         };
         if metadata == TransferMetadataPolicy::RequireModifiedTime && !draft.metadata_available() {
             draft.error = "Exact modified time requires at most 64 native regular files. Folders, links and archive members are unsupported.".into();
+            supersede_destination_check(&mut self.copies.destination_check, None);
             return;
         }
         let destination = match picker::resolve_destination(
@@ -613,9 +625,13 @@ impl Presenter {
             Ok(path) => path,
             Err(message) => {
                 draft.error = message.into();
+                supersede_destination_check(&mut self.copies.destination_check, None);
                 return;
             }
         };
+        // This OK replaces an earlier one still checking another typed folder: that
+        // check's answer must not start a transfer the user no longer confirms.
+        supersede_destination_check(&mut self.copies.destination_check, Some(&destination));
         let intent = draft.intent;
         if let CopyDraftInput::Tree { capture, .. } = &draft.input
             && (capture.intent != intent || capture.sources.intent() != intent)

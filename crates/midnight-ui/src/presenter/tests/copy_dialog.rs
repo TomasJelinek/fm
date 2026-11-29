@@ -364,6 +364,33 @@ fn only_the_current_destination_check_counts() {
     assert!(!p.has_live_operations());
 }
 
+/// A later OK that fails (here a destination that is not a complete path) also ends the
+/// check of the folder typed before: that check's answer must not start a transfer the
+/// user no longer confirms.
+#[test]
+fn a_failed_later_ok_cancels_the_pending_destination_check() {
+    let (mut p, root) = loaded();
+    p.request_copy_dialog(PaneId::Left, &|_| true);
+    let token = p.copies.draft.as_ref().unwrap().token.clone();
+    let commands = RefCell::new(Vec::new());
+    let record = |command| {
+        commands.borrow_mut().push(command);
+        true
+    };
+    p.confirm_copy_dialog(&token, &root.join("typed").to_string_lossy(), &record);
+    let pending = destination_check(&commands.borrow());
+    p.confirm_copy_dialog(&token, "not a complete path", &record);
+    assert!(!p.copies.draft.as_ref().unwrap().error.is_empty());
+    assert!(
+        pending.cancel.is_cancelled(),
+        "the failed OK ends the check"
+    );
+    answer_destination_check(&mut p, &pending, Ok(true), &record);
+    assert_eq!(commands.borrow().len(), 1, "the late answer starts nothing");
+    assert!(!p.has_live_operations());
+    assert!(p.copies.draft.is_some(), "the dialog stays open");
+}
+
 #[test]
 fn copy_dialog_captures_selection_and_other_panel_path_before_selection_finishes() {
     let (mut p, root) = loaded();
