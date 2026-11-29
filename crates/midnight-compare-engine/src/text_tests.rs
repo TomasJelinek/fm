@@ -81,6 +81,12 @@ fn form_feed_vertical_tab_and_ansi_escape_are_text_shown_as_control_pictures() {
     }
     assert_eq!(visible_controls("a\u{0c}b\u{1b}c\u{0b}"), "a␌b␛c␋");
     assert_eq!(visible_controls("tab\tkept"), "tab\tkept");
+    // Only a line's own ending is a marker; any other carriage return is shown, so lines
+    // that differ only in it do not look identical.
+    assert_eq!(visible_controls(line_body("x\r\r\n")), "x␍");
+    assert_eq!(visible_controls(line_body("x\r\n")), "x");
+    assert_eq!(visible_controls(line_body("x\r")), "x␍");
+    assert_eq!(visible_controls(line_body("a\rb\n")), "a␍b");
     let mut diff = TextComparison::new(text, "page 1\n", &AtomicBool::new(false)).unwrap();
     let geometry = ViewerGeometry {
         width: 400,

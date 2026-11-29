@@ -355,6 +355,14 @@ impl BinaryComparison {
         }
     }
 
+    /// Restart the byte scan on a recaptured pair: revalidation adopted equal content under
+    /// new revisions. The view (position, row width, zoom, typeface) stays; the bytes it
+    /// shows are read again from the new captures.
+    pub fn restart(&mut self, sources: &[CapturedFile; 2]) {
+        self.scan = Scan::new(sources, self.ssd);
+        self.window = Window::default();
+    }
+
     fn row(&self, offset: u64) -> u64 {
         offset / self.row_bytes
     }

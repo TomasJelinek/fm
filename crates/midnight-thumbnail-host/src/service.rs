@@ -782,12 +782,16 @@ fn render(
         &provider.manifest.version,
         work.frame,
     )?;
-    if let Some(frame) = cache
+    // The source checks reopen the file or ask its archive provider: they run outside the
+    // cache lock that every render worker shares, so a stalled share delays only its job.
+    // `Key::new` checked the source just now; a hit is checked again after the lookup.
+    let hit = cache
         .lock()
         .unwrap_or_else(|error| error.into_inner())
-        .get_covering(&key, &*source)
-        .map_err(cache_failure)?
-    {
+        .lookup_covering(&key)
+        .map_err(cache_failure)?;
+    key.validate(&*source).map_err(cache_failure)?;
+    if let Some(frame) = hit {
         check_cancel(cancel)?;
         return Ok(frame);
     }
@@ -826,12 +830,17 @@ fn render(
     if cancel.load(Ordering::Acquire) {
         return Err(io::ErrorKind::Interrupted.into());
     }
-    cache
+    key.validate(&*source).map_err(cache_failure)?;
+    let stored = cache
         .lock()
         .unwrap_or_else(|error| error.into_inner())
-        .put(&key, &*source, frame)
-        .map(|frame| CachedFrame { frame, edge })
-        .map_err(cache_failure)
+        .store_frame(&key, frame)
+        .map_err(cache_failure)?;
+    key.validate(&*source).map_err(cache_failure)?;
+    Ok(CachedFrame {
+        frame: stored,
+        edge,
+    })
 }
 
 fn check_cancel(cancel: &AtomicBool) -> io::Result<()> {

@@ -786,10 +786,7 @@ impl TextComparison {
         let prefix = format!("{:>6} {marker} ", index + 1);
         let length = prefix.len();
         (
-            format!(
-                "{prefix}{}{ending}",
-                visible_controls(text.trim_end_matches(['\r', '\n']))
-            ),
+            format!("{prefix}{}{ending}", visible_controls(line_body(text))),
             length,
         )
     }
@@ -907,21 +904,31 @@ fn text_control(c: char) -> bool {
     matches!(c, '\t' | '\n' | '\r' | '\u{0b}' | '\u{0c}' | '\u{1b}')
 }
 
+/// A line without its one line ending (CRLF or LF), which the row shows as a marker. Any
+/// other carriage return stays in the text, where `visible_controls` shows it.
+fn line_body(line: &str) -> &str {
+    line.strip_suffix("\r\n")
+        .or_else(|| line.strip_suffix('\n'))
+        .unwrap_or(line)
+}
+
 /// Show the accepted invisible controls as Unicode control pictures (tabs keep their
-/// layout), so a difference in them is visible and not rendered as tofu. The explicit
+/// layout), so a difference in them is visible and not rendered as tofu. That includes a
+/// carriage return that is not part of a line's CRLF ending (`line_body`). The explicit
 /// bidirectional embedding, override and isolate controls are shown as `\uNNNN` escapes,
 /// so neither file can reorder its displayed lines ("Trojan Source"). Display only: the
 /// diff compares the raw lines.
 fn visible_controls(text: &str) -> std::borrow::Cow<'_, str> {
     if !text.contains(|c| {
-        matches!(c, '\u{0b}' | '\u{0c}' | '\u{1b}') || midnight_core::is_explicit_bidi_control(c)
+        matches!(c, '\r' | '\u{0b}' | '\u{0c}' | '\u{1b}')
+            || midnight_core::is_explicit_bidi_control(c)
     }) {
         return text.into();
     }
     let mut shown = String::with_capacity(text.len() + 8);
     for c in text.chars() {
         match c {
-            '\u{0b}' | '\u{0c}' | '\u{1b}' => shown
+            '\r' | '\u{0b}' | '\u{0c}' | '\u{1b}' => shown
                 .push(char::from_u32(0x2400 + u32::from(c)).unwrap_or(char::REPLACEMENT_CHARACTER)),
             c if midnight_core::is_explicit_bidi_control(c) => {
                 use std::fmt::Write;

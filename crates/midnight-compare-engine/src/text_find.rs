@@ -1,5 +1,5 @@
 //! Incremental literal Find. Retains one hit, four navigation candidates and one line's folds.
-use super::{TextComparison, visible_controls};
+use super::{TextComparison, line_body, visible_controls};
 use crate::{FindQuery, FindState, check_cancel};
 use std::{
     collections::HashMap,
@@ -180,8 +180,7 @@ impl TextComparison {
             let row = &self.rows[scan.row];
             for (side, index) in [row.left(), row.right()].into_iter().enumerate() {
                 let Some(line) = index else { continue };
-                let text =
-                    visible_controls(self.lines[side].line(line).trim_end_matches(['\r', '\n']));
+                let text = visible_controls(line_body(self.lines[side].line(line)));
                 bytes += text.len();
                 let haystack = if self.find.query.case_sensitive {
                     text.as_ref()

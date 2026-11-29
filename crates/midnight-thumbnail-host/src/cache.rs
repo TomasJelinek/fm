@@ -135,7 +135,9 @@ impl Key {
         key
     }
     /// A source that fails its revision check is a `SourceFailure`, not a cache failure.
-    fn validate(&self, source: &dyn Source) -> io::Result<()> {
+    /// Whether `source` is still the revision this key names. It reopens the file or asks
+    /// the archive provider, so callers that share the cache run it outside its lock.
+    pub(crate) fn validate(&self, source: &dyn Source) -> io::Result<()> {
         source.validate().map_err(source_failure)?;
         if self.version != source.version() || self.length != source.length() {
             return Err(source_failure(invalid("Source version changed")));
@@ -357,6 +359,16 @@ impl Cache {
         covering: bool,
     ) -> io::Result<Option<CachedFrame>> {
         key.validate(source)?;
+        let result = self.lookup(key, covering);
+        key.validate(source)?;
+        result
+    }
+    /// [`Self::get_covering`] without its source checks: the caller validates the key's
+    /// source before and after, outside the lock it holds this cache with.
+    pub(crate) fn lookup_covering(&mut self, key: &Key) -> io::Result<Option<CachedFrame>> {
+        self.lookup(key, true)
+    }
+    fn lookup(&mut self, key: &Key, covering: bool) -> io::Result<Option<CachedFrame>> {
         let mut transaction = self.store.transaction()?;
         let synchronized =
             transaction.generation().is_some() && transaction.generation() == self.disk_generation;
@@ -390,7 +402,6 @@ impl Cache {
             self.disk_generation = transaction.generation();
         }
         drop(transaction);
-        key.validate(source)?;
         result
     }
     fn get_locked(&mut self, key: &Key, lookup: &mut Lookup<'_>) -> io::Result<Option<Arc<Frame>>> {
@@ -457,6 +468,13 @@ impl Cache {
     }
     pub fn put(&mut self, key: &Key, source: &dyn Source, frame: Frame) -> io::Result<Arc<Frame>> {
         key.validate(source)?;
+        let result = self.store_frame(key, frame);
+        key.validate(source)?;
+        result
+    }
+    /// [`Self::put`] without its source checks: the caller validates the key's source
+    /// before and after, outside the lock it holds this cache with.
+    pub(crate) fn store_frame(&mut self, key: &Key, frame: Frame) -> io::Result<Arc<Frame>> {
         let mut transaction = self.store.transaction()?;
         if transaction.generation().is_none() || transaction.generation() != self.disk_generation {
             self.refresh_disk()?;
@@ -467,7 +485,6 @@ impl Cache {
             self.disk_generation = transaction.generation();
         }
         drop(transaction);
-        key.validate(source)?;
         result
     }
     fn put_locked(&mut self, key: &Key, mut frame: Frame) -> io::Result<Arc<Frame>> {

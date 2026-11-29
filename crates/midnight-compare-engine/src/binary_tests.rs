@@ -459,3 +459,39 @@ fn byte_scan_timing() {
         peak()
     );
 }
+
+/// Revalidation adopts a recapture whose content is equal but whose revision is new
+/// (only the change time moved). The text pair's Hex scan, keyed to the old revisions,
+/// refuses the new pair; restarted, it scans the new pair and keeps the view.
+#[test]
+fn a_restarted_scan_compares_the_recaptured_pair_and_keeps_the_view() {
+    let content = random(300 << 10, 11);
+    let (left, captured) = memory(content.clone());
+    let (right, other) = memory(content);
+    let mut comparison = BinaryComparison::new(&[captured, other], [true, true], None);
+    comparison.top = 3;
+    let recaptured = [
+        CapturedFile::from_source(left).unwrap(),
+        CapturedFile::from_source(right).unwrap(),
+    ];
+    let cancel = AtomicBool::new(false);
+    assert!(
+        comparison.scan.step(&recaptured, &cancel, || true).is_err(),
+        "a scan keyed to the previous captures refuses the new pair"
+    );
+    comparison.restart(&recaptured);
+    let mut verdict = None;
+    // Other tests may hold the shared I/O gate for a moment: a blocked turn waits.
+    for _ in 0..5000 {
+        match comparison.scan.step(&recaptured, &cancel, || true).unwrap() {
+            IdentityTurn::Complete(found) => {
+                verdict = Some(found);
+                break;
+            }
+            IdentityTurn::Blocked => std::thread::sleep(std::time::Duration::from_millis(1)),
+            _ => {}
+        }
+    }
+    assert_eq!(verdict, Some(IdentityVerdict::IdenticalFiles));
+    assert_eq!(comparison.top, 3, "the view stays where it was");
+}

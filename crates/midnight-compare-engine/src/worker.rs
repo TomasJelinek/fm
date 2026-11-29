@@ -640,7 +640,7 @@ fn compare(
         if dirty && output.is_current(generation) {
             revalidate(
                 &mut sources,
-                &content,
+                &mut content,
                 &mut whole_input,
                 paths,
                 capture,
@@ -682,7 +682,7 @@ fn compare(
             check_cancel(cancel)?;
             revalidate(
                 &mut sources,
-                &content,
+                &mut content,
                 &mut whole_input,
                 paths,
                 capture,
@@ -784,7 +784,7 @@ fn compare(
                             let replaced = output.is_current(generation)
                                 && revalidate(
                                     &mut sources,
-                                    &content,
+                                    &mut content,
                                     &mut whole_input,
                                     paths,
                                     capture,
@@ -884,11 +884,12 @@ fn navigate(rows: &mut dyn Rows, input: Input) -> bool {
 }
 
 /// Revalidate both sources (`revalidation::revalidate`). A replaced source discards
-/// whole-input work keyed to the previous pair, which restarts from its first byte.
-/// Returns whether a source was replaced.
+/// whole-input work keyed to the previous pair, which restarts from its first byte, and
+/// restarts the text pair's byte scan (its Hex view), which is keyed to the previous
+/// revisions too. Returns whether a source was replaced.
 fn revalidate(
     sources: &mut [CapturedFile; 2],
-    content: &Content,
+    content: &mut Content,
     whole_input: &mut Option<WholeInput>,
     paths: &[std::path::PathBuf; 2],
     capture: &Capture<'_>,
@@ -899,6 +900,11 @@ fn revalidate(
         revalidation::revalidate(sources, content.text(), recapture, ssd, capture.cancel)?;
     if replaced {
         *whole_input = None;
+        if let Content::Text(pair) = content
+            && let Some(bytes) = pair.bytes.as_mut()
+        {
+            bytes.restart(sources);
+        }
     }
     Ok(replaced)
 }
