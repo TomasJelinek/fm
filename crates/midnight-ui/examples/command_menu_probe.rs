@@ -4,6 +4,8 @@
 //! appeared: as a native Windows menu (class `#32768`, which the probe then closes with
 //! Escape) or as a Slint popup. The renderer is the application's;
 //! `MIDNIGHT_PROBE_ADAPTER_CHECK=1` restores Slint's per-window adapter check.
+//! `MIDNIGHT_PROBE_COMMAND_DISABLED=1` shows the command disabled; `MIDNIGHT_PROBE_HOVER_MS=N`
+//! hovers N ms first, so its tooltip shows before the right-click.
 #[cfg(windows)]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     use i_slint_core::{
@@ -65,7 +67,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             label: "Probe".into(),
             hint: "A probe".into(),
             icon: Default::default(),
-            enabled: true,
+            enabled: std::env::var_os("MIDNIGHT_PROBE_COMMAND_DISABLED").is_none(),
             separator: false,
         },
     ]))));
@@ -124,33 +126,56 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 origin.x + rect.size.width / 2.0,
                 origin.y + rect.size.height / 2.0,
             );
-            watching.store(true, Ordering::Release);
-            let button = PointerEventButton::Right;
-            let target = window.window();
-            target.dispatch_event(WindowEvent::PointerMoved { position });
-            target.dispatch_event(WindowEvent::PointerPressed { position, button });
-            target.dispatch_event(WindowEvent::PointerReleased { position, button });
-            let popup = WindowInner::from_pub(window.window())
-                .active_popups()
-                .iter()
-                .any(|popup| {
-                    !matches!(popup.window_kind, i_slint_core::window::WindowKind::ToolTip)
-                });
+            // MIDNIGHT_PROBE_HOVER_MS: hover that long first, as a user does, so the
+            // command's tooltip shows before the right-click.
+            let hover = std::env::var("MIDNIGHT_PROBE_HOVER_MS")
+                .ok()
+                .and_then(|value| value.parse().ok())
+                .unwrap_or(0u64);
+            window
+                .window()
+                .dispatch_event(WindowEvent::PointerMoved { position });
             let weak = window.as_weak();
             let native = result_native.clone();
-            slint::Timer::single_shot(Duration::from_millis(2500), move || {
-                let check = if std::env::var_os("SLINT_WGPU_CPU").is_some() {
-                    "adapter check skipped"
-                } else {
-                    "adapter check per window"
+            let watching = watching.clone();
+            slint::Timer::single_shot(Duration::from_millis(hover), move || {
+                let Some(window) = weak.upgrade() else {
+                    return;
                 };
-                println!(
-                    "RESULT ({check}): native menu {}, Slint popup {}",
-                    native.load(Ordering::Acquire),
-                    popup
-                );
-                drop(weak);
-                let _ = slint::quit_event_loop();
+                let tooltip = WindowInner::from_pub(window.window())
+                    .active_popups()
+                    .iter()
+                    .any(|popup| {
+                        matches!(popup.window_kind, i_slint_core::window::WindowKind::ToolTip)
+                    });
+                watching.store(true, Ordering::Release);
+                let button = PointerEventButton::Right;
+                let target = window.window();
+                target.dispatch_event(WindowEvent::PointerPressed { position, button });
+                target.dispatch_event(WindowEvent::PointerReleased { position, button });
+                let popup = WindowInner::from_pub(window.window())
+                    .active_popups()
+                    .iter()
+                    .any(|popup| {
+                        !matches!(popup.window_kind, i_slint_core::window::WindowKind::ToolTip)
+                    });
+                println!("tooltip shown before the click: {tooltip}");
+                let weak = window.as_weak();
+                let native = native.clone();
+                slint::Timer::single_shot(Duration::from_millis(2500), move || {
+                    let check = if std::env::var_os("SLINT_WGPU_CPU").is_some() {
+                        "adapter check skipped"
+                    } else {
+                        "adapter check per window"
+                    };
+                    println!(
+                        "RESULT ({check}): native menu {}, Slint popup {}",
+                        native.load(Ordering::Acquire),
+                        popup
+                    );
+                    drop(weak);
+                    let _ = slint::quit_event_loop();
+                });
             });
         },
     );
