@@ -86,8 +86,8 @@ How to read it:
   [system requirements](system-requirements.md), [release build](release-build.md),
   [test execution](developer/test-execution.md).
 - **Verified:** the last hosted CI runs recorded as passing every job on Windows and
-  Linux are at `70d04255` (the `v0.6.5` tag)
-  ([release record](verification/2026-11-28-release-0.6.5.md#ci));
+  Linux are at `02f28319` (the `v0.6.6` tag)
+  ([release record](verification/2026-11-29-release-0.6.6.md#ci));
   CI times are in the [CI time record](verification/2026-11-21-ci-time.md).
   Acceptance runs on Windows are listed in the
   [Windows acceptance record](developer/acceptance/windows.md); the area records linked
