@@ -245,7 +245,7 @@ impl Presenter {
         };
         let p = &self.panes[slot];
         let mut location = TabLocation::new(p.display_path().to_owned(), p.sort);
-        location.archive = p.archive.clone();
+        location.archive = p.archive.as_ref().map(archives::ArchivePane::location_copy);
         location.network = p.network.clone();
         location.network_return = p.network_return.clone();
         let Some(navigation) = p.generation.checked_add(1).map(NavigationId) else {
@@ -449,6 +449,14 @@ impl Presenter {
         let mut outgoing = mem::replace(&mut self.panes[slot], incoming);
         if let Some(scan) = outgoing.size_scan.take() {
             send(Command::CancelFolderSizes { pane, scan });
+        }
+        if let Some(archive) = outgoing.archive.as_mut() {
+            for scan in archive.sizes.take_scans(&mut self.retired) {
+                send(Command::ArchiveSizes(ArchiveSizeCommand::Cancel {
+                    pane,
+                    scan,
+                }));
+            }
         }
         outgoing
     }

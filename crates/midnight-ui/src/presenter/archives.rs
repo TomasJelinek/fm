@@ -57,6 +57,14 @@ impl ArchivePane {
         self.totals = ArchiveSelectionTotals::default();
         self.selection_pending = false;
     }
+    /// The location this pane shows, for another tab: its marks, folder-size scans and
+    /// listing work stay with this pane (a tab owns its own).
+    pub(super) fn location_copy(&self) -> Self {
+        let mut copy = Self::unavailable(self.location.address.clone(), self.origin.clone());
+        copy.location = self.location.clone();
+        copy.wanted_cursor = self.wanted_cursor;
+        copy
+    }
     pub(super) fn unavailable(address: ArchiveAddress, origin: PathBuf) -> Self {
         Self {
             sizes: Default::default(),

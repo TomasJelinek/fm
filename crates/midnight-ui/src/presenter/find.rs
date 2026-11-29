@@ -338,7 +338,7 @@ impl Presenter {
         if generation != s.generation.0 {
             return false;
         }
-        let Some(result) = s.results.iter().find(|r| r.id.0 == result_id) else {
+        let Some(result) = s.result(FindResultId(result_id)) else {
             return false;
         };
         let request = FindValidationRequest {
@@ -379,9 +379,8 @@ impl Presenter {
             }
         };
         let Some(found) = s
-            .results
-            .iter()
-            .find(|r| r.id == request.result && entry.matches_capture_except_change_time(&r.entry))
+            .result(request.result)
+            .filter(|r| entry.matches_capture_except_change_time(&r.entry))
         else {
             s.error = "Search result changed. Run the search again.".into();
             return;

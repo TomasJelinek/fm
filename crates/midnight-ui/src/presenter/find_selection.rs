@@ -112,6 +112,16 @@ fn token_slot(s: &FindSession, token: &str) -> Option<usize> {
 }
 
 impl FindSession {
+    /// The result with this ID. Results are numbered from 1 in their order, so its slot
+    /// is found directly instead of by a scan of up to 100,000 results; a result out of
+    /// that order is still found by the scan.
+    pub(super) fn result(&self, id: FindResultId) -> Option<&Arc<FindResult>> {
+        slot(id)
+            .and_then(|index| self.results.get(index))
+            .filter(|found| found.id == id)
+            .or_else(|| self.results.iter().find(|found| found.id == id))
+    }
+
     /// Forget the selection: the window shows another search's results now.
     pub(super) fn reset_selection(&mut self) {
         self.selection.reset();

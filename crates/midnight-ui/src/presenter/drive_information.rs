@@ -88,7 +88,8 @@ impl Presenter {
         let same = loaded.pane == pending.pane
             && loaded.navigation == pending.navigation
             && loaded.path == pending.query
-            && current.generation == pending.navigation.0
+            // Not the listing generation: a re-read of the same folder (after a change
+            // in it) must not drop the answer and leave the notice reading forever.
             && current.display_path() == pending.displayed
             && current
                 .archive
@@ -119,6 +120,13 @@ impl Presenter {
             // generation changes, so a reply cannot resurrect a dismissed notice.
             self.desktop.notice = Some(("Drive information".into(), body));
             self.desktop.notice_error = loaded.result.is_err();
+        } else if self.desktop.notice_generation == pending.notice {
+            // The notice still says it is reading: say why nothing follows.
+            self.desktop.notice = Some((
+                "Drive information".into(),
+                "The panel shows another location now. Choose Drive information again.".into(),
+            ));
+            self.desktop.notice_error = true;
         }
         self.drive_information = None;
         self.retired.push(Box::new(loaded));
@@ -186,8 +194,8 @@ mod tests {
     }
 
     #[test]
-    fn stale_requests_navigation_and_other_notices_do_not_get_overwritten() {
-        for scenario in 0..3 {
+    fn stale_requests_and_other_notices_do_not_get_overwritten() {
+        for scenario in 0..2 {
             let root = std::env::temp_dir();
             let mut p = Presenter::new(root.clone(), root);
             let request = query(&mut p);
@@ -195,15 +203,25 @@ mod tests {
                 0 => {
                     query(&mut p);
                 }
-                1 => {
-                    p.panes[0].generation += 1;
-                }
                 _ => p.desktop.inform("Another notice", "Keep this".into()),
             }
             let before = p.desktop.notice.clone();
             p.volume_information_loaded(reply(&request));
             assert_eq!(p.desktop.notice, before);
         }
+    }
+
+    /// A re-read of the same folder (after a change in it) starts a new listing
+    /// generation; the answer for that folder still shows, and the notice never stays
+    /// on "Reading…".
+    #[test]
+    fn a_re_read_of_the_same_folder_still_shows_the_answer() {
+        let root = std::env::temp_dir();
+        let mut p = Presenter::new(root.clone(), root);
+        let request = query(&mut p);
+        p.panes[0].generation += 1;
+        p.volume_information_loaded(reply(&request));
+        assert!(p.desktop.notice.as_ref().unwrap().1.contains("MeasuredFS"));
     }
 
     #[test]
@@ -240,13 +258,12 @@ mod tests {
             .components
             .push(b"child".to_vec());
         p.volume_information_loaded(reply(&request));
+        let body = &p.desktop.notice.as_ref().unwrap().1;
+        assert!(!body.contains("Reading native"), "{body}");
+        assert!(body.contains("Choose Drive information again"), "{body}");
         assert!(
-            p.desktop
-                .notice
-                .as_ref()
-                .unwrap()
-                .1
-                .contains("Reading native")
+            !body.contains("MeasuredFS"),
+            "the other location's answer is not shown"
         );
     }
 

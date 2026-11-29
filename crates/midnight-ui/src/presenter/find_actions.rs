@@ -33,9 +33,7 @@ impl Presenter {
             return false;
         };
         let Some(found) = s
-            .results
-            .iter()
-            .find(|r| r.id.0 == result)
+            .result(FindResultId(result))
             .filter(|_| generation == s.generation.0)
         else {
             return false;
@@ -122,10 +120,9 @@ impl Presenter {
             || captured.result != request.result
             || captured.token != request.token
             || source.entry().kind != EntryKind::File
-            || !s.results.iter().any(|r| {
-                r.id == request.result
-                    && source.entry().matches_capture_except_change_time(&r.entry)
-            })
+            || !s
+                .result(request.result)
+                .is_some_and(|r| source.entry().matches_capture_except_change_time(&r.entry))
         {
             s.error = "The captured Find file changed. Search again.".into();
             self.retired.push(Box::new(source));

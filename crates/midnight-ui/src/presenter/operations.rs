@@ -557,8 +557,13 @@ impl Presenter {
         else {
             return false;
         };
+        // Only rows read from that folder count: an archive panel's path is the folder
+        // that holds the archive (its rows are members), and a panel on its way to the
+        // folder still shows the rows of the one before.
         self.panes.iter().any(|pane| {
-            pane.display_path() == directory
+            pane.native_capabilities()
+                && pane.pending.is_none()
+                && pane.path == directory
                 && path_target::lists_file(&pane.entries, &pane.index, &directory, name)
         })
     }

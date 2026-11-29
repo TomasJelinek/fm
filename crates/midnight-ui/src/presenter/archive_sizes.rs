@@ -22,6 +22,17 @@ pub(super) struct State {
 }
 
 impl State {
+    /// Every running scan, which the caller cancels: the pane leaves this archive's tab,
+    /// and a parked tab keeps no scans (their ends would reach the shown tab instead).
+    pub(super) fn take_scans(&mut self, retired: &mut Vec<DeferredDrop>) -> Vec<FolderSizeScanId> {
+        let mut scans: Vec<_> = self.entries.drain(..).map(|(_, scan)| scan).collect();
+        if let Some(full) = self.full_scan.take() {
+            scans.push(full.id);
+            retired.push(Box::new(full));
+        }
+        scans
+    }
+
     fn finish(&mut self, scan: FolderSizeScanId, retired: &mut Vec<DeferredDrop>) -> bool {
         if self
             .full_scan
@@ -375,5 +386,42 @@ impl Presenter {
             // navigation's diagnostic must not replace the current panel error.
             ArchiveSizeEvent::Rejected { scan: None, .. } => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A pane leaving an archive tab takes every running scan, so the parked tab keeps
+    /// none: shown again, it calculates and measures as a fresh archive panel does.
+    #[test]
+    fn leaving_a_tab_takes_its_running_scans() {
+        let mut state = State {
+            full_scan: Some(FullScan {
+                id: FolderSizeScanId(3),
+                directory: 1,
+                selection: None,
+            }),
+            entries: vec![
+                (EntryId(1), FolderSizeScanId(4)),
+                (EntryId(2), FolderSizeScanId(5)),
+            ],
+            ..State::default()
+        };
+        assert!(state.size_order_signal().2, "running");
+        let mut retired = Vec::new();
+        let mut scans = state.take_scans(&mut retired);
+        scans.sort_by_key(|scan| scan.0);
+        assert_eq!(
+            scans,
+            [
+                FolderSizeScanId(3),
+                FolderSizeScanId(4),
+                FolderSizeScanId(5)
+            ]
+        );
+        assert!(!state.size_order_signal().2, "nothing runs any more");
+        assert!(state.take_scans(&mut retired).is_empty());
     }
 }
