@@ -61,6 +61,15 @@ struct Key {
     typography: u64,
 }
 
+/// What the hash of every strip reads of the shown page, found once for a pass over the
+/// strips (`Worker::hash_context`).
+struct HashContext {
+    /// Every visual row's start and top (`TextPage::scroll_anchors`).
+    rows: Vec<(usize, f32)>,
+    available: f64,
+    lines: Arc<crate::worker::text::LineIndex>,
+}
+
 struct Strip {
     id: u64,
     pixels: Arc<[u8]>,
@@ -325,26 +334,41 @@ impl Worker {
         }))
     }
 
-    /// Everything that decides strip `index`'s pixels on the shown page, or `None` when the
-    /// page does not hold all rows whose ink can reach it.
-    fn strip_hash(&self, index: i64, column: Column) -> Option<u64> {
+    /// What the hash of every strip reads of the shown page, or `None` when the page has
+    /// none (no page, or a page of tables).
+    fn hash_context(&self) -> Option<HashContext> {
         let (page, shaped) = (self.page.as_ref()?, self.shaped.as_ref()?);
         if !page.tables.is_empty() {
             return None;
         }
+        let view = self.geometry.height as f32;
+        Some(HashContext {
+            rows: shaped.scroll_anchors(),
+            available: f64::from(crate::viewport::available_height(page, shaped, view)),
+            lines: self.text.line_index(page),
+        })
+    }
+
+    /// Everything that decides strip `index`'s pixels on the shown page, or `None` when the
+    /// page does not hold all rows whose ink can reach it.
+    fn strip_hash(&self, index: i64, column: Column) -> Option<u64> {
+        self.strip_hash_in(index, column, &self.hash_context()?)
+    }
+
+    /// [`Self::strip_hash`] with the page's `context` of this pass.
+    fn strip_hash_in(&self, index: i64, column: Column, context: &HashContext) -> Option<u64> {
+        let page = self.page.as_ref()?;
         let base = self.raster.base[1];
         let top = index as f64 * f64::from(BAND);
         // Glyph ink reaches 4 em around its row (`midnight_viewer_render`); headings are
         // larger than the text, so the reach is twice that.
         let reach = 8.0 * f64::from(self.appearance.font_size) * f64::from(self.geometry.scale);
         let (low, high) = (top - reach - base, top + f64::from(BAND) + reach - base);
-        let view = self.geometry.height as f32;
-        let available = f64::from(crate::viewport::available_height(page, shaped, view));
         // Rows beyond a page's edge would ink a strip that reaches it, so such a strip is
         // painted the same way only by a page with the same edge and the rows up to it.
         let top_edge = page.before && low < 0.0;
-        let bottom_edge = page.after && high > available;
-        let rows = shaped.scroll_anchors();
+        let bottom_edge = page.after && high > context.available;
+        let rows = &context.rows;
         if rows.is_empty() {
             return None;
         }
@@ -380,9 +404,7 @@ impl Worker {
         source(start).hash(&mut hasher);
         page.text.get(start..end)?.hash(&mut hasher);
         // The logical line that holds the first row decides wrapping and tab stops.
-        let line_start = page.text[..start]
-            .rfind(['\n', '\r', '\u{2028}', '\u{2029}'])
-            .map_or(0, |at| at + 1);
+        let line_start = context.lines.row_line_start(start);
         (start - line_start, page.before && line_start == 0).hash(&mut hasher);
         for (offset, y) in &rows[first..=last.min(rows.len() - 1)] {
             (*offset as i64 - start as i64).hash(&mut hasher);
@@ -392,7 +414,12 @@ impl Worker {
             (range.end > start && range.start < end)
                 .then(|| (range.start.max(start) - start, range.end.min(end) - start))
         };
-        for span in &page.spans {
+        // Colours are sorted without overlaps (the renderer checks them) and are the
+        // palette colours of the roles, one for one: only those from the first that ends
+        // after `start` to the last that starts before `end` can reach the rows.
+        let first = page.spans.partition_point(|span| span.range.end <= start);
+        let last = page.spans.partition_point(|span| span.range.start < end);
+        for span in &page.spans[first..last.max(first)] {
             if let Some(range) = clip(&span.range) {
                 (range, span.color).hash(&mut hasher);
             }
@@ -411,7 +438,9 @@ impl Worker {
                     .hash(&mut hasher);
             }
         }
-        for role in &page.roles {
+        let first = page.roles.partition_point(|role| role.range.end <= start);
+        let last = page.roles.partition_point(|role| role.range.start < end);
+        for role in &page.roles[first..last.max(first)] {
             if let Some(range) = clip(&role.range) {
                 (range, role.role).hash(&mut hasher);
             }
@@ -449,9 +478,15 @@ impl Worker {
             ("link focus", range).hash(&mut hasher);
         }
         if column.gutter != 0 {
-            for line in self.text.gutter.iter().flatten() {
+            // Line starts are ordered by y (`paint_gutter`).
+            let lines = self.text.gutter.as_deref().unwrap_or_default();
+            let first = lines.partition_point(|line| base + f64::from(line.y) + reach <= top);
+            for line in &lines[first..] {
                 let y = base + f64::from(line.y);
-                if y + reach > top && y < top + f64::from(BAND) + reach {
+                if y >= top + f64::from(BAND) + reach {
+                    break;
+                }
+                if y + reach > top {
                     (((y - top) * 64.0).round() as i64, line.line).hash(&mut hasher);
                 }
             }
@@ -494,6 +529,7 @@ impl Worker {
 
     /// Keep each strip the shown page still paints the same way.
     fn revalidate_strips(&mut self, column: Column) {
+        let context = self.hash_context();
         let indices: Vec<i64> = self.raster.bands.strips.keys().copied().collect();
         for index in indices {
             let keep = self
@@ -502,11 +538,26 @@ impl Worker {
                 .strips
                 .get(&index)
                 .and_then(|strip| strip.hash)
-                .is_some_and(|hash| self.strip_hash(index, column) == Some(hash));
+                .is_some_and(|hash| {
+                    context
+                        .as_ref()
+                        .and_then(|context| self.strip_hash_in(index, column, context))
+                        == Some(hash)
+                });
             if !keep {
                 self.raster.bands.strips.remove(&index);
             }
         }
+    }
+
+    /// Revalidate every strip as a new raster context does; the strips kept. For the
+    /// measurement in `worker_hot_path_tests.rs`.
+    #[cfg(test)]
+    pub(crate) fn revalidate_strips_for_probe(&mut self) -> usize {
+        if let Some(key) = self.raster.bands.key {
+            self.revalidate_strips(key.column);
+        }
+        self.raster.bands.count()
     }
 
     /// Strip indices from the window's top to its bottom, for a camera at world `y`.

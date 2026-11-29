@@ -26,6 +26,70 @@ pub(super) struct Presentation {
     pub locate_retry_at: Option<std::time::Instant>,
     pub locate_retries: u8,
     pub gutter: Option<Vec<GutterLine>>,
+    /// The line breaks of the shown page's text, found when first asked for.
+    lines: std::cell::RefCell<Option<Arc<LineIndex>>>,
+}
+
+/// The byte offsets of a page text's line breaks, in order: a status line, a strip's hash
+/// or the gutter finds a line or its start without walking the text.
+pub(super) struct LineIndex {
+    /// The text the offsets belong to; a page with other text has an index of its own.
+    text: Arc<str>,
+    /// `\n`, U+2028 and U+2029: each starts a numbered line.
+    lines: Vec<usize>,
+    /// `\r`, which also ends a row of the strips' hash (`Worker::strip_hash`).
+    returns: Vec<usize>,
+}
+
+impl LineIndex {
+    fn new(text: &Arc<str>) -> Self {
+        let bytes = text.as_bytes();
+        let (mut lines, mut returns) = (Vec::new(), Vec::new());
+        for (at, byte) in bytes.iter().enumerate() {
+            match byte {
+                b'\n' => lines.push(at),
+                b'\r' => returns.push(at),
+                // U+2028 and U+2029 are E2 80 A8 and E2 80 A9; E2 only starts a character.
+                0xe2 if bytes.get(at + 1) == Some(&0x80)
+                    && matches!(bytes.get(at + 2), Some(0xa8 | 0xa9)) =>
+                {
+                    lines.push(at);
+                }
+                _ => {}
+            }
+        }
+        Self {
+            text: text.clone(),
+            lines,
+            returns,
+        }
+    }
+
+    /// Line breaks that start before byte `index`.
+    fn before(&self, index: usize) -> usize {
+        self.lines.partition_point(|&at| at < index)
+    }
+
+    /// The byte after line break `number` (0-based), where its line starts.
+    fn start(&self, number: usize) -> usize {
+        let at = self.lines[number];
+        at + if self.text.as_bytes()[at] == b'\n' {
+            1
+        } else {
+            3
+        }
+    }
+
+    /// One byte past the last `\n`, `\r`, U+2028 or U+2029 that starts before `index`,
+    /// or 0: where the strips' hash takes a row's logical line to start.
+    pub fn row_line_start(&self, index: usize) -> usize {
+        let last = |breaks: &[usize]| {
+            breaks[..breaks.partition_point(|&at| at < index)]
+                .last()
+                .map_or(0, |at| at + 1)
+        };
+        last(&self.lines).max(last(&self.returns))
+    }
 }
 
 impl Presentation {
@@ -73,47 +137,67 @@ impl Presentation {
                 })
             });
         self.gutter = None;
+        *self.lines.get_mut() = None;
+    }
+
+    /// The line breaks of `page`'s text, indexed once per text.
+    pub fn line_index(&self, page: &Page) -> Arc<LineIndex> {
+        let mut cached = self.lines.borrow_mut();
+        if let Some(index) = cached
+            .as_ref()
+            .filter(|index| Arc::ptr_eq(&index.text, &page.text))
+        {
+            return index.clone();
+        }
+        let index = Arc::new(LineIndex::new(&page.text));
+        *cached = Some(index.clone());
+        index
     }
 
     pub fn at(&self, page: &Page, index: usize) -> Option<Coordinate> {
         let mut position = self.coordinate?;
         let start = self.start_index(page)?;
+        let lines = self.line_index(page);
+        // The column after the last of the `before` line breaks, where there is one.
+        let column_after_break = |before: usize| {
+            let line = lines.start(before.checked_sub(1)?);
+            Some(page.text.get(line..index)?.chars().count() as u64 + 1)
+        };
         if index >= start {
-            for character in page.text.get(start..index)?.chars() {
-                if is_line_break(character) {
-                    position.line = position.line.checked_add(1)?;
-                    position.column = Some(1);
-                } else {
-                    position.column = position.column.and_then(|column| column.checked_add(1));
-                }
+            let between = page.text.get(start..index)?;
+            let before = lines.before(index);
+            let breaks = (before - lines.before(start)) as u64;
+            if breaks == 0 {
+                position.column = position
+                    .column
+                    .and_then(|column| column.checked_add(between.chars().count() as u64));
+            } else {
+                position.line = position.line.checked_add(breaks)?;
+                position.column = column_after_break(before);
             }
         } else {
             let between = page.text.get(index..start)?;
-            let lines = between
-                .chars()
-                .filter(|character| is_line_break(*character))
-                .count() as u64;
-            position.line = position.line.checked_sub(lines)?;
-            position.column = if lines == 0 {
+            let before = lines.before(index);
+            let breaks = (lines.before(start) - before) as u64;
+            position.line = position.line.checked_sub(breaks)?;
+            position.column = if breaks == 0 {
                 position
                     .column
                     .and_then(|column| column.checked_sub(between.chars().count() as u64))
             } else {
                 // The first fragment's missing logical-line prefix is unknown;
                 // keep Locate rather than inventing its global scalar column.
-                let prefix = page.text.get(..index)?;
-                prefix
-                    .char_indices()
-                    .rfind(|(_, c)| is_line_break(*c))
-                    .map(|(at, newline)| {
-                        prefix[at + newline.len_utf8()..].chars().count() as u64 + 1
-                    })
+                column_after_break(before)
             };
         }
+        // Anchors are in strictly increasing text order (`viewer::TextPage::validate`).
+        let at = page
+            .anchors
+            .partition_point(|anchor| (anchor.text_offset as usize) < index);
         position.source_offset = page
             .anchors
-            .iter()
-            .find(|anchor| anchor.text_offset as usize == index)
+            .get(at)
+            .filter(|anchor| anchor.text_offset as usize == index)
             .map_or(position.source_offset, |anchor| anchor.source_offset);
         Some(position)
     }
@@ -123,9 +207,14 @@ impl Presentation {
         if position.source_offset == page.start {
             Some(0)
         } else {
+            // Source offsets never decrease along the anchors: this is the first anchor
+            // at the coordinate's offset, as a linear search finds it.
+            let at = page
+                .anchors
+                .partition_point(|anchor| anchor.source_offset < position.source_offset);
             page.anchors
-                .iter()
-                .find(|anchor| anchor.source_offset == position.source_offset)
+                .get(at)
+                .filter(|anchor| anchor.source_offset == position.source_offset)
                 .map(|anchor| anchor.text_offset as usize)
         }
     }
@@ -134,30 +223,20 @@ impl Presentation {
         let (Some(position), Some(start)) = (self.coordinate, self.start_index(page)) else {
             return Vec::new();
         };
-        let Some(mut line) = position.line.checked_sub(
-            page.text[..start]
-                .chars()
-                .filter(|character| is_line_break(*character))
-                .count() as u64,
-        ) else {
+        let lines = self.line_index(page);
+        let Some(mut line) = position.line.checked_sub(lines.before(start) as u64) else {
             return Vec::new();
         };
         let mut starts = vec![(0, line)];
-        for (at, character) in page.text.char_indices() {
-            if is_line_break(character) {
-                let Some(next) = line.checked_add(1) else {
-                    break;
-                };
-                line = next;
-                starts.push((at + character.len_utf8(), line));
-            }
+        for number in 0..lines.lines.len() {
+            let Some(next) = line.checked_add(1) else {
+                break;
+            };
+            line = next;
+            starts.push((lines.start(number), line));
         }
         starts
     }
-}
-
-fn is_line_break(character: char) -> bool {
-    matches!(character, '\n' | '\u{2028}' | '\u{2029}')
 }
 
 impl Worker {
@@ -412,4 +491,199 @@ pub(super) fn paint_gutter(
             .map_err(|error| error.to_string())?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod line_index_tests {
+    use super::*;
+
+    fn is_line_break(character: char) -> bool {
+        matches!(character, '\n' | '\u{2028}' | '\u{2029}')
+    }
+
+    /// `Presentation::at` as it walked the text before the line index.
+    fn walked(position: Option<Coordinate>, page: &Page, index: usize) -> Option<Coordinate> {
+        let mut position = position?;
+        let start = if position.source_offset == page.start {
+            0
+        } else {
+            page.anchors
+                .iter()
+                .find(|anchor| anchor.source_offset == position.source_offset)
+                .map(|anchor| anchor.text_offset as usize)?
+        };
+        if index >= start {
+            for character in page.text.get(start..index)?.chars() {
+                if is_line_break(character) {
+                    position.line = position.line.checked_add(1)?;
+                    position.column = Some(1);
+                } else {
+                    position.column = position.column.and_then(|column| column.checked_add(1));
+                }
+            }
+        } else {
+            let between = page.text.get(index..start)?;
+            let lines = between.chars().filter(|c| is_line_break(*c)).count() as u64;
+            position.line = position.line.checked_sub(lines)?;
+            position.column = if lines == 0 {
+                position
+                    .column
+                    .and_then(|column| column.checked_sub(between.chars().count() as u64))
+            } else {
+                let prefix = page.text.get(..index)?;
+                prefix
+                    .char_indices()
+                    .rfind(|(_, c)| is_line_break(*c))
+                    .map(|(at, newline)| {
+                        prefix[at + newline.len_utf8()..].chars().count() as u64 + 1
+                    })
+            };
+        }
+        position.source_offset = page
+            .anchors
+            .iter()
+            .find(|anchor| anchor.text_offset as usize == index)
+            .map_or(position.source_offset, |anchor| anchor.source_offset);
+        Some(position)
+    }
+
+    /// A page of every kind of line break, CRLF and multi-byte scalars, with anchors at
+    /// most scalars whose source offsets repeat now and then.
+    fn page() -> Page {
+        const PIECES: [&str; 11] = [
+            "a", "bc", "é", "€", "😀", "\n", "\r", "\r\n", "\u{2028}", "\u{2029}", "\t",
+        ];
+        let mut text = String::new();
+        let mut seed = 7u64;
+        for _ in 0..400 {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            text.push_str(PIECES[(seed >> 33) as usize % PIECES.len()]);
+        }
+        let mut anchors = Vec::new();
+        let mut source = 1000;
+        for (at, _) in text.char_indices().chain([(text.len(), ' ')]) {
+            if at % 3 != 2 || at == text.len() {
+                anchors.push(viewer::Anchor {
+                    text_offset: at as u32,
+                    source_offset: source,
+                });
+            }
+            if at % 5 != 1 {
+                source += 1;
+            }
+        }
+        let page = viewer::TextPage {
+            revision: 1,
+            source: viewer::SourceRange {
+                offset: 1000,
+                length: anchors.last().unwrap().source_offset - 1000,
+            },
+            text,
+            spans: vec![],
+            anchors,
+            has_before: true,
+            has_after: true,
+            partial_line: true,
+        };
+        page.validate().unwrap();
+        Page::text(page, &super::super::tests::worker().0.appearance)
+    }
+
+    #[test]
+    fn indexed_lines_and_columns_match_the_walked_ones() {
+        let page = page();
+        let mut coordinates = vec![None];
+        for anchor in page.anchors.iter().step_by(7) {
+            for column in [Some(40), Some(1), None] {
+                coordinates.push(Some(Coordinate {
+                    source_offset: anchor.source_offset,
+                    line: 500,
+                    column,
+                }));
+            }
+        }
+        // A line too small to subtract the breaks before it, and an offset no anchor has.
+        coordinates.push(Some(Coordinate {
+            source_offset: page.anchors[page.anchors.len() / 2].source_offset,
+            line: 2,
+            column: Some(1),
+        }));
+        coordinates.push(Some(Coordinate {
+            source_offset: page.end + 5,
+            line: 9,
+            column: Some(1),
+        }));
+        let mut presentation = Presentation::default();
+        let mut compared = 0;
+        for coordinate in coordinates {
+            presentation.coordinate = coordinate;
+            for index in 0..=page.text.len() + 1 {
+                assert_eq!(
+                    presentation.at(&page, index),
+                    walked(coordinate, &page, index),
+                    "{coordinate:?} at {index}"
+                );
+                compared += 1;
+            }
+        }
+        assert!(compared > 10_000);
+    }
+
+    #[test]
+    fn a_strip_row_starts_its_line_after_the_last_break_before_it() {
+        let page = page();
+        let index = LineIndex::new(&page.text);
+        for start in (0..=page.text.len()).filter(|at| page.text.is_char_boundary(*at)) {
+            let walked = page.text[..start]
+                .rfind(['\n', '\r', '\u{2028}', '\u{2029}'])
+                .map_or(0, |at| at + 1);
+            assert_eq!(index.row_line_start(start), walked, "{start}");
+        }
+    }
+
+    #[test]
+    fn gutter_line_starts_follow_every_line_break() {
+        let page = page();
+        let mut presentation = Presentation::default();
+        let anchor = &page.anchors[page.anchors.len() / 3];
+        presentation.coordinate = Some(Coordinate {
+            source_offset: anchor.source_offset,
+            line: 500,
+            column: None,
+        });
+        let start = page
+            .anchors
+            .iter()
+            .find(|candidate| candidate.source_offset == anchor.source_offset)
+            .unwrap()
+            .text_offset as usize;
+        let mut line = 500
+            - page.text[..start]
+                .chars()
+                .filter(|c| is_line_break(*c))
+                .count() as u64;
+        let mut walked = vec![(0, line)];
+        for (at, character) in page.text.char_indices() {
+            if is_line_break(character) {
+                line += 1;
+                walked.push((at + character.len_utf8(), line));
+            }
+        }
+        assert_eq!(presentation.line_starts(&page), walked);
+    }
+
+    #[test]
+    fn a_new_page_text_is_indexed_again() {
+        let page = page();
+        let presentation = Presentation::default();
+        let first = presentation.line_index(&page);
+        assert!(Arc::ptr_eq(&first, &presentation.line_index(&page)));
+        let mut other = page.clone();
+        other.text = Arc::from("one\ntwo");
+        let second = presentation.line_index(&other);
+        assert_eq!(second.lines, [3]);
+        assert!(!Arc::ptr_eq(&first, &second));
+    }
 }

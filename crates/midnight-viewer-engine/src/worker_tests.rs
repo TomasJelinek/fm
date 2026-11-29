@@ -32,6 +32,8 @@ mod chain;
 mod frontier;
 #[path = "worker_highlight_tests.rs"]
 mod highlight;
+#[path = "worker_hot_path_tests.rs"]
+mod hot_paths;
 #[path = "worker_long_row_tests.rs"]
 mod long_rows;
 #[path = "worker_nearest_edge_tests.rs"]

@@ -816,6 +816,7 @@ variables that a test sets only for a child process it starts are not listed.
 | `midnight-ui` `examples/command_menu_probe.rs` (Windows: right-click a toolbar custom command; whether its context menu shows) | `MIDNIGHT_PROBE_ADAPTER_CHECK`, `MIDNIGHT_PROBE_COMMAND_DISABLED`, `MIDNIGHT_PROBE_HOVER_MS` |
 | `midnight-viewer-engine` `src/office_preview_native_tests.rs` | `MIDNIGHT_OFFICE_VIEWER_TEST_APPLICATION`, `MIDNIGHT_OFFICE_NATIVE_TEST_REPORT` |
 | `midnight-viewer-engine` `src/pdf_scroll_probe_tests.rs` | `MIDNIGHT_PDF_SCROLL_FIXTURES` |
+| `midnight-viewer-engine` `src/worker_hot_path_tests.rs` (`measure_worker_hot_paths`: strip revalidation, the Source status line and a kept link focus on 1 MiB Source pages, and publishing a video frame; `cargo test -p midnight-viewer-engine --release --lib hot_paths -- --ignored --nocapture`) | — |
 | `midnight-viewer-engine` `examples/seek_latency.rs` | `MIDNIGHT_VIEWER_SEEK_SCALE` |
 | `midnight-viewer-ui` `src/raster_render_tests.rs` | `MIDNIGHT_RETAINED_RENDER_DIR` (writes the rendered images there) |
 | `midnight-viewer-ui` `tests/wrap_control.rs` | `MIDNIGHT_VIEWER_TOOLBAR_SCREENSHOTS` (writes the toolbar images there) |

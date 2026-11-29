@@ -234,15 +234,8 @@ impl Worker {
             self.status(String::new(), output);
         }
         let generation = snapshot.session.0;
-        if let Some(mut frame) = frame {
-            for pixel in frame.rgba.as_chunks_mut::<4>().0 {
-                let alpha = u16::from(pixel[3]);
-                if alpha != 255 {
-                    for channel in &mut pixel[..3] {
-                        *channel = ((u16::from(*channel) * alpha + 127) / 255) as u8;
-                    }
-                }
-            }
+        // The decoder broker premultiplied the frame (`video_actor::premultiplied`).
+        if let Some(frame) = frame {
             output.put(ViewerOutput::Frame(Box::new(ViewerFrame {
                 generation,
                 media_control: Some(snapshot.control),

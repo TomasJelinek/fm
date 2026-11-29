@@ -9,8 +9,8 @@ use midnight_media_host::{
     video_process::{CapturedVideoSource, VideoProcess, VideoRetirement},
     video_session::{DecoderReply, DecoderRequest, VideoSession},
     video_transport::{
-        OutputBounds, SessionGeneration, VideoFrame, VideoIdentity, VideoIo, VideoMetadata,
-        VideoTransport,
+        OutputBounds, PullResult, SessionGeneration, VideoFrame, VideoIdentity, VideoIo,
+        VideoMetadata, VideoTransport,
     },
 };
 use midnight_plugin_host::CapturedFile;
@@ -37,9 +37,20 @@ enum Reply {
 }
 
 pub(crate) struct VideoUpdate {
+    /// Premultiplied RGBA, as the window shows it (`premultiplied`).
     pub frame: Option<VideoFrame>,
     pub snapshot: MediaSnapshot,
     pub notice: Option<String>,
+}
+
+/// The helper's straight-alpha frames converted to the window's premultiplied RGBA on the
+/// broker thread, so that the viewer's worker publishes them as they are. Opaque pixels,
+/// four at a time, are left as they are: decoded video is almost always opaque.
+fn premultiplied(mut pulled: PullResult) -> PullResult {
+    for frame in &mut pulled.frames {
+        crate::image_pixels::premultiply(&mut frame.rgba);
+    }
+    pulled
 }
 
 pub(crate) fn opening(session: MediaSessionId) -> MediaSnapshot {
@@ -591,7 +602,9 @@ fn run(
                 cancelled: cancel,
             };
             let reply = match request {
-                DecoderRequest::Pull(credit) => DecoderReply::Pulled(transport.pull(credit, io)?),
+                DecoderRequest::Pull(credit) => {
+                    DecoderReply::Pulled(premultiplied(transport.pull(credit, io)?))
+                }
                 DecoderRequest::Seek(position) => {
                     transport.seek(position, io)?;
                     DecoderReply::Sought(transport.identity())
@@ -625,7 +638,7 @@ mod tests {
     use super::*;
     use midnight_media_host::{
         AudioPause, DeviceClock, Playback,
-        video_transport::{AudioTrack, PcmBlock, PullResult, SeekEpoch},
+        video_transport::{AudioTrack, PcmBlock, SeekEpoch},
     };
     use std::cell::RefCell;
 
@@ -662,6 +675,33 @@ mod tests {
 
     fn recording() -> io::Result<Box<dyn AudioSink>> {
         Ok(Box::new(Recording))
+    }
+
+    #[test]
+    fn pulled_frames_reach_the_worker_premultiplied_and_opaque_pixels_unchanged() {
+        let frame = |rgba: Vec<u8>| VideoFrame {
+            presentation: Duration::ZERO,
+            width: rgba.len() as u32 / 4,
+            height: 1,
+            rgba: rgba.into_boxed_slice(),
+        };
+        let opaque: Vec<u8> = (0..=255)
+            .flat_map(|value| [value, 255 - value, 7, 255])
+            .collect();
+        let pulled = premultiplied(PullResult {
+            identity: VideoIdentity {
+                session: SessionGeneration(NonZeroU64::new(1).unwrap()),
+                epoch: SeekEpoch(NonZeroU64::new(1).unwrap()),
+            },
+            frames: vec![
+                frame(vec![255, 0, 128, 128, 9, 9, 9, 0]),
+                frame(opaque.clone()),
+            ],
+            pcm: None,
+            end_of_media: false,
+        });
+        assert_eq!(&*pulled.frames[0].rgba, &[128, 0, 64, 128, 0, 0, 0, 0]);
+        assert_eq!(&*pulled.frames[1].rgba, &opaque[..]);
     }
 
     fn pulled(identity: VideoIdentity, first_frame: u64, frames: Vec<VideoFrame>) -> Reply {

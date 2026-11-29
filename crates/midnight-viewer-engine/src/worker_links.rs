@@ -402,10 +402,11 @@ impl Worker {
     fn link_source(&self, index: usize) -> Option<u64> {
         let page = self.page.as_ref()?;
         let start = page.links.links.get(index)?.range.start;
+        // Anchors are in strictly increasing text order (`viewer::TextPage::validate`).
         page.anchors
-            .iter()
-            .find(|anchor| anchor.text_offset as usize == start)
-            .map(|anchor| anchor.source_offset)
+            .binary_search_by_key(&start, |anchor| anchor.text_offset as usize)
+            .ok()
+            .map(|at| page.anchors[at].source_offset)
     }
 
     /// Scroll link `index` into the view when it is not in it.
@@ -498,6 +499,18 @@ impl Worker {
         }
     }
 
+    /// Focus link `index`, which starts at source offset `source`, and read the focused
+    /// link back. For the measurement in `worker_hot_path_tests.rs`.
+    #[cfg(test)]
+    pub(super) fn focus_link_for_probe(&mut self, index: usize, source: u64) {
+        self.links.focused = Some((index, Some(source)));
+    }
+
+    #[cfg(test)]
+    pub(super) fn focused_link_for_probe(&self) -> Option<usize> {
+        self.links.focused.map(|(index, _)| index)
+    }
+
     /// A new page is shown: keep the focus on the same link where the page still holds it,
     /// and go where the opened document was asked to.
     pub(super) fn link_page_shown(&mut self, output: &Mailbox) {
@@ -505,12 +518,24 @@ impl Worker {
         self.links.focused = self.links.focused.and_then(|(_, source)| {
             let source = source?;
             let page = self.page.as_ref()?;
-            let index = page.links.links.iter().position(|link| {
-                page.anchors.iter().any(|anchor| {
-                    anchor.text_offset as usize == link.range.start
-                        && anchor.source_offset == source
-                })
-            })?;
+            // The first link that starts at an anchor of `source`. Anchors are in increasing
+            // text order and never go back in the source, so those of `source` are adjacent;
+            // links are in text order without overlaps, so each anchor starts one at most,
+            // and the first anchor that starts one starts the first such link.
+            let first = page
+                .anchors
+                .partition_point(|anchor| anchor.source_offset < source);
+            let index = page.anchors[first..]
+                .iter()
+                .take_while(|anchor| anchor.source_offset == source)
+                .find_map(|anchor| {
+                    page.links
+                        .links
+                        .binary_search_by_key(&(anchor.text_offset as usize), |link| {
+                            link.range.start
+                        })
+                        .ok()
+                })?;
             Some((index, Some(source)))
         });
         self.tell_link_focus(output);
