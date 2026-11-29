@@ -888,7 +888,13 @@ impl Runtime {
         {
             deadline = deadline.min(tree.retry_at);
         }
-        if self.hint_pending {
+        // A pending hint is retried soon when the result queue was full. While a refresh
+        // is active it waits instead: `finish_refresh` wakes this worker.
+        let refreshing = state
+            .tree
+            .as_ref()
+            .is_some_and(|tree| tree.active_request.is_some());
+        if self.hint_pending && !refreshing {
             deadline = deadline.min(now + Duration::from_millis(10));
         }
         deadline.saturating_duration_since(Instant::now())

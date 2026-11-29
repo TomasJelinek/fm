@@ -178,6 +178,12 @@ impl Visible {
     /// counted and the rows are checked periodically as before, and a folder
     /// whose registration failed is checked often while it is retried, and at
     /// once when a retry succeeds (`Target::retry_registration`).
+    ///
+    /// A large folder's subscription takes effect while its listing is still
+    /// reading (it is prepared after the first entries are read): a change to an
+    /// entry read in those few milliseconds before it took effect is not
+    /// counted, and the periodic check shows it. Checking such rows at once
+    /// would read every large folder twice on each visit.
     fn read_unwatched(&self, counter: &Arc<AtomicU64>, registered: bool) -> bool {
         registered
             && self.listed.as_ref().is_some_and(|listed| {
@@ -1699,8 +1705,11 @@ fn serve(worker: &Worker, supervision: &mut Supervision) {
             .hint_deadline(timing)
             .is_some_and(|deadline| now >= deadline)
         {
-            target.debounce = Debouncer::default();
+            // Cleared only once the hint is sent: a target re-armed after a failed newer
+            // listing (`rearm`) still hints the change counted meanwhile.
+            let pending = std::mem::take(&mut target.debounce);
             if !send_hint(shared, target, &worker.outbox) {
+                target.debounce = pending;
                 if shared.is_current(target.revision) {
                     break;
                 }
