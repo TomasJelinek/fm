@@ -335,6 +335,12 @@ the count, a member the copy then skips (for example one whose password was not
 entered) or a count that differs from what was copied leaves the totals approximate
 ("~"), as for a native source that changed, never unknown.
 
+A member that cannot be copied (a link, an encrypted member without its password, a
+name that cannot exist on disk) fails alone, as a native child does
+(`TransferSource::next_child_or_failure`): the question names it, Skip goes on with
+its siblings and Retry checks that member again (`open_child`), instead of the
+failure ending its whole folder.
+
 A lasting change, found when a reader that the plugin opens on the archive's path reports
 another identity, length or modification time, fails as `InvalidData`
 (`source_failure` in the filesystem host's `session.rs`), and the copy offers Skip, Skip

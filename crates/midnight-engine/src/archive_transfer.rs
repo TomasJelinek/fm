@@ -147,6 +147,9 @@ struct Source {
     shown: PathBuf,
     offset: u64,
     children: Option<VecDeque<ArchiveNode>>,
+    /// Children of this folder that could not be opened, by the name their failure
+    /// gave, so that Retry (`open_child`) checks the same member again.
+    refused: Vec<(std::ffi::OsString, ArchiveNode)>,
     depth: usize,
     visited: Arc<Mutex<Traversal>>,
 }
@@ -296,6 +299,7 @@ impl Source {
             shown,
             offset: 0,
             children: None,
+            refused: Vec::new(),
             depth,
             visited,
         })
@@ -430,6 +434,53 @@ impl TransferSource for Source {
         &mut self,
         cancel: &Cancellation,
     ) -> Result<Option<Box<dyn TransferSource>>, FsError> {
+        let Some(node) = self.next_node(cancel)? else {
+            return Ok(None);
+        };
+        self.open_node(node)
+            .map(|source| Some(Box::new(source) as Box<dyn TransferSource>))
+    }
+    /// A member that cannot be copied (a link, an unreadable or encrypted member, a name
+    /// that cannot exist on disk) is a failure of that member alone: the copy can skip
+    /// it and go on with its siblings, instead of ending the whole folder.
+    fn next_child_or_failure(
+        &mut self,
+        cancel: &Cancellation,
+    ) -> Result<Option<TransferChild>, FsError> {
+        let Some(node) = self.next_node(cancel)? else {
+            return Ok(None);
+        };
+        match self.open_node(node.clone()) {
+            Ok(source) => Ok(Some(Ok(Box::new(source)))),
+            Err(error) => {
+                let name =
+                    std::ffi::OsString::from(String::from_utf8_lossy(&node.raw_name).into_owned());
+                self.refused.push((name.clone(), node));
+                Ok(Some(Err(TransferChildFailure { name, error })))
+            }
+        }
+    }
+    fn open_child(
+        &self,
+        name: &std::ffi::OsStr,
+        cancel: &Cancellation,
+    ) -> Result<Box<dyn TransferSource>, FsError> {
+        self.revalidate(cancel)?;
+        let node = self
+            .refused
+            .iter()
+            .rev()
+            .find(|(refused, _)| refused == name)
+            .map(|(_, node)| node.clone())
+            .ok_or_else(|| failure("Archive child is not one this folder listed."))?;
+        self.open_node(node)
+            .map(|source| Box::new(source) as Box<dyn TransferSource>)
+    }
+}
+
+impl Source {
+    /// The next member this folder lists, the folder listed once on first use.
+    fn next_node(&mut self, cancel: &Cancellation) -> Result<Option<ArchiveNode>, FsError> {
         self.revalidate(cancel)?;
         if self.member.kind != EntryKind::Directory {
             return Err(failure("Archive file has no children."));
@@ -453,6 +504,11 @@ impl TransferSource for Source {
         if node.parent != self.member.id.entry {
             return Err(failure("Archive child belongs to a different directory."));
         }
+        Ok(Some(node))
+    }
+
+    /// A source for `node`, one of this folder's members.
+    fn open_node(&self, node: ArchiveNode) -> Result<Source, FsError> {
         Source::new(
             self.mount.clone(),
             node,
@@ -460,7 +516,6 @@ impl TransferSource for Source {
             self.depth + 1,
             self.visited.clone(),
         )
-        .map(|source| Some(Box::new(source) as Box<dyn TransferSource>))
     }
 }
 

@@ -1582,3 +1582,43 @@ async fn archive_selection_of_100001_copied() {
 mod approximate;
 #[path = "archive_copy_progress_tests.rs"]
 mod progress;
+
+/// A member that cannot be copied out (here a link) fails alone: the copy asks about
+/// it, and Skip goes on with the members of its folder after it, which are copied.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_member_that_cannot_be_copied_is_skipped_alone() {
+    let temp = fixture();
+    let archive = mount(vec![
+        node(2, 1, b"src", EntryKind::Directory),
+        node(3, 2, b"a.txt", EntryKind::File),
+        node(4, 2, b"link", EntryKind::Symlink),
+        node(5, 2, b"c.txt", EntryKind::File),
+    ]);
+    let mut h = Harness::native();
+    h.controller
+        .enqueue_archive(input(archive, temp.path()))
+        .await;
+    let failure = loop {
+        if let CopyEvent::Failure(failure) = h.next().await {
+            break failure;
+        }
+    };
+    h.controller
+        .decide(CopyDecision {
+            id: failure.id,
+            version: failure.version,
+            choice: CopyChoice::Skip,
+        })
+        .await;
+    let done = h.terminal(1).await;
+    h.close().await;
+    assert_eq!(done.files_completed, 2, "{done:?}");
+    let src = temp.path().join("src");
+    assert_eq!(fs::read(src.join("a.txt")).unwrap(), b"payload");
+    assert_eq!(
+        fs::read(src.join("c.txt")).unwrap(),
+        b"payload",
+        "the member after the skipped one is copied"
+    );
+    assert!(!src.join("link").exists());
+}
