@@ -1555,6 +1555,11 @@ impl Worker {
                 self.error(failure.message, output);
             }
             EventKind::Completed | EventKind::Cancelled => {
+                // A heading scan's read that ended without its page would otherwise leave
+                // the scan waiting for nothing: the link would never go anywhere or say why.
+                if self.links.scanning(id) {
+                    self.scan_failed("its page was not read.".into(), output);
+                }
                 if self.viewport_request == Some(id) && self.search_cursor.candidate.is_some() {
                     // A context page either advances to a new request or settles its candidate.
                     // Terminal-without-page must not leave Find permanently marked as searching.

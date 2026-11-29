@@ -907,3 +907,26 @@ fn follows_during_a_blocked_look_wait_for_the_one_lookup_thread_and_the_newest_w
     }
     assert_eq!(worker.links.lookups.lock().unwrap().threads, 1);
 }
+
+/// A heading scan whose page read ends without its page (Completed or Cancelled) ends
+/// the scan and says so, rather than waiting for a page that never comes.
+#[test]
+fn a_heading_scan_whose_read_ends_without_a_page_says_so() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut first = links_page();
+    first.has_after = true;
+    let (mut worker, output) = shown(folder.path(), first);
+    worker.length = 100_000;
+    crate::worker::unsent::take();
+    crate::worker::unsent::admit_from(Some(70));
+    worker.follow_link("#usage-1", &output);
+    assert!(worker.links.scanning(70));
+    worker.event(70, EventKind::Completed, &output);
+    assert!(worker.links.scan.is_none());
+    assert!(
+        worker.status.contains("Cannot look for #usage-1"),
+        "{}",
+        worker.status
+    );
+    crate::worker::unsent::admit_from(None);
+}
