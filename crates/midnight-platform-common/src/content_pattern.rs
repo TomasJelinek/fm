@@ -39,6 +39,13 @@ impl LinePattern {
     pub fn is_match(&self, line: &str) -> bool {
         self.regex.is_match(line)
     }
+
+    /// The first match that starts at or after `start`, as a byte range of `text`. The text
+    /// before `start` is context only: `^` does not match at `start` and `\b` sees the
+    /// character before it, as within the whole line.
+    pub fn find_at(&self, text: &str, start: usize) -> Option<std::ops::Range<usize>> {
+        self.regex.find_at(text, start).map(|found| found.range())
+    }
 }
 
 #[cfg(test)]
@@ -60,6 +67,12 @@ mod tests {
             error.contains("unopened group") || error.contains("regex parse error"),
             "{error}"
         );
+        // Text before the start is context: no line start there, and a word goes on.
+        assert_eq!(words.find_at("the lazy dog", 4), Some(4..8));
+        assert_eq!(words.find_at("blazy dog", 1), None);
+        let start = LinePattern::new("^b", false, false).unwrap();
+        assert_eq!(start.find_at("ab", 1), None);
+        assert_eq!(start.find_at("b", 0), Some(0..1));
         let nested = format!("{}a{}", "(".repeat(70), ")".repeat(70));
         assert!(
             LinePattern::new(&nested, false, false).is_err(),

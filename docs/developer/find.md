@@ -65,7 +65,10 @@ that queue for worker disposal, including streamed reorder and search restart.
 Roots retain raw native `PathBuf`s independently of their display text. The
 Search folders dropdown lists at most 16 roots, each with a checkbox: only ticked
 roots enter `StartFind`, and Find with none ticked is refused before the backend
-queue. Unticked roots still count toward the 16-root and 1 MiB request bounds.
+queue. Unticked roots still count toward the 16-root and 1 MiB request bounds. A ticked
+root that is the same path as another or lies inside another (compared without case on
+Windows) is checked like any root, so a missing one is still reported, but not walked on
+its own: the other root's walk lists it, so no file appears twice.
 Add, on the Search folders line before Remove, opens a one-line entry for a typed
 absolute path (Enter or OK) with Browse…, which sends `PickPath` for a native
 directory bound to that Find session; a late or foreign chooser answer is only
@@ -395,7 +398,10 @@ is matched on its own, a trailing carriage return is not part of the line, the e
 remainder after a final newline is no line, and a match never spans lines. Only one
 line is retained; a line longer than 1 MiB is matched in 1 MiB windows that overlap
 by 4 KiB, so a match longer than the overlap that crosses a window edge can be
-missed. Match case switches case-insensitive matching (Unicode simple case folding)
+missed. A window's edge is never taken for the line's start or end or for a word
+boundary: each window after the first keeps the character before it as context, and a
+match that reaches a window's end (where the line goes on) counts only when the next
+window finds it again. Match case switches case-insensitive matching (Unicode simple case folding)
 off; Whole words requires a word boundary on both sides of the match (the pattern is
 validated alone first, then wrapped as `\b(?:pattern)\b`). The per-file and total
 content budgets, revalidation and encoding rules are those of literal content
@@ -453,7 +459,9 @@ archive capture) the first archive met adds "Search inside archives is unavailab
 to the details once, and the search is Incomplete rather than silently complete.
 
 A member result (`FindResult::archive`) shows the archive's path joined with the
-member's names in the Path column; that joined path is presentation only and is
+member's names in the Path column, each raw name appended as one more name (an
+absolute, drive-prefixed or `..` name never replaces or leaves the archive's path, as in
+an archive panel); that joined path is presentation only and is
 never used as a native target. Its `FindArchiveMember` holds the provider address of
 the member's folder, the member's raw name and the archive file's captured identity.
 Go to file revalidates the archive file (identity and revision) on a backend worker,

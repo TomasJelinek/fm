@@ -211,7 +211,8 @@ fn search(
         return work.finish();
     }
     let mut candidates = duplicates::Candidates::default();
-    'roots: for root in &request.roots {
+    let searched = searched_roots(&request.roots);
+    'roots: for (root, searched) in request.roots.iter().zip(searched) {
         if work.stopped() {
             break;
         }
@@ -234,6 +235,11 @@ fn search(
                 continue;
             }
         };
+        // A root inside another is still checked (a missing one is reported) but walked
+        // only as part of the other.
+        if !searched {
+            continue;
+        }
         let root_cost = entry_cost(source.entry());
         if !work.reserve(root_cost) {
             break;
@@ -636,4 +642,63 @@ fn entry_cost(entry: &FindEntry) -> usize {
             .localized_modified
             .as_ref()
             .map_or(0, |date| date.date.len() + date.time.len())
+}
+
+/// Which roots to walk: a root equal to or inside another root is not walked on its own,
+/// because the other root's walk lists it (the first of equal roots is walked). Paths compare by
+/// their components, without case on Windows, so `C:\Data` and `c:\data\Logs` are one
+/// tree. Duplicate mode counts native identities once anyway; without this, every file
+/// under an overlap would be listed twice.
+fn searched_roots(roots: &[std::path::PathBuf]) -> Vec<bool> {
+    let names = |path: &std::path::Path| -> Vec<String> {
+        path.components()
+            .map(|component| {
+                let name = component.as_os_str().to_string_lossy();
+                if cfg!(windows) {
+                    name.to_lowercase()
+                } else {
+                    name.into_owned()
+                }
+            })
+            .collect()
+    };
+    let named: Vec<Vec<String>> = roots.iter().map(|root| names(root)).collect();
+    named
+        .iter()
+        .enumerate()
+        .map(|(index, root)| {
+            !named.iter().enumerate().any(|(other, wider)| {
+                other != index
+                    && root.starts_with(wider)
+                    && (root.len() > wider.len() || other < index)
+            })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod searched_roots_tests {
+    use super::searched_roots;
+    use std::path::PathBuf;
+
+    #[test]
+    fn a_root_inside_or_equal_to_another_is_walked_once() {
+        let base = std::env::temp_dir().join("data");
+        let roots = [
+            base.join("logs"),
+            base.clone(),
+            base.clone(),
+            base.join("logs").join("old"),
+            std::env::temp_dir().join("datum"),
+        ];
+        assert_eq!(
+            searched_roots(&roots),
+            [false, true, false, false, true],
+            "only the widest tree and a sibling whose name merely starts alike"
+        );
+        if cfg!(windows) {
+            let upper = PathBuf::from(base.to_string_lossy().to_uppercase());
+            assert_eq!(searched_roots(&[upper, base.join("x")]), [true, false]);
+        }
+    }
 }

@@ -151,7 +151,7 @@ fn walk_folders(
             }
             work.progress.archive_members = work.progress.archive_members.saturating_add(1);
             let name = String::from_utf8_lossy(&node.raw_name).into_owned();
-            let path = shown.join(&name);
+            let path = member_path(&shown, &name);
             let entry = member_entry(&node, path, archive);
             let mut matches = filter.matches(&entry)
                 && request.modified_within.is_none_or(|maximum| {
@@ -224,7 +224,8 @@ fn walk_folders(
                 } else {
                     let mut next = components.clone();
                     next.push(node.raw_name.to_vec());
-                    let Some(subfolder) = waiting(work, node.id.entry, next, shown.join(&name))
+                    let Some(subfolder) =
+                        waiting(work, node.id.entry, next, member_path(&shown, &name))
                     else {
                         return false;
                     };
@@ -239,6 +240,19 @@ fn walk_folders(
 
 /// A member's facts as a Find entry. Its identity is synthetic: members are never
 /// native targets, and every action on them goes back through the archive.
+/// `folder` with the member `name` appended as one more name, as an archive panel shows it.
+/// Archives keep unsafe records (an absolute name, a drive prefix, separators or `..`)
+/// under their complete raw name; `Path::join` would let such a name replace or leave the
+/// archive's shown path, so a result would seem to be a native file elsewhere.
+fn member_path(folder: &std::path::Path, name: &str) -> std::path::PathBuf {
+    let mut path = folder.as_os_str().to_owned();
+    if !folder.to_string_lossy().ends_with(std::path::is_separator) {
+        path.push(std::path::MAIN_SEPARATOR_STR);
+    }
+    path.push(name);
+    path.into()
+}
+
 fn member_entry(node: &ArchiveNode, path: std::path::PathBuf, archive: &FindEntry) -> FindEntry {
     let metadata = Entry::from_archive(node.clone()).metadata;
     let mut object = [0; 16];
@@ -323,5 +337,36 @@ impl FindSource for Member<'_> {
         buffer[..bytes.len()].copy_from_slice(&bytes);
         self.offset += bytes.len() as u64;
         Ok(bytes.len())
+    }
+}
+
+#[cfg(test)]
+mod member_path_tests {
+    use super::member_path;
+    use std::path::{MAIN_SEPARATOR_STR, Path};
+
+    #[test]
+    fn an_unsafe_member_name_stays_inside_the_archive_path() {
+        let archive = Path::new("data").join("archive.zip");
+        let shown = archive.to_string_lossy().into_owned();
+        for name in [
+            "/etc/passwd",
+            r"C:\Windows\x.dll",
+            "../../x",
+            "a/b",
+            "plain.txt",
+        ] {
+            let path = member_path(&archive, name);
+            assert_eq!(
+                path.to_string_lossy(),
+                format!("{shown}{MAIN_SEPARATOR_STR}{name}"),
+                "{name}"
+            );
+        }
+        let folder = format!("{shown}{MAIN_SEPARATOR_STR}");
+        assert_eq!(
+            member_path(Path::new(&folder), "x").to_string_lossy(),
+            format!("{folder}x")
+        );
     }
 }

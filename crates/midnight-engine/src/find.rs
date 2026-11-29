@@ -296,6 +296,9 @@ impl Controller {
                 slot.input.send_replace(Intent::default());
                 drop(state);
                 slot.wake.notify_one();
+                // The sort task frees the closed session's collation keys when it wakes.
+                slot.sorts
+                    .send_modify(|version| *version = version.wrapping_add(1));
                 self.retire(replaced);
             }
         }

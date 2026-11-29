@@ -5,13 +5,18 @@ use midnight_platform_common::content_pattern::LinePattern;
 
 /// A longer line is matched in windows of this size that overlap by `OVERLAP`
 /// bytes, so retained text stays bounded; a match that spans a window boundary
-/// and is longer than the overlap can be missed.
+/// and is longer than the overlap can be missed. A window's cut is never taken for
+/// the line's start, end or a word boundary: the character before a window is kept
+/// as context, and a match that ends at a cut is tried again in the next window.
 pub(super) const MAX_LINE_BYTES: usize = 1024 * 1024;
 pub(super) const OVERLAP: usize = 4 * 1024;
 
 pub(super) struct Lines {
     pattern: LinePattern,
     line: String,
+    /// Where matches may start in `line`: the text before it is context from the
+    /// previous window (0 at a line's start).
+    start: usize,
     found: bool,
 }
 
@@ -20,12 +25,14 @@ impl Lines {
         Ok(Self {
             pattern: LinePattern::new(&query.text, query.case_sensitive, query.whole_words)?,
             line: String::new(),
+            start: 0,
             found: false,
         })
     }
 
     pub(super) fn reset(&mut self) {
         self.line.clear();
+        self.start = 0;
         if self.line.capacity() > 2 * MAX_LINE_BYTES {
             self.line.shrink_to(MAX_LINE_BYTES);
         }
@@ -41,31 +48,51 @@ impl Lines {
             self.line.push_str(&rest[..end]);
             if self.matches() {
                 self.found = true;
-                self.line.clear();
+                self.clear();
                 return;
             }
-            self.line.clear();
+            self.clear();
             rest = &rest[end + 1..];
         }
         self.line.push_str(rest);
         if self.line.len() >= MAX_LINE_BYTES {
-            if self.matches() {
+            // The line goes on: a match that reaches the cut may need what follows (`$`,
+            // `\b`, a longer repetition), so only one that ends before it counts here.
+            if self
+                .pattern
+                .find_at(&self.line, self.start)
+                .is_some_and(|found| found.end < self.line.len())
+            {
                 self.found = true;
-                self.line.clear();
+                self.clear();
                 return;
             }
             let mut keep = self.line.len() - OVERLAP;
             while !self.line.is_char_boundary(keep) {
                 keep -= 1;
             }
-            self.line.drain(..keep);
+            // One more character stays as context for the next window's first match.
+            let context = self.line[..keep]
+                .chars()
+                .next_back()
+                .map_or(0, char::len_utf8);
+            self.line.drain(..keep - context);
+            self.start = context;
         }
     }
 
+    /// The whole rest of a line, at its end: the line feed or the end of the text.
     fn matches(&self) -> bool {
         // CRLF files: the carriage return is not part of the line.
         let line = self.line.strip_suffix('\r').unwrap_or(&self.line);
-        self.pattern.is_match(line)
+        self.pattern
+            .find_at(line, self.start.min(line.len()))
+            .is_some()
+    }
+
+    fn clear(&mut self) {
+        self.line.clear();
+        self.start = 0;
     }
 
     /// The last line has no terminator; an empty remainder is no line.
@@ -73,7 +100,7 @@ impl Lines {
         if !self.found && !self.line.is_empty() {
             self.found = self.matches();
         }
-        self.line.clear();
+        self.clear();
         self.found
     }
 }
@@ -133,5 +160,45 @@ mod tests {
         }
         pattern.consume("needle");
         assert!(pattern.finish());
+    }
+
+    #[test]
+    fn a_window_cut_is_neither_a_line_end_nor_a_line_start() {
+        // `^x+$` describes the whole line; this one goes on past its first windows.
+        let mut whole = lines(r"^x+$", false, false);
+        whole.reset();
+        let filler = "x".repeat(64 * 1024);
+        for _ in 0..40 {
+            whole.consume(&filler);
+        }
+        whole.consume("y\n");
+        assert!(
+            !whole.finish(),
+            "a long line of x and a final y is not all x"
+        );
+        // The line's real end is still an end: a short match there is found.
+        let mut end = lines(r"xy$", false, false);
+        end.reset();
+        for _ in 0..40 {
+            end.consume(&filler);
+        }
+        end.consume("xy\r\n");
+        assert!(end.finish());
+    }
+
+    #[test]
+    fn a_window_cut_is_not_a_word_boundary() {
+        // The window is cut exactly between "foo" and "bar": "foobar" holds no word "bar".
+        let mut words = lines("bar", false, true);
+        words.reset();
+        let head = "x".repeat(MAX_LINE_BYTES - OVERLAP - 3);
+        let tail = "x".repeat(OVERLAP - 4);
+        words.consume(&format!("{head}foobar {tail}"));
+        words.consume("\n");
+        assert!(!words.finish());
+        words.reset();
+        words.consume(&format!("{head}foo bar {tail}"));
+        words.consume("\n");
+        assert!(words.finish(), "a real word at the cut is still found");
     }
 }
