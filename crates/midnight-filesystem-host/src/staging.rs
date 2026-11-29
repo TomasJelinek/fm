@@ -794,7 +794,15 @@ impl Volumes {
 /// A spool failure in `root`: the process chooses its root again at the next mount. A
 /// member refused for lack of space is not one.
 fn failed(shared: Option<&RootCache>, root: &PrivateSpoolDirectory, error: io::Error) -> io::Error {
-    if let Some(shared) = shared {
+    // A worker's invalid exchange (an append at the wrong offset) and a volume that has
+    // no room left say nothing against the root: it is kept, and the next mount does
+    // not search for another one.
+    if let Some(shared) = shared
+        && !matches!(
+            error.kind(),
+            io::ErrorKind::InvalidData | io::ErrorKind::StorageFull
+        )
+    {
         shared.forget(root);
     }
     error

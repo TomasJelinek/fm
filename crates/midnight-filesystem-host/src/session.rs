@@ -29,6 +29,8 @@ static SEARCH_ACTIVE: AtomicUsize = AtomicUsize::new(0);
 /// opens one archive at a time and releases it before the next.
 const MAX_SEARCH_ACTIVE: usize = 2;
 const DEADLINE: Duration = Duration::from_secs(20);
+/// How often a request waiting for another exchange of its mount checks its cancellation.
+const CHANNEL_WAIT_POLL: Duration = Duration::from_millis(10);
 /// The kind of every request through a mount whose worker was stopped after a failed
 /// request or by its watchdog: a kind that callers do not retry (Copy offers Skip, Skip
 /// all and Cancel), since only opening the archive again starts a worker. The request
@@ -713,10 +715,17 @@ impl Mount {
     /// Count `bytes` more served to the worker in this exchange, and fail the exchange
     /// once they exceed its budget.
     fn serve(&self, served: &mut u64, bytes: u64) -> io::Result<()> {
+        let (_, scratch) = self.budget_bytes();
+        self.serve_with(served, bytes, scratch)
+    }
+    /// `serve` with the scratch length already known: a caller that holds the staging
+    /// lock passes it, because `budget_bytes` would take that lock again and the
+    /// (non-reentrant) lock would never be granted.
+    fn serve_with(&self, served: &mut u64, bytes: u64, scratch: u64) -> io::Result<()> {
         *served = served
             .checked_add(bytes)
             .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?;
-        let (source, scratch) = self.budget_bytes();
+        let source = self.source().length();
         let limit = self
             .supervision
             .budget
@@ -751,7 +760,20 @@ impl Mount {
         if is_cancelled() {
             return Err(interrupted());
         }
-        let mut channel = self.channel.lock().unwrap_or_else(|e| e.into_inner());
+        // Another exchange of this mount may hold the channel for minutes (a large member
+        // staged by a Copy): waiting for it stops as soon as this request is cancelled.
+        let mut channel = loop {
+            match self.channel.try_lock() {
+                Ok(channel) => break channel,
+                Err(std::sync::TryLockError::Poisoned(error)) => break error.into_inner(),
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    if is_cancelled() || hard_cancelled() {
+                        return Err(interrupted());
+                    }
+                    std::thread::sleep(CHANNEL_WAIT_POLL);
+                }
+            }
+        };
         if is_cancelled() {
             return Err(interrupted());
         }
@@ -954,9 +976,13 @@ impl Mount {
                                     Message::StageAck { .. } | Message::StageProgressAck { .. } => {
                                         self.supervision.progress_at(Instant::now());
                                     }
-                                    // A spool read is served like a source read.
+                                    // A spool read is served like a source read. The
+                                    // staging lock is held here: its scratch length is
+                                    // passed rather than read again under that lock.
                                     Message::SpoolData { bytes, .. } if !bytes.is_empty() => {
-                                        self.serve(&mut served, bytes.len() as u64).map_err(fail)?;
+                                        let scratch = staging.scratch_length();
+                                        self.serve_with(&mut served, bytes.len() as u64, scratch)
+                                            .map_err(fail)?;
                                         self.supervision.active_at(Instant::now());
                                     }
                                     _ => {}
