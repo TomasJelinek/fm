@@ -386,9 +386,9 @@ impl FakeHost {
 }
 
 impl Host for FakeHost {
-    fn wait_for_instances(&self, _request: &InstallRequest) -> bool {
+    fn wait_for_instances(&self, _request: &InstallRequest) -> Option<Box<dyn Any>> {
         self.events.borrow_mut().push("wait".into());
-        self.instances_closed
+        self.instances_closed.then(|| Box::new(()) as Box<dyn Any>)
     }
 
     fn pin(&self, _package: &Path, sha256: &[u8; 32]) -> Result<Box<dyn Any>, String> {

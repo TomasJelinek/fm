@@ -238,9 +238,9 @@ fn wait_exit(process: &OwnedHandle) -> io::Result<u32> {
 }
 
 impl Host for SystemHost {
-    fn wait_for_instances(&self, request: &InstallRequest) -> bool {
+    fn wait_for_instances(&self, request: &InstallRequest) -> Option<Box<dyn Any>> {
         installer::wait_for_instances(&request.private_folder, &request.folder, INSTANCES_WAIT)
-            .is_some()
+            .map(|lock| Box::new(lock) as Box<dyn Any>)
     }
 
     fn pin(&self, package: &Path, sha256: &[u8; 32]) -> Result<Box<dyn Any>, String> {

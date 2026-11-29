@@ -137,10 +137,6 @@ impl UpdateClient {
         }
     }
 
-    pub fn endpoints(&self) -> &Endpoints {
-        &self.endpoints
-    }
-
     /// The published releases, drafts left out.
     pub fn releases(&self, cancel: &AtomicBool) -> Result<Vec<Release>, FetchError> {
         let body = self.fetch_small(
@@ -239,9 +235,6 @@ impl UpdateClient {
             .sync_all()
             .map_err(|error| FetchError::Disk(error.to_string()))?;
         let head = result?;
-        if head.status == 416 && have == expected {
-            return Ok(());
-        }
         check_status(&head)?;
         if written != expected {
             return Err(FetchError::Incomplete {

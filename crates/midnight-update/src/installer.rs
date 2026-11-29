@@ -395,8 +395,9 @@ impl fmt::Display for InstallOutcome {
 
 /// The steps of the hand-off that touch the system; replaced in tests.
 pub trait Host {
-    /// Waits until no copy runs from the installation; false when one still does.
-    fn wait_for_instances(&self, request: &InstallRequest) -> bool;
+    /// Waits until no copy runs from the installation and returns the instance lock
+    /// that keeps another from starting while it lives; None when one still runs.
+    fn wait_for_instances(&self, request: &InstallRequest) -> Option<Box<dyn Any>>;
     /// Opens `package` so that no program can change, rename or delete it while the
     /// returned guard lives, and checks its SHA-256 through that handle.
     fn pin(&self, package: &Path, sha256: &[u8; 32]) -> Result<Box<dyn Any>, String>;
@@ -459,12 +460,14 @@ fn install_steps(request: &InstallRequest, host: &dyn Host) -> InstallOutcome {
         Ok(command) => command,
         Err(reason) => return failed(reason),
     };
-    if !host.wait_for_instances(request) {
+    // Held until msiexec has exited, like the package: a copy started meanwhile would
+    // run from the folder Windows Installer replaces.
+    let Some(instances) = host.wait_for_instances(request) else {
         return failed(
             "Another Midnight Explorer window of this installation is still open. Close it and install the update again."
                 .into(),
         );
-    }
+    };
     // Held until msiexec has exited: what it reads is the content checked here.
     let guard = match host.pin(&request.package, &request.sha256) {
         Ok(guard) => guard,
@@ -472,6 +475,8 @@ fn install_steps(request: &InstallRequest, host: &dyn Host) -> InstallOutcome {
     };
     let status = host.run(&command);
     drop(guard);
+    // Released before the relaunch, whose new instance takes it.
+    drop(instances);
     let log = (!command.elevated).then(|| request.private_folder.join(LOG_FILE));
     match status {
         Ok(code) => outcome_of(code, &request.to, log.as_deref()),
