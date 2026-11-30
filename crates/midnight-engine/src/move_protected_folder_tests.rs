@@ -15,6 +15,19 @@ fn chmod(path: &Path, mode: u32) {
     fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
 }
 
+/// Creates the socket `name` in `folder` through the folder's descriptor: a socket
+/// address holds at most 108 bytes, which a fixture below a deep checkout's TMPDIR
+/// (such as a worktree's `_build/tmp`) exceeds with its full path.
+fn bind_socket(folder: &Path, name: &str) {
+    use std::os::fd::AsRawFd;
+    let directory = fs::File::open(folder).unwrap();
+    let short = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd())).join(name);
+    drop(std::os::unix::net::UnixListener::bind(short).unwrap());
+    assert!(std::os::unix::fs::FileTypeExt::is_socket(
+        &fs::symlink_metadata(folder.join(name)).unwrap().file_type()
+    ));
+}
+
 #[tokio::test]
 async fn moving_an_owned_write_protected_folder_asks_nothing_and_keeps_its_mode() {
     let temp = fixture();
@@ -132,7 +145,7 @@ async fn a_special_file_stays_alone_in_its_write_protected_folder_and_the_rest_m
     fs::write(locked.join("file.txt"), b"file").unwrap();
     fs::write(locked.join("inner/deeper.txt"), b"deeper").unwrap();
     // A socket cannot be moved by copying it: only it stays, and so does its folder.
-    drop(std::os::unix::net::UnixListener::bind(locked.join("socket")).unwrap());
+    bind_socket(&locked, "socket");
     let destination = temp.path().join("destination");
     fs::create_dir(&destination).unwrap();
     for folder in [locked.join("inner"), locked.clone()] {
