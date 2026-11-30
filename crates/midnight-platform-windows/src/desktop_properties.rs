@@ -131,7 +131,7 @@ fn terminated(path: &Path) -> Option<PropertyPath> {
 /// and no DOS device name, all of which Win32 would resolve differently; None for
 /// any other such drive or UNC path. Other paths are kept as given; one the Shell
 /// cannot parse leaves the selection to the application's summary.
-fn shell_spelling(path: &Path) -> Option<PathBuf> {
+pub(crate) fn shell_spelling(path: &Path) -> Option<PathBuf> {
     const VERBATIM: [u16; 4] = [b'\\' as u16, b'\\' as u16, b'?' as u16, b'\\' as u16];
     let units: Vec<u16> = path.as_os_str().encode_wide().collect();
     let Some(rest) = units.strip_prefix(&VERBATIM[..]) else {

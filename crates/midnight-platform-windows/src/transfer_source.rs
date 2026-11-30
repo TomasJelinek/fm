@@ -429,9 +429,12 @@ impl Source {
         };
         if expected.kind() == EntryKind::DirectoryLink {
             let target = identity(&file, path)?;
-            if parent.identity == Some(target)
-                || contains_identity(parent.ancestry.as_deref(), target)
-            {
+            // A selected link's parent has no identity yet; FollowLinks is local only.
+            let parent_identity = match parent.identity {
+                Some(identity) => identity,
+                None => identity(&parent.file, &parent.path)?,
+            };
+            if parent_identity == target || contains_identity(parent.ancestry.as_deref(), target) {
                 return Ok(Err(Some(
                     "it points to a folder that contains it, so following it would never end"
                         .into(),

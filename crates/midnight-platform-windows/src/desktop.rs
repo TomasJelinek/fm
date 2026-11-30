@@ -3,6 +3,7 @@ use crate::WindowsFileSystem;
 mod elevated;
 #[path = "desktop_properties.rs"]
 mod properties;
+pub(crate) use properties::shell_spelling;
 #[path = "user_command_cwd.rs"]
 mod user_command_cwd;
 use crate::terminal_process::{self, LaunchSpec};

@@ -25,6 +25,27 @@ fn shell_menu_native_paths_preserve_utf16_and_reject_nul() {
 }
 
 #[test]
+fn shell_menu_paths_lose_the_verbatim_prefix_the_shell_does_not_parse() {
+    let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<_>>();
+    for (verbatim, plain) in [
+        (r"\\?\C:\data\a.txt", r"C:\data\a.txt"),
+        (r"\\?\C:\", r"C:\"),
+        (r"\\?\UNC\server\share\a.txt", r"\\server\share\a.txt"),
+        (r"C:\plain.txt", r"C:\plain.txt"),
+    ] {
+        assert_eq!(
+            wide_path(Path::new(verbatim)).unwrap(),
+            wide(plain),
+            "{verbatim}"
+        );
+    }
+    // The plain spelling would name another item, so the menu refuses instead.
+    for refused in [r"\\?\C:\data\trailing.", r"\\?\C:\data\nul", "relative.txt"] {
+        assert!(wide_path(Path::new(refused)).is_err(), "{refused}");
+    }
+}
+
+#[test]
 fn shell_menu_validates_drive_roots_without_resolving_or_truncating_paths() {
     for path in ["C:\\", "Z:\\", "\\\\server\\share\\", "\\\\?\\C:\\"] {
         let mut menu = request(vec![PathBuf::from(path)]);

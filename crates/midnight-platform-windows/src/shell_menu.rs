@@ -1,6 +1,9 @@
 //! Native Shell menus, entirely owned by the backend STA and its message pump.
 
-use crate::{WindowsFileSystem, desktop::ComGuard};
+use crate::{
+    WindowsFileSystem,
+    desktop::{ComGuard, shell_spelling},
+};
 use midnight_core::{
     FsError, ShellMenuModifiers, ShellMenuOutcome, ShellMenuRequest, ShellMenuService,
     ShellMenuTarget, ShellMenuVerb,
@@ -70,9 +73,17 @@ fn validate_request(request: &ShellMenuRequest) -> Result<(), FsError> {
     Ok(())
 }
 
+/// The NUL-terminated spelling the Shell parses: a verbatim path loses its prefix where
+/// the plain spelling names the same item (`shell_spelling`), because
+/// `SHParseDisplayName` does not parse `\\?\` paths.
 fn wide_path(path: &Path) -> Result<Vec<u16>, FsError> {
-    let mut wide: Vec<_> = path.as_os_str().encode_wide().collect();
-    if !path.is_absolute() || wide.contains(&0) {
+    let spelled = path
+        .is_absolute()
+        .then(|| shell_spelling(path))
+        .flatten()
+        .ok_or_else(|| failure(path, "The Windows Shell cannot parse this path."))?;
+    let mut wide: Vec<_> = spelled.as_os_str().encode_wide().collect();
+    if wide.contains(&0) {
         return Err(failure(
             path,
             "Shell paths must be absolute and contain no NUL.",

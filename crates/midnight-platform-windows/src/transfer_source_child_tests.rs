@@ -2,7 +2,7 @@
 //! folder's enumeration continues with the next child, and Retry opens the child again
 //! by its name.
 use super::*;
-use crate::test_fixtures::{SavedDacl, build_temp, deny_read_data, restore_dacl};
+use crate::test_fixtures::{SavedDacl, build_temp, create_junction, deny_read_data, restore_dacl};
 use midnight_core::TransferService;
 use std::{fs, os::windows::fs::OpenOptionsExt};
 
@@ -251,4 +251,29 @@ fn a_move_child_that_cannot_be_prepared_fails_alone_and_can_be_prepared_again_by
     drop(writer);
     let entry = source.prepare_move_child(written, policy, &cancel).unwrap();
     assert_eq!(entry.source().entry().item.path, folder.join("written"));
+}
+
+/// FollowLinks keeps a selected link to the folder that holds it as a link, with the
+/// cycle as its reason, as it already did for that link inside a followed folder and as
+/// FollowDirectoryContents refuses it. Before, a selected link's parent had no identity
+/// yet, so the check missed it and the whole folder was copied below the link.
+#[test]
+fn a_selected_link_to_the_folder_that_holds_it_is_kept_under_follow_links() {
+    let temp = build_temp("root-link-cycle-");
+    let folder = temp.path().join("folder");
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join("file.txt"), b"inside").unwrap();
+    let link = folder.join("back");
+    fs::create_dir(&link).unwrap();
+    create_junction(&link, &folder).unwrap();
+    let cancel = Cancellation::default();
+    let source = crate::WindowsFileSystem::new(None)
+        .prepare_transfer_source_with_links(&link, CopyLinkPolicy::FollowLinks, &cancel)
+        .unwrap();
+    let reason = source
+        .link_not_followed()
+        .expect("the link is kept as a link");
+    assert!(reason.contains("contains it"), "{reason}");
+    drop(source);
+    fs::remove_dir(&link).unwrap();
 }
