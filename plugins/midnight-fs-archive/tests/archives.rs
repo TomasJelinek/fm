@@ -586,7 +586,10 @@ fn a_listing_page_of_unsupported_methods_fits_one_frame() {
     // Method 10 (PKWARE DCL Implode) in every local and central header.
     for (signature, offset) in [(b"PK\x03\x04", 8), (b"PK\x01\x02", 10)] {
         let mut at = 0;
-        while let Some(found) = bytes[at..].windows(4).position(|window| window == signature) {
+        while let Some(found) = bytes[at..]
+            .windows(4)
+            .position(|window| window == signature)
+        {
             let header = at + found;
             bytes[header + offset..header + offset + 2].copy_from_slice(&10u16.to_le_bytes());
             at = header + 4;

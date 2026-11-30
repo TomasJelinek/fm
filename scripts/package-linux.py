@@ -856,6 +856,10 @@ def main(argv=None):
         else:
             print(" ".join(RPM_REQUIRES))
         return 0
+    if os.name == "nt":
+        # The release is unpacked and its modes read back from the file system, which on
+        # Windows keeps no Unix modes: the packages would carry wrong permissions.
+        parser.error("Linux packages are built on Linux (Windows keeps no Unix file modes)")
     formats = tuple(dict.fromkeys(part.strip() for part in args.formats.split(",") if part.strip()))
     if not formats or set(formats) - set(FORMATS):
         parser.error(f"--formats takes {', '.join(FORMATS)}")

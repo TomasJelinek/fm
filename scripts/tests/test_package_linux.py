@@ -3,6 +3,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 import re
 import shutil
 import struct
@@ -225,6 +226,7 @@ class VersionTests(unittest.TestCase):
 
 
 class ReleaseTests(Workspace):
+    @unittest.skipIf(os.name == "nt", "Unix file modes: the packages are built on Linux")
     def test_a_release_is_read_and_checked_against_its_build_info(self):
         release = self.read()
         self.assertEqual(release.version, VERSION)
@@ -273,6 +275,7 @@ class ReleaseTests(Workspace):
 
 
 class PayloadTests(Workspace):
+    @unittest.skipIf(os.name == "nt", "Unix file modes: the packages are built on Linux")
     def test_system_packages_install_below_opt_with_desktop_integration(self):
         release = self.read()
         entries = linux.system_payload(release, "deb")
@@ -320,6 +323,7 @@ class PayloadTests(Workspace):
         self.assertIn("usr/share/doc/appimage-runtime/libfuse-LGPL2.txt", notices)
         self.assertIn("usr/share/doc/appimage-runtime/source.md", notices)
 
+    @unittest.skipIf(os.name == "nt", "Unix file modes: the packages are built on Linux")
     def test_materialized_trees_keep_exact_modes_whatever_the_umask(self):
         release = self.read()
         root = linux.materialize(linux.appimage_payload(release), self.folder / "AppDir")
@@ -367,6 +371,7 @@ class DebTests(Workspace):
         self.assertEqual(members["debian-binary"], b"2.0\n")
         return members
 
+    @unittest.skipIf(os.name == "nt", "Unix file modes: the packages are built on Linux")
     def test_the_deb_holds_the_release_root_owned_with_its_modes_and_checksums(self):
         archive = self.release()
         output = self.folder / "out"
