@@ -62,6 +62,14 @@ struct Output {
     /// the session's terminal error (see `Session::sandbox_refusal`).
     refusal: Option<crate::SandboxRefusal>,
 }
+/// Cursor and link-hover changes: page state whose newest value is all the host needs.
+fn is_pointer_state(kind: &api::EventKind) -> bool {
+    matches!(
+        kind,
+        api::EventKind::Cursor(_) | api::EventKind::LinkHover { .. }
+    )
+}
+
 impl Output {
     fn put_source_changed(&mut self, origin: api::Event) -> Result<(), String> {
         if self.ended {
@@ -109,11 +117,36 @@ impl Output {
             self.events
                 .retain(|old| !matches!(old.kind, api::EventKind::State(_)));
         }
+        if is_pointer_state(&event.kind) {
+            // A page can change its cursor or its hovered (or keyboard-focused) link as
+            // fast as the browser reports it. Within the run of such changes at the end
+            // of the queue, the newer value replaces the queued one of its kind and is
+            // queued last, so the queue keeps the browser's order and at most one of
+            // each; no change moves past another event (a LinkActivated must follow the
+            // hover of its own target).
+            let document = event.header.document;
+            let run = self
+                .events
+                .iter()
+                .rev()
+                .take_while(|old| old.header.document == document && is_pointer_state(&old.kind))
+                .count();
+            let start = self.events.len() - run;
+            if let Some(at) = (start..self.events.len()).find(|&at| {
+                std::mem::discriminant(&self.events[at].kind) == std::mem::discriminant(&event.kind)
+            }) {
+                self.events.remove(at);
+            }
+        }
         if self.events.len() >= 64 {
             return Err("Browser event queue exhausted".into());
         }
         self.events.push_back(event);
         Ok(())
+    }
+    #[cfg(test)]
+    fn queued(&self) -> Vec<api::EventKind> {
+        self.events.iter().map(|event| event.kind.clone()).collect()
     }
     /// End the session with the one diagnostic a stopped session can still deliver, which
     /// replaces pending output. False when the session already ended.
@@ -1123,6 +1156,52 @@ mod tests {
             woken.load(Ordering::SeqCst),
             1,
             "the failure is reported once"
+        );
+    }
+
+    #[test]
+    fn cursor_and_hover_floods_keep_the_newest_of_each_in_order() {
+        let mut output = Output::default();
+        let hover = |target: &str| api::EventKind::LinkHover {
+            target: target.into(),
+        };
+        let mut sequence = 0;
+        let mut next = |output: &mut Output, kind| {
+            sequence += 1;
+            output.put(event(sequence, kind))
+        };
+        for index in 0..10_000 {
+            let cursor = api::Cursor::ALL[index % api::Cursor::ALL.len()];
+            next(&mut output, api::EventKind::Cursor(cursor)).unwrap();
+            next(&mut output, hover(&format!("page-{index}.html"))).unwrap();
+        }
+        let last = api::Cursor::ALL[9_999 % api::Cursor::ALL.len()];
+        assert_eq!(
+            output.queued(),
+            [api::EventKind::Cursor(last), hover("page-9999.html")],
+            "one of each, the newest, in the browser's order"
+        );
+        // An activation stays after the hover of its target, and later changes queue
+        // after it.
+        next(
+            &mut output,
+            api::EventKind::LinkActivated {
+                target: "page-9999.html".into(),
+            },
+        )
+        .unwrap();
+        next(&mut output, hover("after.html")).unwrap();
+        next(&mut output, hover("later.html")).unwrap();
+        assert_eq!(
+            output.queued(),
+            [
+                api::EventKind::Cursor(last),
+                hover("page-9999.html"),
+                api::EventKind::LinkActivated {
+                    target: "page-9999.html".into(),
+                },
+                hover("later.html"),
+            ]
         );
     }
 

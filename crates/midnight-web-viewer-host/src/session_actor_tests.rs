@@ -1002,12 +1002,14 @@ fn link_events() -> Vec<api::EventKind> {
     let activated = |target: &str| api::EventKind::LinkActivated {
         target: target.into(),
     };
+    // No two hovers in a row: the session keeps only the newest of consecutive pointer
+    // changes (`Output::put`), and this list checks that each event passes unchanged.
     vec![
         hover("sub/other.html#part"),
-        hover(""),
         activated("../README.md"),
-        hover("https://example.org/a?b#c"),
+        hover(""),
         activated(&"x".repeat(api::MAX_LINK_TARGET_BYTES)),
+        hover("https://example.org/a?b#c"),
     ]
 }
 

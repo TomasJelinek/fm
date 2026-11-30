@@ -75,8 +75,11 @@ plugins/midnight-viewer-html/tests/test_linux_package.py` passed 9 tests.
   provider uses (`DocumentPolicy::document_folders`, `Surface`'s view-paint and damage
   patching) as dead. That configuration is only tested, not linted, and is unchanged.
 - The host's own 64-event queue (`put` in `crates/midnight-web-viewer-host/src/session.rs`)
-  coalesces only `State`. The provider now keeps at most one unwritten cursor and one
-  hover change while the host is not reading, but a host that reads faster than its
-  consumer drains still queues each change it reads; coalescing `Cursor` and `LinkHover`
-  there too needs a host change, which this provider fix does not include. No such rate
-  was measured.
+  coalesced only `State`, so a host reading faster than its consumer drained queued each
+  cursor or hover change it read. Fixed afterwards in the host: within the run of
+  `Cursor` and `LinkHover` events at the end of its queue, a newer one replaces the
+  queued one of its kind and is queued last, so the queue keeps the browser's order,
+  holds at most one of each and never moves a change past another event
+  (`cursor_and_hover_floods_keep_the_newest_of_each_in_order` in `session.rs`; the link
+  routing test's event list no longer sends two hovers in a row). No event rates were
+  measured.
