@@ -205,3 +205,51 @@ count through nested and repeated `use`, saturation and cycles.
 `bash scripts/validate.sh --offline --only viewer-image,thumbnail-image` passed: 3 steps,
 114 tests, none failed. `cargo fmt -- --check` and `cargo clippy --all-targets -- -D
 warnings` passed for the decoder workspace.
+
+## Fixed afterwards: `use` copies inside unused definitions
+
+usvg 0.48.1 builds its own tree from every known SVG element of the XML, also the content
+of definitions that are never drawn, and builds the target of every `use` again under that
+`use` wherever the `use` stands (`parse_svg_use_element` in `parser/svgtree/parse.rs`).
+The reference walk stops at a definition where it stands, so a `use` inside an unused
+`defs` was never counted. Its only limit was usvg's own: a million nodes, whatever each
+copy keeps. Measured before the change, with a 5 KB chain of groups in an unused `defs`,
+each group using the one below twice:
+
+| Document | Before | After |
+| --- | --- | --- |
+| A `text` of 4,000 letters, 14 levels (16,384 copies, 4.8 KB) | accepted after 94 ms, 76 MB peak | refused in 0.2 ms |
+| The same, 16 levels | accepted after 0.32 s, 284 MB peak | refused |
+| The same, 17 levels (131,072 copies, 4.9 KB) | accepted after 0.92 s, 560 MB peak | refused in 0.08 ms |
+| A `rect`, 16 levels (0.9 KB) | accepted after 46 ms, 24 MB peak | refused in 0.02 ms |
+| A `rect`, 18 to 22 levels | refused by usvg ("exceeds the renderer's structure limits") after 75 ms, 58 MB peak | refused in 0.02 ms (18 levels) |
+| A `rect`, 8 levels | accepted | accepted in 0.2 ms |
+
+Peak is the test process's resident high-water mark. The 17-level document goes past the
+workers' 512 MiB, and the memory doubles per level until usvg's node limit, so a longer
+text gets further.
+
+The build count of the `tref` bound moved to `src/svg/builds.rs` and now also says which
+builds the walk does not reach: those below a definition where it stands, and the copies
+a `use` among them makes, multiplied through nested `use` elements. After the walk, the
+reference pass charges each such build as an element with its attribute and text bytes
+and copied style-rule declarations, at the converted-tree estimate's rates (1 KiB and 4
+bytes a byte). That is generous for usvg's own tree (a 16-level `rect` chain, 327,000
+estimated elements, peaked at 24 MB), but it is the same rate as drawn copies, and the
+content of real definitions counts only once. A `use` cycle, which no longer counts as
+unlimited, is refused like a drawn one, also inside unused definitions ("This SVG is
+invalid: the reference on line N leads back to itself."). usvg skipped the shortest of
+those and failed on the others at its nesting limit. The realistic flowchart and map of
+`large_realistic_documents_stay_far_below_every_bound` still estimate 20,423 and 23,265
+elements and 2.7 and 4.2 million data bytes.
+
+The regression test `use_copies_inside_unused_definitions_count_against_the_tree_bound`
+(`tests/svg_safety.rs`) failed against the previous commit's sources (its first document,
+17 levels of a 4,000-letter text, accepted after 0.9 s) and passes with the change; it
+also checks a `use` cycle in an unused `defs` and that 200 unused symbols using one path
+are drawn. Unit tests in `src/svg/builds.rs` check the build and hidden counts through
+`defs`, `symbol`, nested `use`, unknown elements, saturation and cycles.
+
+`bash scripts/validate.sh --offline --only viewer-image,thumbnail-image` passed: 3 steps,
+116 tests, none failed. `cargo fmt -- --check` and `cargo clippy --all-targets -- -D
+warnings` passed for the decoder workspace.

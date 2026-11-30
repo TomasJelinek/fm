@@ -77,7 +77,7 @@ The bounds are protection against hostile input, generous for real files:
 | Source size | 4 MiB | before parsing |
 | XML nodes (elements, text runs, comments) | 262,144 | parser |
 | Nesting of elements and references | 64 levels | before conversion |
-| Converted tree after expanding references, estimated as 1 KiB per element plus 4 bytes per byte of attributes, text, references looked up or inherited for it, and presentation values of it and its ancestors (so at most 262,144 elements or 64 MiB of data) | 256 MiB | before conversion |
+| Converted tree after expanding references, estimated as 1 KiB per element plus 4 bytes per byte of attributes, text, references looked up or inherited for it, and presentation values of it and its ancestors (so at most 262,144 elements or 64 MiB of data), including every copy that a `use` inside never-drawn definitions builds | 256 MiB | before conversion |
 | Style-rule checks (rules × elements) | 2^27 | before conversion, and while matching |
 | Style parsing (declarations × bytes of their style sheet or `style` attribute), since usvg's CSS parser counts each declaration's position from the start of its text | 2^32 | before parsing styles |
 | Text layout: for every line of every drawn `text` element (each `use` again), text runs × bytes plus bytes² / 512 (/ 128 for a line of two runs or more), about 140 ns a unit | 2^24 (about 2 s) | before conversion |
@@ -90,10 +90,16 @@ Expansion counts what usvg instantiates: each `use` target again, marker content
 per vertex (bounded by the shape's numbers), and pattern, clip-path, mask, filter and
 `feImage` content once per referring element, with references from presentation
 attributes, `style` attributes, inherited `fill`/`stroke`/`marker-*`, `context-fill`
-and style sheets matched with usvg's own selector library. The href usvg follows wins:
+and style sheets matched with usvg's own selector library. usvg also builds every `use`
+where it stands, inside definitions that are never drawn too; the content of those
+definitions and every copy such a `use` makes, nested `use` elements multiplying them,
+count as elements with their attributes, text and style-rule declarations, so `use`
+elements doubling a `text` of 4,000 letters at 17 levels of an unused `defs` (5 KB) are
+refused instead of taking 560 MiB. The href usvg follows wins:
 an unprefixed `href` before `xlink:href`, in any attribute order. Reference cycles are
-refused ("This SVG is invalid: the reference on line N leads back to itself."), except
-a marker within its own content, which usvg skips. A repeated ID and a reference to a
+refused ("This SVG is invalid: the reference on line N leads back to itself."), also
+between `use` elements in unused definitions, except a marker within its own content,
+which usvg skips. A repeated ID and a reference to a
 missing element do not refuse the document: usvg ignores what it cannot resolve. Each
 reference counts as its `url(#id)` text for every element it is looked up or inherited
 for, and for every element that has its ID, so thousands of equal IDs referred to
@@ -123,8 +129,8 @@ taking 5 or 2.2 seconds (13.4 s for 10,000 runs, 32 s for a letter and a `tspan`
 usvg finds the target of a `tref` by searching the whole document for its ID, every time
 it builds the `tref`: where it stands, and again for each `use` that copies it or an
 ancestor, also inside definitions that are never drawn. The `tref` bound counts those
-builds over every `use`, as many times as nested `use` elements multiply them (a `tref`
-that a `use` cycle reaches counts without limit), and charges each build the document's
+builds over every `use`, as many times as nested `use` elements multiply them (a `use`
+cycle is refused), and charges each build the document's
 nodes, whatever text it copies. A few `tref` elements cost nothing noticeable; 50,000 that
 copy an empty element at the end of an 850 KB document are refused instead of taking 5.8
 seconds.

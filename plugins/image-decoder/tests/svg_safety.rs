@@ -290,6 +290,52 @@ fn expansion_limit(error: &io::Error) -> bool {
                 references and inherited values are expanded, the limit for SVG images."
 }
 
+/// usvg builds every `use` into its own tree, also inside definitions that are never
+/// drawn, which the reference walk did not reach: a `text` of 4,000 letters doubled by
+/// `use` at each of 17 levels of an unused `defs` (5 KB) took 0.9 s and 560 MiB, twice that
+/// per further level, up to usvg's own limit of a million nodes. Those copies now count
+/// against the converted-tree bound, and a `use` cycle there is refused like a drawn one.
+#[test]
+fn use_copies_inside_unused_definitions_count_against_the_tree_bound() {
+    let chain = |levels: usize, leaf: &str| {
+        let mut defs = format!(r#"<g id="l0">{leaf}</g>"#);
+        for level in 1..levels {
+            let below = level - 1;
+            defs.push_str(&format!(
+                r##"<g id="l{level}"><use href="#l{below}"/><use href="#l{below}"/></g>"##
+            ));
+        }
+        format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><defs>{defs}</defs><rect width="5" height="5"/></svg>"#
+        )
+    };
+    let text = format!("<text>{}</text>", "a".repeat(4_000));
+    for document in [chain(17, &text), chain(18, "<rect/>")] {
+        let start = std::time::Instant::now();
+        let error = with_note(&document).expect_err("copies over the tree bound");
+        assert!(expansion_limit(&error), "{error}");
+        assert!(start.elapsed() < std::time::Duration::from_secs(1));
+    }
+    let cycle = refusal(
+        r##"<svg xmlns="http://www.w3.org/2000/svg">
+<defs><g id="g"><use href="#g"/></g></defs><rect width="5" height="5"/></svg>"##,
+    );
+    assert_eq!(
+        cycle.to_string(),
+        "This SVG is invalid: the reference on line 2 leads back to itself."
+    );
+    // A small library of unused symbols that use one another is drawn.
+    let library = format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><defs><path id="p" d="M0 0h4v4z"/>{}</defs><rect width="5" height="5"/></svg>"##,
+        (0..200)
+            .map(|index| format!(
+                r##"<symbol id="s{index}"><use href="#p"/><use href="#p"/></symbol>"##
+            ))
+            .collect::<String>()
+    );
+    assert!(with_note(&library).is_ok());
+}
+
 /// usvg parses an inherited or style-rule value again for every element it applies to, and
 /// keeps the parsed list for each: a `stroke-dasharray` of 20,000 numbers inherited by
 /// 20,000 paths (400 KB) took 8.4 s, and a `font-family` of 10,000 names inherited by

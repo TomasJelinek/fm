@@ -6,8 +6,8 @@
 //! event attributes (never run), HTML in `foreignObject` (its `switch` fallback is drawn),
 //! and links to other files or URLs (never opened). A document that is not well-formed
 //! or exceeds a bound is refused with the exact reason and bound: `document` checks the
-//! source, `references` the expansion of references before conversion (with
-//! `text_layout` for text and `tref` for usvg's `tref` lookups), and
+//! source, `references` the expansion of references before conversion (with `builds` for
+//! what usvg builds, `text_layout` for text and `tref` for its `tref` lookups), and
 //! `render_cost` the drawing buffers and work before rendering.
 use crate::Decoded;
 use image::RgbaImage;
@@ -18,6 +18,7 @@ use std::{
     sync::Arc,
 };
 
+mod builds;
 mod document;
 mod embedded;
 mod references;

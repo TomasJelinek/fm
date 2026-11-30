@@ -23,7 +23,7 @@
 //! too: every element with a referenced ID that it examines, every missing reference and
 //! every reference it copies into an inherited list, once per element.
 use super::{
-    Omission,
+    Omission, builds,
     document::{SVG_NAMESPACE, limit},
     text_layout::TextLayout,
     tref,
@@ -99,9 +99,23 @@ fn reference_bytes(id: &str) -> u64 {
 /// Walk the document as usvg instantiates it. Fails with the exact bound that is exceeded.
 pub(super) fn check(document: &Document<'_>) -> io::Result<Census> {
     let mut walk = Walk::new(document)?;
-    tref::check(document, &walk.ids)?;
     let context = walk.blank();
     walk.visit(document.root_element(), &context, Reached::Structure, 0)?;
+    // usvg also builds what the walk does not reach: definitions where they stand and
+    // everything a `use` inside them copies, each copy with its attributes, text and
+    // copied style-rule declarations.
+    let builds = builds::count(document, &walk.ids).map_err(|node| cycle(document, node))?;
+    tref::check(document, &builds)?;
+    for node in document.descendants().filter(Node::is_element) {
+        let hidden = builds.hidden[node.id().get_usize()];
+        if hidden > 0
+            && let Some(name) = known(node)
+        {
+            let copied = walk.declared(node)?.copied;
+            let data = data_bytes(node, name).saturating_add(copied);
+            walk.charge(hidden, data.saturating_mul(hidden))?;
+        }
+    }
     // usvg copies style-rule declarations onto every element it keeps, also definitions
     // that nothing refers to, which the walk does not reach.
     if !walk.rules.is_empty() {
@@ -855,7 +869,7 @@ impl<'a, 'input> Walk<'a, 'input> {
 }
 
 /// The element's name when usvg converts it: SVG namespace (or none) and a known name.
-fn known<'a>(node: Node<'a, '_>) -> Option<&'a str> {
+pub(super) fn known<'a>(node: Node<'a, '_>) -> Option<&'a str> {
     if !node
         .tag_name()
         .namespace()
@@ -923,7 +937,7 @@ fn known<'a>(node: Node<'a, '_>) -> Option<&'a str> {
 }
 
 /// Elements drawn only through a reference, never where they stand.
-fn definition(name: &str) -> bool {
+pub(super) fn definition(name: &str) -> bool {
     matches!(
         name,
         "clipPath"
