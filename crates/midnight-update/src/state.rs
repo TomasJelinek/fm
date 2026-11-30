@@ -21,6 +21,10 @@ pub struct CheckState {
     pub skipped: Option<String>,
 }
 
+/// Reads of a file that another save is replacing are tried this often, this far apart.
+const RETRIES: u32 = 20;
+const RETRY_PAUSE: std::time::Duration = std::time::Duration::from_millis(5);
+
 #[derive(Clone, Debug)]
 pub struct StateStore {
     path: PathBuf,
@@ -33,12 +37,28 @@ impl StateStore {
         }
     }
 
+    /// The saved state; the defaults when nothing was saved or the file is unreadable.
+    ///
+    /// On Windows a file that another save replaces at this moment can refuse to open for
+    /// a moment (access denied while the replaced file is delete-pending, or a sharing
+    /// violation). Read as "nothing saved", the next save would drop what was saved, such
+    /// as **Skip this version**; so only a missing file means that, and another failure is
+    /// read again for up to about 100 ms.
     pub fn load(&self) -> CheckState {
-        fs::read(&self.path)
-            .ok()
-            .filter(|text| text.len() < 64 * 1024)
-            .and_then(|text| serde_json::from_slice(&text).ok())
-            .unwrap_or_default()
+        for attempt in 1..=RETRIES {
+            match fs::read(&self.path) {
+                Ok(text) => {
+                    return Some(text)
+                        .filter(|text| text.len() < 64 * 1024)
+                        .and_then(|text| serde_json::from_slice(&text).ok())
+                        .unwrap_or_default();
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => break,
+                Err(_) if attempt < RETRIES => std::thread::sleep(RETRY_PAUSE),
+                Err(_) => break,
+            }
+        }
+        CheckState::default()
     }
 
     pub fn save(&self, state: &CheckState) {

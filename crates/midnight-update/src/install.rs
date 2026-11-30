@@ -259,11 +259,27 @@ pub(crate) fn write_json(path: &Path, value: &impl Serialize) -> io::Result<()> 
     let (partial, mut file) = create_partial(path)?;
     let written = file.write_all(&text).and_then(|()| file.sync_all());
     drop(file);
-    let result = written.and_then(|()| fs::rename(&partial, path));
+    let result = written.and_then(|()| replace(&partial, path));
     if result.is_err() {
         let _ = fs::remove_file(&partial);
     }
     result
+}
+
+/// Rename `partial` over `path`. On Windows a reader that holds `path` at this moment (the
+/// other window loading it, or a scanner) can refuse the replacement for a moment: that is
+/// tried again for up to about 100 ms rather than losing the save.
+fn replace(partial: &Path, path: &Path) -> io::Result<()> {
+    let mut attempt = 0;
+    loop {
+        match fs::rename(partial, path) {
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied && attempt < 20 => {
+                attempt += 1;
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            result => return result,
+        }
+    }
 }
 
 /// Names the partial files of `write_json` within this process.
