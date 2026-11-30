@@ -281,6 +281,44 @@ fn discovery_filters_credential_and_unsupported_targets_without_exposing_them() 
 }
 
 #[test]
+fn a_long_run_of_other_services_before_an_smb_entry_is_skipped_not_refused() {
+    let fake = Fake::default();
+    for index in 0..1000 {
+        fake.entries.borrow_mut().push_back(Entry {
+            uri: format!("sftp://host{index}/").into_bytes(),
+            display: "Other service".into(),
+        });
+    }
+    fake.entries.borrow_mut().push_back(Entry {
+        uri: b"smb://nas/".to_vec(),
+        display: "NAS".into(),
+    });
+    let mut cursor = backend::begin(&fake, &Linux::root().target, &context(&|| false)).unwrap();
+    let row = backend::next(&fake, &mut cursor, &context(&|| false))
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.target.key, b"smb://nas/");
+    // The deadline still ends a run that never reaches a supported entry.
+    for index in 0..10 {
+        fake.entries.borrow_mut().push_back(Entry {
+            uri: format!("sftp://late{index}/").into_bytes(),
+            display: "Other service".into(),
+        });
+    }
+    let mut cursor = backend::begin(&fake, &Linux::root().target, &context(&|| false)).unwrap();
+    let expired = Context {
+        cancelled: &|| false,
+        deadline: Instant::now() - Duration::from_secs(1),
+    };
+    assert_eq!(
+        backend::next(&fake, &mut cursor, &expired)
+            .unwrap_err()
+            .code,
+        ErrorCode::TimedOut
+    );
+}
+
+#[test]
 fn discovery_keeps_wsdd_root_while_filtering_other_wsdd_addresses() {
     let fake = Fake::default();
     for uri in [

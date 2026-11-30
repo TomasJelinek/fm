@@ -42,8 +42,10 @@ pub(super) fn next<B: Backend>(
     cursor: &mut B::Cursor,
     context: &Context<'_>,
 ) -> Result<Option<Record>, Failure> {
-    // Bound work even when an external provider sends a stream of unsupported rows.
-    for _ in 0..128 {
+    // Rows of other services (sftp, WebDAV, FTP, AFP, NFS) are skipped without being
+    // kept, so a long run of them before an SMB entry only costs time: the listing's
+    // deadline and cancellation, checked for every row, bound it.
+    loop {
         context.check()?;
         let Some(entry) = backend.next(cursor, context)? else {
             return Ok(None);
@@ -74,10 +76,6 @@ pub(super) fn next<B: Backend>(
             display,
         }));
     }
-    Err(Failure::new(
-        ErrorCode::ResourceLimit,
-        "Too many unsupported network discovery records.",
-    ))
 }
 pub(super) fn activate<B: Backend>(
     backend: &B,
