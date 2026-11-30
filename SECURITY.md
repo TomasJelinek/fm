@@ -1750,7 +1750,10 @@ only it dispatches; it never holds a prepared read longer than one bounded poll,
 winit's reads never wait on it. Incoming offers are taken only as `text/uri-list` from
 sources that permit Copy; the list is read through a pipe of at most 256 MiB within 5
 seconds and decoded and admitted exactly like an X11 drop, against the destination
-still published at the drop position. Outgoing drags offer `text/uri-list` with the
+still published at the drop position. A drop of the application's own drag on its own
+window takes the outgoing list directly instead of through the pipe (the source and the
+drop run on one thread), with the same decoding, admission and withholding before the
+earliest drop time. Outgoing drags offer `text/uri-list` with the
 Copy action and write the list within 5 seconds; a target that never finishes leaves
 the drag unconfirmed. `finish` is sent only when the compositor settled on Copy, as
 the protocol requires. Offers and their announced types are bounded. This transport
