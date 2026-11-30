@@ -17,10 +17,16 @@ struct CallbackGate(Mutex<Option<ChangeCallback>>);
 
 impl CallbackGate {
     fn signal(&self, mask: u32) {
-        if mask != 0
-            && let Ok(callback) = self.0.lock()
-            && let Some(callback) = callback.as_ref()
-        {
+        if mask == 0 {
+            return;
+        }
+        // A callback that panicked poisoned the gate; the service counts that as
+        // delivered and keeps watching, so later changes are still delivered.
+        let callback = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(callback) = callback.as_ref() {
             callback(mask);
         }
     }
@@ -161,6 +167,25 @@ mod tests {
         while receiver.recv_timeout(Duration::from_millis(80)).is_ok() {
             assert!(Instant::now() < deadline, "watch did not become quiet");
         }
+    }
+
+    #[test]
+    fn a_panicking_callback_does_not_silence_later_changes() {
+        let calls = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let counted = calls.clone();
+        let gate = CallbackGate(Mutex::new(Some(Arc::new(move |_| {
+            if counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                panic!("consumer callback panic");
+            }
+        }))));
+        // The service catches the panic as `deliver` does; it poisons the gate's mutex.
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| gate.signal(1)));
+        assert!(caught.is_err());
+        gate.signal(1);
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+        gate.cancel();
+        gate.signal(1);
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
 
     #[test]

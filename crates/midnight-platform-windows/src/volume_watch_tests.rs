@@ -31,6 +31,34 @@ fn only_volume_arrival_and_removal_are_drive_changes() {
     assert!(!is_volume_change(DBT_DEVICEARRIVAL as WPARAM, ptr::null()));
 }
 
+#[test]
+fn a_panicking_callback_does_not_unwind_into_the_window_procedure() {
+    let calls = Arc::new(Mutex::new(0));
+    let counted = calls.clone();
+    STATE.with_borrow_mut(|state| {
+        *state = Some(State {
+            changed: Arc::new(move |_| {
+                *counted
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) += 1;
+                panic!("consumer callback panic");
+            }),
+            mask: 0,
+            shell: 0,
+        })
+    });
+    // `procedure` calls `signal`; a panic escaping it would abort the process there.
+    signal(Source::Shell);
+    signal(Source::Broadcast);
+    STATE.with_borrow_mut(|state| *state = None);
+    assert_eq!(
+        *calls
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+        2
+    );
+}
+
 type Hints = Arc<Mutex<Vec<(Instant, Source)>>>;
 
 fn recording() -> (Hints, Arc<dyn Fn(Source) + Send + Sync>) {

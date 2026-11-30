@@ -269,9 +269,11 @@ fn signal(source: Source) {
             (source != Source::Poll || changed).then(|| state.changed.clone())
         })
     });
-    // Called outside the state borrow, so a callback cannot re-enter it.
+    // Called outside the state borrow, so a callback cannot re-enter it. A panic must
+    // not unwind out of the `extern "system"` window procedure, which would abort the
+    // process; like the folder watch service, a panicking callback counts as delivered.
     if let Some(callback) = callback {
-        callback(source);
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| callback(source)));
     }
 }
 

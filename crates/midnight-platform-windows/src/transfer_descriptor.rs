@@ -44,6 +44,11 @@ pub(super) fn checked(storage: &[u64], length: usize) -> io::Result<()> {
         if offset == 0 {
             continue;
         }
+        // The walk reads SIDs and ACLs through typed pointers (`AclSize`, ACE headers,
+        // sub-authorities), which must be aligned: Windows writes them DWORD-aligned.
+        if !offset.is_multiple_of(4) {
+            return Err(invalid("a part is misaligned"));
+        }
         let Some(part) = bytes
             .get(offset as usize..)
             .filter(|part| part.len() >= PART_HEADER)
@@ -164,5 +169,27 @@ mod tests {
         let at = dacl(&mut storage);
         bytes(&mut storage)[at] = 0x7f;
         assert!(checked(&storage, length).is_err());
+    }
+
+    #[test]
+    fn a_misaligned_part_is_refused_before_it_is_walked() {
+        let (mut storage, _) = descriptor();
+        // SAFETY: as in `checked`.
+        let used = unsafe { GetSecurityDescriptorLength(storage.as_ptr().cast_mut().cast()) };
+        let used = used as usize;
+        let at = dacl(&mut storage);
+        assert_ne!(at, 0, "the fixture has a DACL");
+        // The DACL and every part after it one byte later, their offsets moved with them:
+        // every part is still in bounds and well formed, only misaligned.
+        storage.push(0);
+        let bytes = bytes(&mut storage);
+        bytes.copy_within(at..used, at + 1);
+        for field in [4, 8, 12, 16] {
+            let offset = u32::from_le_bytes(bytes[field..field + 4].try_into().unwrap());
+            if offset as usize >= at {
+                bytes[field..field + 4].copy_from_slice(&(offset + 1).to_le_bytes());
+            }
+        }
+        assert!(checked(&storage, used + 1).is_err());
     }
 }

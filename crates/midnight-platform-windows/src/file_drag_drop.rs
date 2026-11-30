@@ -94,10 +94,12 @@ impl Session {
             )
         } == 0
         {
+            // Read SetPropW's error before RevokeDragDrop's own calls replace it.
+            let failure = error(io::Error::last_os_error());
             unsafe {
                 let _ = RevokeDragDrop(HWND(hwnd));
             }
-            return Err(error(io::Error::last_os_error()));
+            return Err(failure);
         }
         Ok(Self {
             host,
