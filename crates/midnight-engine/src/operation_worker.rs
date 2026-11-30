@@ -38,6 +38,8 @@ pub(super) struct Job {
     pub(super) metadata_covered: Vec<bool>,
     /// A confirmed empty file replaces the existing one through this service.
     replace_existing: Option<Arc<dyn TransferService>>,
+    /// Root permission for a denied Rename or permanent Delete, set on confirmation.
+    pub(super) elevation: Option<Arc<dyn midnight_core::ElevatedDirectoryService>>,
     // Release serialization only after all native pins and provider owners close.
     mutation_permit: Option<tokio::sync::OwnedSemaphorePermit>,
 }
@@ -243,6 +245,7 @@ fn new_job(
         _captured_metadata: None,
         metadata_covered: vec![],
         replace_existing: None,
+        elevation: None,
         mutation_permit: None,
         preview: OperationPreview {
             id,

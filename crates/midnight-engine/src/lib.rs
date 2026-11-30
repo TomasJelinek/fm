@@ -12,6 +12,7 @@ mod checksum_actor;
 mod clipboard;
 mod clipboard_text;
 mod comparator_policy_lifetime;
+mod elevated_changes;
 pub use comparator_policy_lifetime::{
     ComparisonPolicy, ComparisonPolicyPinError, ComparisonPolicySource,
 };
@@ -749,6 +750,7 @@ impl EngineServices {
                 mutation: self.mutations,
                 locale: self.locale.clone(),
                 transfer: self.transfers.clone(),
+                elevation: self.elevation.clone(),
             },
             snapshots.clone(),
             self.outbox.clone(),

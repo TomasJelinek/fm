@@ -395,6 +395,8 @@ pub(crate) struct Services {
     pub(crate) locale: Option<Arc<dyn LocaleService>>,
     /// Safe replacement for a confirmed empty file over an existing one.
     pub(crate) transfer: Option<Arc<dyn TransferService>>,
+    /// Root permission for a denied Rename or permanent Delete (`elevated_changes.rs`).
+    pub(crate) elevation: Option<Arc<dyn midnight_core::ElevatedDirectoryService>>,
 }
 
 async fn run(
@@ -450,6 +452,7 @@ async fn run(
                         if let Err(error) = job.confirm_with(name, replace_existing, services.transfer.clone()) {
                             disposing.spawn(job.status.clone(), job.failure(error));
                         } else {
+                            job.elevation = services.elevation.clone();
                             // Empty unless the confirmed change touches an existing entry.
                             job.predecessors = predecessors;
                             job.set_state(OperationState::Queued);

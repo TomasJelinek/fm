@@ -37,6 +37,7 @@ impl Mutations {
                 mutation: Some(Arc::new(midnight_platform::LocalFileSystem::new(None))),
                 locale: None,
                 transfer: None,
+                elevation: None,
             },
             snapshots,
             Outbox {

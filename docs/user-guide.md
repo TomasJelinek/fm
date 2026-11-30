@@ -345,13 +345,25 @@ and folders open without asking again. It never saves the password to disk, and 
 never offers it to another device. If the device later rejects it, for example
 because the password changed, the dialog asks again.
 
+On Linux, a **Rename** or a permanent **Delete** (Shift+Delete) that is denied asks for
+root permission through the same helper and polkit: the system's own password prompt
+appears, and once you authenticate the change is made as root. One prompt serves the
+whole job in that folder and the folders inside it. Cancelling the prompt ends the
+attempt, and the job does not ask again; the failure then offers Retry, Skip and Cancel
+as usual. A denied **Delete** to the Trash never asks, since root would delete the item
+instead of moving it to your Trash: use Shift+Delete. The root helper never follows a
+link, renames without replacing an existing name, and does not delete into a drive
+mounted inside the folder
+([changes with root permission](../SECURITY.md#changes-with-root-permission)). Windows
+does not offer this.
+
 Folders that you may not read offer **Retry with authorization**: a listing through
 Windows UAC or Linux polkit (`pkexec` and a desktop authentication agent) by
 `midnight-elevated-listing`, the [elevated listing helper](glossary.md#elevated-listing-helper), which the build helpers build beside the host. One
 consent covers the folder you authorized and the folders inside it for a while (see
-below). The helper lists folders only, never anything outside the folder you authorized,
-loads no plugins, and does not open or read files, elevate file operations, change
-permissions or store passwords
+below). For a listing the helper lists folders only, never anything outside the folder you
+authorized, loads no plugins, and does not open or read files, change permissions or store
+passwords
 ([authorization boundary](../SECURITY.md#directory-authorization-helper)). Because it runs
 as Administrator or root, the host uses it only from beside the running `midnight-explorer`,
 and only where no other account can change it:

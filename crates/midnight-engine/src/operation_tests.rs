@@ -13,6 +13,8 @@ use tokio::sync::mpsc;
 
 #[path = "delete_decision_tests.rs"]
 mod decisions;
+#[path = "elevated_change_tests.rs"]
+mod elevated;
 #[path = "delete_pause_tests.rs"]
 mod pause;
 #[path = "operation_residue_tests.rs"]
@@ -379,6 +381,18 @@ impl Harness {
         path: PathBuf,
         entries: Arc<[Entry]>,
     ) -> Self {
+        Self::serving_elevated(kind, service, transfer, path, entries, None)
+    }
+
+    /// [`Self::serving`] with root permission for denied changes.
+    fn serving_elevated(
+        kind: MutationKind,
+        service: Option<Arc<dyn MutationService>>,
+        transfer: Option<Arc<dyn TransferService>>,
+        path: PathBuf,
+        entries: Arc<[Entry]>,
+        elevation: Option<Arc<dyn midnight_core::ElevatedDirectoryService>>,
+    ) -> Self {
         let source = VisibleDirectory {
             pane: PaneId::Left,
             navigation: NavigationId(1),
@@ -411,6 +425,7 @@ impl Harness {
                 mutation: Some(service.unwrap_or_else(|| Arc::new(FakeService(calls.clone())))),
                 locale: None,
                 transfer,
+                elevation,
             },
             snapshots,
             Outbox {

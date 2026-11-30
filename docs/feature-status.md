@@ -148,7 +148,11 @@ How to read it:
   that lead elsewhere; the listing stays shown, unwatched, and file actions inside stay
   denied; after the authorization ends, Refresh offers the retry again (tree disclosure
   and folder sizes are not covered; actual UAC/polkit consent of a session is verified
-  manually only). Builds that record the shipped helper's
+  manually only); on Linux a denied Rename or permanent Delete asks for root permission
+  (polkit) and makes the change as root, one prompt per folder and job, never for the
+  Trash ([changes with root permission](../SECURITY.md#changes-with-root-permission);
+  tested as an ordinary user, with a stand-in for the prompt; actual polkit consent not
+  yet verified). Builds that record the shipped helper's
   digest also allow it from a per-user installation; release packaging does not record
   it yet.
 - **Open:** the startup tab restore replaces a panel that already shows the saved

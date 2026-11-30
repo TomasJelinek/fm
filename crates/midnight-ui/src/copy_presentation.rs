@@ -228,6 +228,18 @@ pub(crate) fn delete_failure_details(failure: &DeleteFailure) -> String {
              takes it, Skip to keep it, or use Shift+Delete to delete it permanently.",
         );
     }
+    // A permanent Delete asks for root permission when it is denied (Linux); moving to the
+    // Trash never does, since root would delete the item instead.
+    if cfg!(target_os = "linux")
+        && failure.mode == DeleteMode::Trash
+        && failure.error.kind == std::io::ErrorKind::PermissionDenied
+        && !failure.error.is_trash_unavailable()
+    {
+        detail.push_str(
+            "\n\nShift+Delete deletes it permanently instead, and asks for root permission \
+             when it is needed.",
+        );
+    }
     append_split_path(&mut detail, "Item", &failure.error.path);
     detail
 }

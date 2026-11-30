@@ -1,5 +1,8 @@
 //! Delete jobs pause on each failure until the user decides, then go on with every
-//! remaining entry and target. Retry repeats the failed step. Skip leaves that entry
+//! remaining entry and target. A permanent Delete that is denied asks the system for root
+//! permission first (Linux, `elevated_changes.rs`): granted, it deletes the rest of that
+//! target with it, and later denials of the job use the same permission; refused or not
+//! available, the failure is asked about as any other. Retry repeats the failed step. Skip leaves that entry
 //! (the provider then keeps the folders that contain it, and the target says so once,
 //! not as more errors). Skip all errors skips the job's later failures without asking.
 //! Cancel ends the job and keeps what is left. The last target failing as a whole in a
@@ -183,6 +186,14 @@ pub(super) fn execute(job: Job, outbox: Outbox) -> OperationProgress {
     let mut kept = Vec::new();
     let mut kept_more = 0_usize;
     let mut decided = false;
+    // A Trash is never emptied with root permission: only a permanent Delete uses it.
+    let mut authorization = crate::elevated_changes::Authorization::new(
+        job.elevation
+            .clone()
+            .filter(|_| mode == DeleteMode::Permanent),
+    );
+    // Targets deleted with root permission report no removed entries.
+    let mut elevated = false;
     let mut decider = Decider {
         job: &job,
         outbox: &outbox,
@@ -204,6 +215,9 @@ pub(super) fn execute(job: Job, outbox: Outbox) -> OperationProgress {
         job.store_progress(&mut progress);
         decider.skipped_inside = false;
         loop {
+            // A denial inside the target that root permission may overcome: the provider
+            // stops this target, and the rest of it is deleted with that permission.
+            let mut denied = None;
             let shared = RefCell::new(&mut progress);
             let result = target.delete_with_decisions(
                 mode,
@@ -230,6 +244,10 @@ pub(super) fn execute(job: Job, outbox: Outbox) -> OperationProgress {
                     status.current_path = progress.current_path.clone();
                 },
                 &mut |failure| {
+                    if authorization.applies(&failure.error) && !job.cancel.is_cancelled() {
+                        denied = Some(failure.error);
+                        return DeleteFailureChoice::Cancel;
+                    }
                     decided = true;
                     let inside = failure.error.path != path;
                     match decider.decide(&shared, failure.error, failure.can_retry) {
@@ -242,6 +260,40 @@ pub(super) fn execute(job: Job, outbox: Outbox) -> OperationProgress {
                     }
                 },
             );
+            let denied = match denied {
+                Some(denied) if !job.cancel.is_cancelled() => Some(denied),
+                _ => match &result {
+                    Err(error) if authorization.applies(error) && !job.cancel.is_cancelled() => {
+                        Some(error.clone())
+                    }
+                    _ => None,
+                },
+            };
+            if let Some(denied) = denied {
+                match authorization.delete(&path, &denied, &job.cancel) {
+                    Ok(()) => {
+                        progress.completed += 1;
+                        elevated = true;
+                        break;
+                    }
+                    Err(error) if job.cancel.is_cancelled() => {
+                        progress.failed += 1;
+                        if progress.errors.len() < 16 {
+                            progress.errors.push(error);
+                        }
+                        break 'targets;
+                    }
+                    Err(error) => {
+                        decided = true;
+                        let can_retry = retryable(&error);
+                        match decider.decide(&RefCell::new(&mut progress), error, can_retry) {
+                            Decided::Retry => continue,
+                            Decided::Skip => break,
+                            Decided::Cancel => break 'targets,
+                        }
+                    }
+                }
+            }
             match result {
                 Ok(done) => {
                     if done.skipped == 0 {
@@ -303,6 +355,7 @@ pub(super) fn execute(job: Job, outbox: Outbox) -> OperationProgress {
     }
     if progress.completed == progress.total
         && progress.failed == residues
+        && !elevated
         && progress.discovery.state == DiscoveryState::Complete
         && progress.discovery.scope == DiscoveryScope::Recursive
         && progress.discovery.entries() != Some(progress.processed_entries)

@@ -1,5 +1,6 @@
-//! Polkit launches one read-only helper over an authenticated, private Unix socket. After its
-//! first listing the helper serves the authorization session over the same socket.
+//! Polkit launches one helper over an authenticated, private Unix socket. After its first
+//! request the helper serves the authorization session over the same socket: a listing
+//! session only lists, a change session only renames and deletes (`linux_changes.rs`).
 use crate::{
     Cause, HelperDigest, helper,
     protocol::{self, Reply, Request},
@@ -31,7 +32,10 @@ use std::{
 
 #[path = "linux_listing.rs"]
 mod listing;
-pub(crate) use listing::{Location, list_directory, open_directory};
+pub(crate) use listing::{Directory, Location, list_directory, open_directory};
+#[path = "linux_changes.rs"]
+mod changes;
+pub(crate) use changes::{delete_in, rename_in};
 
 const TIMEOUT: Duration = protocol::REQUEST_TIMEOUT;
 const TICK: Duration = Duration::from_millis(10);

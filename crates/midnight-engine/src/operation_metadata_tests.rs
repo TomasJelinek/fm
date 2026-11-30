@@ -73,6 +73,7 @@ impl Harness {
                 mutation: Some(Arc::new(LocalFileSystem::new(None))),
                 locale,
                 transfer: None,
+                elevation: None,
             },
             snapshots,
             Outbox {

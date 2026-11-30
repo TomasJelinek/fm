@@ -5,6 +5,10 @@
 //! cannot lead elsewhere. Folders are listed from enumeration metadata through the open
 //! handle; no entry is opened and no file is read. The process has no plugin or shell entry
 //! point.
+//!
+//! A change session (Linux) begins with `Change` instead: it lists nothing, and renames or
+//! deletes only items named by a plain name in a folder that it covers, through that folder's
+//! open descriptor (`native::rename_in`, `native::delete_in`).
 use crate::{
     native,
     protocol::{self, Failure, FailureKind, Reply, Request, WireEntry},
@@ -37,10 +41,12 @@ struct Root {
     location: native::Location,
 }
 
-/// One session's state: no folder until the first listing succeeded.
+/// One session's state: no folder until the first listing (or change request) succeeded.
 #[derive(Default)]
 pub(crate) struct Session {
     root: Option<Root>,
+    /// A change session: it renames and deletes, and lists nothing.
+    changes: bool,
 }
 
 /// A request for a folder that is not the authorized folder or inside it.
@@ -68,25 +74,93 @@ pub(crate) fn within_by_name(root: &Path, path: &Path) -> bool {
     names.all(|name| matches!(name, Component::Normal(_)))
 }
 
+/// A request that this session's kind does not serve.
+fn wrong_kind() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidInput,
+        "This authorization does not cover that operation.",
+    )
+}
+
+/// The failure that a reply carries for `error`.
+fn failure(error: io::Error) -> Failure {
+    Failure {
+        kind: if error.get_ref().is_some_and(|inner| inner.is::<Outside>()) {
+            FailureKind::Outside
+        } else if error.kind() == io::ErrorKind::PermissionDenied {
+            FailureKind::Denied
+        } else {
+            FailureKind::Other
+        },
+        message: error.to_string().chars().take(2048).collect(),
+    }
+}
+
 impl Session {
     /// Whether the first listing established the session.
     pub(crate) fn established(&self) -> bool {
         self.root.is_some()
     }
 
+    /// Serve one request other than `Close`.
+    pub(crate) fn serve(&mut self, request: Request, cancel: &Cancellation) -> Reply {
+        let result = match request {
+            Request::List(path) if !self.changes => return self.list(&path, cancel),
+            Request::Change(path) if !self.established() => {
+                self.begin_changes(&path).map(|()| Vec::new())
+            }
+            Request::Rename { folder, from, to } if self.changes => self
+                .changed_folder(&folder)
+                .and_then(|directory| native::rename_in(&directory, &from, &to))
+                .map(|()| Vec::new()),
+            Request::Delete { folder, name } if self.changes => self
+                .changed_folder(&folder)
+                .and_then(|directory| native::delete_in(&directory, &name, cancel))
+                .map(|()| Vec::new()),
+            _ => Err(wrong_kind()),
+        };
+        Reply {
+            session: self.established(),
+            result: result.map_err(failure),
+        }
+    }
+
+    /// Make the folder named by `path` the change session's root.
+    fn begin_changes(&mut self, path: &[u8]) -> io::Result<()> {
+        if !cfg!(target_os = "linux") {
+            return Err(wrong_kind());
+        }
+        let path = native::decode_path(path)?;
+        if !path.is_absolute() {
+            return Err(protocol::invalid("The authorized folder must be absolute"));
+        }
+        let directory = native::open_directory(&path)?;
+        self.root = Some(Root {
+            requested: path,
+            location: directory.location()?,
+        });
+        self.changes = true;
+        Ok(())
+    }
+
+    /// The folder named by `path`, opened, when the change session covers it.
+    fn changed_folder(&self, path: &[u8]) -> io::Result<native::Directory> {
+        let root = self.root.as_ref().ok_or_else(wrong_kind)?;
+        let path = native::decode_path(path)?;
+        if !path.is_absolute() || !within_by_name(&root.requested, &path) {
+            return Err(outside());
+        }
+        let directory = native::open_directory(&path)?;
+        if !root.location.contains(&directory.location()?) {
+            return Err(outside());
+        }
+        Ok(directory)
+    }
+
     /// List the folder named by the native `path`. The first successful listing makes its
     /// folder the session's root, if the system can tell where that folder is.
     pub(crate) fn list(&mut self, path: &[u8], cancel: &Cancellation) -> Reply {
-        let result = self.collect(path, cancel).map_err(|error| Failure {
-            kind: if error.get_ref().is_some_and(|inner| inner.is::<Outside>()) {
-                FailureKind::Outside
-            } else if error.kind() == io::ErrorKind::PermissionDenied {
-                FailureKind::Denied
-            } else {
-                FailureKind::Other
-            },
-            message: error.to_string().chars().take(2048).collect(),
-        });
+        let result = self.collect(path, cancel).map_err(failure);
         Reply {
             session: self.established(),
             result,
@@ -174,9 +248,9 @@ pub(crate) fn serve_session(
     let mut wait = first.min(end);
     loop {
         requester.set_deadline(wait);
-        let path = match protocol::read_request(requester) {
-            Ok(Request::List(path)) => path,
+        let request = match protocol::read_request(requester) {
             Ok(Request::Close) => return Ok(()),
+            Ok(request) => request,
             // Between requests, a requester that left or an idle or expired session ends it.
             Err(error)
                 if session.established()
@@ -195,8 +269,10 @@ pub(crate) fn serve_session(
             wait
         };
         requester.set_deadline(deadline);
+        // A change that the requester gives up on ends this process with it; what it already
+        // changed stays changed, as after any interrupted delete.
         let watch = requester.watch(deadline, &cancel)?;
-        let reply = session.list(&path, &cancel);
+        let reply = session.serve(request, &cancel);
         // Stop watching before the reply is written: afterwards the requester may close.
         drop(watch);
         protocol::write_reply(requester, &reply)?;

@@ -8,9 +8,11 @@ use crate::{
     trusted_helper,
 };
 use midnight_core::{
-    Cancellation, ElevatedListingSession, Entry, EntryId, EntryKind, FsError, SessionListingError,
+    Cancellation, ElevatedChangeSession, ElevatedListingSession, Entry, EntryId, EntryKind,
+    FsError, SessionListingError,
 };
 use std::{
+    ffi::OsStr,
     io,
     path::{Component, Path, PathBuf},
     sync::{Mutex, MutexGuard, TryLockError},
@@ -51,6 +53,56 @@ pub(crate) fn open(
         started + protocol::LIFETIME.saturating_sub(MARGIN),
         protocol::IDLE_TIMEOUT.saturating_sub(MARGIN),
     ))))
+}
+
+/// Ask for authorization to rename and delete items in `root` and the folders inside it,
+/// and keep it as a change session.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn open_changes(
+    root: &Path,
+    cancel: &Cancellation,
+    shipped: Option<&HelperDigest>,
+) -> io::Result<Box<dyn ElevatedChangeSession>> {
+    if cancel.is_cancelled() {
+        return Err(cancelled());
+    }
+    if !root.is_absolute() {
+        return Err(protocol::invalid("The authorized folder must be absolute"));
+    }
+    let helper = trusted_helper(shipped)?;
+    let started = Instant::now();
+    let request = Request::Change(native::encode_path(root));
+    let (connection, reply) = native::start(&helper, &request, cancel, shipped)?;
+    reply.result.map_err(failure_error)?;
+    if !reply.session {
+        return Err(io::Error::other(
+            "The authorization helper did not keep the authorization.",
+        ));
+    }
+    Ok(Box::new(ChangeSession {
+        session: AuthorizedSession::new(
+            root,
+            connection,
+            started + protocol::LIFETIME.saturating_sub(MARGIN),
+            protocol::IDLE_TIMEOUT.saturating_sub(MARGIN),
+        ),
+    }))
+}
+
+/// A change session over an already connected helper, for in-process tests of both ends.
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) fn connected_changes(
+    root: &Path,
+    connection: native::Connection,
+) -> Box<dyn ElevatedChangeSession> {
+    Box::new(ChangeSession {
+        session: AuthorizedSession::new(
+            root,
+            connection,
+            Instant::now() + protocol::LIFETIME,
+            protocol::IDLE_TIMEOUT,
+        ),
+    })
 }
 
 /// A session over an already connected helper, for in-process tests of both ends.
@@ -166,6 +218,91 @@ impl AuthorizedSession {
             state.connection = None;
         }
         state
+    }
+}
+
+/// A change session: the same channel and limits as a listing session, other requests.
+struct ChangeSession {
+    session: AuthorizedSession,
+}
+
+/// The operation of change session failures.
+const CHANGE: &str = "change with root permission";
+
+impl ChangeSession {
+    /// Send `request` about `path` and wait for its reply.
+    fn change(&self, path: &Path, request: Request, cancel: &Cancellation) -> Result<(), FsError> {
+        let failed = |error| FsError::from_io(CHANGE, path, error);
+        if cancel.is_cancelled() {
+            return Err(failed(cancelled()));
+        }
+        let folder = path.parent().unwrap_or(path);
+        if !helper::within_by_name(&self.session.root, folder) {
+            return Err(FsError::outside_authorization(path, &self.session.root, ""));
+        }
+        let mut state = self.session.state();
+        let Some(connection) = state.connection.as_mut() else {
+            return Err(failed(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "The root permission for this folder has ended.",
+            )));
+        };
+        let reply = match connection.exchange(&request, cancel) {
+            Ok(reply) => reply,
+            Err(error) => {
+                // Out of step or gone: the session ends, and so may the change.
+                state.connection = None;
+                return Err(failed(io::Error::new(
+                    error.kind(),
+                    format!("The change may be incomplete: {error}"),
+                )));
+            }
+        };
+        if reply.session {
+            state.idle_until = Instant::now() + self.session.idle;
+        } else {
+            state.connection = None;
+        }
+        drop(state);
+        match reply.result {
+            Ok(_) => Ok(()),
+            Err(failure) if failure.kind == FailureKind::Outside => Err(
+                FsError::outside_authorization(path, &self.session.root, &failure.message),
+            ),
+            Err(failure) => Err(failed(failure_error(failure))),
+        }
+    }
+}
+
+/// The folder and name of the item `path`, as the helper takes them.
+fn split(path: &Path) -> io::Result<(Vec<u8>, Vec<u8>)> {
+    match (path.parent(), path.file_name()) {
+        (Some(folder), Some(name)) if path.is_absolute() => Ok((
+            native::encode_path(folder),
+            native::encode_path(Path::new(name)),
+        )),
+        _ => Err(protocol::invalid("Not an item in a folder")),
+    }
+}
+
+impl ElevatedChangeSession for ChangeSession {
+    fn root(&self) -> &Path {
+        &self.session.root
+    }
+
+    fn is_live(&self) -> bool {
+        self.session.is_live()
+    }
+
+    fn rename(&self, path: &Path, new_name: &OsStr, cancel: &Cancellation) -> Result<(), FsError> {
+        let (folder, from) = split(path).map_err(|error| FsError::from_io(CHANGE, path, error))?;
+        let to = native::encode_path(Path::new(new_name));
+        self.change(path, Request::Rename { folder, from, to }, cancel)
+    }
+
+    fn delete(&self, path: &Path, cancel: &Cancellation) -> Result<(), FsError> {
+        let (folder, name) = split(path).map_err(|error| FsError::from_io(CHANGE, path, error))?;
+        self.change(path, Request::Delete { folder, name }, cancel)
     }
 }
 

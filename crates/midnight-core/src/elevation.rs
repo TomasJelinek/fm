@@ -1,7 +1,9 @@
 //! Explicit authorization for a failed native directory navigation: one consent lists the
-//! folder and, for a while, its subfolders ([`ElevatedListingSession`]).
+//! folder and, for a while, its subfolders ([`ElevatedListingSession`]); and, on Linux, for a
+//! Rename or Delete that was denied: one consent renames or deletes items in a folder and its
+//! subfolders for a while ([`ElevatedChangeSession`]).
 use crate::{Cancellation, Entry, FsError};
-use std::{io, path::Path};
+use std::{ffi::OsStr, io, path::Path};
 
 /// Whether an authorized retry can ask the operating system for permission at all.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -58,8 +60,32 @@ pub trait ElevatedListingSession: Send + Sync {
     ) -> Result<(), SessionListingError>;
 }
 
-/// Read-only directory capability. Implementations may request OS authorization only when called.
-/// This service does not replace native file-operation capture or grant mutation permissions.
+/// A live authorization to rename and delete items in one folder and the folders inside it:
+/// after the consent that opened it, its helper changes them without another prompt until the
+/// session ends (idle or open too long, or dropped). It never lists, opens or reads a file,
+/// and never follows a link: a link is renamed or deleted itself.
+pub trait ElevatedChangeSession: Send + Sync {
+    /// The folder the user authorized, as it was requested.
+    fn root(&self) -> &Path;
+
+    /// Whether the session may still change items; `false` once it has ended or expired.
+    fn is_live(&self) -> bool;
+
+    /// Give the item `path` (in the authorized folder or a folder inside it) the name
+    /// `new_name` in the same folder. An existing item of that name is never replaced
+    /// (`AlreadyExists`).
+    fn rename(&self, path: &Path, new_name: &OsStr, cancel: &Cancellation) -> Result<(), FsError>;
+
+    /// Delete the item `path` permanently, a folder with everything inside it, except a
+    /// folder of another filesystem mounted inside it, which stops the delete. A delete that
+    /// fails or is cancelled midway leaves what it had not removed yet.
+    fn delete(&self, path: &Path, cancel: &Cancellation) -> Result<(), FsError>;
+}
+
+/// Directory capability with authorization. Implementations may request OS authorization only
+/// when called. Listing never changes anything; change sessions
+/// ([`open_change_session`](Self::open_change_session)) exist only where
+/// [`changes_supported`](Self::changes_supported) says so.
 pub trait ElevatedDirectoryService: Send + Sync {
     fn read_directory(
         &self,
@@ -87,6 +113,23 @@ pub trait ElevatedDirectoryService: Send + Sync {
     /// implementation may remember the answer for the life of the process.
     fn availability(&self) -> ElevationAvailability {
         ElevationAvailability::Available
+    }
+
+    /// Whether this implementation can open change sessions at all (Linux).
+    fn changes_supported(&self) -> bool {
+        false
+    }
+
+    /// Ask for authorization to rename and delete items in `root` and the folders inside it,
+    /// and keep it as a session. Each call asks for authorization again. `None` where
+    /// [`changes_supported`](Self::changes_supported) is `false`.
+    fn open_change_session(
+        &self,
+        root: &Path,
+        cancel: &Cancellation,
+    ) -> Result<Option<Box<dyn ElevatedChangeSession>>, FsError> {
+        let _ = (root, cancel);
+        Ok(None)
     }
 }
 

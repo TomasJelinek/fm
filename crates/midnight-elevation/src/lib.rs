@@ -1,6 +1,8 @@
 //! Bounded operations with operating-system authorization: an elevated directory reader whose
-//! one consent lists a folder and, for a while, the folders inside it, and, on Linux,
-//! installing the HTML viewer's AppArmor profile ([`SandboxProfile`]).
+//! one consent lists a folder and, for a while, the folders inside it; on Linux, a change
+//! session whose one consent renames and deletes items in a folder and the folders inside it
+//! for a while; and, on Linux, installing the HTML viewer's AppArmor profile
+//! ([`SandboxProfile`]).
 #![deny(unsafe_op_in_unsafe_fn)]
 
 mod helper;
@@ -37,8 +39,8 @@ pub enum SandboxProfileError {
 }
 
 use midnight_core::{
-    Cancellation, ElevatedDirectoryService, ElevatedListingSession, ElevationAvailability, Entry,
-    FsError,
+    Cancellation, ElevatedChangeSession, ElevatedDirectoryService, ElevatedListingSession,
+    ElevationAvailability, Entry, FsError,
 };
 use native::requirement;
 use sha2::{Digest, Sha256};
@@ -124,6 +126,24 @@ impl ElevatedDirectoryService for ElevatedDirectories {
             let _ = self.availability.set(availability.clone());
         }
         availability
+    }
+
+    fn changes_supported(&self) -> bool {
+        cfg!(target_os = "linux")
+    }
+
+    /// Ask for authorization and keep it as a change session for `root` (Linux).
+    fn open_change_session(
+        &self,
+        root: &Path,
+        cancel: &Cancellation,
+    ) -> Result<Option<Box<dyn ElevatedChangeSession>>, FsError> {
+        if !self.changes_supported() {
+            return Ok(None);
+        }
+        session::open_changes(root, cancel, self.shipped.as_ref())
+            .map(Some)
+            .map_err(|error| FsError::from_io("authorize changes", root, error))
     }
 }
 

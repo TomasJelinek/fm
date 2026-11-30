@@ -58,7 +58,20 @@ mod listing;
 #[path = "windows_trust.rs"]
 mod trust;
 use channel::{Channel, Monitor};
-pub(crate) use listing::{Location, list_directory, open_directory};
+pub(crate) use listing::{Directory, Location, list_directory, open_directory};
+
+/// Change sessions are Linux only (`helper::Session::begin_changes` refuses them here).
+pub(crate) fn rename_in(_: &Directory, _: &[u8], _: &[u8]) -> io::Result<()> {
+    Err(io::Error::from(io::ErrorKind::Unsupported))
+}
+/// See [`rename_in`].
+pub(crate) fn delete_in(
+    _: &Directory,
+    _: &[u8],
+    _: &midnight_core::Cancellation,
+) -> io::Result<()> {
+    Err(io::Error::from(io::ErrorKind::Unsupported))
+}
 pub(crate) use trust::requirement;
 
 const TIMEOUT: Duration = protocol::REQUEST_TIMEOUT;

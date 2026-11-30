@@ -81,6 +81,11 @@ fn parse_mount(text: &[u8]) -> io::Result<u64> {
 }
 
 impl Directory {
+    /// The open folder, for changes relative to it (`linux_changes.rs`).
+    pub(crate) fn descriptor(&self) -> std::os::fd::BorrowedFd<'_> {
+        std::os::fd::AsFd::as_fd(&self.0)
+    }
+
     /// The descriptor's own path, through which the folder is listed.
     fn proc_path(&self) -> String {
         format!("/proc/self/fd/{}", self.0.as_raw_fd())

@@ -923,6 +923,55 @@ for a bounded time, not one listing ([session record](docs/verification/2026-11-
   compares names exactly; a typed spelling in another letter case is outside by name and
   asks with ordinary rights and then for its own consent.
 
+<a id="changes-with-root-permission"></a>
+### Changes with root permission (Linux)
+
+A **Rename** or a **permanent Delete** (Shift+Delete) that the system denies asks for
+root permission through the same helper, checks and channel, with a *change session*
+instead of a listing session (`crates/midnight-engine/src/elevated_changes.rs`,
+`crates/midnight-elevation/src/linux_changes.rs`):
+
+- **When it asks.** Only after the change, run with the user's own rights, failed with
+  a permission error (not for a missing item, an existing name or a refusal of the
+  authorized folder's boundary), and only where the availability checks above pass.
+  The system's polkit prompt is the question; dismissing it ends the attempt, and the
+  failure says that root permission was not given. A job asks at most once per folder:
+  the session serves its later denials in that folder and the folders inside it, and
+  after a prompt that was dismissed or failed the job does not ask again. A Delete to
+  the **Trash** never asks: root cannot put the item into the user's Trash, so the
+  failure points to Shift+Delete instead. Windows has no change sessions.
+- **What the user consents to.** Renaming or deleting, as root, the items that this job
+  was confirmed for in the folder whose change was denied and the folders below it on
+  its mount, for at most the session's lifetime (5 minutes idle, 30 minutes in all, and
+  never beyond the job). Nothing else: a change session lists, opens and reads nothing,
+  and a listing session refuses changes; a session's kind is set by its first request
+  and cannot change.
+- **Containment.** The first request (`Change`) names the folder, which the helper opens
+  and whose location (`/proc/self/fd` path and `mnt_id`) it records. Every `Rename` and
+  `Delete` names a folder inside it, checked by name and then on the opened folder's
+  location, exactly as listings are, and an item in it by a plain name (not empty, `.`,
+  `..`, and without `/` or NUL).
+- **Rename** works relative to the opened folder (`renameat2` with `RENAME_NOREPLACE`):
+  it renames the item itself (a link, not its target) and never replaces an existing
+  name. Where a filesystem lacks `RENAME_NOREPLACE`, the helper refuses an existing name
+  first and then renames; an item created at that name in between would be replaced.
+- **Delete** removes the item permanently relative to the opened folder: a file, link or
+  special file with `unlinkat`; a folder by opening it without following links
+  (`O_NOFOLLOW`), checking that it is still the folder it examined (device and inode),
+  removing its entries depth first through those descriptors and then the folder
+  (`AT_REMOVEDIR`). It never follows a link, stops at a folder of another filesystem (a
+  mount point, which it neither enters nor removes) and at 512 nested levels, and keeps
+  everything it had not removed when it stops, fails or is cancelled.
+- **Residual risks.** The engine names items by path: it does not hand the helper the
+  identity the job confirmed, so an item that someone replaced at that path between the
+  confirmation and the change is renamed or deleted instead. Only an account that may
+  change that folder (the folder whose change was denied to the user: root or its
+  owner) can do so. A cancelled change ends the helper process; what it changed stays
+  changed, as after any interrupted delete. The prompt names the helper, not the item;
+  the item is the one the user just confirmed. Actual polkit consent is not exercised by
+  automated tests; the helper's changes are tested as an ordinary user on files that
+  user may change.
+
 ## Verified clipboard copying and the copy contract
 
 Ctrl+C publishes lossless native paths; Ctrl+V captures the destination path and

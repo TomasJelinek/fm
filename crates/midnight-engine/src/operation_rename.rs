@@ -158,7 +158,22 @@ pub(super) fn execute(job: worker::Job, outbox: Outbox) -> OperationProgress {
             Err(failure)
                 if failure.kind == io::ErrorKind::AlreadyExists
                     && target.item().kind == EntryKind::File => {}
+            // Denied: with root permission, when the system grants it (`elevated_changes`).
             Err(failure) => {
+                let mut authorization =
+                    crate::elevated_changes::Authorization::new(job.elevation.clone());
+                let failure = if authorization.applies(&failure) && !job.cancel.is_cancelled() {
+                    match authorization.rename(&target.item().path, &name, &failure, &job.cancel) {
+                        Ok(destination) => {
+                            completed(&mut progress, destination);
+                            progress.state = OperationState::Completed;
+                            break;
+                        }
+                        Err(error) => error,
+                    }
+                } else {
+                    failure
+                };
                 failed(&mut progress, failure, &job.cancel);
                 break;
             }

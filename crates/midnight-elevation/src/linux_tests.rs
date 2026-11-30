@@ -900,3 +900,95 @@ fn a_cancelled_request_keeps_the_session_only_when_its_reply_arrives_soon() {
     assert_eq!(error.kind(), io::ErrorKind::ConnectionAborted);
     assert!(started.elapsed() >= CANCEL_GRACE);
 }
+
+/// One consent, several changes: the requester's change session renames and deletes in
+/// the authorized folder and below it over one socket, refuses what lies outside before
+/// asking the helper, reports the helper's refusal of a link that leads outside, and ends
+/// with the helper when it is dropped.
+#[test]
+fn a_change_session_renames_and_deletes_over_one_channel() {
+    let root = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    fs::create_dir(root.path().join("inner")).unwrap();
+    fs::write(root.path().join("inner/file"), b"x").unwrap();
+    fs::write(outside.path().join("other"), b"o").unwrap();
+    symlink(outside.path(), root.path().join("escape")).unwrap();
+    let (requester, helper_end) = UnixStream::pair().unwrap();
+    let parent = std::process::id();
+    let created = stamp(parent).unwrap();
+    let helper = thread::spawn(move || {
+        let limits = Limits {
+            request: Duration::from_secs(30),
+            idle: Duration::from_secs(30),
+            lifetime: Duration::from_secs(60),
+        };
+        let started = Instant::now();
+        let mut helper = SocketRequester {
+            channel: Channel::new(
+                helper_end,
+                Cancellation::default(),
+                started + limits.request,
+            )
+            .unwrap(),
+            parent,
+            created,
+            terminate: ignore_violation,
+        };
+        helper::serve_session(&mut helper, started, started + limits.request, &limits)
+    });
+    let mut connection = Connection {
+        channel: channel(requester),
+        _child: None,
+    };
+    let reply = connection
+        .exchange(
+            &Request::Change(encode_path(root.path())),
+            &Cancellation::default(),
+        )
+        .unwrap();
+    assert!(reply.session);
+    reply.result.unwrap();
+    let session = crate::session::connected_changes(root.path(), connection);
+    let cancel = Cancellation::default();
+    assert!(session.is_live());
+
+    session
+        .rename(
+            &root.path().join("inner/file"),
+            OsStr::new("renamed"),
+            &cancel,
+        )
+        .unwrap();
+    assert!(root.path().join("inner/renamed").exists());
+    let error = session
+        .rename(
+            &root.path().join("inner/renamed"),
+            OsStr::new("renamed"),
+            &cancel,
+        )
+        .unwrap_err();
+    // The helper's refusal keeps its text; an existing name is never replaced.
+    assert!(error.message.contains("exists"), "{error}");
+    assert!(root.path().join("inner/renamed").exists());
+
+    let error = session
+        .delete(&outside.path().join("other"), &cancel)
+        .unwrap_err();
+    assert!(error.is_outside_authorization(), "{error}");
+    let error = session
+        .delete(&root.path().join("escape/other"), &cancel)
+        .unwrap_err();
+    assert!(error.is_outside_authorization(), "{error}");
+    assert!(outside.path().join("other").exists());
+
+    session.delete(&root.path().join("inner"), &cancel).unwrap();
+    assert!(!root.path().join("inner").exists());
+    session
+        .delete(&root.path().join("escape"), &cancel)
+        .unwrap();
+    assert!(fs::symlink_metadata(root.path().join("escape")).is_err());
+    assert!(outside.path().join("other").exists());
+
+    drop(session);
+    helper.join().unwrap().unwrap();
+}

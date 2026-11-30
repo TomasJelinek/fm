@@ -1,6 +1,10 @@
 //! Bounded frames of one authorization session. Names retain native code units, never display
 //! text. The first request names the folder the user authorized; while the helper's replies
 //! say that the session continues, later requests name that folder or a folder inside it.
+//!
+//! A session is of one kind, set by its first request: a listing session (`List`) only lists,
+//! and a change session (`Change`, Linux only) only renames and deletes items in folders that
+//! it covers (`Rename`, `Delete`).
 use std::{
     io::{self, Cursor, Read, Write},
     time::Duration,
@@ -9,6 +13,8 @@ use std::{
 pub(crate) const MAX_FRAME: usize = 64 * 1024 * 1024;
 pub(crate) const MAX_ENTRIES: usize = 250_000;
 const MAX_PATH: usize = 256 * 1024;
+/// The longest item name of a change request; Linux names are at most 255 bytes.
+const MAX_NAME: usize = 4096;
 const MAX_ERROR: usize = 16 * 1024;
 /// Version 2: sessions. A helper of another version refuses every frame.
 const MAGIC: &[u8; 8] = b"MELIST02";
@@ -28,6 +34,17 @@ pub(crate) enum Request {
     List(Vec<u8>),
     /// End the session.
     Close,
+    /// Begin a change session for this folder and the folders inside it (the first request
+    /// only); the reply lists nothing.
+    Change(Vec<u8>),
+    /// In `folder`, give the item `from` the name `to`, which must not exist yet.
+    Rename {
+        folder: Vec<u8>,
+        from: Vec<u8>,
+        to: Vec<u8>,
+    },
+    /// In `folder`, delete the item `name` permanently, a folder with everything in it.
+    Delete { folder: Vec<u8>, name: Vec<u8> },
 }
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct WireEntry {
@@ -152,6 +169,21 @@ pub(crate) fn write_request(out: &mut impl Write, request: &Request) -> io::Resu
             bytes(&mut data, path, MAX_PATH)?;
         }
         Request::Close => data.push(1),
+        Request::Change(path) => {
+            data.push(2);
+            bytes(&mut data, path, MAX_PATH)?;
+        }
+        Request::Rename { folder, from, to } => {
+            data.push(3);
+            bytes(&mut data, folder, MAX_PATH)?;
+            bytes(&mut data, from, MAX_NAME)?;
+            bytes(&mut data, to, MAX_NAME)?;
+        }
+        Request::Delete { folder, name } => {
+            data.push(4);
+            bytes(&mut data, folder, MAX_PATH)?;
+            bytes(&mut data, name, MAX_NAME)?;
+        }
     }
     frame(out, &data)
 }
@@ -160,6 +192,16 @@ pub(crate) fn read_request(input: &mut impl Read) -> io::Result<Request> {
     let request = match byte(&mut data)? {
         0 => Request::List(read_bytes(&mut data, MAX_PATH)?),
         1 => Request::Close,
+        2 => Request::Change(read_bytes(&mut data, MAX_PATH)?),
+        3 => Request::Rename {
+            folder: read_bytes(&mut data, MAX_PATH)?,
+            from: read_bytes(&mut data, MAX_NAME)?,
+            to: read_bytes(&mut data, MAX_NAME)?,
+        },
+        4 => Request::Delete {
+            folder: read_bytes(&mut data, MAX_PATH)?,
+            name: read_bytes(&mut data, MAX_NAME)?,
+        },
         _ => return Err(invalid("Unknown elevated listing request")),
     };
     done(&data)?;
@@ -294,6 +336,16 @@ mod tests {
             Request::List(b"root/child".to_vec()),
             Request::List(b"root/link".to_vec()),
             Request::List(b"root/private".to_vec()),
+            Request::Change(b"root".to_vec()),
+            Request::Rename {
+                folder: b"root/child".to_vec(),
+                from: vec![0xff, b'a'],
+                to: b"b".to_vec(),
+            },
+            Request::Delete {
+                folder: b"root".to_vec(),
+                name: b"child".to_vec(),
+            },
             Request::Close,
         ];
         let mut wire = Vec::new();
@@ -353,7 +405,15 @@ mod tests {
         assert!(read_request(&mut wire.as_slice()).is_err());
         // An unknown request kind, trailing data after a close, and a path longer than
         // its frame.
-        for payload in [&[2u8][..], &[1, 0], &[0, 0xff, 0xff, 0xff, 0x7f]] {
+        // A change request without its names, and a name longer than names may be.
+        let long_name = [&[4u8, 1, 0, 0, 0, b'/', 0x01, 0x10, 0, 0][..], &[0; 4097]].concat();
+        for payload in [
+            &[5u8][..],
+            &[1, 0],
+            &[0, 0xff, 0xff, 0xff, 0x7f],
+            &[3, 1, 0, 0, 0, b'/'],
+            &long_name,
+        ] {
             let mut wire = Vec::new();
             frame(&mut wire, payload).unwrap();
             assert!(read_request(&mut wire.as_slice()).is_err(), "{payload:?}");
