@@ -211,7 +211,10 @@ just keep the 10 px gap. Help beside the mode chooser (or F1) covers the results
 with syntax help for the chosen Masks, Regex or Expression mode and takes the
 keyboard focus, so result keys never act on hidden rows; Escape, F1 or Close
 help returns the focus to the results. Clicking an example puts it in the query
-without searching, and Find closes the help. Escape first closes the help or the
+without searching, and Find closes the help. The examples also take the keyboard: Tab
+reaches them after Close help, Up, Down, Home and End move between them (stopping at
+the ends), Enter or Space uses the focused one as a click does, and the focused
+example shows a 2 px focus frame (`ui/find-help.slint`). Escape first closes the help or the
 Add entry, and only then the window.
 
 Go to file sends retained session/generation/result IDs, not authority reconstructed
