@@ -400,16 +400,34 @@ impl<R: Read> ImageDecoder for AvifDecoder<R> {
 
         if bit_depth == 8 {
             let ref_y = self.picture.plane(PlanarImageComponent::Y);
-            let ref_u = self.picture.plane(PlanarImageComponent::U);
-            let ref_v = self.picture.plane(PlanarImageComponent::V);
+            // Midnight patch: dav1d leaves the chroma planes of a 4:0:0 (gray) picture
+            // null, and `Plane::as_ref` would build a slice from that null pointer
+            // (undefined behavior; an abort in debug builds). The gray converter reads
+            // only Y, so it gets empty chroma planes, as the 10/12-bit path below does.
+            let gray = self.picture.pixel_layout() == PixelLayout::I400;
+            let (ref_u, ref_v) = if gray {
+                (None, None)
+            } else {
+                (
+                    Some(self.picture.plane(PlanarImageComponent::U)),
+                    Some(self.picture.plane(PlanarImageComponent::V)),
+                )
+            };
+            let chroma_stride = |component| {
+                if gray {
+                    0
+                } else {
+                    self.picture.stride(component) as usize
+                }
+            };
 
             let image = YuvPlanarImage {
                 y_plane: ref_y.as_ref(),
                 y_stride: self.picture.stride(PlanarImageComponent::Y) as usize,
-                u_plane: ref_u.as_ref(),
-                u_stride: self.picture.stride(PlanarImageComponent::U) as usize,
-                v_plane: ref_v.as_ref(),
-                v_stride: self.picture.stride(PlanarImageComponent::V) as usize,
+                u_plane: ref_u.as_ref().map_or(&[][..], |plane| plane.as_ref()),
+                u_stride: chroma_stride(PlanarImageComponent::U),
+                v_plane: ref_v.as_ref().map_or(&[][..], |plane| plane.as_ref()),
+                v_stride: chroma_stride(PlanarImageComponent::V),
                 width: width as usize,
                 height: height as usize,
             };

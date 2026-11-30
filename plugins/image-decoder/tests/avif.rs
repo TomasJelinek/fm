@@ -47,3 +47,21 @@ fn truncated_avif_returns_an_error_without_pixels() {
         assert!(midnight_image_decoder::decode(&mut Cursor::new(&source[..length]), None).is_err());
     }
 }
+
+#[test]
+fn a_gray_avif_decodes_without_reading_absent_chroma_planes() {
+    // The primary item's extent is pointed at the 4:0:0 alpha bitstream, making a gray
+    // primary picture: its chroma planes do not exist (dav1d leaves them null).
+    let mut source = include_bytes!("fixtures/draw_points_idat.avif").to_vec();
+    source[115..119].copy_from_slice(&0u32.to_be_bytes());
+    source[119..123].copy_from_slice(&22u32.to_be_bytes());
+    let image = midnight_image_decoder::decode(&mut Cursor::new(&source), None)
+        .expect("a gray AVIF decodes");
+    assert_eq!(image.dimensions(), (33, 11));
+    assert!(
+        image
+            .pixels()
+            .all(|pixel| pixel[0] == pixel[1] && pixel[1] == pixel[2]),
+        "a gray picture has equal color channels"
+    );
+}

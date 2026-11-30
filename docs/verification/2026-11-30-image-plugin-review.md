@@ -54,17 +54,21 @@ under a 3 GB address-space limit; 99.5 s against a 10 s bound) and pass with the
 passed: 6 steps, 229 tests, none failed. `cargo fmt -- --check` and
 `cargo clippy --all-targets -- -D warnings` passed for the three workspaces.
 
+## Fixed afterwards: monochrome AVIF
+
+An 8-bit AVIF whose primary item is 4:0:0 (a gray image, or the `draw_points_idat.avif`
+fixture with its primary item pointed at its alpha bitstream) aborted the debug decoder:
+the patched image-rs (`vendor/image`, `src/codecs/avif/decoder.rs`, 8-bit branch of
+`read_image`) built U and V plane slices from the null pointers dav1d leaves for 4:0:0,
+so dav1d 0.11.0's `Plane::as_ref` failed the `slice::from_raw_parts` precondition, a
+non-unwinding panic; release builds were left with undefined behavior. The 8-bit branch
+now passes empty chroma planes for 4:0:0, as the 10/12-bit branch did
+(`vendor/image/MIDNIGHT_PATCH.md`). The test
+`a_gray_avif_decodes_without_reading_absent_chroma_planes` (`tests/avif.rs`) aborted
+with that precondition before the change and passes after it.
+
 ## Not fixed
 
-- **Monochrome AVIF.** An 8-bit AVIF whose primary item is 4:0:0 (a gray image, or the
-  `draw_points_idat.avif` fixture with its primary item pointed at its alpha bitstream)
-  aborts the debug decoder: the patched image-rs (`vendor/image`,
-  `src/codecs/avif/decoder.rs`, 8-bit branch of `read_image`) builds the U and V plane
-  slices that dav1d leaves null, and dav1d 0.11.0's `Plane::as_ref` then fails the
-  `slice::from_raw_parts` precondition ("unsafe precondition(s) violated"), a
-  non-unwinding panic. Release builds skip that check, which leaves undefined behavior.
-  The 16-bit branch already skips the chroma planes of 4:0:0 pictures. The fix belongs to
-  the vendored image-rs patch, outside the plugin folders.
 - **Values usvg parses again for every element.** usvg reads an inherited or style-sheet
   value afresh for each element it applies to, which the expansion estimate does not
   count: a `stroke-dasharray` of 20,000 numbers inherited by 20,000 paths (400 KB) took

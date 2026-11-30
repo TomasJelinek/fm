@@ -20,6 +20,11 @@ The decoder changes are limited to `src/codecs/avif/decoder.rs`:
   no pending input (the first only enables dav1d's draining, the second drains its
   frame threads), construction fails with "AV1 item produced no displayable frame".
   Items that produce a picture decode exactly as before.
+- The 8-bit conversion of a 4:0:0 (gray) picture no longer reads its chroma planes.
+  dav1d leaves them null, and upstream built slices from those null pointers (dav1d
+  0.11.0 `Plane::as_ref`): undefined behavior, an abort in debug builds. The gray
+  converter reads only Y, so it receives empty chroma planes with stride 0, as the
+  10- and 12-bit path already did.
 
 YUV conversion, color handling and container parsing remain upstream code. The
 independent Midnight image decoder must limit encoded input and configure
