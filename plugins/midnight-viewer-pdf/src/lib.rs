@@ -15,6 +15,7 @@ use midnight_image_viewer_sdk::{Document, ReadSeek, api};
 use std::{
     cell::RefCell,
     io::{self, SeekFrom},
+    panic::{self, AssertUnwindSafe},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -175,16 +176,25 @@ impl Document for PdfDocument {
         let mut caches = self.caches.borrow_mut();
         Self::touch_cache(&mut caches, page, viewport.scale);
         let cache = &caches.last().expect("a retained page cache").1;
-        hayro::render_into(
-            pdf_page,
-            cache,
-            &settings,
-            &render_settings,
-            &mut context,
-            mapping * pdf_page.initial_transform(true).to_kurbo(),
-        );
+        // Hayro is experimental and checks arithmetic: text placed billions of points off
+        // the page overflows its glyph placement. A panic would end the worker without a
+        // reason; it fails this page like other content Hayro cannot draw. The session
+        // ends with that failure, and the caches of the interrupted render are dropped.
+        let drawn = panic::catch_unwind(AssertUnwindSafe(|| {
+            hayro::render_into(
+                pdf_page,
+                cache,
+                &settings,
+                &render_settings,
+                &mut context,
+                mapping * pdf_page.initial_transform(true).to_kurbo(),
+            );
+        }));
+        if drawn.is_err() {
+            caches.pop();
+        }
         drop(caches);
-        if warning.load(Ordering::Relaxed) {
+        if drawn.is_err() || warning.load(Ordering::Relaxed) {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
                 "The page contains content this viewer cannot draw",

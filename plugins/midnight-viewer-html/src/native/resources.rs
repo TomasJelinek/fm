@@ -22,9 +22,12 @@ pub(super) enum HostRequest {
 }
 
 /// In-flight host requests by ID, plus browser requests queued in FIFO order.
+///
+/// A browser request cancelled while its host request is in flight leaves `None`: the
+/// host is still working on it, so it keeps its slot until the reply arrives.
 #[derive(Default)]
 pub(super) struct Requests {
-    active: HashMap<u64, Arc<Mutex<Stream>>>,
+    active: HashMap<u64, Option<Arc<Mutex<Stream>>>>,
     waiting: VecDeque<(Arc<Mutex<Stream>>, HostRequest)>,
 }
 
@@ -33,7 +36,11 @@ impl Requests {
         self.active.len()
     }
     pub(super) fn drain(&mut self) -> Vec<Arc<Mutex<Stream>>> {
-        let mut streams: Vec<_> = self.active.drain().map(|(_, stream)| stream).collect();
+        let mut streams: Vec<_> = self
+            .active
+            .drain()
+            .filter_map(|(_, stream)| stream)
+            .collect();
         streams.extend(self.waiting.drain(..).map(|(stream, _)| stream));
         streams
     }
@@ -88,7 +95,7 @@ impl Document {
             return true;
         }
         let id = self.request_sequence.fetch_add(1, Ordering::Relaxed);
-        requests.active.insert(id, stream);
+        requests.active.insert(id, Some(stream));
         drop(navigation);
         drop(requests);
         self.emit(self.request_event(id, &request));
@@ -107,7 +114,7 @@ impl Document {
                     break;
                 };
                 let id = self.request_sequence.fetch_add(1, Ordering::Relaxed);
-                requests.active.insert(id, stream);
+                requests.active.insert(id, Some(stream));
                 events.push(self.request_event(id, &request));
             }
         }
@@ -116,12 +123,19 @@ impl Document {
         }
     }
 
-    /// Removes every active or waiting request of a cancelled browser request.
+    /// Forgets the stream of a cancelled browser request. A request it has in flight keeps
+    /// its slot until the host replies, so cancelled requests cannot push the host's
+    /// work beyond `MAX_IN_FLIGHT`; one still waiting is never sent.
     fn forget(&self, stream: &Arc<Mutex<Stream>>) {
         if let Ok(mut requests) = self.requests.lock() {
-            requests
-                .active
-                .retain(|_, value| !Arc::ptr_eq(value, stream));
+            for value in requests.active.values_mut() {
+                if value
+                    .as_ref()
+                    .is_some_and(|value| Arc::ptr_eq(value, stream))
+                {
+                    *value = None;
+                }
+            }
             requests
                 .waiting
                 .retain(|(value, _)| !Arc::ptr_eq(value, stream));
@@ -201,7 +215,7 @@ pub(super) mod tests {
             .lock()
             .unwrap()
             .active
-            .insert(7, stream.clone());
+            .insert(7, Some(stream.clone()));
         let handler = CapturedResource::new(
             doc.clone(),
             stream,
@@ -209,7 +223,8 @@ pub(super) mod tests {
             ResourceType::STYLESHEET,
         );
         handler.cancel();
-        assert!(doc.requests.lock().unwrap().active.is_empty());
+        // The host still works on request 7: its slot stays taken until the reply.
+        assert_eq!(doc.requests.lock().unwrap().in_flight(), 1);
         reply(
             &doc,
             api::ResourceReply::Resolved {
@@ -225,6 +240,7 @@ pub(super) mod tests {
             written(&doc, &mut events).unwrap(),
             api::EventKind::ResourceRelease { resource: 42 }
         );
+        assert_eq!(doc.requests.lock().unwrap().in_flight(), 0);
         reply(
             &doc,
             api::ResourceReply::Resolved {
@@ -500,12 +516,14 @@ pub(super) fn reply(doc: &Document, reply: api::ResourceReply) {
         | api::ResourceReply::Denied { request, .. } => *request,
         api::ResourceReply::Released { .. } => return,
     };
-    let stream = doc
+    let entry = doc
         .requests
         .lock()
         .ok()
         .and_then(|mut requests| requests.active.remove(&request));
-    let Some(stream) = stream else {
+    // A cancelled request's reply frees the slot it kept (`Requests::forget`).
+    let cancelled = matches!(entry, Some(None));
+    let Some(stream) = entry.flatten() else {
         // Cancellation can win after the host has allocated an asset capability. Its
         // successful reply still transfers ownership, even though no browser request
         // remains to receive it. Return that lease to this active document's broker.
@@ -515,6 +533,9 @@ pub(super) fn reply(doc: &Document, reply: api::ResourceReply) {
             doc.emit(api::EventKind::ResourceRelease {
                 resource: resource.id,
             });
+        }
+        if cancelled {
+            doc.admit_waiting();
         }
         return;
     };

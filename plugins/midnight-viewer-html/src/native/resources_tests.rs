@@ -47,7 +47,7 @@ fn canceled_resolution_releases_late_resource_without_releasing_main_authority()
         .lock()
         .unwrap()
         .active
-        .insert(7, stream.clone());
+        .insert(7, Some(stream.clone()));
     let handler = CapturedResource::new(
         doc.clone(),
         stream,
@@ -55,7 +55,7 @@ fn canceled_resolution_releases_late_resource_without_releasing_main_authority()
         ResourceType::STYLESHEET,
     );
     handler.cancel();
-    assert!(doc.requests.lock().unwrap().active.is_empty());
+    assert_eq!(doc.requests.lock().unwrap().in_flight(), 1);
     reply(
         &doc,
         api::ResourceReply::Resolved {
@@ -67,6 +67,7 @@ fn canceled_resolution_releases_late_resource_without_releasing_main_authority()
             },
         },
     );
+    assert_eq!(doc.requests.lock().unwrap().in_flight(), 0);
     let (output, mut receiver) = (doc.output.clone(), events);
     output.finish();
     assert_eq!(
@@ -152,6 +153,60 @@ fn excess_captured_requests_wait_for_a_slot_instead_of_being_cancelled() {
             .map(|(_, url)| url)
             .collect::<Vec<_>>(),
         [format!("img/{}.png", 2 * MAX_IN_FLIGHT + 1)]
+    );
+    assert!(!doc.output.failed.load(Ordering::Acquire));
+}
+
+/// A page that drops images the host is still resolving used to have new requests sent
+/// at once in their place, so the host was asked for more than `MAX_IN_FLIGHT` at a time
+/// and refused the excess ("HTML resource work budget exhausted"). A cancelled request
+/// keeps its slot until the host replies.
+#[test]
+fn a_cancelled_request_keeps_its_in_flight_slot_until_the_host_replies() {
+    let (doc, mut events) = document();
+    let streams: Vec<_> = (0..=MAX_IN_FLIGHT)
+        .map(|_| Arc::new(Mutex::new(Stream::new(&doc, None))))
+        .collect();
+    for (index, stream) in streams.iter().enumerate() {
+        let url = format!("img/{index}.png");
+        assert!(doc.request(stream.clone(), HostRequest::Resolve { url }));
+    }
+    let sent = resolves(&events);
+    assert_eq!(sent.len(), MAX_IN_FLIGHT);
+    let handler = CapturedResource::new(
+        doc.clone(),
+        streams[0].clone(),
+        format!("{}img/0.png", doc.policy.main_url()),
+        ResourceType::IMAGE,
+    );
+    handler.cancel();
+    assert!(
+        resolves(&events).is_empty(),
+        "the host is still resolving the cancelled request"
+    );
+    // Its late capability goes back to the host, and the waiting request is sent.
+    reply(
+        &doc,
+        api::ResourceReply::Resolved {
+            request: sent[0].0,
+            resource: api::Resource {
+                id: 42,
+                length: 20,
+                mime: "image/png".into(),
+            },
+        },
+    );
+    assert_eq!(
+        resolves(&events)
+            .into_iter()
+            .map(|(_, url)| url)
+            .collect::<Vec<_>>(),
+        [format!("img/{MAX_IN_FLIGHT}.png")]
+    );
+    doc.output.finish();
+    assert_eq!(
+        events.next(&doc.output).unwrap().kind,
+        api::EventKind::ResourceRelease { resource: 42 }
     );
     assert!(!doc.output.failed.load(Ordering::Acquire));
 }
@@ -313,7 +368,7 @@ fn a_resolved_reply_to_a_read_returns_its_lease_and_keeps_the_stream_lease_once(
         .lock()
         .unwrap()
         .active
-        .insert(8, stream.clone());
+        .insert(8, Some(stream.clone()));
     // The host answers the stream's Read with a new capability instead of data.
     reply(
         &doc,

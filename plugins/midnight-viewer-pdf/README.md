@@ -34,7 +34,9 @@ forms editing and password prompts are not implemented. Documents requiring a
 password are rejected; empty-password encrypted documents may open if Hayro can
 decrypt them. Hayro is experimental: some PDF constructs and nonembedded fonts
 may render differently or be unsupported. Reported missing-font/image/annotation
-warnings reject the page; the plugin does not promise complete PDF fidelity.
+warnings reject the page, and so does a render that Hayro abandons with a panic (text
+placed billions of points off the page overflows its glyph placement), instead of
+stopping the worker without a reason; the plugin does not promise complete PDF fidelity.
 
 Its error texts reach the viewer's status line through the SDK's failure reason,
 after the host's sentence: an empty file, an invalid or incomplete structure,

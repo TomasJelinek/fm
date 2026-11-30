@@ -141,7 +141,8 @@ Without that value, links load in the browser as before.
 
 At most 32 host resource requests are in flight; further browser requests wait in
 a FIFO of at most 4096 instead of failing, and a relative URL over 8 KiB is denied
-locally. Provider events are validated before they are queued, so an over-budget
+locally. A browser request cancelled while its host request is in flight keeps that
+slot until the host replies. Provider events are validated before they are queued, so an over-budget
 event becomes a bounded runtime error instead of stopping the transport. Paints and
 browser state keep only their latest value, resource releases use their own bounded
 lane, and the remaining controls use a FIFO of 256. The run loop handles up to 64 queued

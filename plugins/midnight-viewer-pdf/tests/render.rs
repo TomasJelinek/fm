@@ -302,6 +302,28 @@ fn malformed_documents_and_invalid_geometry_fail() {
     );
 }
 
+/// Text ten billion points below the page overflows Hayro's integer glyph placement.
+/// The worker used to panic and stop without a reason; the page now fails with one.
+#[test]
+fn text_far_off_the_page_fails_the_page_instead_of_stopping_the_worker() {
+    let bytes = pdf(&[
+        ("[0 0 20 20]", "BT /F1 12 Tf 0 10000000000 Td (Hello) Tj ET"),
+        ("[0 0 20 20]", "BT /F1 12 Tf 5 5 Td (Hello) Tj ET"),
+    ]);
+    let document = midnight_viewer_pdf::decode(&mut Cursor::new(bytes)).unwrap();
+    let error = document.render(0, viewport()).expect_err("a failed page");
+    assert_eq!(
+        (error.kind(), error.to_string()),
+        (
+            io::ErrorKind::Unsupported,
+            "The page contains content this viewer cannot draw".to_owned()
+        )
+    );
+    // The interrupted render's caches are not retained.
+    assert!(document.retained_caches().is_empty());
+    assert!(document.render(1, viewport()).is_ok());
+}
+
 struct Oversized;
 impl Read for Oversized {
     fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
