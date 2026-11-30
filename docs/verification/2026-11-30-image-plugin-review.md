@@ -105,9 +105,65 @@ the converted-tree bound.
 104 tests, none failed. `cargo fmt -- --check` and `cargo clippy --all-targets -- -D
 warnings` passed for the decoder workspace.
 
+## Fixed afterwards: many text runs in one `text` element
+
+usvg's text layout took time growing with the square of the runs of one `text` element,
+whatever their values: 5,000 runs (40 KB) took 3.5 s and 10,000 runs (80 KB) 13.4 s, as
+runs split by comments or as `tspan` children. usvg 0.48.1 lays text out per chunk, a
+line that starts at a character with an absolute `x` or `y` (or at a `textPath`), in
+`process_chunk` (`text/layout.rs`): every run of the chunk shapes the whole chunk again
+with its font, and every glyph of a later run is then found by a linear search of the
+chunk's glyphs. Placing the glyphs also counts, for each glyph cluster, the characters
+before it (`ByteIndex::code_point_at`). So a chunk costs its runs times its characters
+and the square of its characters, also with few runs. A line split by positioned
+`tspan` elements costs its bytes, but a `tspan` that usvg skips (`display="none"`, a font
+size of zero) does not split it.
+
+The reference pass now charges every drawn `text` element, each `use` of it again, per
+chunk: runs times bytes, plus bytes squared over 512, or over 128 once the chunk has two
+runs, against a new text layout bound of 2^24 units, about 2 s (one unit, a byte shaped
+for one run, measured about 140 ns; a byte pair 0.22 ns in a one-run chunk and 0.8 ns in a
+chunk of two runs). Chunks are split only where usvg certainly splits them: at a `tspan`
+with a plain number in `x` or `y` whose first child is text with a visible character, that
+has no `display`, `transform` or conditional attribute, whose font size is a positive
+absolute value or inherited from one (the document default when not reused content), and
+when no style rule declares `display`, `transform`, `font` or a font size that may be
+zero or relative (`src/svg/text_layout.rs`). A refusal says "This SVG's text needs more
+than 16777216 layout steps (text runs times characters of each line), the limit for SVG
+images." A cap on runs per element alone was not chosen: one run of 100,000 letters, or
+a letter and a `tspan` of 100,000, takes seconds with two runs.
+
+Same machine and profile as above:
+
+| Document | Before | After |
+| --- | --- | --- |
+| 5,000 / 10,000 one-letter runs split by comments (40 / 80 KB) | 3.5 / 13.4 s | refused in 0.6 / 1.1 ms |
+| 5,000 / 10,000 `<tspan>a</tspan>` (80 / 160 KB) | 3.5 s / not run | refused in 0.4 / 1.1 ms |
+| 100 runs of 1,000 letters, 30 of 3,333 (100 KB) | 8.1 s, 7.1 s | refused in 0.15 ms |
+| A letter and a `tspan` of 100,000 / 200,000 letters | 6.8 / 32 s | refused in 0.13 / 0.22 ms |
+| 100,000 letters in one run (100 KB) | 2.2 s | refused in 0.13 ms |
+| 5,000 `<tspan x="1" display="none">a</tspan>b` (190 KB) | 3.2 s | refused in 1 ms |
+| 5,000 lines `<tspan x="1">a</tspan>b` (115 KB) | 0.15 s | 0.09 s, drawn |
+| 50,000 letters in one run (50 KB) | 0.58 s | 0.56 s, drawn |
+
+The regression test `many_text_runs_or_characters_in_one_line_are_refused_before_layout`
+(`tests/svg_safety.rs`) failed against the previous pass (its first document, 6,000 runs,
+accepted after 5 s) and passes with the change in 0.2 s; it also covers hidden and
+zero-size line starts, 40 elements of 1,000 runs and 20 `use` of one element of 1,500
+runs. `multi_line_labels_and_long_paragraphs_are_drawn` (a label of 48 lines with a bold
+word each, a line of 60 coloured words, a paragraph of 3,000 positioned lines of 80
+characters) passed before and after. Unit tests in `src/svg/text_layout.rs` check the
+charge, the certain and uncertain line starts and the style rules. The realistic
+flowchart and map of `large_realistic_documents_stay_far_below_every_bound` estimate
+20,490 and 7,450 units, 0.1 and 0.04 % of the bound, which that test now also checks.
+
+`bash scripts/validate.sh --offline --only viewer-image,thumbnail-image` passed: 3 steps,
+110 tests, none failed. `cargo fmt -- --check` and `cargo clippy --all-targets -- -D
+warnings` passed for the decoder workspace.
+
 ## Not fixed
 
-- **Many text runs in one `text` element.** usvg's text layout takes time growing with the
-  square of the runs of one `text` element, whatever their values: 5,000 runs (40 KB)
-  took 3.5 s and 10,000 runs (80 KB) 13.4 s, as runs split by comments or as `tspan`
-  children. The workers' CPU limits end such a decode.
+- **`tref` lookups.** usvg resolves every `tref` by searching the whole document for the
+  first element with its ID, so trefs times document nodes: 50,000 `tref` to an empty
+  element at the end (850 KB) took 6.6 s, before and after the text layout bound (the
+  copied text is empty, so it adds no runs). The workers' CPU limits end such a decode.

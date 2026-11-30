@@ -21,6 +21,7 @@ mod document;
 mod embedded;
 mod references;
 mod render_cost;
+mod text_layout;
 
 /// Content that is skipped instead of drawn, in the order the note names it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -251,17 +252,22 @@ mod tests {
             assert!(svg.len() < document::MAX_BYTES as usize, "{name}");
             let (census, usage) = usage(&svg);
             eprintln!(
-                "{name}: {} bytes, {} elements and {} data bytes after expansion, peak \
-                 buffers {} MiB, work {} M, {} drawn",
+                "{name}: {} bytes, {} elements and {} data bytes after expansion, text \
+                 layout {}, peak buffers {} MiB, work {} M, {} drawn",
                 svg.len(),
                 census.instances,
                 census.data,
+                census.text_layout,
                 usage.peak >> 20,
                 usage.work / 1_000_000,
                 usage.drawn
             );
             assert!(
                 census.tree_bytes() < references::MAX_TREE_BYTES / 4,
+                "{name}"
+            );
+            assert!(
+                census.text_layout < text_layout::MAX_TEXT_LAYOUT / 4,
                 "{name}"
             );
             assert!(usage.peak < render_cost::MAX_MEMORY_BYTES / 2, "{name}");

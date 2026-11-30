@@ -361,6 +361,97 @@ fn ordinary_inherited_and_style_sheet_values_are_drawn() {
     assert!(decode(&body).is_ok());
 }
 
+fn text_limit(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::FileTooLarge
+        && error.to_string()
+            == "This SVG's text needs more than 16777216 layout steps (text runs times \
+                characters of each line), the limit for SVG images."
+}
+
+/// usvg shapes a whole line (chunk) of a `text` element again for every text run in it,
+/// looks each glyph of the later runs up by a linear search, and counts the characters
+/// before every glyph cluster, so a line took time growing with its runs times its
+/// characters and with the square of its characters: 6,000 one-letter runs (48 KB) took
+/// 5 s, 100,000 letters in one run 2.2 s, and one letter followed by a `tspan` of 100,000
+/// letters 6.8 s. Line starts that usvg skips (a hidden `tspan`, a size of zero) do not
+/// end a line. Such documents are now refused before conversion.
+#[test]
+fn many_text_runs_or_characters_in_one_line_are_refused_before_layout() {
+    let svg = |body: String| {
+        format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">{body}</svg>"#)
+    };
+    let runs = |count: usize| format!("<text>{}</text>", "a<!---->".repeat(count));
+    for document in [
+        svg(runs(6_000)),
+        svg(format!("<text>{}</text>", "<tspan>a</tspan>".repeat(6_000))),
+        svg(format!(
+            "<text>{}</text>",
+            r#"<tspan x="1" display="none">a</tspan>b"#.repeat(6_000)
+        )),
+        svg(format!(
+            "<text>{}</text>",
+            r#"<tspan x="1" font-size="0">a</tspan>b"#.repeat(6_000)
+        )),
+        svg(format!("<text>{}</text>", "b".repeat(100_000))),
+        svg(format!(
+            "<text>a<tspan>{}</tspan></text>",
+            "b".repeat(100_000)
+        )),
+        // Elements and reuses add up.
+        svg(runs(1_000).repeat(40)),
+        svg(format!(
+            "<defs>{}</defs>{}",
+            runs(1_500).replace("<text>", r#"<text id="t">"#),
+            r##"<use href="#t"/>"##.repeat(20)
+        )),
+    ] {
+        let start = std::time::Instant::now();
+        let error = with_note(&document).expect_err("text over the layout bound");
+        assert!(text_limit(&error), "{error}");
+        assert!(start.elapsed() < std::time::Duration::from_secs(1));
+    }
+}
+
+/// Real text stays far inside the layout bound: a label of 48 lines with a bold word in
+/// each, a line of 60 coloured words, and an editor's paragraph of 3,000 lines of 80
+/// characters, one positioned `tspan` per line.
+#[test]
+fn multi_line_labels_and_long_paragraphs_are_drawn() {
+    let mut label = String::from(r#"<text x="2" y="10" font-size="8">"#);
+    for line in 0..48 {
+        label.push_str(&format!(
+            "\n  <tspan x=\"2\" dy=\"1.2em\">Line {line} with <tspan font-weight=\"bold\">\
+             bold</tspan> text</tspan>"
+        ));
+    }
+    label.push_str("\n</text>");
+    let words = format!(
+        r#"<text x="0" y="40">{}</text>"#,
+        r##"<tspan fill="#c00">word</tspan> "##.repeat(60)
+    );
+    let mut paragraph = String::from(
+        r#"<text xml:space="preserve" style="font-size:10px;line-height:1.25;font-family:sans-serif">"#,
+    );
+    for line in 0..3_000 {
+        paragraph.push_str(&format!(
+            r#"<tspan sodipodi:role="line" x="0" y="{}" style="font-size:10px">{}</tspan>"#,
+            line * 12,
+            "word ".repeat(16)
+        ));
+    }
+    paragraph.push_str("</text>");
+    for body in [label, words, paragraph] {
+        let svg = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:sodipodi="urn:sodipodi" width="400" height="400">{body}</svg>"#
+        );
+        let start = std::time::Instant::now();
+        let image = midnight_image_decoder::decode(&mut Cursor::new(svg), Some((64, 64)))
+            .expect("real text is drawn");
+        assert!(image.pixels().any(|pixel| pixel[3] > 0));
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+    }
+}
+
 #[test]
 fn expansion_budget_follows_the_href_that_usvg_follows() {
     // usvg instantiates the unprefixed `href`; a leading `xlink:href` to a leaf must
@@ -529,6 +620,12 @@ fn every_reason_fits_a_status_line() {
         ))
         .to_string(),
     );
+    let text = refusal(&format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><text>{}</text></svg>"#,
+        "a<!---->".repeat(6_000)
+    ));
+    assert!(text_limit(&text), "{text}");
+    cases.push(text.to_string());
     for reason in cases {
         assert!(reason.len() <= 160, "{reason}");
         assert!(

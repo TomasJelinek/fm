@@ -25,6 +25,7 @@
 use super::{
     Omission,
     document::{SVG_NAMESPACE, limit},
+    text_layout::TextLayout,
 };
 use resvg::usvg::roxmltree::{Document, Node};
 use std::{
@@ -67,6 +68,9 @@ pub(super) struct Census {
     /// Elements, and their attribute and text bytes, after expanding references.
     pub(super) instances: u64,
     pub(super) data: u64,
+    /// Estimated text layout work (`text_layout::MAX_TEXT_LAYOUT`).
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(super) text_layout: u64,
 }
 
 impl Census {
@@ -115,6 +119,7 @@ pub(super) fn check(document: &Document<'_>) -> io::Result<Census> {
         text: walk.text,
         instances: walk.instances,
         data: walk.data,
+        text_layout: walk.layout.total(),
     })
 }
 
@@ -368,6 +373,8 @@ struct Context<'a> {
     reads: u64,
     /// The part of `reads` that text matches against the fonts.
     text_reads: u64,
+    /// The element is reused content (or inside it), whose use site may set its font size.
+    instanced: bool,
 }
 
 /// How a walk reached an element.
@@ -404,6 +411,7 @@ struct Walk<'a, 'input> {
     empty: Rc<[&'a str]>,
     omissions: BTreeSet<Omission>,
     text: bool,
+    layout: TextLayout,
     instances: u64,
     data: u64,
 }
@@ -468,6 +476,7 @@ impl<'a, 'input> Walk<'a, 'input> {
             return Err(style_limit());
         }
         let rule_count = sheet.rules.len() as u64;
+        let layout = TextLayout::new(&sheet);
         let mut rules = Vec::new();
         for rule in sheet.rules {
             let declarations: Vec<_> = rule
@@ -495,6 +504,7 @@ impl<'a, 'input> Walk<'a, 'input> {
             empty,
             omissions,
             text,
+            layout,
             instances: 0,
             data: 0,
         })
@@ -506,6 +516,7 @@ impl<'a, 'input> Walk<'a, 'input> {
             paint: self.empty.clone(),
             reads: 0,
             text_reads: 0,
+            instanced: false,
         }
     }
 
@@ -533,8 +544,12 @@ impl<'a, 'input> Walk<'a, 'input> {
             return Ok(());
         }
         self.active[index] = true;
-        let own = self.context(node, parent)?;
+        let mut own = self.context(node, parent)?;
+        own.instanced |= reached == Reached::Reference;
         self.read(node, name, &own)?;
+        if name == "text" {
+            self.layout.charge(&self.ids, node, own.instanced)?;
+        }
         let none = self.empty.clone();
         if shape(name) || text_content(name) {
             for property in [Property::Fill, Property::Stroke] {

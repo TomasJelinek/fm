@@ -80,6 +80,7 @@ The bounds are protection against hostile input, generous for real files:
 | Converted tree after expanding references, estimated as 1 KiB per element plus 4 bytes per byte of attributes, text, references looked up or inherited for it, and presentation values of it and its ancestors (so at most 262,144 elements or 64 MiB of data) | 256 MiB | before conversion |
 | Style-rule checks (rules × elements) | 2^27 | before conversion, and while matching |
 | Style parsing (declarations × bytes of their style sheet or `style` attribute), since usvg's CSS parser counts each declaration's position from the start of its text | 2^32 | before parsing styles |
+| Text layout: for every line of every drawn `text` element (each `use` again), text runs × bytes plus bytes² / 512 (/ 128 for a line of two runs or more), about 140 ns a unit | 2^24 (about 2 s) | before conversion |
 | Original size | 32768 px per edge, 256 MiB | after conversion |
 | Memory while drawing (tree, embedded images, canvas, buffers) | 448 MiB | before rendering |
 | Weighted pixel operations at the drawing size | 2^33 | before rendering |
@@ -106,6 +107,18 @@ number). Style-rule declarations also count as data of every element they are co
 including definitions that are never drawn. So a `stroke-dasharray` of 20,000 numbers
 inherited by 20,000 paths, or a `font-family` of 10,000 names inherited by 10,000 texts,
 is refused instead of taking 9 or 15 seconds and 1.5 or 5.3 GiB.
+usvg lays text out one line (chunk) at a time, a line starting at a character with an
+absolute `x` or `y`: every text run of the line (the character data between two tags or
+comments) shapes the whole line again, the glyphs of later runs are found by a linear
+search, and each glyph cluster counts the characters before it. The text layout bound
+charges that per line, splitting lines only at a `tspan` with a plain number in `x` or
+`y` whose own text starts the line and that nothing can hide or size to zero (no
+`display`, `transform`, conditional attribute, zero or relative font size, or style rule
+that may set one), so hidden line starts do not hide work. Multi-line labels and
+exported paragraphs, one positioned `tspan` per line, cost about their bytes; 6,000
+one-letter runs in one line, or 100,000 letters in one line, are refused instead of
+taking 5 or 2.2 seconds (13.4 s for 10,000 runs, 32 s for a letter and a `tspan` of
+200,000 letters).
 The drawing bound follows resvg's recursion: layers for opacity, clip paths, masks,
 filters and blend modes (clamped by resvg to five times the canvas per side), their
 mask buffers, every filter primitive's result over the filter region, pattern tiles at
