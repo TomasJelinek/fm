@@ -53,17 +53,25 @@ displayed scripts.
 Fedora 44+ and openSUSE Leap 16/Tumbleweed are compatibility targets, but this
 preview has not been qualified on their native desktops. See system-requirements.md.
 
+Desktop launcher and dock icon: at each start, Midnight Explorer makes sure that
+$XDG_DATA_HOME/applications (by default ~/.local/share/applications) holds its desktop
+entry, io.github.TomasJelinek.MidnightExplorer.desktop, naming this executable by its
+full path, and that the icon theme there has its icon. The dock, the application grid
+and window switchers then show the Midnight Explorer icon (a window that was already
+open when the entry was first written may need the next start). An entry that still
+starts an existing copy is kept, a system-wide entry of that name is left as it is,
+and another program's file of that name is never replaced. MIDNIGHT_DESKTOP_ENTRY=0
+turns this off. After moving or deleting the copy that the launcher starts, start
+the copy you keep once.
+
 Optional per-user desktop installation from the extracted folder:
   install -Dm755 midnight-explorer "$HOME/.local/bin/midnight-explorer"
   mkdir -p "$HOME/.local/bin/viewers" "$HOME/.local/bin/filesystems" "$HOME/.local/bin/thumbnailers"
   cp -R viewers/. "$HOME/.local/bin/viewers/"
   cp -R filesystems/. "$HOME/.local/bin/filesystems/"
   cp -R thumbnailers/. "$HOME/.local/bin/thumbnailers/"
-  install -Dm644 io.github.TomasJelinek.MidnightExplorer.desktop \
-    "$HOME/.local/share/applications/io.github.TomasJelinek.MidnightExplorer.desktop"
-  install -Dm644 midnight-explorer.png \
-    "$HOME/.local/share/icons/hicolor/256x256/apps/io.github.TomasJelinek.MidnightExplorer.png"
-Ensure "$HOME/.local/bin" is on PATH when using the desktop launcher. On Ubuntu
+Then start "$HOME/.local/bin/midnight-explorer" once, so that the launcher starts
+this copy (see Desktop launcher above). On Ubuntu
 23.10+ / Mint 22, that copy's HTML viewer needs the sandbox permission for itself: use
 Install... in its notice. Any program you run can replace files below your home folder,
 and with the permission a program placed at the viewer's path there can use user
@@ -81,8 +89,7 @@ an earlier extracted package with this one, or at least delete its
 midnight-elevated-listing. System-wide installation from the extracted folder:
   sudo install -d -m 755 /opt/midnight-explorer
   sudo cp -R . /opt/midnight-explorer/
-Then run /opt/midnight-explorer/midnight-explorer. For the desktop launcher, install the desktop
-entry and icon as above and put /opt/midnight-explorer on PATH instead. On Ubuntu
+Then run /opt/midnight-explorer/midnight-explorer once for the desktop launcher. On Ubuntu
 23.10+ / Mint 22, use Install... in the HTML viewer's notice, or run the root-owned copy
 of the script (this moves the sandbox permission to this installation):
   sudo /opt/midnight-explorer/install-html-viewer-apparmor.sh

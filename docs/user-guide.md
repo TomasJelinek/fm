@@ -752,8 +752,26 @@ When Windows and WSL use the same checkout, give Linux its own output folder:
 
 Ubuntu GNOME resolves the running application's icon through an installed
 desktop entry, including in X11 sessions. Native Wayland also uses the matching
-application ID and desktop entry. Register a debug build directly from the
-repository root:
+application ID and desktop entry; the window icon itself is not used there.
+
+Midnight Explorer registers itself: at each start (not `--smoke-test` or
+`--ui-smoke-test`) a background thread makes sure that
+`$XDG_DATA_HOME/applications/io.github.TomasJelinek.MidnightExplorer.desktop`
+(default `$HOME/.local/share`) exists and starts an existing executable, and that
+`icons/hicolor/256x256/apps/io.github.TomasJelinek.MidnightExplorer.png` there is the
+application's icon (`desktop_entry.rs` in `midnight-platform-linux`). A missing entry,
+or one of Midnight Explorer's whose `TryExec` no longer finds its executable (moved,
+deleted, or a bare name that the session's `PATH` does not hold), is written as the
+script below writes it, naming the running executable by its absolute path. An entry
+that starts an existing copy is kept, so the launcher keeps starting the copy it
+named; a system-wide entry of the same name (in `$XDG_DATA_DIRS`) is left as it is,
+and another program's file or a symbolic link at either name is never replaced.
+`MIDNIGHT_DESKTOP_ENTRY=0` turns registration off, for packages that install their
+own entry. The dock shows the icon for windows opened after the entry exists; the
+first start normally writes it before its window opens.
+
+To register a particular build, for example one that is not running, use the script
+from the repository root:
 
 ```sh
 python3 -B scripts/install-linux-desktop.py
@@ -816,7 +834,7 @@ named the old executable. Delete an earlier per-user copy such as
 `$HOME/.local/bin/me`.
 
 Registration uses only the dedicated `io.github.TomasJelinek.MidnightExplorer`
-desktop-entry and icon paths. It refuses symbolic links in those paths and an
+desktop-entry and icon paths. The script refuses symbolic links in those paths and an
 unrelated existing desktop entry. These commands do not make Midnight Explorer the
 default file manager.
 

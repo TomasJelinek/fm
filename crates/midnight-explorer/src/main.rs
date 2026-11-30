@@ -562,6 +562,18 @@ fn run_window(
         .as_ref()
         .map(|preferences| preferences.glyph_fitting)
         .unwrap_or_default();
+    // Linux desktops find the windows' icon only through a launcher entry for the
+    // application ID: make sure one exists before the first window is mapped. Smoke runs
+    // and probes leave the user's data folder alone.
+    #[cfg(target_os = "linux")]
+    if !options.ui_smoke && wakeup_probe.is_none() {
+        let _ = std::thread::Builder::new()
+            .name("desktop-entry".into())
+            .spawn(|| match midnight_platform::register_desktop_entry() {
+                Ok(registration) => tracing::debug!("Desktop entry: {registration:?}"),
+                Err(error) => tracing::warn!("The desktop entry could not be written: {error}"),
+            });
+    }
     if let Err(error) = window_backend::select(options.software, observer, stored_fitting) {
         return startup_recovery::native_failure(
             format!("Cannot initialize renderer: {error}"),
