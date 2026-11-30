@@ -326,6 +326,19 @@ fn delete_counts_items_without_bytes_and_estimates_from_its_item_rate() {
     );
 }
 
+#[test]
+fn one_discovered_or_completed_item_is_counted_in_the_singular() {
+    let locale = grouped();
+    let mut p = delete_job(DeleteMode::Permanent);
+    p.discovery.files = 1;
+    assert_eq!(deletion(&p, &locale).label, "Discovering: 1 item");
+    p.state = OperationState::Cancelled;
+    p.processed_entries = 1;
+    assert_eq!(deletion(&p, &locale).label, "1 item completed");
+    p.processed_entries = 1_234;
+    assert_eq!(deletion(&p, &locale).label, "1,234 items completed");
+}
+
 /// Totals that are only approximate (part of the tree could not be counted, or a
 /// skipped item left part of the work undone) keep the bar and the estimate, marked
 /// "~", and the bar never passes them.

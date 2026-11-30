@@ -19,7 +19,7 @@ pub(crate) const VARIABLES: [(&str, &str); 13] = [
     ("Time", "$(FileTime)"),
     ("Attributes", "$(FileAttributes)"),
     ("Drive", "$(Drive)"),
-    ("Directory path", "$(Path)"),
+    ("Folder path", "$(Path)"),
     ("Line ending (CRLF)", "$(CRLF)"),
     ("Line feed", "$(LF)"),
     ("Carriage return", "$(CR)"),
@@ -189,15 +189,20 @@ impl Presenter {
             return;
         }
         let p = &self.panes[pane.index()];
-        if p.loading
-            || p.showing_stream()
-            || p.search_view_waiting()
-            || p.network.is_some()
-            || p.network_request
-        {
+        // A Network Neighborhood location never finishes into a file listing, so
+        // waiting would never help there.
+        if p.network.is_some() || p.network_request {
             self.desktop.report(
                 "Make File List",
-                "Wait for the directory listing to finish.".into(),
+                "Make File List is not available in Network Neighborhood. Open a shared folder first."
+                    .into(),
+            );
+            return;
+        }
+        if p.loading || p.showing_stream() || p.search_view_waiting() {
+            self.desktop.report(
+                "Make File List",
+                "Wait for the folder listing to finish.".into(),
             );
             return;
         }

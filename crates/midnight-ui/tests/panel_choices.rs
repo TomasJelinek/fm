@@ -395,6 +395,51 @@ fn keypad_star_inverts_with_the_mask_folder_choice_and_number_row_keys_search() 
 }
 
 #[test]
+fn the_panel_status_counts_one_item_in_the_singular() {
+    let mut h = Harness::new();
+    let window = h.ui.window.clone_strong();
+    assert!(
+        window
+            .get_left_status()
+            .starts_with("4 items  ·  0 selected"),
+        "{}",
+        window.get_left_status()
+    );
+    window.invoke_focus_files();
+    ui::chord(&window, &[Key::Control], "h");
+    h.ui.draw();
+    for (pane, navigation) in h.navigations() {
+        let root = PathBuf::from(if pane == PaneId::Left {
+            "left"
+        } else {
+            "right"
+        });
+        let entries: Vec<_> = vec![Entry::new(
+            EntryId(1),
+            root.join("only.txt"),
+            EntryKind::File,
+        )];
+        let index = Arc::new(DirectoryIndex {
+            hidden: 1,
+            ..DirectoryIndex::from_entries(&entries)
+        });
+        h.event(Event::ListingFinished {
+            pane,
+            navigation,
+            entries: entries.into(),
+            index,
+        });
+    }
+    assert!(
+        window
+            .get_left_status()
+            .starts_with("1 item  ·  0 selected  ·  1 hidden"),
+        "{}",
+        window.get_left_status()
+    );
+}
+
+#[test]
 fn control_h_menus_and_options_switch_hidden_files_and_the_status_counts_them() {
     let mut h = Harness::new();
     let window = h.ui.window.clone_strong();

@@ -138,11 +138,7 @@ pub(super) fn copy(p: &CopyProgress, locale: &NumberLocale) -> Meter {
             ))
     {
         meter.discovering = false;
-        meter.label = format!(
-            "{} items completed",
-            locale.format_u64(completed.unwrap_or(0))
-        )
-        .into();
+        meter.label = format!("{} completed", items(completed.unwrap_or(0), locale)).into();
     }
     // A pause holds the estimate still (the work and the averages stop together); a
     // wait, a decision or a cancellation has none.
@@ -382,6 +378,12 @@ fn deletion_totals(
     .into()
 }
 
+/// A count of items, "1 item" in the singular.
+fn items(count: u64, locale: &NumberLocale) -> String {
+    let noun = if count == 1 { "item" } else { "items" };
+    format!("{} {noun}", locale.format_u64(count))
+}
+
 fn meter(
     discovery: &OperationDiscovery,
     completed: Option<u64>,
@@ -403,8 +405,8 @@ fn meter(
     if discovering {
         // The count so far, updated as discovery goes.
         output.label = format!(
-            "Discovering: {} items{}",
-            locale.format_u64(discovery.entries().unwrap_or(0)),
+            "Discovering: {}{}",
+            items(discovery.entries().unwrap_or(0), locale),
             discovery
                 .bytes
                 .filter(|_| with_bytes)
@@ -427,11 +429,7 @@ fn meter(
         let percent = (u128::from(done) * 100 / u128::from(total)).min(99);
         output.label = format!("{percent}% complete").into();
     } else {
-        output.label = format!(
-            "{} items completed",
-            locale.format_u64(completed.unwrap_or(0))
-        )
-        .into();
+        output.label = format!("{} completed", items(completed.unwrap_or(0), locale)).into();
     }
     if discovery.state == DiscoveryState::Complete
         && let Some((total, done)) = discovery

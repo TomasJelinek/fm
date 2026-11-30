@@ -278,8 +278,14 @@ fn folder_summary(summary: SelectedFolderSizes, locale: &NumberLocale) -> Option
             |bytes| format!("{} bytes", locale.format_u64(bytes)),
         );
         parts.push(format!(
-            "{bytes} in {} of {} folders",
-            summary.complete, summary.folders
+            "{bytes} in {} of {} {}",
+            locale.format_u64(summary.complete as u64),
+            locale.format_u64(summary.folders as u64),
+            if summary.folders == 1 {
+                "folder"
+            } else {
+                "folders"
+            }
         ));
     }
     if summary.partial > 0 {
@@ -287,7 +293,10 @@ fn folder_summary(summary: SelectedFolderSizes, locale: &NumberLocale) -> Option
             || "Partial size overflow".into(),
             |bytes| format!("≈ {} bytes", locale.format_u64(bytes)),
         );
-        parts.push(format!("{bytes} ({} partial)", summary.partial));
+        parts.push(format!(
+            "{bytes} ({} partial)",
+            locale.format_u64(summary.partial as u64)
+        ));
     }
     (!parts.is_empty()).then(|| parts.join(" · "))
 }
@@ -295,6 +304,37 @@ fn folder_summary(summary: SelectedFolderSizes, locale: &NumberLocale) -> Option
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn folder_byte_summary_counts_one_folder_in_the_singular_and_groups_digits() {
+        let locale = NumberLocale {
+            group_separator: ",".into(),
+            grouping: vec![3],
+            repeat_last_group: true,
+            ..NumberLocale::default()
+        };
+        let one = SelectedFolderSizes {
+            folders: 1,
+            complete: 1,
+            complete_bytes: Some(4096),
+            ..SelectedFolderSizes::default()
+        };
+        assert_eq!(
+            folder_summary(one, &locale).as_deref(),
+            Some("4,096 bytes in 1 of 1 folder")
+        );
+        let many = SelectedFolderSizes {
+            folders: 2_500,
+            complete: 1_200,
+            complete_bytes: Some(10),
+            partial: 1_300,
+            partial_bytes: Some(20),
+        };
+        assert_eq!(
+            folder_summary(many, &locale).as_deref(),
+            Some("10 bytes in 1,200 of 2,500 folders · ≈ 20 bytes (1,300 partial)")
+        );
+    }
 
     fn focused_status_entry(path: PathBuf) -> Presenter {
         let root = path.parent().unwrap().to_owned();

@@ -905,15 +905,19 @@ fn refresh_properties(window: &MainWindow, presenter: &Presenter, reset_rows: bo
             .filter(|(_, v)| p.display_path().starts_with(&v.root))
             .max_by_key(|(_, v)| v.root.components().count())
             .map_or(-1, |(i, _)| i as i32);
+        let items = p
+            .tree_view()
+            .map_or_else(|| p.rows().len(), |view| view.rows.len());
+        let count = |count: usize| presenter.number_locale.format_u64(count as u64);
         let mut status = format!(
-            "{} items  ·  {} selected",
-            p.tree_view()
-                .map_or_else(|| p.rows().len(), |view| view.rows.len()),
-            p.selected_count()
+            "{} {}  ·  {} selected",
+            count(items),
+            if items == 1 { "item" } else { "items" },
+            count(p.selected_count())
         );
         let hidden = p.hidden_count();
         if hidden > 0 {
-            status.push_str(&format!("  ·  {hidden} hidden"));
+            status.push_str(&format!("  ·  {} hidden", count(hidden)));
         }
         if p.size_scan.is_some() {
             status.push_str("  ·  Measuring folders…");

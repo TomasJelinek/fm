@@ -240,7 +240,7 @@ export component FileListDialog inherits Rectangle {
                             control-height: root.field-height;
                             minimum-control-width: 0px; show-row-icons: false;
                             enabled: !root.busy; accessible-name: "File list output destination";
-                            hint: "Choose where the generated list will be sent when you press Create list.";
+                            hint: "Choose where Create list sends the generated list.";
                             selected(index) => { root.destination = index; }
                         }
                         if root.destination == 2: HorizontalLayout {

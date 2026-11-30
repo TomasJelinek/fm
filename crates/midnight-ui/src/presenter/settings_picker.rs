@@ -459,7 +459,7 @@ impl Presenter {
             }
             Target::WorkingDirectory => {
                 let Some(text) = path.to_str() else {
-                    self.user_command_settings.error = "This directory cannot be stored as literal text. Choose Active folder, or another directory.".into();
+                    self.user_command_settings.error = "This folder's path cannot be saved as text. Choose Active folder, or another folder.".into();
                     return;
                 };
                 // Dollar signs in a picked literal must not become template substitutions.

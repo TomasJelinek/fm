@@ -769,7 +769,7 @@ impl Presenter {
         send: &dyn Fn(Command) -> bool,
     ) {
         if !selection.is_empty() && selection.folder_count() == 0 {
-            self.desktop.status = "No selected directories to measure.".into();
+            self.desktop.status = "No selected folders to measure.".into();
             return;
         }
         let selection = (!selection.is_empty()).then_some(selection);

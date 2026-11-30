@@ -293,6 +293,49 @@ fn the_item_count_is_singular_for_one_item() {
 }
 
 #[test]
+fn network_neighborhood_refuses_as_unavailable_and_a_loading_folder_asks_to_wait() {
+    let root = std::env::temp_dir();
+    let send = |_| panic!("a refused file list sends nothing");
+    let mut p = Presenter::new(root.clone(), root.clone());
+    p.preferences.loaded = true;
+    p.panes[0].loading = false;
+    p.panes[0].network = Some(network_neighborhood::NetworkPane::restored(
+        NetworkAddress {
+            provider: "network.test".into(),
+            opaque: Arc::from([1]),
+            display: "Server".into(),
+        },
+        p.panes[0].path.clone(),
+    ));
+    p.request_make_file_list(PaneId::Left, &send);
+    assert!(p.file_list.session.is_none());
+    let (title, body) = p.desktop.notice.take().unwrap();
+    assert_eq!(title, "Make File List");
+    assert!(
+        body.contains("not available in Network Neighborhood"),
+        "{body}"
+    );
+    assert!(!body.contains("Wait"), "{body}");
+
+    // A pending network listing is the same location, not a listing to wait for.
+    p.panes[0].network = None;
+    p.panes[0].network_request = true;
+    p.request_make_file_list(PaneId::Left, &send);
+    let (_, body) = p.desktop.notice.take().unwrap();
+    assert!(
+        body.contains("not available in Network Neighborhood"),
+        "{body}"
+    );
+
+    p.panes[0].network_request = false;
+    p.panes[0].loading = true;
+    p.request_make_file_list(PaneId::Left, &send);
+    assert!(p.file_list.session.is_none());
+    let (_, body) = p.desktop.notice.take().unwrap();
+    assert_eq!(body, "Wait for the folder listing to finish.");
+}
+
+#[test]
 fn stale_previews_cannot_replace_new_draft_and_close_cancels_last_submitted_generation() {
     let commands = RefCell::new(Vec::new());
     let send = |c| {

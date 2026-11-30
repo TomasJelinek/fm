@@ -264,7 +264,7 @@ export component OptionsBody inherits Rectangle {
     private property <string> save-status: root.page-error != "" ? "Check the highlighted settings."
         : root.page-busy ? "Checking settings…"
         : root.options-busy ? "Saving settings…"
-        : root.page-dirty ? "Changes will be saved with OK."
+        : root.page-dirty ? "OK saves the changes."
         : root.preferences-save-status;
     private property <bool> comparator-focus-after-show: false;
     private property <length> comparator-error-top: -1px;
