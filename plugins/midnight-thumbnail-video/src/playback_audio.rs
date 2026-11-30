@@ -1,7 +1,12 @@
 //! A second seek cursor over the same brokered source keeps PCM demand independent
 //! of video queue pressure. Only the qualified built-in Opus decoder is used.
 pub use crate::media::{AudioTrack, Block, MAX_PCM_FRAMES};
-use crate::{bundled::ffmpeg, decode_budget::DecodeBudget, native};
+use crate::{
+    bundled::ffmpeg,
+    decode_budget::DecodeBudget,
+    media::{Resumption, resumption},
+    native,
+};
 use ffmpeg::{ChannelLayout, codec, format::Sample, frame, media, software};
 use midnight_thumbnail_sdk::ReadSeek;
 use std::io;
@@ -74,6 +79,7 @@ pub fn with_pcm<T>(
             pending: None,
             draining: false,
             ended: false,
+            jumped: false,
         })
     })
 }
@@ -97,6 +103,8 @@ pub struct PcmCursor<'a> {
     pending: Option<ffmpeg::Packet>,
     draining: bool,
     ended: bool,
+    /// The audio ended at a forward jump longer than any real gap: no silent tail follows.
+    jumped: bool,
 }
 
 impl PcmCursor<'_> {
@@ -116,7 +124,14 @@ impl PcmCursor<'_> {
         self.pending = None;
         self.draining = false;
         self.ended = false;
+        self.jumped = false;
         Ok(())
+    }
+
+    /// The end of the media in frames from the seek target, when its duration is known.
+    fn end(&self) -> Option<i128> {
+        self.duration_micros
+            .map(|duration| micros_frames(duration.saturating_sub(self.target_micros)))
     }
 
     pub fn next(&mut self, credit: u16) -> io::Result<Option<Block>> {
@@ -134,7 +149,17 @@ impl PcmCursor<'_> {
                 break;
             }
             if self.held.is_none() && !self.ended {
-                self.held = self.decode_clip(&mut budget)?;
+                // Silence for a gap stops at the end of the media and at an absurd jump.
+                let clip = self.decode_clip(&mut budget)?;
+                let position = i128::from(self.submitted);
+                match clip
+                    .as_ref()
+                    .map(|clip| resumption(clip.start, position, self.end()))
+                {
+                    None | Some(Resumption::Play) => self.held = clip,
+                    Some(Resumption::Ended) => self.ended = true,
+                    Some(Resumption::Jumped) => (self.ended, self.jumped) = (true, true),
+                }
             }
             let position = i128::from(self.submitted);
             let frames = if let Some(clip) = &self.held {
@@ -157,9 +182,10 @@ impl PcmCursor<'_> {
             } else {
                 // The media timeline can extend beyond the audio stream.
                 // Explicit source silence keeps video aligned through that tail.
-                let end = self.duration_micros.map_or(position, |duration| {
-                    micros_frames(duration.saturating_sub(self.target_micros))
-                });
+                let end = match self.end() {
+                    Some(end) if !self.jumped => end,
+                    _ => position,
+                };
                 let frames = (end - position).clamp(0, remaining as i128) as usize;
                 samples.resize(samples.len() + frames * CHANNELS, 0);
                 if frames == 0 {

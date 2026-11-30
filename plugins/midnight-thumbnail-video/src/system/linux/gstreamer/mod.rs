@@ -23,7 +23,7 @@ use super::{
     picture,
 };
 use crate::{
-    media::{AudioTrack, Block, Frame, Metadata, OutputBounds},
+    media::{AudioTrack, Block, Frame, Metadata, OutputBounds, PresentationTimes},
     system::pcm::{Clip, Timeline},
 };
 use api::Api;
@@ -426,6 +426,7 @@ pub(super) struct Playback<'s> {
     audio: Option<(Pipeline<'s>, Timeline)>,
     track: AudioTrack,
     metadata: Metadata,
+    times: PresentationTimes,
     ended: bool,
     failed: bool,
 }
@@ -470,6 +471,7 @@ impl<'s> Playback<'s> {
             audio,
             track,
             metadata,
+            times: PresentationTimes::default(),
             ended: false,
             failed: false,
         })
@@ -510,8 +512,10 @@ impl<'s> Playback<'s> {
                 "Video presentation timestamp overflow",
             )
         })?;
+        // Times stay nondecreasing until the next seek: a frame whose timestamp runs backwards
+        // keeps the previous frame's time.
         Ok(Some(Frame {
-            presentation_micros,
+            presentation_micros: self.times.next(presentation_micros),
             width: pixels.width,
             height: pixels.height,
             rgba: pixels.rgba,
@@ -542,6 +546,7 @@ impl<'s> Playback<'s> {
         } else {
             // The graph drops earlier frames before it copies or queues them.
             self.video.set_minimum(nanos);
+            self.times.seek();
             self.ended = false;
         }
         result

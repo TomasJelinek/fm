@@ -368,6 +368,124 @@ fn audio_that_ends_long_before_the_video_continues_as_silence_to_the_duration() 
     assert!(opened);
 }
 
+/// Every PCM block until the end, as `pcm_to_the_end`, failing once more than `limit` frames
+/// arrived instead of waiting for an end that does not come. Errors, not panics: a panic
+/// inside the session would poison the native decode lock for the other tests.
+fn pcm_within(decoder: &mut dyn PlaybackDecoder, limit: u64) -> io::Result<u64> {
+    let mut frames = 0;
+    while let Some(block) = decoder.pcm(MAX_PCM_FRAMES)? {
+        if block.first_frame != frames {
+            return Err(io::Error::other("PCM blocks are not contiguous"));
+        }
+        frames += (block.samples.len() / 2) as u64;
+        if frames > limit {
+            return Err(io::Error::other(format!("PCM ran past {limit} frames")));
+        }
+    }
+    Ok(frames)
+}
+
+/// Every frame's time until the end of the video.
+fn frame_times(decoder: &mut dyn PlaybackDecoder) -> io::Result<Vec<i64>> {
+    let mut times = Vec::new();
+    while let Some(frame) = decoder.next_frame()? {
+        times.push(frame.presentation_micros);
+    }
+    Ok(times)
+}
+
+#[test]
+fn video_timestamps_that_run_backwards_keep_the_previous_frame_time() {
+    // Frame 5 (500 ms) claims 250 ms and frame 13 (1,300 ms) claims 800 ms; each is shown in
+    // its place in the file with the time of the frame before it.
+    let movie = matroska::Movie {
+        video_frames: 20,
+        fps: 10,
+        key_frame_interval: 10,
+        audio_millis: 0,
+    };
+    let crafted = matroska::Crafted {
+        video_back: vec![(5, 250), (13, 500)],
+        ..matroska::Crafted::default()
+    };
+    let sources = Memory(matroska::crafted(&movie, &crafted));
+    let (mut times, mut after_seek) = (Vec::new(), Vec::new());
+    playback::open(&sources, SMALL, &mut |decoder| {
+        times = frame_times(decoder)?;
+        decoder.seek(1_000_000)?;
+        after_seek = frame_times(decoder)?;
+        Ok(())
+    })
+    .unwrap();
+    let expected: Vec<i64> = (0..20)
+        .map(|frame| match frame {
+            5 => 400_000,
+            13 => 1_200_000,
+            _ => frame * 100_000,
+        })
+        .collect();
+    assert_eq!(times, expected);
+    // After a seek the times start at the target and stay nondecreasing; frame 13 now claims
+    // a time before the target, so it is preroll.
+    assert_eq!(after_seek.first(), Some(&1_000_000));
+    assert!(
+        after_seek.is_sorted(),
+        "times after the seek: {after_seek:?}"
+    );
+}
+
+#[test]
+fn an_audio_cluster_far_past_the_duration_ends_the_audio_and_the_session() {
+    // One second of audio, then one more second in a cluster at 10^12 ms (31 years): the
+    // audio ends where the jump starts, the silent tail reaches the 2 s duration and the
+    // video still plays to its end.
+    let movie = matroska::Movie {
+        video_frames: 20,
+        fps: 10,
+        key_frame_interval: 10,
+        audio_millis: 1_000,
+    };
+    let crafted = matroska::Crafted {
+        audio_cluster_at: Some(1_000_000_000_000),
+        ..matroska::Crafted::default()
+    };
+    // (audio track, duration, PCM frames, video frames, PCM frames after a seek)
+    let play = |bytes: Vec<u8>| {
+        let sources = Memory(bytes);
+        let mut seen = (AudioTrack::Absent, None, 0, 0, 0);
+        playback::open(&sources, SMALL, &mut |decoder| {
+            seen.0 = decoder.audio_track();
+            seen.1 = decoder.metadata().duration_micros;
+            seen.2 = pcm_within(decoder, 10 * 48_000)?;
+            seen.3 = frame_times(decoder)?.len();
+            // From a seek into the gap, only silence up to the duration remains.
+            decoder.seek(1_500_000)?;
+            seen.4 = pcm_within(decoder, 10 * 48_000)?;
+            Ok(())
+        })
+        .unwrap();
+        seen
+    };
+    let seen = play(matroska::crafted(&movie, &crafted));
+    assert_eq!(
+        seen,
+        (
+            AudioTrack::Qualified,
+            Some(2_000_000),
+            2 * 48_000,
+            20,
+            24_000
+        )
+    );
+    // Without a duration, the jump ends the audio where it starts.
+    let crafted = matroska::Crafted {
+        no_duration: true,
+        ..crafted
+    };
+    let seen = play(matroska::crafted(&movie, &crafted));
+    assert_eq!(seen, (AudioTrack::Qualified, None, 48_000, 20, 0));
+}
+
 #[test]
 fn an_opus_track_whose_decoder_cannot_open_plays_the_video_without_audio() {
     let movie = matroska::Movie {

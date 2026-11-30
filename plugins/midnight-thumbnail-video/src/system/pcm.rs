@@ -1,7 +1,9 @@
 //! Turns timestamped decoded PCM into the contiguous blocks that `PlaybackDecoder::pcm` returns:
 //! 48 kHz stereo from the last seek target, preroll dropped, gaps and the tail up to the
-//! container duration filled with silence. Any platform decoder can use it.
-use crate::media::{Block, MAX_PCM_FRAMES};
+//! container duration filled with silence. A gap that reaches past the duration, or a forward
+//! jump longer than any real gap, ends the audio instead (`media::resumption`). Any platform
+//! decoder can use it.
+use crate::media::{Block, MAX_PCM_FRAMES, Resumption, resumption};
 use std::io;
 
 pub const RATE: u32 = 48_000;
@@ -20,6 +22,8 @@ pub struct Timeline {
     /// The current clip and its first frame, counted from the seek target.
     held: Option<(i128, Vec<i16>)>,
     ended: bool,
+    /// The audio ended at a forward jump: no silent tail follows.
+    jumped: bool,
 }
 
 impl Timeline {
@@ -30,6 +34,7 @@ impl Timeline {
             submitted: 0,
             held: None,
             ended: false,
+            jumped: false,
         }
     }
 
@@ -39,6 +44,13 @@ impl Timeline {
         self.submitted = 0;
         self.held = None;
         self.ended = false;
+        self.jumped = false;
+    }
+
+    /// The end of the media in frames from the seek target, when its duration is known.
+    fn end(&self) -> Option<i128> {
+        self.duration_micros
+            .map(|duration| micros_frames(duration.saturating_sub(self.target_micros)))
     }
 
     /// Up to `credit` frames. `decode` returns the next clip, or `None` at the end of the audio.
@@ -59,7 +71,14 @@ impl Timeline {
             }
             if self.held.is_none() && !self.ended {
                 match decode()? {
-                    Some(clip) => self.held = Some(self.place(clip)?),
+                    Some(clip) => {
+                        let placed = self.place(clip)?;
+                        match resumption(placed.0, i128::from(self.submitted), self.end()) {
+                            Resumption::Play => self.held = Some(placed),
+                            Resumption::Ended => self.ended = true,
+                            Resumption::Jumped => (self.ended, self.jumped) = (true, true),
+                        }
+                    }
                     None => self.ended = true,
                 }
             }
@@ -83,9 +102,10 @@ impl Timeline {
             } else {
                 // The media timeline can extend beyond the audio stream. Explicit silence
                 // keeps video aligned through that tail.
-                let end = self.duration_micros.map_or(position, |duration| {
-                    micros_frames(duration.saturating_sub(self.target_micros))
-                });
+                let end = match self.end() {
+                    Some(end) if !self.jumped => end,
+                    _ => position,
+                };
                 let frames = (end - position).clamp(0, remaining as i128) as usize;
                 samples.resize(samples.len() + frames * CHANNELS, 0);
                 if frames == 0 {
@@ -187,5 +207,42 @@ mod tests {
         };
         let mut clips = vec![odd];
         assert!(timeline.next(10, || Ok(clips.pop())).is_err());
+    }
+
+    /// The frames until the end, at most `limit`, and whether any came from a clip of 9s.
+    fn to_the_end(timeline: &mut Timeline, mut clips: Vec<Clip>, limit: usize) -> (usize, bool) {
+        let (mut frames, mut nines) = (0, false);
+        while let Some(block) = timeline.next(4_800, || Ok(clips.pop())).unwrap() {
+            frames += block.samples.len() / CHANNELS;
+            nines |= block.samples.contains(&9);
+            assert!(frames <= limit, "PCM ran past {limit} frames");
+        }
+        (frames, nines)
+    }
+
+    #[test]
+    fn audio_that_jumps_past_the_duration_ends_and_the_tail_stops_at_the_duration() {
+        // 10 ms of audio, then a clip 10^12 ms (31 years) later.
+        let jump = || vec![clip(1_000_000_000_000, 480, 9), clip(0, 480, 5)];
+        let mut timeline = Timeline::new(Some(100_000));
+        assert_eq!(to_the_end(&mut timeline, jump(), 48_000), (4_800, false));
+        // Without a duration, or with one the jump itself extended, the audio ends where the
+        // jump starts.
+        let mut timeline = Timeline::new(None);
+        assert_eq!(to_the_end(&mut timeline, jump(), 48_000), (480, false));
+        let mut timeline = Timeline::new(Some(1_000_000_000_010_000));
+        assert_eq!(to_the_end(&mut timeline, jump(), 48_000), (480, false));
+        // A gap within the duration, or a plausible one without a duration, is still silence.
+        let gap = || vec![clip(60, 480, 9), clip(0, 480, 5)];
+        let mut timeline = Timeline::new(Some(120_000));
+        assert_eq!(
+            to_the_end(&mut timeline, gap(), 2 * 48_000),
+            (120 * 48, true)
+        );
+        let mut timeline = Timeline::new(None);
+        assert_eq!(
+            to_the_end(&mut timeline, gap(), 2 * 48_000),
+            (70 * 48, true)
+        );
     }
 }

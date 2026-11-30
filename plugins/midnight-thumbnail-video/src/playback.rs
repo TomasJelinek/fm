@@ -6,7 +6,7 @@ pub use crate::media::{Frame, Metadata, OutputBounds};
 use crate::{
     bundled::{Video, ffmpeg},
     decode_budget::DecodeBudget,
-    media::{AudioTrack, Block},
+    media::{AudioTrack, Block, PresentationTimes},
     native, playback_audio,
     playback_audio::PcmCursor,
     playback_worker::{PlaybackDecoder, Sources},
@@ -133,6 +133,7 @@ pub fn with_cursor<T>(
                 output,
                 start,
                 minimum_time: 0,
+                times: PresentationTimes::default(),
                 decoded: ffmpeg::frame::Video::empty(),
                 pending: None,
                 phase: Phase::Reading,
@@ -190,6 +191,7 @@ pub struct Cursor<'a> {
     output: OutputBounds,
     start: i64,
     minimum_time: i64,
+    times: PresentationTimes,
     decoded: ffmpeg::frame::Video,
     pending: Option<ffmpeg::Packet>,
     phase: Phase,
@@ -219,6 +221,8 @@ impl Cursor<'_> {
 
     /// Decode the next presentation frame. EOF is sticky until a successful seek. Native read,
     /// timestamp, color, allocation-bound or decode failures poison this cursor permanently.
+    /// Times stay nondecreasing until the next seek: a frame whose timestamp runs backwards
+    /// keeps the previous frame's time.
     pub fn next_frame(&mut self) -> io::Result<Option<Frame>> {
         match self.phase {
             Phase::Failed => return Err(ended()),
@@ -270,6 +274,7 @@ impl Cursor<'_> {
         self.pending = None;
         self.decoded = ffmpeg::frame::Video::empty();
         self.minimum_time = target.0;
+        self.times.seek();
         self.phase = Phase::Reading;
         self.eof_sent = false;
         Ok(())
@@ -295,7 +300,7 @@ impl Cursor<'_> {
                         self.video.rotation,
                     )?;
                     return Ok(Some(Frame {
-                        presentation_micros: time,
+                        presentation_micros: self.times.next(time),
                         width: pixels.width,
                         height: pixels.height,
                         rgba: pixels.rgba,

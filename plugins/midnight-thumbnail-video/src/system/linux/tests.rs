@@ -1385,3 +1385,155 @@ fn a_seek_far_into_a_long_group_of_pictures_keeps_the_audio() {
     };
     play_after_seek(&movie, 95_000_000, (95_000_000, 5 * 48_000));
 }
+
+// ---------------------------------------------------------------------------------------
+// Tests: crafted timestamps, on authored Matroska
+
+/// Play `bytes` in each family and run `body` on the session; it reports what it checked, or
+/// an error for a failed check. A family that cannot play the movie is skipped.
+fn in_each_family(bytes: &[u8], body: impl Fn(&mut dyn PlaybackDecoder) -> io::Result<String>) {
+    for (name, options) in families() {
+        let result = in_child(|_| {
+            let decoders = Decoders::load(&options);
+            if decoders.ffmpeg.is_none() && decoders.gstreamer.is_none() {
+                return Ok("skipped: not installed".into());
+            }
+            let sources = Memory(bytes.to_vec());
+            let mut outcome = String::new();
+            let played = decoders.playback(
+                &sources,
+                OutputBounds {
+                    width: 32,
+                    height: 32,
+                },
+                &mut |decoder: &mut dyn PlaybackDecoder| {
+                    outcome = body(decoder)?;
+                    Ok(())
+                },
+            );
+            match played {
+                Err(error) if NoDecoder::find(&error).is_some() => {
+                    Ok(format!("skipped: {}", describe(&error)))
+                }
+                Err(error) => Err(describe(&error)),
+                Ok(()) => Ok(outcome),
+            }
+        });
+        match result {
+            Ok(outcome) => eprintln!("{name}: {outcome}"),
+            Err(error) => panic!("{name}: {error}"),
+        }
+    }
+}
+
+/// Every frame's time until the end of the video.
+fn frame_times(decoder: &mut dyn PlaybackDecoder) -> io::Result<Vec<i64>> {
+    let mut times = Vec::new();
+    while let Some(frame) = decoder.next_frame()? {
+        times.push(frame.presentation_micros);
+    }
+    Ok(times)
+}
+
+/// `pcm_to_the_end`, failing once more than `limit` frames arrived instead of waiting for an
+/// end that does not come.
+fn pcm_within(decoder: &mut dyn PlaybackDecoder, limit: u64) -> io::Result<u64> {
+    let mut frames = 0;
+    while let Some(block) = decoder.pcm(4800)? {
+        if block.first_frame != frames {
+            return Err(io::Error::other(format!(
+                "PCM block at {} after {frames} frames",
+                block.first_frame
+            )));
+        }
+        frames += (block.samples.len() / 2) as u64;
+        if frames > limit {
+            return Err(io::Error::other(format!("PCM ran past {limit} frames")));
+        }
+    }
+    Ok(frames)
+}
+
+fn expect<T: PartialEq + std::fmt::Debug>(what: &str, seen: T, expected: T) -> io::Result<()> {
+    if seen == expected {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!(
+            "{what}: {seen:?}, expected {expected:?}"
+        )))
+    }
+}
+
+#[test]
+fn video_timestamps_that_run_backwards_keep_the_previous_frame_time() {
+    // Frame 5 (500 ms) claims 250 ms and frame 13 (1,300 ms) claims 800 ms; each is shown in
+    // its place in the file with the time of the frame before it.
+    let movie = matroska::Movie {
+        video_frames: 20,
+        fps: 10,
+        key_frame_interval: 10,
+        audio_millis: 0,
+    };
+    let crafted = matroska::Crafted {
+        video_back: vec![(5, 250), (13, 500)],
+        ..matroska::Crafted::default()
+    };
+    in_each_family(&matroska::crafted(&movie, &crafted), |decoder| {
+        let expected: Vec<i64> = (0..20)
+            .map(|frame| match frame {
+                5 => 400_000,
+                13 => 1_200_000,
+                _ => frame * 100_000,
+            })
+            .collect();
+        expect("times", frame_times(decoder)?, expected)?;
+        // After a seek the times start at the target and stay nondecreasing; frame 13 now
+        // claims a time before the target, so it is preroll.
+        decoder.seek(1_000_000)?;
+        let times = frame_times(decoder)?;
+        expect("first time after the seek", times.first(), Some(&1_000_000))?;
+        expect("sorted after the seek", times.is_sorted(), true)?;
+        Ok("played".into())
+    });
+}
+
+#[test]
+fn an_audio_cluster_far_past_the_duration_ends_the_audio_and_the_session() {
+    // One second of audio, then one more second in a cluster at 10^12 ms (31 years): the
+    // audio ends where the jump starts and the video still plays to its end. FFmpeg reports
+    // the stated 2 s duration, and the silent tail reaches it. GStreamer's demuxer extends the
+    // duration to the last block it read while the graph opened, here the jumped cluster, so
+    // the jump ends the audio without a tail.
+    let movie = matroska::Movie {
+        video_frames: 20,
+        fps: 10,
+        key_frame_interval: 10,
+        audio_millis: 1_000,
+    };
+    let crafted = matroska::Crafted {
+        audio_cluster_at: Some(1_000_000_000_000),
+        ..matroska::Crafted::default()
+    };
+    in_each_family(&matroska::crafted(&movie, &crafted), |decoder| {
+        let audio = decoder.audio_track();
+        if audio != AudioTrack::Qualified {
+            return Ok(format!("skipped: audio {audio:?}"));
+        }
+        let duration = decoder.metadata().duration_micros;
+        // PCM frames from the start and from a seek into the gap, at 1.5 s.
+        let expected = match duration {
+            Some(2_000_000) => (2 * 48_000, 24_000),
+            Some(1_000_000_000_980_000) => (48_000, 0),
+            _ => return Err(io::Error::other(format!("duration {duration:?}"))),
+        };
+        expect("PCM frames", pcm_within(decoder, 10 * 48_000)?, expected.0)?;
+        expect("video frames", frame_times(decoder)?.len(), 20)?;
+        decoder.seek(1_500_000)?;
+        expect(
+            "PCM after the seek",
+            pcm_within(decoder, 10 * 48_000)?,
+            expected.1,
+        )?;
+        Ok(format!("played, duration {duration:?}"))
+    });
+}

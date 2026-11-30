@@ -8,7 +8,10 @@ pub mod playback_worker;
 
 #[cfg(feature = "bundled")]
 mod bundled;
-#[cfg(any(feature = "bundled", all(feature = "system", target_os = "linux")))]
+#[cfg(any(
+    feature = "bundled",
+    all(feature = "system", any(windows, target_os = "linux"))
+))]
 mod decode_budget;
 #[cfg(feature = "bundled")]
 mod native;

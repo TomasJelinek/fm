@@ -18,6 +18,19 @@ impl Movie {
     }
 }
 
+/// Timestamps a damaged or hostile muxer may write, applied to an otherwise regular movie.
+#[derive(Default)]
+pub struct Crafted {
+    /// These video frames keep their place in the file but carry a time this many
+    /// milliseconds earlier: (frame index, milliseconds back).
+    pub video_back: Vec<(u32, u16)>,
+    /// One more cluster after the regular ones, at this time in milliseconds, with one second
+    /// of audio.
+    pub audio_cluster_at: Option<u64>,
+    /// Leave out the segment's duration.
+    pub no_duration: bool,
+}
+
 /// A 20 ms stereo CELT frame that decodes to silence (TOC config 31, stereo, one frame).
 const SILENT_OPUS: [u8; 3] = [0xfc, 0xff, 0xfe];
 const WIDTH: u8 = 8;
@@ -53,7 +66,7 @@ fn video_frame(index: u32) -> Vec<u8> {
     frame
 }
 
-fn simple_block(track: u8, relative_millis: u16, key: bool, data: &[u8]) -> Vec<u8> {
+fn simple_block(track: u8, relative_millis: i16, key: bool, data: &[u8]) -> Vec<u8> {
     let mut body = vec![0x80 | track];
     body.extend_from_slice(&relative_millis.to_be_bytes());
     body.push(if key { 0x80 } else { 0 });
@@ -120,7 +133,7 @@ fn tracks(movie: &Movie) -> Vec<u8> {
 
 /// One cluster per second; returns the clusters and each video key frame's time and cluster
 /// offset (from the first cluster).
-fn clusters(movie: &Movie) -> (Vec<u8>, Vec<(u64, u64)>) {
+fn clusters(movie: &Movie, crafted: &Crafted) -> (Vec<u8>, Vec<(u64, u64)>) {
     let mut bytes = Vec::new();
     let mut keys = Vec::new();
     let mut frame = 0u32;
@@ -140,16 +153,29 @@ fn clusters(movie: &Movie) -> (Vec<u8>, Vec<(u64, u64)>) {
                 if key {
                     keys.push((video_time, bytes.len() as u64));
                 }
-                let relative = (video_time - start) as u16;
+                let back = crafted
+                    .video_back
+                    .iter()
+                    .find(|(index, _)| *index == frame)
+                    .map_or(0, |(_, back)| i64::from(*back));
+                let relative = i16::try_from(video_time as i64 - start as i64 - back)
+                    .expect("block time within its cluster's range");
                 body.extend_from_slice(&simple_block(1, relative, key, &video_frame(frame)));
                 frame += 1;
             } else if audio_next {
-                let relative = (audio_time - start) as u16;
+                let relative = (audio_time - start) as i16;
                 body.extend_from_slice(&simple_block(2, relative, true, &SILENT_OPUS));
                 audio += 1;
             } else {
                 break;
             }
+        }
+        bytes.extend_from_slice(&element(&[0x1f, 0x43, 0xb6, 0x75], &body));
+    }
+    if let Some(at) = crafted.audio_cluster_at {
+        let mut body = uint(&[0xe7], at);
+        for block in 0..50 {
+            body.extend_from_slice(&simple_block(2, block * 20, true, &SILENT_OPUS));
         }
         bytes.extend_from_slice(&element(&[0x1f, 0x43, 0xb6, 0x75], &body));
     }
@@ -173,18 +199,20 @@ fn cues(keys: &[(u64, u64)], first_cluster: u64) -> Vec<u8> {
 /// The authored file: header, then a segment of info, tracks, cues (before the clusters, so a
 /// reader that only streams forward has them) and the clusters.
 pub fn movie(movie: &Movie) -> Vec<u8> {
-    let info = element(
-        &[0x15, 0x49, 0xa9, 0x66],
-        &[
-            uint(&[0x2a, 0xd7, 0xb1], 1_000_000),
-            float(&[0x44, 0x89], movie.duration_millis() as f64),
-            element(&[0x4d, 0x80], b"midnight-test"),
-            element(&[0x57, 0x41], b"midnight-test"),
-        ]
-        .concat(),
-    );
+    crafted(movie, &Crafted::default())
+}
+
+/// `movie` with crafted timestamps.
+pub fn crafted(movie: &Movie, crafted: &Crafted) -> Vec<u8> {
+    let mut info = uint(&[0x2a, 0xd7, 0xb1], 1_000_000);
+    if !crafted.no_duration {
+        info.extend_from_slice(&float(&[0x44, 0x89], movie.duration_millis() as f64));
+    }
+    info.extend_from_slice(&element(&[0x4d, 0x80], b"midnight-test"));
+    info.extend_from_slice(&element(&[0x57, 0x41], b"midnight-test"));
+    let info = element(&[0x15, 0x49, 0xa9, 0x66], &info);
     let tracks = tracks(movie);
-    let (clusters, keys) = clusters(movie);
+    let (clusters, keys) = clusters(movie, crafted);
     // Cue sizes do not depend on the positions they hold.
     let before = (info.len() + tracks.len() + cues(&keys, 0).len()) as u64;
     let segment = [info, tracks, cues(&keys, before), clusters].concat();

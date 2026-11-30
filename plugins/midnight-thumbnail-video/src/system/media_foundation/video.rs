@@ -6,7 +6,12 @@ use super::{
     remote::Reads,
     source_reader,
 };
-use crate::media::{Codec, Frame, Metadata, NoDecoder, OutputBounds, Tried, output_length};
+use crate::{
+    decode_budget::DecodeBudget,
+    media::{
+        Codec, Frame, Metadata, NoDecoder, OutputBounds, PresentationTimes, Tried, output_length,
+    },
+};
 use std::io;
 use windows::{
     Win32::{
@@ -48,7 +53,7 @@ const OUTPUTS: [(GUID, Layout); 5] = [
     (MFVideoFormat_I420, Layout::I420),
     (MFVideoFormat_YV12, Layout::Yv12),
 ];
-/// Each call reads at most this many samples, preroll included.
+/// A thumbnail reads at most this many samples, preroll included.
 const BUDGET: usize = 4096;
 
 pub(super) struct VideoReader {
@@ -61,6 +66,7 @@ pub(super) struct VideoReader {
     duration: Option<u64>,
     /// Frames before this time (100 ns units) are preroll.
     minimum: i64,
+    times: PresentationTimes,
     ended: bool,
 }
 
@@ -95,6 +101,7 @@ impl VideoReader {
                 format,
                 output: (output.width, output.height),
                 minimum: 0,
+                times: PresentationTimes::default(),
                 ended: false,
             })
         }
@@ -113,17 +120,24 @@ impl VideoReader {
         }
     }
 
-    /// The next frame at or after the last seek target.
+    /// The next frame at or after the last seek target. Times stay nondecreasing until the next
+    /// seek: a frame whose timestamp runs backwards keeps the previous frame's time.
     pub(super) fn next(&mut self) -> io::Result<Option<Frame>> {
-        for _ in 0..BUDGET {
-            let Some((sample, time)) = self.read()? else {
+        // Decoded frames and reads, not samples: a seek far into a long group of pictures
+        // decodes every frame from the key frame before the target within one pull, as in the
+        // other families. Media Foundation demuxes on its own, so its bytes are not counted.
+        let mut budget = DecodeBudget::default();
+        loop {
+            let Some((sample, time)) = self.read(&mut budget)? else {
                 return Ok(None);
             };
             if time >= self.minimum {
-                return self.frame(&sample, time).map(Some);
+                let mut frame = self.frame(&sample, time)?;
+                frame.presentation_micros = self.times.next(frame.presentation_micros);
+                return Ok(Some(frame));
             }
+            budget.skip()?;
         }
-        Err(io::Error::other("Video decode work budget exhausted"))
     }
 
     pub(super) fn seek(&mut self, position_micros: u64) -> io::Result<()> {
@@ -138,6 +152,7 @@ impl VideoReader {
             })?;
         seek(&self.reader, target)?;
         self.minimum = target;
+        self.times.seek();
         self.ended = false;
         Ok(())
     }
@@ -154,8 +169,9 @@ impl VideoReader {
             seek(&self.reader, target)?;
         }
         let mut earlier = None;
+        let mut budget = DecodeBudget::default();
         for _ in 0..BUDGET {
-            match self.read()? {
+            match self.read(&mut budget)? {
                 None => break,
                 Some((sample, time)) if time < target => earlier = Some((sample, time)),
                 Some((sample, time)) => return self.frame(&sample, time),
@@ -169,12 +185,14 @@ impl VideoReader {
         }
     }
 
-    /// The next decoded sample and its time, or `None` at the end of the stream.
-    fn read(&mut self) -> io::Result<Option<(IMFSample, i64)>> {
+    /// The next decoded sample and its time, or `None` at the end of the stream. Each read,
+    /// stream ticks included, is a step of `budget`.
+    fn read(&mut self, budget: &mut DecodeBudget) -> io::Result<Option<(IMFSample, i64)>> {
         if self.ended {
             return Ok(None);
         }
-        for _ in 0..BUDGET {
+        loop {
+            budget.step()?;
             let (mut flags, mut time, mut sample) = (0u32, 0i64, None);
             // SAFETY: valid output pointers for one synchronous read on the owning thread.
             unsafe {
@@ -203,7 +221,6 @@ impl VideoReader {
             }
             // A stream tick: a gap without a sample.
         }
-        Err(io::Error::other("Video decode work budget exhausted"))
     }
 
     /// The decoder changed its output (a new picture size mid-stream).

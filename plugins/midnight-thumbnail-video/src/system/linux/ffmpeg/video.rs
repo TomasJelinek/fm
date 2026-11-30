@@ -6,7 +6,9 @@ use super::{
 };
 use crate::{
     decode_budget::DecodeBudget,
-    media::{Codec, Frame, Metadata, NoDecoder, OutputBounds, Tried, output_length},
+    media::{
+        Codec, Frame, Metadata, NoDecoder, OutputBounds, PresentationTimes, Tried, output_length,
+    },
     system::linux::picture::{self, Colour},
 };
 use std::{
@@ -460,6 +462,7 @@ pub(in super::super) struct Video<'s> {
     metadata: Metadata,
     start: i64,
     minimum_time: i64,
+    times: PresentationTimes,
     pending: bool,
     phase: Phase,
     eof_sent: bool,
@@ -495,6 +498,7 @@ impl<'s> Video<'s> {
             metadata,
             start,
             minimum_time: 0,
+            times: PresentationTimes::default(),
             pending: false,
             phase: Phase::Reading,
             eof_sent: false,
@@ -506,6 +510,8 @@ impl<'s> Video<'s> {
     }
 
     /// The next presentation frame. End of media is sticky until a seek; any error is final.
+    /// Times stay nondecreasing until the next seek: a frame whose timestamp runs backwards
+    /// keeps the previous frame's time.
     pub(in super::super) fn next_frame(&mut self) -> io::Result<Option<Frame>> {
         match self.phase {
             Phase::Failed => return Err(ended()),
@@ -543,7 +549,7 @@ impl<'s> Video<'s> {
                 }
                 let pixels = self.decoder.pixels(self.bounds, self.rotation)?;
                 return Ok(Some(Frame {
-                    presentation_micros: time,
+                    presentation_micros: self.times.next(time),
                     width: pixels.width,
                     height: pixels.height,
                     rgba: pixels.rgba,
@@ -650,6 +656,7 @@ impl<'s> Video<'s> {
             self.pending = false;
         }
         self.minimum_time = target.0;
+        self.times.seek();
         self.phase = Phase::Reading;
         self.eof_sent = false;
         Ok(())

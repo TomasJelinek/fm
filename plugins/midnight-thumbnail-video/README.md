@@ -69,7 +69,13 @@ GStreamer graph bounds its pushes) before it fails, with 1,048,576 loop steps as
 guard against a demuxer or decoder that makes no progress (`src/decode_budget.rs`). PCM
 pulls have the same byte and step bounds, so audio that ends long before the video, or a
 long stretch without audio, is read past to the next audio or the end and played as
-silence up to the container duration. Packets larger than one 256 KiB brokered read
+silence up to the container duration. That silence is bounded in every family
+(`media::resumption`): audio that resumes past the container duration ends the track there
+(the silent tail still reaches the duration), and a forward jump of more than 10 minutes,
+which only a damaged or crafted file writes, ends the track without a tail, so the session
+ends with the video instead of playing silence for years. Frame times stay nondecreasing
+until a seek in every family: a frame whose timestamp runs backwards is shown in its place
+with the previous frame's time (`media::PresentationTimes`). Packets larger than one 256 KiB brokered read
 (uncompressed and FFV1 frames, large VP8/VP9 keyframes) are read in several reads.
 BT.709, unspecified and SD (BT.470BG, SMPTE 170M) primaries are shown without gamut
 mapping. BT.470M/BG transfer tags, which PAL and NTSC-M SD streams carry for the
@@ -96,7 +102,10 @@ or the extension.
 - Decoding: software only. The source readers get no Direct3D manager, hardware
   transforms stay off and DXVA is disabled, so no GPU driver code loads into the
   helper. One reader decodes the first video stream, a second one the first audio
-  stream, so PCM demand stays independent of the video.
+  stream, so PCM demand stays independent of the video. A video pull is bounded like the
+  other families' (`src/decode_budget.rs`): it may drop 65,536 frames before a seek target
+  and make 1,048,576 sample reads, so a seek far into a long group of pictures decodes from
+  its key frame. Media Foundation demuxes on its own threads, so bytes are not counted.
 - Pictures: the decoder's NV12, P010, YUY2, I420 or YV12 output is converted here with
   its stated BT.601 or BT.709 matrix and range, each output pixel averaging its whole
   box of source samples, then turned upright from the track's rotation; BT.709 and

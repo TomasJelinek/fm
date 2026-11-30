@@ -120,7 +120,9 @@ pub trait PlaybackDecoder {
     fn seek(&mut self, position_micros: u64) -> io::Result<()>;
     /// Up to `credit` (1 to `MAX_PCM_FRAMES`) 48 kHz stereo frames. `first_frame` counts from
     /// the last seek target and blocks are contiguous; gaps, and the tail up to the container
-    /// duration, are silence. `None` once the audio and that tail have ended.
+    /// duration, are silence. A gap that reaches past the duration ends the audio, and so does
+    /// a forward jump longer than any real gap, without the tail (`media::resumption`). `None`
+    /// once the audio and that tail have ended.
     fn pcm(&mut self, credit: u16) -> io::Result<Option<Block>>;
 }
 

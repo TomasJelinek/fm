@@ -70,20 +70,53 @@ The platform helpers' tests also pass with the pinned build as a private FFmpeg 
 `--no-default-features --features system,playback-worker`, reported nothing;
 `scripts/check-source-size.sh` passed.
 
+## Leftovers fixed afterwards
+
+Three of the items this review left unchanged were fixed the same day, on the same machine
+and with the same pinned FFmpeg build.
+
+| Family | Defect | Fix | Regression test |
+| --- | --- | --- | --- |
+| Every family | Crafted timestamps that run backwards were forwarded in decode order, although `PlaybackDecoder::next_frame` promises nondecreasing times until a seek. | Each playback cursor (bundled, distribution FFmpeg, GStreamer, Media Foundation) passes its frame times through `media::PresentationTimes`: a frame earlier than its predecessor is still shown in its place, with the previous frame's time; a seek starts a new sequence. Frames before a seek target are still dropped as preroll. | `video_timestamps_that_run_backwards_keep_the_previous_frame_time` (`tests/playback.rs` and `src/system/linux/tests.rs`); `times_that_run_backwards_keep_the_previous_time_until_a_seek` (`src/media.rs`) |
+| Every family | The PCM timelines (`system::pcm` and the bundled `playback_audio`) filled any gap with silence however long: an audio cluster at 10^12 ms gave silence for 31 years, so the session never reached the end of the media. | `media::resumption` bounds the silence for a gap. Audio that resumes past the container duration ends the track there, and the silent tail still reaches the duration. A forward jump of more than 10 minutes ends the track without the tail, because GStreamer's Matroska demuxer extends the duration to the last block it reads while the graph opens, here the jumped cluster (it reported 10^12 ms + 980 ms). The video plays to its end either way, and each pull stays bounded as before. | `an_audio_cluster_far_past_the_duration_ends_the_audio_and_the_session` (`tests/playback.rs` and `src/system/linux/tests.rs`); `audio_that_jumps_past_the_duration_ends_and_the_tail_stops_at_the_duration` (`src/system/pcm.rs`); `silence_for_a_gap_stops_at_the_end_of_the_media_and_at_an_absurd_jump` (`src/media.rs`) |
+| Media Foundation | A video pull stopped after 4,096 decoded samples (`BUDGET` in `src/system/media_foundation/video.rs`), so a seek more than 4,096 frames past its key frame failed, which the other families decode. | A video pull is bounded by `decode_budget` like the other families: 65,536 frames dropped before the target and 1,048,576 sample reads, stream ticks included. Media Foundation demuxes on its own threads, so bytes are not counted. Thumbnails keep their 4,096-sample bound. | None: not built or run here (see below). |
+
+The Matroska fixture gained crafted timestamps (`matroska::Crafted`): video blocks written
+earlier than their place, one more cluster of audio at a given time, and a segment without
+a duration. Each new integration test failed before its fix, with the sources reverted and
+the tests kept: the bundled profile, GStreamer and the pinned build as a private FFmpeg
+family each returned the times `[…, 400000, 250000, …, 1200000, 800000, …]`, and in each
+the PCM of the session with the jumped cluster ran past the test's limit of 480,000 frames
+(10 s); the `system::pcm` test ran past its 48,000-frame limit. After the fixes, the families that
+report the stated 2 s duration (bundled and FFmpeg) play 1 s of audio and 1 s of silence,
+and GStreamer plays the 1 s of audio; without a duration, the bundled profile plays the
+1 s of audio. All play the 20 video frames to the end.
+
+The Media Foundation change has no run evidence. It was type-checked for
+`x86_64-pc-windows-msvc` with the installed Rust standard library for that target:
+`cargo clippy --target x86_64-pc-windows-msvc --all-targets --no-default-features
+--features system,playback-worker -- -D warnings` reported nothing. The Windows tests
+(`tests/media_foundation.rs`) were not run.
+
+| Step | Before these fixes | After these fixes |
+| --- | --- | --- |
+| thumbnail-video | FAIL, 54 passed and the 2 new bundled tests failed; the step stops before the platform helpers' build | PASS, 137 passed |
+
+With the pinned build as a private FFmpeg build (`MIDNIGHT_TEST_FFMPEG_DIRS`), the
+platform helpers' tests pass: 71 unit tests and 8 helper tests. `cargo fmt --all --
+--check` and `cargo clippy --all-targets -- -D warnings`, for the default features and for
+`--no-default-features --features system,playback-worker`, reported nothing;
+`scripts/check-source-size.sh` passed.
+
 ## Not changed
 
-- Media Foundation (Windows, not built here): a video pull still allows 4,096 decoded
-  samples (`BUDGET` in `src/system/media_foundation/video.rs`), so a seek more than 4,096
-  frames past its key frame fails there, which the other families now decode.
-- The PCM timeline fills any gap between clips with silence, however long: a crafted
-  timestamp jump (a cluster at 10^12 ms) gives silence for decades after the video ends,
-  so the session never reaches the end of the media. Each pull stays bounded.
 - GStreamer refuses a seek beyond the data of a truncated file ("The demuxer cannot seek
   this source"), which ends the session as failed where FFmpeg reports the end of the
   media. Thumbnails whose sample lies beyond the data fail in every family, because the
   seek lands past the last decodable frame.
-- Crafted timestamps that run backwards are forwarded in decode order; the contract asks
-  for nondecreasing times until a seek.
+- A container duration that is itself crafted (a header stating decades) still gives a
+  silent tail up to it after the audio ends, as the PCM contract states; only gaps inside
+  the audio are bounded.
 - The bundled profile creates a scaling context for every frame (and FFmpeg logs a line
   for each); the platform FFmpeg family caches its scaler. A cost, not a fault.
 - Not exercised: the GStreamer ASF path inside the sandbox (no Windows Media encoder

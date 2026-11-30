@@ -3,11 +3,16 @@
 //! pictures decodes every frame from the key frame before the target, so a step count would
 //! fail a valid seek; bytes and frames bound the work by what it costs instead. PCM pulls use
 //! the bytes and steps alike: after an audio track ends, or across a stretch without audio,
-//! the audio demuxer reads past every packet of the other streams.
+//! the audio demuxer reads past every packet of the other streams. Media Foundation demuxes on
+//! its own threads, so its video pulls count reads and dropped frames, not bytes.
 use std::io;
 
 /// Source bytes one pull may demux, including skipped preroll (the GStreamer graph's
 /// push budget).
+#[cfg_attr(
+    all(windows, not(feature = "bundled"), not(test)),
+    expect(dead_code, reason = "Media Foundation counts no bytes")
+)]
 pub(crate) const READ_BYTES: u64 = 256 * 1024 * 1024;
 /// Frames before the seek target one pull may decode and drop: 18 minutes at 60 frames per
 /// second, a group of pictures longer than any encoder's default.
@@ -18,6 +23,10 @@ pub(crate) const STEPS: u32 = 1024 * 1024;
 
 #[derive(Default)]
 pub(crate) struct DecodeBudget {
+    #[cfg_attr(
+        all(windows, not(feature = "bundled"), not(test)),
+        expect(dead_code, reason = "Media Foundation counts no bytes")
+    )]
     bytes: u64,
     skipped: u32,
     steps: u32,
@@ -31,6 +40,10 @@ impl DecodeBudget {
     }
 
     /// Count `bytes` of demuxed source.
+    #[cfg_attr(
+        all(windows, not(feature = "bundled"), not(test)),
+        expect(dead_code, reason = "Media Foundation counts no bytes")
+    )]
     pub(crate) fn read(&mut self, bytes: u64) -> io::Result<()> {
         self.bytes = self.bytes.saturating_add(bytes);
         check(self.bytes > READ_BYTES)
