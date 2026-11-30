@@ -78,3 +78,76 @@ Linux, `TMPDIR` on disk, `umask 022`:
   failed, 44 ignored; integration 439 passed, 0 failed, 12 ignored.
 
 No event or type that `midnight-ui` consumes changed, so its tests were not run.
+
+## Follow-up: remaining copy helpers and the capture recovery question
+
+A second time-boxed pass (about 45 minutes) over what the review above left unread, with
+the same aim: real defects only (link handling, failure classification and reporting,
+job construction options, streamed roots, threading, locks and drop order, obsolete
+code). No source changed.
+
+### Coverage
+
+Read, without a finding:
+
+- `copy_link_worker.rs`: `validate_options`, `admit_roots`/`admit_root`, the `LinkCopy`
+  phases (stage, sync, independent readback, stage revalidation, publication with and
+  without a consented replacement), `validate_publication` (a replacement nobody chose,
+  a published link that fails its check), `link_step` (conflict before staging, a
+  changed replacement target asks again, every publication outcome counted once, notes
+  only for a published link, stage cleanup after publication), `link_notes`,
+  `relative_target_leaves`, `retain_link_recovery`, the bounded `Diagnostics` (omitted
+  failures and recovery paths still counted) and the drop order (`LinkCopy` cleans its
+  stage before its source; `EntryWork` drops `link` before `destination`; the job's
+  `link_retirement` is its last field and the I/O permit is attached once, in
+  `copy_ownership.rs`).
+- `copy_failures.rs`: every `Context` (stage, Retry and Skip offered, the destination
+  reported), Skip all scopes, a committed failure or warning recorded once and never
+  retried, Cancel and version overflow, Retry of a failed child by the same route as its
+  enumeration (prepared for Move in an ordinary Move folder, opened otherwise).
+- `copy_job_construction.rs`: every constructor. The link policy, required modified time
+  (`source_link_policy` turns links off with it) and verification reach each job kind;
+  preserved times and attributes travel as `CopyInput::preserve` and are set for every
+  kind in `copy_preparation.rs`; captured roots are checked for kind, duplicate originals
+  and nesting before the job exists.
+- `copy_streamed_roots.rs` beyond the earlier part: `Seen`, `open` with the ID-less pin,
+  `identify`/`protect`, `identify_until`, `protects_all`, `start_streamed_discovery`,
+  `scan_streamed`, `take_streamed_copy` (an item unreadable at first is protected once
+  taken), `take_streamed_move`, `skip_streamed_root`, `identities_ready`.
+
+### A capture that needs recovery names one retained object
+
+The question left open above: `MoveWork::capture` (`move_worker.rs`) keeps only the last
+retained object of a `TransferMoveCaptureOutcome::RecoveryRequired` as the active
+recovery. No provider returns more than one, so nothing is lost and nothing changed:
+
+- One capture stages exactly one object, the selected root's held handle, into one
+  private stage, so it has one receipt to report.
+- Linux (`midnight-platform-linux/src/transfer_move.rs`): the only `RecoveryRequired` a
+  capture builds is `recovery: vec![receipt]`, when putting the source back fails;
+  `transfer_move_writable.rs` (`captured_with_restore_failure`) turns a `Captured`
+  outcome into `vec![recovery]` and passes an existing `RecoveryRequired` on unchanged.
+- Windows (`midnight-platform-windows/src/transfer_move.rs`): likewise `vec![receipt]`
+  only.
+- The link captures (`transfer_link_move.rs` on Linux, `transfer_move_link.rs` on
+  Windows) refuse `capture` with an error: a link is moved or recreated, never captured.
+- The engine's wrappers (`tree_copy.rs`, `copy_planned_source.rs`) forward the provider's
+  outcome unchanged.
+- Filesystem plugins provide no transfer service and no Move capture: only the Linux and
+  Windows platform crates implement `TransferService` outside tests, and the public plugin
+  APIs have no capture type.
+
+Directory link removal (`remove_materialized_link`) and link publication
+(`link_step`) already record every retained object they are given.
+
+### Seen and not changed
+
+- `copy_worker.rs` (outside this review's files): a Move that keeps a link as a link
+  does not ask `TransferDirectory::creates_no_links` as Copy does (`prepare_link`); across
+  volumes the provider's link recreation refuses it per link with a question. Whether a
+  Move should leave such links out without a question, as the Copy/Move dialog's promise
+  reads, was not checked; it belongs to the owner of `copy_worker.rs`.
+
+### Validation
+
+No source changed, so no build or test was run for this pass.
