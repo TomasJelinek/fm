@@ -174,7 +174,8 @@ checks.
 
 - **Artifacts:** every release on the
   [GitHub Releases page](https://github.com/TomasJelinek/fm/releases) has the Windows
-  ZIP and, from 0.6.1, the MSI; the Linux tar.gz; and `SHA256SUMS`, signed from 0.5.1
+  ZIP and, from 0.6.1, the MSI; the Linux tar.gz and, from 0.7.0, the `.deb`, `.rpm`
+  and AppImage; and `SHA256SUMS`, signed from 0.5.1
   on in `SHA256SUMS.minisig`. The archives include every plugin, the dependency notices
   and the license. All releases so far are previews (GitHub pre-releases).
 - **Release notes:** [0.1.0](docs/releases/0.1.0.md), [0.5.0](docs/releases/0.5.0.md),
@@ -182,7 +183,8 @@ checks.
   [0.5.3](docs/releases/0.5.3.md), [0.5.4](docs/releases/0.5.4.md),
   [0.6.0](docs/releases/0.6.0.md), [0.6.1](docs/releases/0.6.1.md),
   [0.6.2](docs/releases/0.6.2.md), [0.6.3](docs/releases/0.6.3.md), [0.6.4](docs/releases/0.6.4.md),
-  [0.6.5](docs/releases/0.6.5.md), [0.6.6](docs/releases/0.6.6.md) and [0.6.7](docs/releases/0.6.7.md).
+  [0.6.5](docs/releases/0.6.5.md), [0.6.6](docs/releases/0.6.6.md), [0.6.7](docs/releases/0.6.7.md)
+  and [0.7.0](docs/releases/0.7.0.md), the next one, not yet published.
 - **Compatibility:** Windows 10 22H2 and Windows 11 on x64; Linux x86-64 with the
   Ubuntu 24.04 / glibc 2.39 baseline ([Platforms](#platforms)). Plugins built on the
   viewer SDK 0.1.0, 0.2.0 or 0.2.1 keep loading

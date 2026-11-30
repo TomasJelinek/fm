@@ -298,7 +298,10 @@ through FFmpeg ([Linux HTML libraries and ASF record](verification/2026-11-22-li
 WMV 9 and VC-1, which FFmpeg decodes but cannot encode, were not tested. GStreamer
 also needs `gst-plugins-base` (typefinding and converters), `gst-plugins-good` (the
 MP4, Matroska and AVI demuxers) and, for ASF/WMV files, `gst-plugins-ugly` (the ASF
-demuxer); its Windows Media decoders come from gst-libav only. Hardware decoders
+demuxer); its Windows Media decoders come from gst-libav only. GStreamer opens no Ogg
+files (`.ogg`, `.ogv`): its Ogg demuxer starts a thread of its own, which the helpers'
+sandbox refuses, so Ogg beyond the bundled profile needs the distribution's FFmpeg
+libraries. Hardware decoders
 (VA-API, V4L2 and GPU vendors' decoders) are not used: the helpers decode in software
 inside their sandbox. The distribution's packages and their licenses are the user's;
 the application installs nothing.

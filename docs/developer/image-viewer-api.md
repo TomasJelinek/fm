@@ -107,7 +107,9 @@ yet (VIEW-06 in the [backlog](../implementation-backlog.md)). Entity declaration
 DOCTYPE internal subset), reference cycles and documents over a bound are refused
 with the exact reason and bound: 4 MiB of source, 262,144 XML nodes, depth 64, an
 estimated 256 MiB of converted tree after references are expanded (1 KiB per element
-and 4 bytes per byte of attributes and text), 2^27 style-rule checks, and, at the
+and 4 bytes per byte of attributes, text, references looked up or inherited for it, and
+presentation values of it and its ancestors), 2^27 style-rule checks, 2^32 for style
+parsing (declarations × bytes of their style text), and, at the
 drawing size, 448 MiB of memory while drawing and 2^33 weighted pixel operations
 (about half a minute); the ordinary image pixel limits remain. The bundled Latin,
 Arabic and Hebrew fonts provide deterministic fallback, not exact system-font matching
@@ -415,7 +417,9 @@ Compiled standard fonts/CMaps and embedded document assets are available, while
 filesystem/network font lookup, JavaScript and link activation are absent.
 Password prompts and PDF editing are not implemented. Hayro is experimental;
 unsupported rendering warnings reject the page and full PDF fidelity is not
-claimed. See the plugin README and bundled license notices for exact limits.
+claimed. A render that Hayro abandons with a panic fails that page with "The page
+contains content this viewer cannot draw" (a reason, not a worker crash) and drops
+that render's caches. See the plugin README and bundled license notices for exact limits.
 
 ### Decoded-size compatibility
 

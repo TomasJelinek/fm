@@ -168,7 +168,10 @@ replies are read only for this probe's message identity, bounded (64 KiB each, 6
 computers), only address literals are contacted, and only plain host names (letters,
 digits, `-`, `_`, `.`, at most 253 bytes) are listed. With no computer found, the
 listing fails as unavailable and says to type `\\name`.
-Linux loads system GIO/GObject/GLib lazily and uses GVfs target URIs. Explicit
+Linux loads system GIO/GObject/GLib lazily and uses GVfs target URIs. Discovery rows
+of other services (sftp, WebDAV, FTP, AFP, NFS) are skipped without being kept, however
+many precede the first SMB entry; the listing's deadline and cancellation, checked for
+every row, bound such a run (`next` in `linux/backend.rs`). Explicit
 activation can initialize a namespace or request a share mount. When a protected
 SMB server or share requests credentials, the first mount attempt ends and the app
 shows its sign-in dialog. No worker waits for the dialog. Submission starts a new

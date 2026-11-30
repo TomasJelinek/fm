@@ -361,7 +361,15 @@ order, like the other events of the current document. Their targets were already
 validated when the host read them: at most 8,192 bytes of UTF-8, no control characters,
 and nonempty for `LinkActivated`; anything else is a protocol error that ends the
 session. The host's output queue holds 64 events and a full queue ends the session, so
-the provider sends a hover only when its target changes.
+the provider sends a hover only when its target changes. In that queue a `State` replaces
+the queued one, and within the run of `Cursor` and `LinkHover` events of one document at
+the end of the queue a newer one replaces the queued one of its kind and is queued last
+(`Output::put` in `crates/midnight-web-viewer-host/src/session.rs`): a page whose scripts
+keep changing its cursor or focused link holds at most one of each, and no change moves
+past another event (a `LinkActivated` still follows the hover of its target). The
+bundled provider's 256-entry control FIFO coalesces a pending `Cursor` or `LinkHover` the
+same way while no other control follows it (`queue_control` in
+`plugins/midnight-viewer-html/src/output.rs`).
 
 Under the opt-in the provider cancels every navigation of the main frame to another
 document and decides in CEF's callbacks:

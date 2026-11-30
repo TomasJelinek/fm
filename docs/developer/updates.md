@@ -95,7 +95,10 @@ What the check remembers between runs, in the private folder
 ([Transport](#transport)): `<private folder>/update-state.json`. It is not a setting
 and is not in an exported settings file. Every field is optional; a missing field, a
 damaged file or one of 64 KiB or more reads as the defaults, so losing the file only
-means one extra check.
+means one extra check. A file that cannot be opened while another window's save replaces
+it (on Windows, for a moment) is read again for up to about 100 ms before the defaults
+are taken, so the reading window's next save does not drop **Skip this version**
+(`StateStore::load`).
 
 | Field | Type | Meaning | Default |
 | --- | --- | --- | --- |
@@ -313,8 +316,9 @@ The swap keeps its state in `<installation>/.update/`, the hand-off of an MSI
 installation in the private folder ([Transport](#transport)). All JSON files are
 UTF-8, written to a new file of their own beside the target
 (`<name>.<process ID>-<sequence>.tmp`, created exclusively), synced and renamed into place,
-so two processes saving at once never write into each other's file; a failed write
-removes its file (`install::write_json`).
+so two processes saving at once never write into each other's file; a rename that a
+reader holding the target refuses is tried again for up to about 100 ms, and a failed
+write removes its file (`install::write_json`).
 
 | File | Written by | Content |
 | --- | --- | --- |

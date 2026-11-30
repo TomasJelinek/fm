@@ -192,7 +192,12 @@ is corrected once. On Wayland, which lets no client position a window,
 `WindowPlacement::shown` makes the viewer the main window's transient through
 xdg-foreign from its creation until the compositor has placed it, so Mutter centers it
 over the main window (KWin is expected to; not measured), and then drops that link so
-the windows stack independently
+the windows stack independently. The link is made only when the main window is neither
+maximized nor fullscreen, and dropped once the viewer has had keyboard focus for 250 ms,
+is hidden, or after 3 s (`MAXIMIZE_GRACE` and `LINK_LIMIT` in
+`crates/midnight-ui-input/src/placement_wayland.rs`); a viewer the compositor maximized
+on its own because it covers most of the screen is restored to that placement first.
+The file comparator's window is placed the same way
 ([window geometry](../verification/window-geometry.md#viewer-placement-over-the-main-window)).
 The check ends without moving or resizing the viewer once it keeps moving after the
 window manager placed it (a drag) or gets a size other than the mapped or requested

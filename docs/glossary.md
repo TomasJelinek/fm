@@ -274,7 +274,8 @@ itself through the next release's MSI. See
 ### SHA256SUMS
 
 <a id="minisig"></a>The checksum file published with each release: one
-`<sha256>  <file name>` line for each archive and the MSI. `SHA256SUMS.minisig` is its
+`<sha256>  <file name>` line for each archive and the MSI and, from 0.7.0, each Linux
+package and the AppImage runtime's source. `SHA256SUMS.minisig` is its
 minisign signature by the project's release key, whose public half is
 `packaging/update-signing.pub` and is built into the application. The updater installs
 only downloads that match both. See
