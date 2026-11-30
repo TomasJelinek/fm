@@ -147,6 +147,27 @@ opened. This avoids a slow `RESOURCE_CONTEXT` sweep that can return only an unna
 Entire Network wrapper. Native provider errors remain visible even after a slow
 call, with cancellation taking precedence. An unavailable Windows browser service
 does not imply that another provider or an explicitly entered UNC share is absent.
+
+The Microsoft Windows Network provider lists workgroups and their computers through the
+SMB 1 computer browser, which current Windows no longer runs: asked, it blocks for about
+ten seconds and then reports extended error 6118 (`ERROR_NO_BROWSER_SERVERS_FOUND`),
+which used up the request's budget. Its node, recognized by the provider name that
+`WNetGetProviderNameW(WNNC_NET_LANMAN)` reports in the system's language, is therefore
+listed without asking it, by WS-Discovery (`src/wsd.rs`, standard library only), as
+Explorer's Network folder finds computers; any other container that reports 6118 before
+listing anything is listed the same way. A `wsdp:Device` probe goes to
+`239.255.255.250:3702` from every local IPv4 address (a socket bound to each one, which
+selects its interface on Windows, so that a VPN or virtual adapter holding the default
+route does not hide the local network), and answers to it are read for 2.5 seconds. Each
+computer that answers as `pub:Computer` is asked for its metadata (WS-Transfer Get over
+HTTP to the address literal it gave, in parallel, at most 2 seconds), whose `Computer`
+element names it; one that does not answer is listed by its address. This computer is
+listed too, by `COMPUTERNAME`, as Explorer lists it. The computers are servers, as a typed
+`\\name` is, so opening one lists its shares through MPR. Answers are untrusted:
+replies are read only for this probe's message identity, bounded (64 KiB each, 64
+computers), only address literals are contacted, and only plain host names (letters,
+digits, `-`, `_`, `.`, at most 253 bytes) are listed. With no computer found, the
+listing fails as unavailable and says to type `\\name`.
 Linux loads system GIO/GObject/GLib lazily and uses GVfs target URIs. Explicit
 activation can initialize a namespace or request a share mount. When a protected
 SMB server or share requests credentials, the first mount attempt ends and the app

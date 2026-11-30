@@ -7,6 +7,21 @@ use buffer::Buffer;
 use windows_sys::Win32::{Foundation::*, NetworkManagement::WNet::*};
 mod system;
 const MAX_NATIVE_CALLS: usize = 128;
+/// The Microsoft Windows Network provider's extended error when no computer browser
+/// answers: current Windows no longer runs the SMB 1 browser, so it lists no workgroup.
+const NO_BROWSER_SERVERS: u32 = 6118;
+
+/// The Microsoft Windows Network provider's name in this system's language, once.
+pub(super) fn lanman_provider() -> Option<&'static [u16]> {
+    static NAME: std::sync::OnceLock<Option<Vec<u16>>> = std::sync::OnceLock::new();
+    NAME.get_or_init(system::lanman_provider).as_deref()
+}
+
+/// Whether `failure` is the provider's report that no computer browser answers
+/// ([`NO_BROWSER_SERVERS`]): network discovery can list the computers instead.
+pub(super) fn no_browser(failure: &Failure) -> bool {
+    failure.code == ErrorCode::Unavailable && failure.os_code == Some(ERROR_EXTENDED_ERROR as i32)
+}
 const MAX_RESOURCES: usize = 4096;
 trait Api: Send + Sync {
     fn open(&self, scope: u32, parent: Option<&Resource>) -> (u32, usize);
@@ -200,6 +215,9 @@ fn native_error(api: &dyn Api, code: u32, root: bool, context: &Context<'_>) -> 
             // The extended namespace belongs to the provider, not WinError.h.
             // Do not turn a coincident number into credential or mount authority.
             error.message = format!("Windows network provider reported extended error {number}.");
+            if number == NO_BROWSER_SERVERS {
+                error.code = ErrorCode::Unavailable;
+            }
         }
         return error;
     }

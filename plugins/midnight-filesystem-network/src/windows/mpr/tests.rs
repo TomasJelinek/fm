@@ -307,7 +307,9 @@ fn late_native_failure(open: bool, cancelled: bool) -> (Failure, usize) {
 #[test]
 fn late_native_open_failure_retains_the_provider_diagnostic() {
     let (error, closed) = late_native_failure(true, false);
-    assert_eq!(error.code, ErrorCode::Io);
+    // 6118, no computer browser: unavailable, which network discovery then replaces.
+    assert_eq!(error.code, ErrorCode::Unavailable);
+    assert!(no_browser(&error));
     assert_eq!(error.os_code, Some(ERROR_EXTENDED_ERROR as i32));
     assert!(error.message.contains("6118"));
     assert_eq!(closed, 0, "failed open never grants handle ownership");
@@ -316,7 +318,8 @@ fn late_native_open_failure_retains_the_provider_diagnostic() {
 #[test]
 fn late_native_enumeration_failure_retains_the_provider_diagnostic() {
     let (error, closed) = late_native_failure(false, false);
-    assert_eq!(error.code, ErrorCode::Io);
+    assert_eq!(error.code, ErrorCode::Unavailable);
+    assert!(no_browser(&error));
     assert_eq!(error.os_code, Some(ERROR_EXTENDED_ERROR as i32));
     assert!(error.message.contains("6118"));
     assert_eq!(closed, 1);
@@ -467,6 +470,7 @@ fn extended_provider_code_is_opaque_even_when_its_number_matches_a_win32_error()
     let mut cursor = begin_with(&Windows::root().target, &context(), api.clone()).unwrap();
     let error = cursor.next(&context()).unwrap_err();
     assert_eq!(error.code, ErrorCode::Io);
+    assert!(!no_browser(&error), "only 6118 is the missing browser");
     assert_eq!(error.os_code, Some(ERROR_EXTENDED_ERROR as i32));
     assert!(error.message.contains(&ERROR_LOGON_FAILURE.to_string()));
     assert_eq!(api.closed.load(Ordering::SeqCst), 1);

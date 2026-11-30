@@ -5,7 +5,10 @@ API/SDK only. The package contains a shared library, its platform manifest and
 embedded third-party notices; no application crate is needed to compile it.
 macOS discovery is not implemented.
 
-Windows uses WNet provider enumeration. Linux loads system GIO/GLib lazily and
+Windows uses WNet provider enumeration, except for the Microsoft Windows Network
+provider: current Windows no longer runs the SMB 1 computer browser it needs, so its
+computers are found with WS-Discovery, as Explorer's Network folder finds them
+(`src/wsd.rs`). Linux loads system GIO/GLib lazily and
 follows the exact `standard::target-uri` supplied by GVfs for network, SMB and
 DNS-SD entries, including the separate `wsdd:///` discovery namespace. A bare
 hostname can be entered explicitly. Listing does not scan

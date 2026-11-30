@@ -2,6 +2,23 @@
 use super::*;
 use std::ptr;
 pub(super) struct System;
+
+/// The name of the Microsoft Windows Network (LAN Manager) provider, as this system's
+/// language spells it in the provider list; `None` when it is not installed.
+pub(super) fn lanman_provider() -> Option<Vec<u16>> {
+    // winnetwk.h; windows-sys does not export it.
+    const WNNC_NET_LANMAN: u32 = 0x0002_0000;
+    let mut name = [0u16; 256];
+    let mut length = name.len() as u32;
+    // SAFETY: a writable output buffer of `length` UTF-16 units and a live length slot,
+    // both valid for this synchronous call; nothing escapes it.
+    let status = unsafe { WNetGetProviderNameW(WNNC_NET_LANMAN, name.as_mut_ptr(), &mut length) };
+    if status != NO_ERROR {
+        return None;
+    }
+    let end = name.iter().position(|unit| *unit == 0)?;
+    (end > 0).then(|| name[..end].to_vec())
+}
 impl Api for System {
     fn open(&self, scope: u32, parent: Option<&Resource>) -> (u32, usize) {
         let mut strings: [Option<Vec<u16>>; 4] = std::array::from_fn(|_| None);

@@ -200,3 +200,52 @@ fn unsupported_protocols_remain_explicit_and_share_names_may_contain_at_signs() 
         ErrorCode::Unsupported
     );
 }
+
+/// Every record of `target`'s listing, through the adapter as the catalog lists it.
+fn listed(target: &Target) -> Result<Vec<Record>, Failure> {
+    let context = context();
+    let mut cursor = Windows::begin(target, &context)?;
+    let mut records = Vec::new();
+    while let Some(record) = Windows::next(&mut cursor, &context)? {
+        records.push(record);
+    }
+    Ok(records)
+}
+
+/// On current Windows the Microsoft Windows Network provider reports extended error 6118
+/// (no computer browser); its listing is then the computers that network discovery finds,
+/// this computer among them, each a server that opens as `\\name`. Opt-in: it enumerates
+/// the real providers and sends a WS-Discovery probe on the local network.
+#[test]
+#[ignore = "enumerates the real network providers and probes the local network"]
+fn the_windows_network_lists_discovered_computers_when_no_browser_answers() {
+    let providers = listed(&Windows::root().target).unwrap();
+    let windows_network = providers
+        .iter()
+        .find(|record| record.display == "Microsoft Windows Network")
+        .expect("the Microsoft Windows Network provider");
+    // Recognized by the provider's own name, without asking it (it would block ~10 s).
+    assert!(super::windows_network(&windows_network.target));
+    let started = Instant::now();
+    let computers = listed(&windows_network.target).unwrap();
+    assert!(
+        started.elapsed() < Duration::from_secs(8),
+        "{:?}",
+        started.elapsed()
+    );
+    let names: Vec<_> = computers
+        .iter()
+        .map(|record| record.display.as_str())
+        .collect();
+    println!("Microsoft Windows Network: {names:?}");
+    let local = std::env::var("COMPUTERNAME").unwrap();
+    let this = computers
+        .iter()
+        .find(|record| record.display.eq_ignore_ascii_case(&local))
+        .expect("this computer");
+    assert_eq!(this.target.kind, NodeKind::Server);
+    assert_eq!(
+        Resource::decode(&this.target.key).unwrap().remote,
+        Some(wide(&format!("\\\\{local}")))
+    );
+}

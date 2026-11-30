@@ -16,3 +16,5 @@ mod entry;
 pub mod linux;
 #[cfg(windows)]
 pub mod windows;
+#[cfg(any(windows, test))]
+mod wsd;
