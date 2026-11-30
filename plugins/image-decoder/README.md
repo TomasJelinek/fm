@@ -81,6 +81,7 @@ The bounds are protection against hostile input, generous for real files:
 | Style-rule checks (rules × elements) | 2^27 | before conversion, and while matching |
 | Style parsing (declarations × bytes of their style sheet or `style` attribute), since usvg's CSS parser counts each declaration's position from the start of its text | 2^32 | before parsing styles |
 | Text layout: for every line of every drawn `text` element (each `use` again), text runs × bytes plus bytes² / 512 (/ 128 for a line of two runs or more), about 140 ns a unit | 2^24 (about 2 s) | before conversion |
+| `tref` lookups: every time usvg builds a `tref` (each `use` of it or an ancestor again, also in definitions never drawn) × the document's XML nodes, 0.7 to 2.3 ns a step | 2^28 (under 0.6 s) | before conversion |
 | Original size | 32768 px per edge, 256 MiB | after conversion |
 | Memory while drawing (tree, embedded images, canvas, buffers) | 448 MiB | before rendering |
 | Weighted pixel operations at the drawing size | 2^33 | before rendering |
@@ -119,6 +120,14 @@ exported paragraphs, one positioned `tspan` per line, cost about their bytes; 6,
 one-letter runs in one line, or 100,000 letters in one line, are refused instead of
 taking 5 or 2.2 seconds (13.4 s for 10,000 runs, 32 s for a letter and a `tspan` of
 200,000 letters).
+usvg finds the target of a `tref` by searching the whole document for its ID, every time
+it builds the `tref`: where it stands, and again for each `use` that copies it or an
+ancestor, also inside definitions that are never drawn. The `tref` bound counts those
+builds over every `use`, as many times as nested `use` elements multiply them (a `tref`
+that a `use` cycle reaches counts without limit), and charges each build the document's
+nodes, whatever text it copies. A few `tref` elements cost nothing noticeable; 50,000 that
+copy an empty element at the end of an 850 KB document are refused instead of taking 5.8
+seconds.
 The drawing bound follows resvg's recursion: layers for opacity, clip paths, masks,
 filters and blend modes (clamped by resvg to five times the canvas per side), their
 mask buffers, every filter primitive's result over the filter region, pattern tiles at

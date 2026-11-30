@@ -6,7 +6,8 @@
 //! event attributes (never run), HTML in `foreignObject` (its `switch` fallback is drawn),
 //! and links to other files or URLs (never opened). A document that is not well-formed
 //! or exceeds a bound is refused with the exact reason and bound: `document` checks the
-//! source, `references` the expansion of references before conversion, and
+//! source, `references` the expansion of references before conversion (with
+//! `text_layout` for text and `tref` for usvg's `tref` lookups), and
 //! `render_cost` the drawing buffers and work before rendering.
 use crate::Decoded;
 use image::RgbaImage;
@@ -22,6 +23,7 @@ mod embedded;
 mod references;
 mod render_cost;
 mod text_layout;
+mod tref;
 
 /// Content that is skipped instead of drawn, in the order the note names it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

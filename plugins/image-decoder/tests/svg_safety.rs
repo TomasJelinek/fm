@@ -452,6 +452,65 @@ fn multi_line_labels_and_long_paragraphs_are_drawn() {
     }
 }
 
+fn tref_limit(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::FileTooLarge
+        && error.to_string()
+            == "This SVG's tref elements need more than 268435456 lookup steps (copies \
+                times document nodes), the limit for SVG images."
+}
+
+/// usvg finds the target of every `tref` by searching the whole document for its ID, once
+/// for each copy of the `tref` it builds, also copies made by `use` inside definitions
+/// that are never drawn. 50,000 `tref` elements that copy an empty element at the end of
+/// an 850 KB document took 6.6 s; empty copies add no text, so the text layout bound did
+/// not see them. Such documents are now refused before conversion.
+#[test]
+fn many_tref_lookups_are_refused_before_conversion() {
+    let svg = |body: String| {
+        format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">{body}</svg>"#)
+    };
+    let trefs = |count: usize| r##"<tref href="#e"/>"##.repeat(count);
+    let padding = "<g/>".repeat(20_000);
+    for document in [
+        svg(format!("<text>{}</text><g id=\"e\"/>", trefs(50_000))),
+        // Copied by `use` inside definitions that are never drawn.
+        svg(format!(
+            r#"<defs><text id="t">{}</text><g>{}</g></defs>{padding}<g id="e"/>"#,
+            trefs(300),
+            r##"<use href="#t"/>"##.repeat(300)
+        )),
+        // Copied by drawn `use` elements, with `xlink:href`.
+        svg(format!(
+            r#"<defs><text id="t">{}</text></defs>{}{padding}<g id="e"/>"#,
+            trefs(200).replace("href", "xlink:href"),
+            r##"<use href="#t"/>"##.repeat(200)
+        ))
+        .replace(
+            "<svg ",
+            r#"<svg xmlns:xlink="http://www.w3.org/1999/xlink" "#,
+        ),
+    ] {
+        let start = std::time::Instant::now();
+        let error = with_note(&document).expect_err("tref lookups over the bound");
+        assert!(tref_limit(&error), "{error}");
+        assert!(start.elapsed() < std::time::Duration::from_secs(1));
+    }
+}
+
+/// A `tref` copies the text of the element it refers to; ordinary use is drawn.
+#[test]
+fn a_small_tref_is_drawn() {
+    let body = r##"<defs><text id="s">Hello</text></defs><text x="0" y="16" font-size="16"><tref href="#s"/></text>"##;
+    let image = decode(body).expect("a small tref is drawn");
+    assert!(image.pixels().any(|pixel| pixel[3] > 0));
+    let svg = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><text id="s">a</text><text>{}</text>{}</svg>"#,
+        r##"<tref href="#s"/>"##.repeat(100),
+        "<g/>".repeat(2_000)
+    );
+    assert!(with_note(&svg).is_ok());
+}
+
 #[test]
 fn expansion_budget_follows_the_href_that_usvg_follows() {
     // usvg instantiates the unprefixed `href`; a leading `xlink:href` to a leaf must
@@ -626,6 +685,12 @@ fn every_reason_fits_a_status_line() {
     ));
     assert!(text_limit(&text), "{text}");
     cases.push(text.to_string());
+    let tref = refusal(&format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg"><text>{}</text><g id="e"/></svg>"##,
+        r##"<tref href="#e"/>"##.repeat(50_000)
+    ));
+    assert!(tref_limit(&tref), "{tref}");
+    cases.push(tref.to_string());
     for reason in cases {
         assert!(reason.len() <= 160, "{reason}");
         assert!(

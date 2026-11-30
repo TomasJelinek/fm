@@ -161,9 +161,47 @@ flowchart and map of `large_realistic_documents_stay_far_below_every_bound` esti
 110 tests, none failed. `cargo fmt -- --check` and `cargo clippy --all-targets -- -D
 warnings` passed for the decoder workspace.
 
-## Not fixed
+## Fixed afterwards: `tref` lookups
 
-- **`tref` lookups.** usvg resolves every `tref` by searching the whole document for the
-  first element with its ID, so trefs times document nodes: 50,000 `tref` to an empty
-  element at the end (850 KB) took 6.6 s, before and after the text layout bound (the
-  copied text is empty, so it adds no runs). The workers' CPU limits end such a decode.
+usvg 0.48.1 resolves a `tref` while it builds its own tree from the XML
+(`resolve_tref_text` in `parser/svgtree/text.rs`): `xml.descendants().find(|n|
+n.attribute("id") == Some(id))` searches the whole document for the first node with the
+ID, then the found element's descendants are walked for their character data. It does so
+every time it builds the `tref`: where it stands, and again for each `use` that copies it
+or an ancestor (`parse_svg_use_element` builds the target's subtree again), also inside
+definitions that are never drawn. So the work is `tref` builds times document nodes. The
+copied text of an empty element adds no runs, so the text layout bound did not see it.
+
+A new pass (`src/svg/tref.rs`, called from the reference pass) counts how often usvg can
+build each `tref` with an `href`: every element is built once for each build of its parent
+and of every `use` that refers to its ID, counted in topological order, so nested `use`
+elements multiply the count; a `tref` that a `use` cycle reaches counts without limit.
+Each build is charged the document's XML nodes, which bounds both of usvg's walks, against
+a new bound of 2^28 steps. A refusal says "This SVG's tref elements need more than
+268435456 lookup steps (copies times document nodes), the limit for SVG images." A cap
+on `tref` elements alone was not chosen: `use` multiplies them, and the cost also grows
+with the document.
+
+Same machine and profile as above:
+
+| Document | Before | After |
+| --- | --- | --- |
+| 50,000 `tref` to an empty element at the end (850 KB) | accepted after 5.8 s | refused in 8 ms |
+| A `text` of 300 `tref` used 300 times in unused definitions, 20,000 `g` (90 KB) | accepted after 1.4 s | refused in 1.1 ms |
+| A `text` of 200 `tref` (`xlink:href`) drawn by 200 `use`, 20,000 `g` (88 KB) | accepted after 0.6 s | refused in 1.1 ms |
+| 16,000 `tref` to an empty element at the end (272 KB), just under the bound | not run | 0.3 s, drawn |
+| 1,000 `tref` and 250,000 `g` (1 MB), just under the bound | not run | 0.53 s, drawn |
+| 100 `tref` and 2,000 `g` (10 KB) | 3.1 ms | 3.7 ms, drawn |
+
+One step took 0.7 to 2.3 ns, so the bound allows at most about 0.6 s.
+
+The regression test `many_tref_lookups_are_refused_before_conversion` (`tests/svg_safety.rs`)
+failed with the pass disabled (its first document accepted after 6.7 s, as did the `tref`
+case added to `every_reason_fits_a_status_line`) and passes with it in 0.01 s.
+`a_small_tref_is_drawn` (a `tref` copying "Hello" draws pixels; 100 `tref` in a document of
+2,000 nodes is accepted) passed before and after. Unit tests in `src/svg/tref.rs` check the
+count through nested and repeated `use`, saturation and cycles.
+
+`bash scripts/validate.sh --offline --only viewer-image,thumbnail-image` passed: 3 steps,
+114 tests, none failed. `cargo fmt -- --check` and `cargo clippy --all-targets -- -D
+warnings` passed for the decoder workspace.

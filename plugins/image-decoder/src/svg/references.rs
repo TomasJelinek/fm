@@ -26,6 +26,7 @@ use super::{
     Omission,
     document::{SVG_NAMESPACE, limit},
     text_layout::TextLayout,
+    tref,
 };
 use resvg::usvg::roxmltree::{Document, Node};
 use std::{
@@ -98,6 +99,7 @@ fn reference_bytes(id: &str) -> u64 {
 /// Walk the document as usvg instantiates it. Fails with the exact bound that is exceeded.
 pub(super) fn check(document: &Document<'_>) -> io::Result<Census> {
     let mut walk = Walk::new(document)?;
+    tref::check(document, &walk.ids)?;
     let context = walk.blank();
     walk.visit(document.root_element(), &context, Reached::Structure, 0)?;
     // usvg copies style-rule declarations onto every element it keeps, also definitions
@@ -1042,14 +1044,14 @@ fn data_bytes(node: Node<'_, '_>, name: &str) -> u64 {
     (attributes + text) as u64
 }
 
-enum Href<'a> {
+pub(super) enum Href<'a> {
     Local(&'a str),
     Other,
 }
 
 /// The reference usvg follows: an unprefixed `href` wins over `xlink:href` in any
 /// attribute order; other namespaces are ignored. `data:` images are embedded, not links.
-fn href<'a>(node: Node<'a, '_>) -> Option<Href<'a>> {
+pub(super) fn href<'a>(node: Node<'a, '_>) -> Option<Href<'a>> {
     const XLINK: &str = "http://www.w3.org/1999/xlink";
     let value = node
         .attributes()
