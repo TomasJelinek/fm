@@ -76,6 +76,20 @@ struct Strip {
     gutter: Option<Arc<[u8]>>,
     /// What decided these pixels; `None` when the page lacked some of their rows.
     hash: Option<u64>,
+    /// The digest of the strip's own text, which `hash` holds, with the page text it was
+    /// taken from: revalidating against that same page reuses it.
+    text: Option<TextDigest>,
+}
+
+/// The hash of a strip's text, `range` of the page text `text`. A page's text never
+/// changes and this reference keeps it alive, so the same `Arc` means the same text. Most
+/// revalidations (a drag-selection step, a raw scroll step) are against the same page;
+/// hashing the text again would cost about 0.6 ms per strip of 16,000-byte unwrapped rows.
+#[derive(Clone)]
+struct TextDigest {
+    text: Arc<str>,
+    range: (usize, usize),
+    digest: u64,
 }
 
 /// The prepared strips of the shown surface and the travel that sizes their window.
@@ -265,7 +279,7 @@ impl Worker {
         else {
             return Ok(None);
         };
-        let hash = self.strip_hash(index, column);
+        let hashed = self.strip_hash(index, column);
         let margin = self.text_margin();
         let local = [
             (column.left - self.raster.base[0]) as f32,
@@ -326,11 +340,13 @@ impl Worker {
             .checked_add(1)
             .ok_or("Raster strip identity exhausted.")?;
         self.raster.bands.last_id = id;
+        let (hash, text) = hashed.map_or((None, None), |(hash, text)| (Some(hash), Some(text)));
         Ok(Some(Strip {
             id,
             pixels,
             gutter,
             hash,
+            text,
         }))
     }
 
@@ -351,12 +367,19 @@ impl Worker {
 
     /// Everything that decides strip `index`'s pixels on the shown page, or `None` when the
     /// page does not hold all rows whose ink can reach it.
-    fn strip_hash(&self, index: i64, column: Column) -> Option<u64> {
-        self.strip_hash_in(index, column, &self.hash_context()?)
+    fn strip_hash(&self, index: i64, column: Column) -> Option<(u64, TextDigest)> {
+        self.strip_hash_in(index, column, &self.hash_context()?, None)
     }
 
-    /// [`Self::strip_hash`] with the page's `context` of this pass.
-    fn strip_hash_in(&self, index: i64, column: Column, context: &HashContext) -> Option<u64> {
+    /// [`Self::strip_hash`] with the page's `context` of this pass; `known`, the strip's
+    /// text digest from before, is reused when it is of the same page text and range.
+    fn strip_hash_in(
+        &self,
+        index: i64,
+        column: Column,
+        context: &HashContext,
+        known: Option<&TextDigest>,
+    ) -> Option<(u64, TextDigest)> {
         let page = self.page.as_ref()?;
         let base = self.raster.base[1];
         let top = index as f64 * f64::from(BAND);
@@ -402,7 +425,18 @@ impl Worker {
                 .map(|anchor| (anchor.source_offset, anchor.text_offset as usize - offset))
         };
         source(start).hash(&mut hasher);
-        page.text.get(start..end)?.hash(&mut hasher);
+        let text = page.text.get(start..end)?;
+        let digest = match known
+            .filter(|known| Arc::ptr_eq(&known.text, &page.text) && known.range == (start, end))
+        {
+            Some(known) => known.digest,
+            None => {
+                let mut text_hasher = DefaultHasher::new();
+                text.hash(&mut text_hasher);
+                text_hasher.finish()
+            }
+        };
+        digest.hash(&mut hasher);
         // The logical line that holds the first row decides wrapping and tab stops.
         let line_start = context.lines.row_line_start(start);
         (start - line_start, page.before && line_start == 0).hash(&mut hasher);
@@ -491,7 +525,14 @@ impl Worker {
                 }
             }
         }
-        Some(hasher.finish())
+        Some((
+            hasher.finish(),
+            TextDigest {
+                text: page.text.clone(),
+                range: (start, end),
+                digest,
+            },
+        ))
     }
 
     /// What shapes every row besides the page: the mode, font, size, scale and preset. The
@@ -532,20 +573,21 @@ impl Worker {
         let context = self.hash_context();
         let indices: Vec<i64> = self.raster.bands.strips.keys().copied().collect();
         for index in indices {
-            let keep = self
-                .raster
-                .bands
-                .strips
-                .get(&index)
-                .and_then(|strip| strip.hash)
-                .is_some_and(|hash| {
-                    context
-                        .as_ref()
-                        .and_then(|context| self.strip_hash_in(index, column, context))
-                        == Some(hash)
-                });
-            if !keep {
-                self.raster.bands.strips.remove(&index);
+            let (hash, known) = match self.raster.bands.strips.get(&index) {
+                Some(strip) => (strip.hash, strip.text.clone()),
+                None => continue,
+            };
+            let current = hash
+                .and(context.as_ref())
+                .and_then(|context| self.strip_hash_in(index, column, context, known.as_ref()));
+            match (current, self.raster.bands.strips.get_mut(&index)) {
+                (Some((current, text)), Some(strip)) if Some(current) == hash => {
+                    // Kept: its digest now refers to the shown page's text.
+                    strip.text = Some(text);
+                }
+                _ => {
+                    self.raster.bands.strips.remove(&index);
+                }
             }
         }
     }

@@ -59,8 +59,9 @@ Times per call, in ms; "< 0.001" is under a microsecond.
    the renderer checks that colours are sorted without overlaps, and they are the roles'
    palette colours one for one. Gutter lines, ordered by y, are found the same way. Styles
    and document blocks, which no check orders, are still read in full; Source and Text
-   pages have none. What remains for long unwrapped rows is hashing the rows' own text
-   (a strip of 16,000-byte rows holds about 400 KB of it), which is what the hash compares.
+   pages have none. What remains for long unwrapped rows is hashing what the strip's rows
+   hold: their text (a strip of 16,000-byte rows holds about 400 KB of it) and their
+   colour spans (on this page one every 6 bytes, tens of thousands per strip).
 2. **Line and column** (`worker_text.rs`). The presentation keeps a per-page index of the
    page text's line breaks (`LineIndex`, rebuilt when the page's text changes): the status
    line counts breaks by binary search and counts scalars only from the last line start.
@@ -89,3 +90,23 @@ Times per call, in ms; "< 0.001" is under a microsecond.
 - `cargo test -p midnight-viewer-engine --locked` (debug): 679 passed, 21 ignored, none
   failed. `cargo clippy --workspace --all-targets --locked --features
   midnight-acceptance/acceptance -- -D warnings` and `cargo fmt --all -- --check`: clean.
+
+## Follow-up, 30 November 2026
+
+A strip now keeps the digest of its own text with the page text it came from
+(`TextDigest` in `worker_bands.rs`); revalidating against the same page, as a
+drag-selection or raw scroll step does, reuses it instead of hashing the text again. A
+kept strip's digest then refers to the shown page. The same harness, release profile,
+one run, on the same machine:
+
+| Page | Strip revalidation before → after, ms (strips) |
+| --- | ---: |
+| 60,000-byte rows, wrapped | 0.042 → 0.038 (9) |
+| 16,000-byte rows, unwrapped | 2.948 → 2.564 (5) |
+| 2,400-byte rows, unwrapped | 1.016 → 0.915 (9) |
+| 120-byte rows, unwrapped | 0.078 → 0.069 (9) |
+
+The text was the smaller part: the rest is hashing the colour spans, which a restyle can
+change on the same text and which pages hold by value, so no identity tells that they are
+unchanged. Hashing them by absolute position would keep a strip from surviving a refill
+that moves the page's start. They stay hashed per strip.
