@@ -1,6 +1,6 @@
 # System requirements
 
-Applies to Midnight Explorer **0.6.7**. Build and run commands are in the user guide's
+Applies to Midnight Explorer **0.7.0**. Build and run commands are in the user guide's
 [Build and run](user-guide.md#build-and-run); problems at the first start are in
 [Troubleshooting](troubleshooting.md). Project terms are defined in the
 [glossary](glossary.md).
@@ -143,7 +143,7 @@ installed terminal ([which terminals](user-guide.md#linux--ubuntu--mint)). Exter
 drag and drop works through X11/XWayland and, not yet qualified and only with
 `MIDNIGHT_WAYLAND_DND=1`, the native Wayland data device (PLAT-03).
 
-The `.deb` and `.rpm` packages (from 0.6.7) declare these runtime libraries as
+The `.deb` and `.rpm` packages (from 0.7.0) declare these runtime libraries as
 dependencies, so apt, dnf or zypper installs them with the package; the tar.gz and the
 AppImage need them installed ([Linux packages](user-guide.md#linux-packages)).
 In a source checkout, `sh scripts/setup-linux.sh --install` installs the build

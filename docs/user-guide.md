@@ -3,8 +3,8 @@
 A two-panel desktop file manager for Windows and Linux, written in Rust with Slint and
 Tokio.
 
-Version **0.6.7**. The native window title shows
-`Midnight Explorer 0.6.7 — File Manager`. The displayed version is the package
+Version **0.7.0**. The native window title shows
+`Midnight Explorer 0.7.0 — File Manager`. The displayed version is the package
 version without a trailing `.0`.
 
 Prebuilt Windows/Linux previews are published on the
@@ -331,7 +331,11 @@ distribution. `MIDNIGHT_THUMBNAILERS_OFFLINE=1` requires cached downloads, and
 `MIDNIGHT_THUMBNAIL_SDK_CONFIG` names an existing worker SDK bundle.
 
 The [network plugin guide](../plugins/midnight-filesystem-network/README.md) describes the
-optional Linux GIO/GVfs runtime and the unavailable and authentication states. On
+optional Linux GIO/GVfs runtime and the unavailable and authentication states. On Windows,
+**Microsoft Windows Network** lists the computers that network discovery finds, as
+Explorer's Network folder does, this computer among them; a computer is listed only when
+Windows network discovery is turned on for it (a private network, as Explorer requires).
+Any other computer can be opened by typing `\\name` in the panel's path. On
 Ubuntu and Mint, network discovery and SMB share browsing use
 `gvfs-backends gvfs-fuse wsdd`; install them if missing. `wsdd` finds Windows
 computers, and a known server can also be entered as `smb://server/` in a panel's path.
@@ -453,7 +457,7 @@ asks for permission unless you choose **Retry with authorization**.
 When **Cannot open folder** says that other accounts on this computer can change the
 installation folder, it names the folder and the command that fixes it, for example
 `chmod go-w '/home/you/.local/share/midnight-explorer'`. Run it and try again; no restart
-is needed. Folders created under a umask of `0002` are group-writable; since 0.6.7 the
+is needed. Folders created under a umask of `0002` are group-writable; since 0.7.0 the
 updater and **Move to my profile…** create their folders with mode 0755 (0700 for their
 private work folders) whatever the umask.
 
@@ -2382,7 +2386,7 @@ in `%LOCALAPPDATA%\Midnight Explorer`. Running the installed version's MSI again
 
 ### Linux packages
 
-From 0.6.7 each release also has three Linux packages with the same files as the
+From 0.7.0 each release also has three Linux packages with the same files as the
 tar.gz ([building them](release-build.md#linux-packages-deb-rpm-appimage)):
 
 - **`.deb`** (Ubuntu 24.04 and later, Linux Mint 22 and later, Debian 13):

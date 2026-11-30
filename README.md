@@ -7,7 +7,7 @@ comparison tools and checksums, and keeps every file name's Unicode intact. View
 filesystems and thumbnailers are separate plugin packages that run isolated from the
 application.
 
-Current version: **0.6.7**, a preview: features and plugin interfaces are still
+Current version: **0.7.0**, a preview: features and plugin interfaces are still
 changing, archives are read-only, the Windows executable and installer are unsigned and
 macOS is not implemented. [Feature status](docs/feature-status.md) lists the current
 limits.
@@ -86,7 +86,7 @@ Preview builds are published on the
   extract the complete archive into a folder of your own and keep the `viewers`,
   `filesystems` and `thumbnailers` folders beside the executable. Its `README.txt`
   has the details.
-- **Linux packages** (from 0.6.7; [Linux packages](docs/user-guide.md#linux-packages)):
+- **Linux packages** (from 0.7.0; [Linux packages](docs/user-guide.md#linux-packages)):
   - `midnight-explorer-<version>-x86_64-unknown-linux-gnu.deb` for Ubuntu 24.04+, Mint
     22+ and Debian 13: `sudo apt install ./midnight-explorer-<version>-x86_64-unknown-linux-gnu.deb`.
   - `midnight-explorer-<version>-x86_64-unknown-linux-gnu.rpm` for Fedora 44+ and
@@ -111,7 +111,7 @@ also has `SHA256SUMS` and its signature `SHA256SUMS.minisig` to
    same) or `./midnight-explorer` in a graphical session (Linux; after installing the
    `.deb` or `.rpm`, the menu entry or the `midnight-explorer` command). Releases up to 0.5.0
    named the executable `me.exe` and `me`.
-2. Check that a window titled `Midnight Explorer 0.6.7 — File Manager` opens with two
+2. Check that a window titled `Midnight Explorer 0.7.0 — File Manager` opens with two
    panels listing folders. The application icon at the right end of the top toolbar
    opens **About**, which shows the version too.
 3. When the window does not open or the panels stay empty, see

@@ -1,6 +1,6 @@
 # Feature status
 
-This page says what Midnight Explorer 0.6.7 implements in the current source, per
+This page says what Midnight Explorer 0.7.0 implements in the current source, per
 feature area and platform, which document describes each area, and where it is
 verified. Planned work and known limits are rows of the
 [implementation backlog](implementation-backlog.md), named here by their IDs. The
@@ -43,7 +43,7 @@ How to read it:
   the MSI and the tar.gz has a lowercase name (`readme.md`, `third-party.md`,
   `license-apache.md`), which packaging checks; measured on local release packages
   (198 in the Windows ZIP, 197 in the Linux tar.gz).
-- **Linux packages (0.6.7, first release with them):** `scripts/package-linux.py` makes a
+- **Linux packages (0.7.0, first release with them):** `scripts/package-linux.py` makes a
   `.deb`, an `.rpm` and an AppImage from the release tar.gz
   ([Linux packages](release-build.md#linux-packages-deb-rpm-appimage),
   [user guide](user-guide.md#linux-packages)); the `.deb` and `.rpm` install into
@@ -124,7 +124,7 @@ How to read it:
   `msiexec /i` of a real installation, in either scope, has not been run yet; it is
   first possible from an installed 0.6.3 to the release after it (earlier MSI
   installations offer the release page).
-- **Package installations and update state (0.6.7):** a copy from the `.deb`, `.rpm` or AppImage
+- **Package installations and update state (0.7.0):** a copy from the `.deb`, `.rpm` or AppImage
   (`package-manager.json` beside the executable) is never updated in place: the dialog
   names the package manager or the new AppImage, and the copy takes no instance lock and
   creates no `.update` folder. A failed Check now no longer counts toward the startup
@@ -543,7 +543,7 @@ How to read it:
   that stays open; the literal argument rows reach the program unchanged in every mode.
   Settings schema 39. Verified on Windows; the Linux code's unit tests pass in hosted
   CI on Ubuntu 24.04, and no acceptance check has run it on Linux.
-- **Linux terminals (0.6.7):** Ptyxis (GNOME 47 and later) is recognized and started as
+- **Linux terminals (0.7.0):** Ptyxis (GNOME 47 and later) is recognized and started as
   its own instance (`ptyxis -s --`). Every terminal launch receives only a fixed wrapper
   script's path and a one-use [request file](glossary.md#terminal-request-file) in
   `$XDG_RUNTIME_DIR/midnight-explorer/terminal`, so a terminal that rewrites its
