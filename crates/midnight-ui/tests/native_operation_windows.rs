@@ -588,7 +588,7 @@ fn native_operation_controls_remain_reachable_at_320_by_200_across_appearance_pr
     for theme in [PreferenceTheme::Light, PreferenceTheme::Dark] {
         h.state.borrow_mut().set_host_dark(!theme.is_light());
         for density in [UiDensity::Desktop, UiDensity::Touch] {
-            for font in [11, 24] {
+            for font in [11, 24, 32] {
                 let mut preferences = UserPreferences {
                     dark_theme: PreferenceTheme::Dark,
                     light_theme: PreferenceTheme::Light,
@@ -670,7 +670,7 @@ fn embedded_copy_draft_names_its_item_right_above_a_single_line_destination() {
             && line.ends_with(" to:"),
         "the draft names its captured item: {line}"
     );
-    for (density, font) in [(0, 13), (1, 15), (0, 22)] {
+    for (density, font) in [(0, 13), (1, 15), (0, 22), (0, 32), (1, 32)] {
         h.main.invoke_apply_fonts("".into(), font, font);
         h.main.invoke_apply_preferences(3, density);
         modeless::draw(

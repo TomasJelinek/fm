@@ -11,13 +11,26 @@ struct FindHelpExample { query: string, meaning: string }
 component FindHelpRow inherits Rectangle {
     in property <FindHelpExample> example;
     in property <bool> enabled;
+    // The list asks this row to take the keyboard (an arrow, Home or End on another row).
+    in property <bool> focus-requested;
     callback use();
+    // However the row got the keyboard (Tab, Shift+Tab, a click, an arrow).
+    callback focused();
+    // An arrow, Home or End on this row: -1 or 1 for the previous or next example,
+    // -1000 or 1000 for the first or the last (the list clamps).
+    callback step(int);
+    changed focus-requested => { if self.focus-requested { scope.focus(); } }
     accessible-role: button;
     accessible-label: root.example.query;
     accessible-description: root.example.meaning;
     accessible-enabled: root.enabled;
     accessible-action-default => { if root.enabled { root.use(); } }
+    forward-focus: scope;
     border-radius: 4px;
+    // Keyboard focus draws a 2 px frame in the active colour, as dialog tabs and the
+    // colour picker's swatches do.
+    border-width: scope.has-focus ? 2px : 0px;
+    border-color: Theme.active-frame;
     background: area.has-hover && root.enabled ? Theme.hover : transparent;
     VerticalLayout {
         padding: 4px; spacing: 1px;
@@ -30,15 +43,31 @@ component FindHelpRow inherits Rectangle {
             wrap: word-wrap;
         }
     }
-    area := TouchArea {
+    scope := FocusScope {
         enabled: root.enabled;
-        clicked => { root.use(); }
+        focus-gained(reason) => { root.focused(); }
+        key-pressed(event) => {
+            if event.modifiers.control || event.modifiers.alt || event.modifiers.meta { return reject; }
+            if event.text == Key.Return || event.text == Key.Space { root.use(); return accept; }
+            if event.text == Key.UpArrow { root.step(-1); return accept; }
+            if event.text == Key.DownArrow { root.step(1); return accept; }
+            if event.text == Key.Home { root.step(-1000); return accept; }
+            if event.text == Key.End { root.step(1000); return accept; }
+            // Escape, F1 and the page keys go on to the help itself.
+            reject
+        }
+        area := TouchArea {
+            enabled: root.enabled;
+            clicked => { root.use(); }
+        }
     }
-    Tip { text: root.enabled ? "Use this example as the query" : ""; }
+    Tip { text: root.enabled ? "Use this example as the query (Enter)" : ""; }
 }
 
-// Syntax help for the Find name/expression modes. Clicking an example copies
-// it into the query; nothing searches until Find is pressed.
+// Syntax help for the Find name/expression modes. Clicking an example, or Enter or
+// Space on the example that has the keyboard (Tab reaches the examples; the arrows,
+// Home and End move between them), copies it into the query; nothing searches until
+// Find is pressed.
 export component FindSyntaxHelp inherits Rectangle {
     // 0 Masks, 1 Regex, 2 Expression: the Find mode chooser's order.
     in property <int> mode;
@@ -82,6 +111,8 @@ export component FindSyntaxHelp inherits Rectangle {
         "FIELDS AND OPERATORS\nname: = and != (exact), like (* and ? wildcards), =~ (regex)\nsize, modified: =, !=, <, <=, >, >=\nkind: = or != file, directory, directory-link, symlink, other\nattributes has: readonly, hidden, system, archive, temporary, sparse, compressed, offline, encrypted (Windows only: Linux reports no attributes, so missing(attributes) is true there and a dot-name is not hidden; use name like \".*\" for dot-files)\npresent(field), missing(field): whether that metadata is known\n\nVALUES\nSizes are whole bytes with an optional B, kB, MB, GB, TB (powers of 1000) or KiB, MiB, GiB, TiB (powers of 1024). Times are quoted ISO timestamps with a time zone: \"2026-11-19T08:30:00Z\" or \"2026-11-19T09:30:00+01:00\".\n\nRULES\nnot binds tighter than and, and tighter than or: use parentheses for clarity. Unknown metadata never matches a comparison; a missing size is not zero. Up to 4096 bytes, 256 nodes, 32 nested levels and 16 name patterns.",
     ];
     private property <int> page: max(0, min(2, root.mode));
+    // The example that has the keyboard, or is on its way to it.
+    private property <int> focus-request: -1;
     background: Theme.pane-background;
     // Opening the help focuses it, so keys never act on the hidden results.
     forward-focus: keys;
@@ -89,53 +120,71 @@ export component FindSyntaxHelp inherits Rectangle {
         scroll.content-y = max(min(0px, scroll.visible-height - scroll.content-height),
             min(0px, scroll.content-y - delta));
     }
+    // Scrolls the least that shows a row whole (its top first): an example that has the
+    // keyboard stays in view, where Slint 1.18.1 still sends it keys.
+    function reveal(top: length, height: length) {
+        if top + height > scroll.visible-height - scroll.content-y {
+            scroll.content-y = min(0px, scroll.visible-height - top - height);
+        }
+        if top < -scroll.content-y { scroll.content-y = -top; }
+    }
     // Input over the help never reaches the results underneath.
     TouchArea {}
+    // The content sits inside the key scope, so the keys an example or Close help does
+    // not use (Escape, F1 and the page keys) reach the help.
     keys := FocusScope {
         focus-on-click: false;
         key-pressed(event) => {
             if event.text == Key.Escape || event.text == Key.F1 { root.close(); return accept; }
-            if event.text == Key.DownArrow { root.scroll-by(Theme.font-size * 2); return accept; }
-            if event.text == Key.UpArrow { root.scroll-by(-Theme.font-size * 2); return accept; }
-            if event.text == Key.PageDown { root.scroll-by(scroll.visible-height * 0.9); return accept; }
-            if event.text == Key.PageUp { root.scroll-by(-scroll.visible-height * 0.9); return accept; }
-            if event.text == Key.Home { scroll.content-y = 0px; return accept; }
-            if event.text == Key.End { root.scroll-by(scroll.content-height); return accept; }
+            // Scrolling gives the keyboard back to the help: an example scrolled out of
+            // view would take no key (Slint 1.18.1), not even Escape.
+            if event.text == Key.DownArrow { keys.focus(); root.scroll-by(Theme.font-size * 2); return accept; }
+            if event.text == Key.UpArrow { keys.focus(); root.scroll-by(-Theme.font-size * 2); return accept; }
+            if event.text == Key.PageDown { keys.focus(); root.scroll-by(scroll.visible-height * 0.9); return accept; }
+            if event.text == Key.PageUp { keys.focus(); root.scroll-by(-scroll.visible-height * 0.9); return accept; }
+            if event.text == Key.Home { keys.focus(); scroll.content-y = 0px; return accept; }
+            if event.text == Key.End { keys.focus(); root.scroll-by(scroll.content-height); return accept; }
             reject
         }
-    }
-    VerticalLayout {
-        padding: 8px; spacing: 6px;
-        HorizontalLayout {
-            spacing: 8px;
-            Text {
-                text: root.titles[root.page]; color: Theme.strong-text; font-size: Theme.font-size;
-                font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; overflow: elide;
+        VerticalLayout {
+            padding: 8px; spacing: 6px;
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: root.titles[root.page]; color: Theme.strong-text; font-size: Theme.font-size;
+                    font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; overflow: elide;
+                }
+                CloseButton {
+                    label: "Close help"; hint: "Close syntax help and show the results (F1)";
+                    clicked => { root.close(); }
+                }
             }
-            CloseButton {
-                label: "Close help"; hint: "Close syntax help and show the results (F1)";
-                clicked => { root.close(); }
-            }
-        }
-        scroll := VScrollView {
-            vertical-stretch: 1;
-            VerticalLayout {
-                padding-right: 12px; spacing: 6px; alignment: start;
-                Text {
-                    text: root.intros[root.page]; color: Theme.text; font-size: Theme.font-size;
-                    wrap: word-wrap;
-                }
-                Text {
-                    text: root.enabled ? "Examples · click one to use it" : "Examples";
-                    color: Theme.secondary-text; font-size: Theme.small-font; font-weight: 600;
-                }
-                for example in root.examples[root.page]: FindHelpRow {
-                    example: example; enabled: root.enabled;
-                    use => { root.use-example(example.query); }
-                }
-                Text {
-                    text: root.references[root.page]; color: Theme.secondary-text;
-                    font-size: Theme.small-font; wrap: word-wrap;
+            scroll := VScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    padding-right: 12px; spacing: 6px; alignment: start;
+                    Text {
+                        text: root.intros[root.page]; color: Theme.text; font-size: Theme.font-size;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: root.enabled ? "Examples · click one, or Tab to it and press Enter" : "Examples";
+                        color: Theme.secondary-text; font-size: Theme.small-font; font-weight: 600;
+                        wrap: word-wrap;
+                    }
+                    for example[index] in root.examples[root.page]: FindHelpRow {
+                        example: example; enabled: root.enabled;
+                        focus-requested: root.focus-request == index;
+                        use => { root.use-example(example.query); }
+                        focused => { root.focus-request = index; root.reveal(self.y, self.height); }
+                        step(delta) => {
+                            root.focus-request = max(0, min(root.examples[root.page].length - 1, index + delta));
+                        }
+                    }
+                    Text {
+                        text: root.references[root.page]; color: Theme.secondary-text;
+                        font-size: Theme.small-font; wrap: word-wrap;
+                    }
                 }
             }
         }

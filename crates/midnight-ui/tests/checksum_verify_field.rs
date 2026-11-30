@@ -154,7 +154,7 @@ fn the_verify_path_field_keeps_its_label_tooltip_height_and_behaviour() {
     let verified = Rc::new(RefCell::new(Vec::<String>::new()));
     let sink = verified.clone();
     window.on_verify_manifest(move |path| sink.borrow_mut().push(path.to_string()));
-    for (scheme, density, font) in [(0, 0, 12), (1, 1, 15), (2, 0, 20)] {
+    for (scheme, density, font) in [(0, 0, 12), (1, 1, 15), (2, 0, 20), (1, 1, 32)] {
         window.invoke_apply_preferences(scheme, density, "".into(), font, font);
         modeless::draw(&native, 860, 620, "checksum-verify-field");
         let field = modeless::accessible_item(&native, AccessibleRole::TextInput, FIELD)

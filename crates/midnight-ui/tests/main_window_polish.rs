@@ -1,7 +1,10 @@
 //! The UI polish gate's findings on the main window (20 November 2026): panel controls
 //! without a hover state, a function key cut to a sliver, status fields cut by their
 //! strip, a zero-width time column, and a shortened name, a retry button and the panel
-//! splitter without a tooltip.
+//! splitter without a tooltip. Also the gate's layout checks on the whole window with
+//! the largest font that Options allows.
+#[path = "support/minimum_layout.rs"]
+mod minimum_layout;
 use crate::support::ui;
 
 use i_slint_core::{
@@ -541,4 +544,31 @@ fn shortened_name_retry_button_and_splitter_show_tooltips() {
     });
     let tip = tooltip_after_hover(&mut test, &clock, &name.expect("name text"));
     assert!(tip.is_empty(), "alpha.bin: tooltip {tip:?}");
+}
+
+/// The furnished main window at its default size and at the gate's 960×600 shows no
+/// text or control cut off, out of reach or drawn over another, and no text squeezed
+/// to a sliver (the gate's layout checks, `support/minimum_layout.rs`), with the
+/// default fonts and with 32 px fonts, the largest that Options allows, at both
+/// densities.
+#[test]
+fn the_main_window_cuts_nothing_off_with_the_largest_font() {
+    let mut test = ui::TestUi::new();
+    furnish(&test);
+    let mut problems = Vec::new();
+    for (scheme, density, font) in [(0, 0, 12), (1, 1, 15), (0, 0, 32), (1, 1, 32)] {
+        test.window.invoke_apply_fonts("".into(), font, font);
+        test.window.invoke_apply_preferences(scheme, density);
+        for (width, height) in [(1340, 820), (960, 600)] {
+            test.resize(width, height);
+            test.draw();
+            let case = format!("scheme {scheme}, density {density}, {font} px, {width}×{height}");
+            problems.extend(
+                minimum_layout::findings(test.window.window())
+                    .into_iter()
+                    .map(|finding| format!("{case}: {finding}")),
+            );
+        }
+    }
+    assert!(problems.is_empty(), "{problems:#?}");
 }

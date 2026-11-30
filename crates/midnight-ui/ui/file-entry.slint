@@ -303,6 +303,9 @@ export component FileEntry inherits Rectangle {
                     inspect => { root.remember-click(""); root.warning-details(item.identity, false); }
             }
             Text {
+                // As tall as the row, as the date and time are: a large font's line can be
+                // taller than a desktop row, which would cut a centred text's box.
+                cross-axis-self-alignment: stretch; min-height: 0px;
                 text: item.size; color: item.size-running ? Theme.pending-size : Theme.secondary-text;
                 font-weight: item.size-running ? 600 : 400; font-size: Theme.small-font;
                 horizontal-stretch: 0; min-width: 0px; overflow: elide;

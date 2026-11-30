@@ -135,6 +135,10 @@ component LicenseList inherits Rectangle {
             visible: false; accessible-role: none;
             text: "Filter by library, license or component"; font-size: Theme.font-size;
         }
+        view-license-caption := Text {
+            visible: false; accessible-role: none;
+            text: "View license"; font-size: Theme.font-size;
+        }
         tab-content := VerticalLayout {
             x: 0px; y: 0px; width: tab-scroll.visible-width;
             height: max(tab-scroll.visible-height, self.min-height);
@@ -163,6 +167,11 @@ component LicenseList inherits Rectangle {
                 }
                 view-license := HintedActionButton {
                     text: "View license"; fallback-icon: FallbackIcons.view; enabled: root.selected;
+                    // Its glyph alone where the caption, its glyph and padding would take
+                    // more than half the row (32 px fonts in a narrow About): the caption
+                    // stays its accessible name and heads its tooltip.
+                    glyph-only: view-license-caption.preferred-width + Theme.font-size + 24px
+                        > (tab-scroll.visible-width - 8px) / 2;
                     hint: "Show the license text and authors of the selected library (Enter or a double-click on its row).";
                     clicked => { root.open-current(); }
                 }
@@ -727,6 +736,10 @@ export component AboutDialog inherits Rectangle {
                         width: parent.width; height: parent.height;
                         content-width: self.visible-width;
                         content-height: max(self.visible-height, detail-content.min-height);
+                        used-by-label := Text {
+                            visible: false; accessible-role: none;
+                            text: "Used by"; font-size: Theme.small-font;
+                        }
                         detail-content := VerticalLayout {
                             x: 0px; y: 0px; width: detail-scroll.visible-width;
                             height: max(detail-scroll.visible-height, self.min-height);
@@ -734,9 +747,16 @@ export component AboutDialog inherits Rectangle {
                             VerticalLayout {
                                 spacing: 6px;
                                 Text { text: AboutView.detail-title; color: Theme.strong-text; font-size: Theme.font-size * 1.2; font-weight: 700; overflow: elide; }
-                                InfoRow { label: "License"; value: AboutView.detail-license; }
+                                // The labels' column is as wide as the wider label (32 px fonts).
+                                license-detail := InfoRow {
+                                    label: "License"; value: AboutView.detail-license;
+                                    label-width: max(96px, self.label-needs, used-by-label.preferred-width);
+                                }
                                 // Midnight Explorer's own license names no component.
-                                if AboutView.detail-used-by != "" : InfoRow { label: "Used by"; value: AboutView.detail-used-by; }
+                                if AboutView.detail-used-by != "" : InfoRow {
+                                    label: "Used by"; value: AboutView.detail-used-by;
+                                    label-width: license-detail.label-width;
+                                }
                             }
                             Rectangle {
                                 vertical-stretch: 1; min-height: max(56px, Theme.small-font * 4 + 22px);

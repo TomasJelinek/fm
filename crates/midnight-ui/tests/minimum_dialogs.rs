@@ -5,7 +5,7 @@
 //! or control cut off without scrolling (U-K03), no single-line text cut without an
 //! ellipsis (U-K04), no zero-size text (U-K18) and no button caption wider than the
 //! part of its button that shows (U-K20). Measured with the fonts of the platform the
-//! test runs on.
+//! test runs on, at the default sizes and at 32 px, the largest that Options allows.
 #[path = "support/embedded_form.rs"]
 mod form;
 #[path = "support/owned_commands.rs"]
@@ -27,8 +27,15 @@ use std::{cell::RefCell, rc::Rc};
 /// Window rectangle: left, top, width, height.
 type Rect = (f32, f32, f32, f32);
 
-/// Blue Desktop and Dark Touch with their default fonts, as the gate captures them.
-const LOOKS: [(&str, i32, i32); 2] = [("Blue Desktop", 0, 0), ("Dark Touch", 1, 1)];
+/// (look, scheme, density, desktop font, touch font): Blue Desktop and Dark Touch with
+/// their default fonts, as the gate captures them, and with 32 px fonts (the largest
+/// that Options allows, `FONT_SIZE_MAX`).
+const LOOKS: [(&str, i32, i32, i32, i32); 4] = [
+    ("Blue Desktop", 0, 0, 12, 15),
+    ("Dark Touch", 1, 1, 12, 15),
+    ("Blue Desktop 32 px", 0, 0, 32, 32),
+    ("Dark Touch 32 px", 1, 1, 32, 32),
+];
 
 fn bounds(item: &ItemRc) -> Rect {
     let rect = item.geometry();
@@ -276,8 +283,8 @@ fn about_ui() -> (ui::TestUi, Rc<RefCell<Presenter>>, midnight_ui::BeginOwned) {
 fn about_closes_after_the_gates_walk_through_its_licenses_at_the_minimum_size() {
     let (mut test, _presenter, _begin) = about_ui();
     let mut problems = Vec::new();
-    for (look, scheme, density) in LOOKS {
-        test.window.invoke_apply_fonts("".into(), 12, 15);
+    for (look, scheme, density, desktop, touch) in LOOKS {
+        test.window.invoke_apply_fonts("".into(), desktop, touch);
         test.window.invoke_apply_preferences(scheme, density);
         test.draw();
         test.window.invoke_show_about();
@@ -322,8 +329,8 @@ fn about_closes_after_the_gates_walk_through_its_licenses_at_the_minimum_size() 
 fn about_cuts_nothing_off_at_the_minimum_size() {
     let (mut test, _presenter, _begin) = about_ui();
     let mut problems = Vec::new();
-    for (look, scheme, density) in LOOKS {
-        test.window.invoke_apply_fonts("".into(), 12, 15);
+    for (look, scheme, density, desktop, touch) in LOOKS {
+        test.window.invoke_apply_fonts("".into(), desktop, touch);
         test.window.invoke_apply_preferences(scheme, density);
         test.draw();
         test.window.invoke_show_about();
@@ -361,8 +368,8 @@ const GATE_FOLDER: &str = "D:\\development\\src\\ME\\.copies\\checkouts\\a-long-
 fn hot_paths_cuts_nothing_off_at_the_minimum_size() {
     let host = form::Host::new();
     let mut problems = Vec::new();
-    for (look, scheme, density) in LOOKS {
-        host.apply_preferences(scheme, density, "", 12, 15);
+    for (look, scheme, density, desktop, touch) in LOOKS {
+        host.apply_preferences(scheme, density, "", desktop, touch);
         let hot_paths = host.main.global::<HotPathsPresentation>();
         hot_paths.set_path(GATE_FOLDER.into());
         hot_paths.set_path_tail("\\review".into());
@@ -381,13 +388,22 @@ fn hot_paths_cuts_nothing_off_at_the_minimum_size() {
     assert!(problems.is_empty(), "{problems:#?}");
 }
 
+/// A notice with 32 px fonts is checked at 640×400: at 320×200 its header, message,
+/// folder box and buttons at their smallest are taller than the window, so its buttons
+/// fall below it (a known limit, docs/verification/2026-11-30-ui-keyboard-large-font.md).
 #[test]
 fn a_notices_details_cut_nothing_off_at_the_minimum_size() {
     let host = form::Host::new();
     let mut problems = Vec::new();
     let path = GATE_FOLDER;
-    for (look, scheme, density) in LOOKS {
-        host.apply_preferences(scheme, density, "", 12, 15);
+    for (look, scheme, density, desktop, touch) in LOOKS {
+        let (width, height) = if desktop >= 32 {
+            (640, 400)
+        } else {
+            (320, 200)
+        };
+        let look = format!("{look} at {width}×{height}");
+        host.apply_preferences(scheme, density, "", desktop, touch);
         let notice = host.main.global::<NoticePresentation>();
         notice.set_title("Cannot open folder".into());
         notice.set_error(true);
@@ -395,10 +411,10 @@ fn a_notices_details_cut_nothing_off_at_the_minimum_size() {
         notice.set_folder_path(path.into());
         notice.set_details("Error kind: PermissionDenied\nOperation: list folder".into());
         notice.set_generation(notice.get_generation() + 1);
-        notice.set_token(format!("notice-{scheme}").into());
-        host.layout(320, 200);
+        notice.set_token(format!("notice-{scheme}-{desktop}").into());
+        host.layout(width, height);
         host.click("Details");
-        host.layout(320, 200);
+        host.layout(width, height);
         let root = host.popup().expect("the notice is open");
         problems.extend(
             findings(&root)
@@ -407,7 +423,7 @@ fn a_notices_details_cut_nothing_off_at_the_minimum_size() {
         );
         drop(root);
         notice.set_token("".into());
-        host.layout(320, 200);
+        host.layout(width, height);
     }
     assert!(problems.is_empty(), "{problems:#?}");
 }

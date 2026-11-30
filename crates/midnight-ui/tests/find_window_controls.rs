@@ -1,5 +1,7 @@
 //! Find's Search folders list, clickable error details, syntax help and resizable
 //! result columns, driven through real pointer and keyboard input.
+#[path = "support/window_polish.rs"]
+mod polish;
 use crate::support::modeless;
 
 use i_slint_core::{
@@ -387,6 +389,130 @@ fn syntax_help_shows_examples_for_the_mode_and_uses_a_clicked_example() {
     modeless::click(&native, "Find");
     assert_eq!(searched.get(), 1);
     assert!(!window.get_show_help());
+    window.hide().unwrap();
+}
+
+/// The accessible label of the control that has the keyboard.
+fn focused(native: &MinimalSoftwareWindow) -> String {
+    polish::focused_control(native.window())
+        .and_then(|item| item.accessible_string_property(AccessibleStringProperty::Label))
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// Presses Tab until `label` has the keyboard, at most `limit` times.
+fn tab_to(native: &MinimalSoftwareWindow, label: &str, limit: usize) {
+    let mut seen = vec![focused(native)];
+    for _ in 0..limit {
+        key(native, Key::Tab.into());
+        if focused(native) == label {
+            return;
+        }
+        seen.push(focused(native));
+    }
+    panic!("{limit} Tabs did not reach {label}: {seen:?}");
+}
+
+#[test]
+fn syntax_help_examples_take_the_keyboard_and_enter_or_space_uses_one() {
+    let (window, native) = open();
+    let (width, height) = (860, 620);
+    let masks = |native: &MinimalSoftwareWindow| {
+        value(&item(native, AccessibleRole::TextInput, "File name masks"))
+    };
+    modeless::draw(&native, width, height, "find-help-keys-closed");
+    let typed = masks(&native);
+    modeless::click(&native, "Help");
+    assert!(window.get_show_help());
+    let before = modeless::render(&native, width, height, "find-help-keys-open");
+    // Tab goes from the help to Close help, then to the first example.
+    tab_to(&native, "*.rs;*.toml", 3);
+    let first = item(&native, AccessibleRole::Button, "*.rs;*.toml");
+    let after = modeless::render(&native, width, height, "find-help-keys-first");
+    let shows = polish::focus_contrast(
+        &before,
+        &after,
+        width as usize,
+        height as usize,
+        polish::bounds(&first),
+    );
+    assert!(
+        shows.is_some_and(|contrast| contrast >= 3.0),
+        "the focused example shows its focus: {shows:?}"
+    );
+    // The arrows, End and Home move between the examples; the ends clamp.
+    for (pressed, expected) in [
+        (Key::DownArrow, "*.*|*.bak;*.tmp"),
+        (Key::End, "notes;;draft.txt"),
+        (Key::DownArrow, "notes;;draft.txt"),
+        (Key::Home, "*.rs;*.toml"),
+        (Key::UpArrow, "*.rs;*.toml"),
+        (Key::DownArrow, "*.*|*.bak;*.tmp"),
+    ] {
+        key(&native, pressed.into());
+        modeless::draw(&native, width, height, "find-help-keys-moved");
+        assert_eq!(focused(&native), expected, "after {pressed:?}");
+    }
+    assert_eq!(masks(&native), typed, "moving the focus uses no example");
+    // Enter uses the focused example, as a click does: the query takes the keyboard and
+    // help stays open.
+    key(&native, Key::Return.into());
+    modeless::draw(&native, width, height, "find-help-keys-enter");
+    assert_eq!(masks(&native), "*.*|*.bak;*.tmp");
+    assert!(window.get_show_help(), "using an example keeps help open");
+    assert_eq!(focused(&native), "File name masks");
+    // Space does the same; reopening help gives it the keyboard again.
+    let reopen = |width, height| {
+        window.set_show_help(false);
+        modeless::draw(&native, width, height, "find-help-keys-closed-again");
+        window.set_show_help(true);
+        modeless::draw(&native, width, height, "find-help-keys-reopened");
+    };
+    reopen(width, height);
+    tab_to(&native, "*.rs;*.toml", 3);
+    key(&native, Key::End.into());
+    key(&native, Key::Space.into());
+    modeless::draw(&native, width, height, "find-help-keys-space");
+    assert_eq!(masks(&native), "notes;;draft.txt");
+    // In a short window the help scrolls each example that takes the keyboard into
+    // view, where Slint still sends it keys.
+    let (short_width, short_height) = (560, 420);
+    reopen(short_width, short_height);
+    let last = item(&native, AccessibleRole::Button, "notes;;draft.txt");
+    let hidden = modeless::shown_edges(&native, &last) != modeless::edges(&last);
+    assert!(
+        hidden,
+        "the short help opens with its last example out of view"
+    );
+    tab_to(&native, "*.rs;*.toml", 3);
+    for (pressed, label) in [(Key::End, "notes;;draft.txt"), (Key::Home, "*.rs;*.toml")] {
+        key(&native, pressed.into());
+        modeless::draw(
+            &native,
+            short_width,
+            short_height,
+            "find-help-keys-revealed",
+        );
+        let example = item(&native, AccessibleRole::Button, label);
+        assert_eq!(
+            modeless::shown_edges(&native, &example),
+            modeless::edges(&example),
+            "{label} shows whole after {pressed:?}"
+        );
+    }
+    // On an example the page keys scroll the help, which takes the keyboard back so
+    // that nothing focused scrolls out of view; Escape there closes the help.
+    key(&native, Key::PageDown.into());
+    modeless::draw(&native, short_width, short_height, "find-help-keys-paged");
+    assert_ne!(
+        focused(&native),
+        "*.rs;*.toml",
+        "the help itself has the keyboard"
+    );
+    tab_to(&native, "*.rs;*.toml", 3);
+    key(&native, Key::Escape.into());
+    assert!(!window.get_show_help(), "Escape on an example closes help");
+    assert_eq!(masks(&native), "notes;;draft.txt");
     window.hide().unwrap();
 }
 
