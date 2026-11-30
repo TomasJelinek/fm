@@ -1976,6 +1976,10 @@ impl Presenter {
             return;
         }
         if self.panes[pane.index()].archive.is_some() && matches!(key, 8 | 9) {
+            // As in a folder, the toggled row must be shown in settled rows.
+            if !self.panes[pane.index()].focus_actionable() {
+                return;
+            }
             let row = self.panes[pane.index()].cursor_index().unwrap_or(0);
             let measured = self.panes[pane.index()].cursor;
             self.archive_select_row(pane, row, true, false, send);
@@ -1999,7 +2003,13 @@ impl Presenter {
         if count == 0 {
             return;
         }
-        let current = p.cursor_index().unwrap_or(0);
+        // A filtered view being computed (a re-read of a filtered panel) shows no cursor
+        // row: moving from the first row would lose the cursor's place.
+        let current = match p.cursor_index() {
+            Some(current) => current,
+            None if p.search_view_waiting() => return,
+            None => 0,
+        };
         let toggle = ((key == 8 || key == 9) && !p.parent_cursor)
             .then(|| {
                 p.cursor

@@ -852,6 +852,54 @@ fn rejected_or_failed_archive_sort_keeps_the_committed_order_indicator() {
 }
 
 #[test]
+fn insert_and_space_wait_for_a_filtered_archive_view_that_a_re_sort_recomputes() {
+    for key in [8, 9] {
+        let mut p = archive_pane_of(vec![
+            node(2, "a.txt", EntryKind::File),
+            node(3, "b.txt", EntryKind::File),
+            node(4, "c.txt", EntryKind::File),
+        ]);
+        p.preferences.values.panel_filters[0] = PanelFilter {
+            enabled: true,
+            expression: "*".into(),
+            ..Default::default()
+        };
+        p.search_filter_changed();
+        let sent = RefCell::new(Vec::new());
+        p.flush_search(&|command| {
+            sent.borrow_mut().push(command);
+            true
+        });
+        let request = sent
+            .into_inner()
+            .into_iter()
+            .find_map(|command| match command {
+                Command::Search(request) => Some(request),
+                _ => None,
+            })
+            .expect("the archive's filtered view is computed on the backend");
+        super::search::accept(&mut p, &request, super::search::result(&request, &[], 0));
+        // `..` is row 0 of an archive folder.
+        p.focus_display_row(PaneId::Left, 3);
+        let focused = p.panes[0].cursor;
+        assert_eq!(focused.map(|id| id.0), Some(p.panes[0].entries[2].id.0));
+        assert!(p.sort(PaneId::Left, SortColumn::Size, &|_| true));
+        assert!(p.panes[0].search_view_waiting());
+        let sent = RefCell::new(Vec::new());
+        p.move_cursor(PaneId::Left, key, &|command| {
+            sent.borrow_mut().push(command);
+            true
+        });
+        assert_eq!(
+            p.panes[0].cursor, focused,
+            "key {key} must neither move the cursor to the first row nor toggle it"
+        );
+        assert!(!p.panes[0].parent_cursor);
+        assert!(sent.borrow().is_empty(), "nothing is selected or measured");
+    }
+}
+
+#[test]
 fn unavailable_nested_archive_can_navigate_out_without_restoring_the_provider() {
     let mut p = archive_pane();
     let a = p.panes[0].archive.as_mut().unwrap();

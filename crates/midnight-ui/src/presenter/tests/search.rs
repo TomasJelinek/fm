@@ -602,3 +602,56 @@ fn a_quick_filter_without_matches_says_so_and_searching_until_it_knows() {
     p.search_filter_changed();
     assert_eq!(p.panes[0].empty_message(&locale), "");
 }
+
+/// The request a flush sends for the pane's current query and panel filter.
+fn flushed_search(p: &mut Presenter) -> SearchRequest {
+    let sent = RefCell::new(Vec::new());
+    p.flush_search(&|command| {
+        sent.borrow_mut().push(command);
+        true
+    });
+    sent.into_inner()
+        .into_iter()
+        .find_map(|command| match command {
+            Command::Search(request) => Some(request),
+            _ => None,
+        })
+        .expect("the filtered view is computed on the backend")
+}
+
+#[test]
+fn cursor_keys_wait_for_a_filtered_view_that_a_re_read_recomputes() {
+    let mut p = Presenter::new(test_root(), test_root());
+    let source = snapshot(&mut p, &["a", "b", "c", "d", "e"]);
+    p.preferences.values.panel_filters[0] = PanelFilter {
+        enabled: true,
+        expression: "*".into(),
+        ..Default::default()
+    };
+    p.search_filter_changed();
+    let request = flushed_search(&mut p);
+    accept(&mut p, &request, result(&request, &[], 0));
+    p.focus_display_row(PaneId::Left, 2);
+    assert_eq!(p.panes[0].cursor, Some(source[2].id));
+    // A watch hint re-reads the filtered folder; its filter is computed again after.
+    assert!(p.refresh_if_changed(PaneId::Left, request.navigation, &|_| true));
+    assert!(p.panes[0].search_view_waiting());
+    for key in [3, 2, 4, 5] {
+        move_cursor(&mut p, PaneId::Left, key);
+        assert_eq!(
+            p.panes[0].cursor,
+            Some(source[2].id),
+            "key {key} must not move the cursor from the first row while it is not shown"
+        );
+    }
+    p.apply(Event::ListingFinished {
+        pane: PaneId::Left,
+        navigation: NavigationId(p.panes[0].generation),
+        entries: source.clone(),
+        index: Arc::new(DirectoryIndex::from_entries(&source)),
+    });
+    let refreshed = flushed_search(&mut p);
+    accept(&mut p, &refreshed, result(&refreshed, &[], 0));
+    move_cursor(&mut p, PaneId::Left, 3);
+    assert_eq!(p.panes[0].cursor, Some(source[3].id));
+}
