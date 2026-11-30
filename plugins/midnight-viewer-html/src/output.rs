@@ -1,5 +1,7 @@
 //! Bounded browser output: controls retain FIFO ordering, paints and browser state
-//! retain only their latest value, and resource releases wait in their own lane.
+//! retain only their latest value, and resource releases wait in their own lane. Cursor
+//! and link-hover changes keep their place among the controls, but a newer value replaces
+//! a pending one that no other control has followed yet.
 use midnight_web_viewer_api as api;
 use std::collections::VecDeque;
 use std::sync::{
@@ -9,7 +11,8 @@ use std::sync::{
 };
 
 /// FIFO control capacity. Host resource requests are separately limited to
-/// `MAX_IN_FLIGHT` (32), so they alone can never fill it.
+/// `MAX_IN_FLIGHT` (32), so they alone can never fill it, and a page's cursor and
+/// link-hover changes coalesce, so a script cannot fill it with them either.
 pub(crate) const CONTROL_CAPACITY: usize = 256;
 /// Pending `ResourceRelease` events. Every one returns a distinct live host
 /// capability (the host keeps at most 2048), so a conforming host cannot fill it.
@@ -31,7 +34,7 @@ pub(crate) struct PendingFrame {
 }
 
 pub(crate) struct Output {
-    controls: mpsc::SyncSender<api::Event>,
+    controls: Mutex<VecDeque<api::Event>>,
     wake: mpsc::SyncSender<()>,
     pub(crate) frame: Mutex<Option<PendingFrame>>,
     state: Mutex<Option<api::Event>>,
@@ -40,16 +43,14 @@ pub(crate) struct Output {
     finished: AtomicBool,
 }
 pub(crate) struct Receiver {
-    pub(crate) controls: mpsc::Receiver<api::Event>,
     wake: mpsc::Receiver<()>,
     consecutive_controls: usize,
 }
 pub(crate) fn channel() -> (Arc<Output>, Receiver) {
-    let (controls, receive) = mpsc::sync_channel(CONTROL_CAPACITY);
     let (wake, wakeups) = mpsc::sync_channel(1);
     (
         Arc::new(Output {
-            controls,
+            controls: Mutex::new(VecDeque::new()),
             wake,
             frame: Mutex::new(None),
             state: Mutex::new(None),
@@ -58,7 +59,6 @@ pub(crate) fn channel() -> (Arc<Output>, Receiver) {
             finished: AtomicBool::new(false),
         }),
         Receiver {
-            controls: receive,
             wake: wakeups,
             consecutive_controls: 0,
         },
@@ -66,6 +66,38 @@ pub(crate) fn channel() -> (Arc<Output>, Receiver) {
 }
 fn take(slot: &Mutex<Option<api::Event>>) -> Option<api::Event> {
     slot.lock().ok().and_then(|mut value| value.take())
+}
+/// Page state that only matters at its newest value: the cursor and the hovered link.
+fn coalesces(kind: &api::EventKind) -> bool {
+    matches!(
+        kind,
+        api::EventKind::Cursor(_) | api::EventKind::LinkHover { .. }
+    )
+}
+/// Queues a control. A cursor or link-hover change replaces the pending one of its kind
+/// when only other such changes follow it, so the host still sees every other control
+/// after the same cursor and hover as the page had then (a `LinkActivated` after its
+/// `LinkHover`), and the newest value is always written. A page that keeps changing
+/// both holds at most one of each after its newest other control. False when full.
+fn queue_control(controls: &mut VecDeque<api::Event>, event: api::Event) -> bool {
+    if coalesces(&event.kind)
+        && let Some(pending) = controls
+            .iter_mut()
+            .rev()
+            .take_while(|pending| coalesces(&pending.kind))
+            .find(|pending| {
+                std::mem::discriminant(&pending.kind) == std::mem::discriminant(&event.kind)
+                    && pending.header.session == event.header.session
+                    && pending.header.document == event.header.document
+            })
+    {
+        *pending = event;
+        return true;
+    }
+    controls.len() < CONTROL_CAPACITY && {
+        controls.push_back(event);
+        true
+    }
 }
 fn take_frame(slot: &Mutex<Option<PendingFrame>>) -> Option<api::Event> {
     slot.lock()
@@ -157,7 +189,11 @@ impl Output {
                 }
             }
             _ => {
-                if self.controls.try_send(event).is_err() {
+                let queued = self
+                    .controls
+                    .lock()
+                    .is_ok_and(|mut controls| queue_control(&mut controls, event));
+                if !queued {
                     self.failed.store(true, Ordering::Release);
                 }
             }
@@ -175,8 +211,13 @@ impl Output {
             *value = None;
         }
     }
+    /// Tests: the oldest queued control, without the frame, state and release lanes.
+    #[cfg(all(test, feature = "native-cef"))]
+    pub(crate) fn take_control(&self) -> Option<api::Event> {
+        self.controls.lock().ok()?.pop_front()
+    }
     /// Lets the reader return `None` once everything queued has been written. The
-    /// reader's own `Output` keeps the senders alive, so disconnection never ends it.
+    /// reader's own `Output` keeps the wake sender alive, so disconnection never ends it.
     pub(crate) fn finish(&self) {
         self.finished.store(true, Ordering::Release);
         let _ = self.wake.try_send(());
@@ -196,13 +237,11 @@ impl Receiver {
                     return Some(frame);
                 }
             }
-            match self.controls.try_recv() {
-                Ok(event) => {
-                    self.consecutive_controls += 1;
-                    return Some(event);
-                }
-                Err(mpsc::TryRecvError::Disconnected) => return None,
-                Err(mpsc::TryRecvError::Empty) => {}
+            // A taken control is no longer pending: a later cursor or hover queues anew.
+            let control = output.controls.lock().ok()?.pop_front();
+            if let Some(event) = control {
+                self.consecutive_controls += 1;
+                return Some(event);
             }
             // Releases follow every earlier FIFO control, including reads of the same
             // resource, and are written before newer frames once controls are idle.

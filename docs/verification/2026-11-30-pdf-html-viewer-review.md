@@ -4,8 +4,9 @@ A review of the PDF raster provider (`plugins/midnight-viewer-pdf`) and the Chro
 provider (`plugins/midnight-viewer-html`) for panics on hostile documents, bounds the
 documents claim but the code does not enforce, page-cache and resource bookkeeping,
 request interception and offline guarantees, threading, cancellation and teardown. It
-found and fixed two defects; this record gives each one's failing scenario, its
-regression test and the validation that followed.
+found and fixed two defects, and a third, a limit it first recorded as not changed,
+was fixed afterwards; this record gives each one's failing scenario, its regression
+test and the validation that followed.
 
 ## Method
 
@@ -29,10 +30,13 @@ regression test and the validation that followed.
 | --- | --- | --- | --- |
 | PDF | A page whose text lies ten billion points below the page (`BT /F1 12 Tf 0 10000000000 Td (Hello) Tj ET`) overflowed Hayro's integer glyph placement (`glyph_cache.rs:76`, an overflow check the release profile keeps) and panicked at the first render at scale 1. The worker stopped without a failure reason. | A render that Hayro abandons with a panic fails the page with "The page contains content this viewer cannot draw", like other content Hayro cannot draw, and drops that render's caches; the session ends with that reason. | `text_far_off_the_page_fails_the_page_instead_of_stopping_the_worker` (`tests/render.rs`) |
 | HTML | Cancelling a browser request whose host request was in flight freed its slot at once, so a waiting request was sent while the host still worked on the cancelled one. A page that drops assets while they load could keep more than the documented 32 host requests in flight, beyond the host's 64, which it refuses ("HTML resource work budget exhausted"). | A cancelled in-flight request keeps its slot until the host's reply arrives; that reply returns any capability it carries and admits the next waiting request. | `a_cancelled_request_keeps_its_in_flight_slot_until_the_host_replies` (`src/native/resources_tests.rs`); the two `canceled_resolution_releases_late_resource_without_releasing_main_authority` tests now also check the slot |
+| HTML | With scripts on, a page that keeps changing its cursor or its keyboard-focused link queued one `Cursor` or `LinkHover` event per change, limited only by Chromium's own rate. While the host was not reading, the changes filled the provider's 256-entry control queue and the provider stopped; whatever the host did read went into its 64-event queue one change at a time. | In the provider's control queue (`src/output.rs`) a `Cursor` or `LinkHover` not yet written is replaced by a newer one of the same document as long as no other control was queued after it. A page that only changes these holds at most one of each, the newest value is always written, and no other control is delayed, dropped or moved past them (a `LinkActivated` still follows the hover of its target). | `cursor_and_hover_floods_keep_one_pending_change_of_each_kind`, `coalesced_changes_never_pass_another_control` and `a_change_after_the_pending_one_was_taken_queues_anew` (`src/output_tests.rs`) |
 
 Each regression test failed before its fix (the render panicked with "attempt to add with
-overflow"; the waiting request was sent as soon as the first one was cancelled) and passes
-after it.
+overflow"; the waiting request was sent as soon as the first one was cancelled; with the
+previous `src/output.rs`, 10,000 cursor and hover changes set the provider's failure flag,
+and the other two tests received every intermediate change, such as `b.html`, `c.html`
+and `d.html` instead of `d.html` alone) and passes after it.
 
 ## Validation
 
@@ -53,6 +57,14 @@ plugins/midnight-viewer-html/tests/test_linux_package.py` passed 9 tests.
 --all-targets -- -D warnings` reported nothing for the PDF workspace and for the HTML
 workspace with CEF.
 
+After the cursor and hover fix, `bash scripts/validate.sh --offline --only html-viewer`
+passed (html-viewer without CEF: 76 passed, 1 ignored). With `CEF_PATH` set to the
+verified SDK and the web SDK packaged by `web-viewer-api/scripts/package.py`, `cargo test
+--all-targets` of the HTML workspace passed 138 unit tests and 5 `policy_surface` tests
+(the same 1 unit test and 5 native browser tests ignored), `cargo fmt -- --check` and
+`cargo clippy --all-targets -- -D warnings` with CEF reported nothing, and `python3
+plugins/midnight-viewer-html/tests/test_linux_package.py` passed 9 tests.
+
 ## Not changed
 
 - The PDF probe found no other panic: transforms, rectangles, line widths and dash
@@ -62,6 +74,9 @@ workspace with CEF.
 - Without CEF (`--no-default-features`), Clippy reports code that only the native
   provider uses (`DocumentPolicy::document_folders`, `Surface`'s view-paint and damage
   patching) as dead. That configuration is only tested, not linted, and is unchanged.
-- An offline page with scripts can change its cursor or its keyboard-focused link
-  continuously; each change is one `Cursor` or `LinkHover` event in the bounded control
-  queue. No bound beyond Chromium's own event rate applies, and none was measured.
+- The host's own 64-event queue (`put` in `crates/midnight-web-viewer-host/src/session.rs`)
+  coalesces only `State`. The provider now keeps at most one unwritten cursor and one
+  hover change while the host is not reading, but a host that reads faster than its
+  consumer drains still queues each change it reads; coalescing `Cursor` and `LinkHover`
+  there too needs a host change, which this provider fix does not include. No such rate
+  was measured.

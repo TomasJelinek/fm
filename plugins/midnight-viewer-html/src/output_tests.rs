@@ -123,6 +123,91 @@ fn state_and_release_bursts_never_fail_the_transport() {
     assert_eq!(states, ["9999"]);
 }
 
+fn hover(target: &str) -> api::EventKind {
+    api::EventKind::LinkHover {
+        target: target.into(),
+    }
+}
+fn drain(output: &Output, receiver: &mut Receiver) -> Vec<api::EventKind> {
+    output.finish();
+    std::iter::from_fn(|| receiver.next(output))
+        .map(|event| event.kind)
+        .collect()
+}
+
+#[test]
+fn cursor_and_hover_floods_keep_one_pending_change_of_each_kind() {
+    let (output, mut receiver) = channel();
+    // A script that keeps changing the cursor and the focused link while the host does
+    // not read: each change used to take a control slot until the queue overflowed and
+    // the provider stopped.
+    for change in 0..10_000 {
+        let cursor = api::Cursor::ALL[change % api::Cursor::ALL.len()];
+        output.emit(header(1), api::EventKind::Cursor(cursor));
+        output.emit(header(1), hover(&format!("page-{change}.html")));
+    }
+    assert!(!output.failed.load(Ordering::Acquire));
+    // Nothing was read during the flood, so everything still queued is the most the
+    // queue ever held: one change of each kind, the newest.
+    assert_eq!(
+        drain(&output, &mut receiver),
+        [
+            api::EventKind::Cursor(api::Cursor::ALL[9_999 % api::Cursor::ALL.len()]),
+            hover("page-9999.html"),
+        ]
+    );
+}
+
+#[test]
+fn coalesced_changes_never_pass_another_control() {
+    let (output, mut receiver) = channel();
+    let other = api::Header {
+        document: 2,
+        ..header(1)
+    };
+    output.emit(header(1), hover("a.html"));
+    output.emit(header(1), api::EventKind::Cursor(api::Cursor::Pointer));
+    output.emit(header(1), hover("b.html"));
+    output.emit(
+        header(1),
+        api::EventKind::LinkActivated {
+            target: "b.html".into(),
+        },
+    );
+    output.emit(header(1), hover("c.html"));
+    output.emit(header(1), api::EventKind::Cursor(api::Cursor::Text));
+    output.emit(header(1), hover("d.html"));
+    output.emit(other, hover("e.html"));
+    output.emit(header(1), api::EventKind::Cursor(api::Cursor::Default));
+    output.emit(other, hover("f.html"));
+    // The activation still follows the hover of its own target, the changes after it are
+    // not moved before it, and another document's changes stay its own.
+    assert_eq!(
+        drain(&output, &mut receiver),
+        [
+            hover("b.html"),
+            api::EventKind::Cursor(api::Cursor::Pointer),
+            api::EventKind::LinkActivated {
+                target: "b.html".into(),
+            },
+            hover("d.html"),
+            api::EventKind::Cursor(api::Cursor::Default),
+            hover("f.html"),
+        ]
+    );
+}
+
+#[test]
+fn a_change_after_the_pending_one_was_taken_queues_anew() {
+    let (output, mut receiver) = channel();
+    output.emit(header(1), hover("a.html"));
+    assert_eq!(receiver.next(&output).unwrap().kind, hover("a.html"));
+    for target in ["b.html", "c.html", "d.html"] {
+        output.emit(header(1), hover(target));
+    }
+    assert_eq!(drain(&output, &mut receiver), [hover("d.html")]);
+}
+
 #[test]
 fn releases_wait_for_earlier_controls_of_the_same_resource() {
     let (output, mut receiver) = channel();

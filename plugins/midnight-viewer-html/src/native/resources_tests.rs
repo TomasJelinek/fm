@@ -28,9 +28,9 @@ fn document() -> (Arc<Document>, crate::output::Receiver) {
     (Arc::new(doc), events)
 }
 
-fn resolves(events: &crate::output::Receiver) -> Vec<(u64, String)> {
+fn resolves(doc: &Document) -> Vec<(u64, String)> {
     let mut found = Vec::new();
-    while let Ok(event) = events.controls.try_recv() {
+    while let Some(event) = doc.output.take_control() {
         match event.kind {
             api::EventKind::ResourceResolve { request, url, .. } => found.push((request, url)),
             other => panic!("unexpected {other:?}"),
@@ -102,7 +102,7 @@ fn canceled_resolution_releases_late_resource_without_releasing_main_authority()
 
 #[test]
 fn excess_captured_requests_wait_for_a_slot_instead_of_being_cancelled() {
-    let (doc, events) = document();
+    let (doc, _events) = document();
     // An offline gallery with 200 images: requests beyond the window used to be
     // cancelled, and 128 in flight overflowed the 64-entry control queue.
     let streams: Vec<_> = (0..200)
@@ -113,7 +113,7 @@ fn excess_captured_requests_wait_for_a_slot_instead_of_being_cancelled() {
         assert!(doc.request(stream.clone(), HostRequest::Resolve { url }));
     }
     assert!(!doc.output.failed.load(Ordering::Acquire));
-    let first = resolves(&events);
+    let first = resolves(&doc);
     assert_eq!(first.len(), MAX_IN_FLIGHT);
     assert_eq!(first[0], (1, "img/0.png".into()));
     // Each reply frees one slot for the oldest waiting request.
@@ -126,7 +126,7 @@ fn excess_captured_requests_wait_for_a_slot_instead_of_being_cancelled() {
                 reason: "missing".into(),
             },
         );
-        admitted.extend(resolves(&events));
+        admitted.extend(resolves(&doc));
     }
     assert_eq!(admitted.len(), MAX_IN_FLIGHT);
     assert_eq!(admitted[0].1, format!("img/{MAX_IN_FLIGHT}.png"));
@@ -148,7 +148,7 @@ fn excess_captured_requests_wait_for_a_slot_instead_of_being_cancelled() {
         },
     );
     assert_eq!(
-        resolves(&events)
+        resolves(&doc)
             .into_iter()
             .map(|(_, url)| url)
             .collect::<Vec<_>>(),
@@ -171,7 +171,7 @@ fn a_cancelled_request_keeps_its_in_flight_slot_until_the_host_replies() {
         let url = format!("img/{index}.png");
         assert!(doc.request(stream.clone(), HostRequest::Resolve { url }));
     }
-    let sent = resolves(&events);
+    let sent = resolves(&doc);
     assert_eq!(sent.len(), MAX_IN_FLIGHT);
     let handler = CapturedResource::new(
         doc.clone(),
@@ -181,7 +181,7 @@ fn a_cancelled_request_keeps_its_in_flight_slot_until_the_host_replies() {
     );
     handler.cancel();
     assert!(
-        resolves(&events).is_empty(),
+        resolves(&doc).is_empty(),
         "the host is still resolving the cancelled request"
     );
     // Its late capability goes back to the host, and the waiting request is sent.
@@ -197,7 +197,7 @@ fn a_cancelled_request_keeps_its_in_flight_slot_until_the_host_replies() {
         },
     );
     assert_eq!(
-        resolves(&events)
+        resolves(&doc)
             .into_iter()
             .map(|(_, url)| url)
             .collect::<Vec<_>>(),
@@ -213,7 +213,7 @@ fn a_cancelled_request_keeps_its_in_flight_slot_until_the_host_replies() {
 
 #[test]
 fn requests_that_cannot_be_encoded_are_refused_before_reaching_the_host() {
-    let (doc, events) = document();
+    let (doc, _events) = document();
     let stream = Arc::new(Mutex::new(Stream::new(&doc, None)));
     let read = HostRequest::Read {
         resource: 3,
@@ -223,13 +223,13 @@ fn requests_that_cannot_be_encoded_are_refused_before_reaching_the_host() {
     assert!(!doc.request(stream.clone(), read));
     let url = "a".repeat(70_000);
     assert!(!doc.request(stream, HostRequest::Resolve { url }));
-    assert!(resolves(&events).is_empty());
+    assert!(resolves(&doc).is_empty());
     assert!(doc.requests.lock().unwrap().active.is_empty());
 }
 
 #[test]
 fn navigation_shares_the_in_flight_bound_and_its_reply_admits_waiting_assets() {
-    let (doc, events) = document();
+    let (doc, _events) = document();
     let now = Instant::now();
     {
         let mut navigation = doc.navigation.lock().unwrap();
@@ -262,7 +262,7 @@ fn navigation_shares_the_in_flight_bound_and_its_reply_admits_waiting_assets() {
             }
         ));
     }
-    assert_eq!(resolves(&events).len(), MAX_IN_FLIGHT - 1);
+    assert_eq!(resolves(&doc).len(), MAX_IN_FLIGHT - 1);
     assert_eq!(doc.requests.lock().unwrap().waiting.len(), 1);
     reply(
         &doc,
@@ -271,7 +271,7 @@ fn navigation_shares_the_in_flight_bound_and_its_reply_admits_waiting_assets() {
             reason: "missing".into(),
         },
     );
-    assert_eq!(resolves(&events).len(), 1);
+    assert_eq!(resolves(&doc).len(), 1);
     let requests = doc.requests.lock().unwrap();
     assert_eq!(requests.active.len(), MAX_IN_FLIGHT);
     assert!(requests.waiting.is_empty());

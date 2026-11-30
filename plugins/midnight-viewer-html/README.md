@@ -145,7 +145,13 @@ locally. A browser request cancelled while its host request is in flight keeps t
 slot until the host replies. Provider events are validated before they are queued, so an over-budget
 event becomes a bounded runtime error instead of stopping the transport. Paints and
 browser state keep only their latest value, resource releases use their own bounded
-lane, and the remaining controls use a FIFO of 256. The run loop handles up to 64 queued
+lane, and the remaining controls use a FIFO of 256. In that FIFO a `Cursor` or
+`LinkHover` that is still waiting to be written is replaced by a newer one of the same
+document, as long as no other control was queued after it: a page whose scripts keep
+changing its cursor or focused link holds at most one of each there, the newest value
+is always written, and every other control still follows the cursor and hover the page
+had when it was emitted (a `LinkActivated` after the `LinkHover` of its target). Other
+controls are never delayed or dropped. The run loop handles up to 64 queued
 commands per CEF pump and wakes as soon as a command arrives. Without commands it waits
 at most 2 ms before the next CEF pump, and no external message pump is used. On Linux
 that is about every 2 ms (not measured). On an idle Windows document it is about 64
