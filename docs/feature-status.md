@@ -532,8 +532,9 @@ How to read it:
 
 - **Windows and Linux:** Ctrl+M exports the selected entries' details with
   Salamander-compatible templates to the clipboard, the viewer or a UTF-8 file.
-- **Open:** in a Network Neighborhood location it refuses with "Wait for the directory
-  listing to finish.", which never becomes true there (FILELIST-01).
+- In Network Neighborhood (0.7.0) it says that Make File List is not available there and
+  to open a shared folder first; a folder that is still loading asks to wait for its
+  listing.
 - **Documents:** [Make File List](make-file-list.md),
   [Make File List service](developer/make-file-list.md).
 - **Verified:** `files_file_list`, `panels_file_list`; statuses in the
