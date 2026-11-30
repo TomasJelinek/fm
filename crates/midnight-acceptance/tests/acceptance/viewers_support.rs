@@ -747,14 +747,19 @@ fn overrun(
 }
 
 /// The viewer's content authority: the main file through the native plugin, local
-/// resources (stylesheets, images) through a prepared parent folder.
+/// resources (stylesheets, images) through a prepared parent folder. As the application
+/// (`native_content::factory_with_resources`), a file whose change time alone moved after
+/// capture still reads (VIEW-05): endpoint protection moves it on a file just written.
 fn viewer_capture(
     filesystem: Arc<InstalledProvider>,
     directories: Arc<dyn TransferService>,
 ) -> midnight_viewer_engine::NativeCapture {
     Arc::new(move |path, cancel| {
         let main = filesystem
-            .capture(path, &|| cancel.load(Ordering::Acquire))
+            // `NATIVE_REVISIONS` is `RevisionPolicy::AcceptChangeTimeOnly`, the viewers' policy.
+            .capture_with(path, thumbnail::NATIVE_REVISIONS, &|| {
+                cancel.load(Ordering::Acquire)
+            })
             .map_err(|failure| format!("Native filesystem: {failure}"))?;
         if cancel.load(Ordering::Acquire) {
             return Err("Viewer closed".into());
