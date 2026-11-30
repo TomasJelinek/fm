@@ -163,7 +163,11 @@ exactly over it, also after the parent was moved, but stays above the parent; wi
 parent removed 0.5 s after it appeared it stays in place and the parent can be raised
 above it.
 
-Not measured: KWin and other compositors, GNOME on a physical display, fractional
+The owner confirmed the fix on their Ubuntu GNOME Wayland desktop (GNOME Shell 50.1, a 34-inch
+monitor at 100 %) the same day, with the 0.7.0 development build (`8cf805f9` plus
+`5be02094`): viewers open exactly over the main window.
+
+Not measured: KWin and other compositors, fractional
 scaling on Linux and Windows with monitors of different DPI. WSLg forces Slint onto X11, so its Wayland path
 cannot be exercised there. To check a desktop, run
 `cargo run -p midnight-ui-input --example window_placement`: it opens a window, two

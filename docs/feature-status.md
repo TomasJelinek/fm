@@ -76,7 +76,8 @@ How to read it:
   install; Chromium never runs without its sandbox. Under native Wayland (0.7.0) a
   viewer or comparison window is the main window's child through xdg-foreign while the
   compositor places it, so GNOME opens it exactly over the main window; measured in a
-  headless GNOME Shell 50.1, not on KWin or a physical display
+  headless GNOME Shell 50.1 and confirmed by the owner on Ubuntu's GNOME Wayland desktop
+  (30 November 2026); not on KWin
   ([window geometry record](verification/window-geometry.md)).
 - **File systems:** every feature works on NTFS, ReFS, ext4, XFS, Btrfs and tmpfs, and
   (0.7.0) on F2FS mounted without `nobarrier`, `fsync_mode=nobarrier` or
