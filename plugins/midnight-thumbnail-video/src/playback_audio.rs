@@ -1,7 +1,7 @@
 //! A second seek cursor over the same brokered source keeps PCM demand independent
 //! of video queue pressure. Only the qualified built-in Opus decoder is used.
 pub use crate::media::{AudioTrack, Block, MAX_PCM_FRAMES};
-use crate::{bundled::ffmpeg, native};
+use crate::{bundled::ffmpeg, decode_budget::DecodeBudget, native};
 use ffmpeg::{ChannelLayout, codec, format::Sample, frame, media, software};
 use midnight_thumbnail_sdk::ReadSeek;
 use std::io;
@@ -125,13 +125,16 @@ impl PcmCursor<'_> {
         }
         let first_frame = self.submitted;
         let mut samples = Vec::with_capacity(usize::from(credit) * CHANNELS);
+        // Bytes and steps, not packets: after the audio ends, or across a stretch without
+        // audio, one pull reads past the other streams' packets to the next audio or the end.
+        let mut budget = DecodeBudget::default();
         for _ in 0..4096 {
             let remaining = usize::from(credit) - samples.len() / CHANNELS;
             if remaining == 0 {
                 break;
             }
             if self.held.is_none() && !self.ended {
-                self.held = self.decode_clip()?;
+                self.held = self.decode_clip(&mut budget)?;
             }
             let position = i128::from(self.submitted);
             let frames = if let Some(clip) = &self.held {
@@ -178,9 +181,10 @@ impl PcmCursor<'_> {
         }))
     }
 
-    fn decode_clip(&mut self) -> io::Result<Option<Clip>> {
+    fn decode_clip(&mut self, budget: &mut DecodeBudget) -> io::Result<Option<Clip>> {
         let mut decoded = frame::Audio::empty();
-        for _ in 0..4096 {
+        loop {
+            budget.step()?;
             match self.decoder.receive_frame(&mut decoded) {
                 Ok(()) => return self.convert(&decoded).map(Some),
                 Err(ffmpeg::Error::Eof) => {
@@ -201,8 +205,12 @@ impl PcmCursor<'_> {
             } else {
                 let mut packet = ffmpeg::Packet::empty();
                 match packet.read(self.input) {
-                    Ok(()) if packet.stream() == self.index => self.pending = Some(packet),
-                    Ok(()) => (),
+                    Ok(()) => {
+                        budget.read(packet.size() as u64)?;
+                        if packet.stream() == self.index {
+                            self.pending = Some(packet);
+                        }
+                    }
                     Err(ffmpeg::Error::Eof) => {
                         self.decoder.send_eof().map_err(io::Error::other)?;
                         self.draining = true;
@@ -211,9 +219,6 @@ impl PcmCursor<'_> {
                 }
             }
         }
-        Err(invalid(
-            "audio packet traversal exceeded its decode-step budget",
-        ))
     }
 
     fn convert(&mut self, input: &frame::Audio) -> io::Result<Clip> {

@@ -1,7 +1,9 @@
 //! The work one playback pull may do before it fails: demuxed bytes and decoded frames, as
 //! the GStreamer graph budgets pushed bytes, not loop steps. A seek far into a long group of
 //! pictures decodes every frame from the key frame before the target, so a step count would
-//! fail a valid seek; bytes and frames bound the work by what it costs instead.
+//! fail a valid seek; bytes and frames bound the work by what it costs instead. PCM pulls use
+//! the bytes and steps alike: after an audio track ends, or across a stretch without audio,
+//! the audio demuxer reads past every packet of the other streams.
 use std::io;
 
 /// Source bytes one pull may demux, including skipped preroll (the GStreamer graph's

@@ -5,6 +5,7 @@ use super::{
     Api, Channels, Input, Selected, field, input::Stream, video::Decoder, video::seek_ticks,
 };
 use crate::{
+    decode_budget::DecodeBudget,
     media::{AudioTrack, Block},
     system::pcm::{self, Clip, Timeline},
 };
@@ -13,8 +14,6 @@ use std::{
     io, ptr,
 };
 
-/// Packets or decoder steps one decode may take.
-const STEPS: usize = 4096;
 /// Largest decoded frame accepted, in samples per channel (FLAC allows 65535).
 const MAX_FRAME_SAMPLES: c_int = 65_536;
 /// Decoding restarts this long before a seek target; the timeline trims the preroll.
@@ -152,7 +151,10 @@ impl<'s> Audio<'s> {
         if state.failed {
             return Err(io::Error::other("Audio ended after a failure"));
         }
-        let result = timeline.next(credit, || state.decode_clip());
+        // Bytes and steps, not packets: after the audio ends, or across a stretch without
+        // audio, one pull reads past the other streams' packets to the next audio or the end.
+        let mut budget = DecodeBudget::default();
+        let result = timeline.next(credit, || state.decode_clip(&mut budget));
         if result.is_err() {
             state.failed = true;
         }
@@ -161,8 +163,9 @@ impl<'s> Audio<'s> {
 }
 
 impl State<'_> {
-    fn decode_clip(&mut self) -> io::Result<Option<Clip>> {
-        for _ in 0..STEPS {
+    fn decode_clip(&mut self, budget: &mut DecodeBudget) -> io::Result<Option<Clip>> {
+        loop {
+            budget.step()?;
             if self.drained {
                 return self.flush_resampler();
             }
@@ -197,7 +200,10 @@ impl State<'_> {
                     "Audio decoder did not drain",
                 ));
             }
-            match self.input.read(self.decoder.packet)? {
+            let before = self.input.read_bytes();
+            let read = self.input.read(self.decoder.packet)?;
+            budget.read(self.input.read_bytes() - before)?;
+            match read {
                 0 if self.decoder.packet_stream() == Some(self.stream.index) => self.pending = true,
                 0 => self.decoder.unref_packet(),
                 AVERROR_EOF => {
@@ -207,10 +213,6 @@ impl State<'_> {
                 _ => return Err(io::Error::other("Audio demuxing failed")),
             }
         }
-        Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "Audio packet traversal exceeded its decode-step budget",
-        ))
     }
 
     /// Samples the resampler still holds at the end of the stream.

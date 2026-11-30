@@ -21,6 +21,7 @@ use std::{
 /// Open the bundled profile over `sources` for one playback session. The qualified Opus track
 /// decodes through a second cursor, so PCM demand stays independent of the video queue.
 /// Sources whose video this profile cannot decode end in `NoDecoder` before `session` runs.
+/// An Opus track whose decoder cannot open is an unavailable track: the video still plays.
 pub fn open(
     sources: &dyn Sources,
     output: OutputBounds,
@@ -29,24 +30,30 @@ pub fn open(
     let length = sources.length();
     let mut video = sources.cursor();
     with_cursor(&mut *video, length, output, |cursor| {
-        let track = cursor.audio_track();
+        let mut track = cursor.audio_track();
         if matches!(track, AudioTrack::Qualified) {
             let mut audio = sources.cursor();
             let duration = cursor.metadata().duration_micros;
-            playback_audio::with_pcm(&mut *audio, length, duration, |audio| {
+            let mut started = false;
+            let result = playback_audio::with_pcm(&mut *audio, length, duration, |audio| {
+                started = true;
                 session(&mut Streams {
-                    cursor,
+                    cursor: &mut *cursor,
                     audio: Some(audio),
                     track,
                 })
-            })
-        } else {
-            session(&mut Streams {
-                cursor,
-                audio: None,
-                track,
-            })
+            });
+            if started {
+                return result;
+            }
+            // A failed source read stays latched in the broker and still ends the session.
+            track = AudioTrack::Unqualified;
         }
+        session(&mut Streams {
+            cursor,
+            audio: None,
+            track,
+        })
     })
 }
 

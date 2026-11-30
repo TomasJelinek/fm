@@ -23,8 +23,9 @@ has no decoder for it installed (HEVC Video Extensions)"; helpers never send tex
 The shared runtime enables **VP8, VP9, Theora, FFV1 and raw video** in
 Matroska/WebM, AVI, Ogg and MOV/MP4 containers. Playback also supports Opus audio.
 Container labels indicate which files can be tried. Playback still requires
-an eligible video stream. Contained files with an unavailable audio codec play
-with a visible audio notice. Content no bundled demuxer recognises, and video in a
+an eligible video stream. Contained files with an unavailable audio codec, or an Opus
+track whose decoder cannot open, play with a visible audio notice. Content no bundled
+demuxer recognises, and video in a
 codec outside the profile, ends in `NoDecoder`.
 
 Native target: **FFmpeg 9.0.2**, dynamically linked under LGPL-2.1-or-later.
@@ -65,7 +66,10 @@ latest decoded frame is used instead. Playback pulls are bounded by their work r
 than by a small step count, so a seek far into a long group of pictures decodes from its
 key frame: one pull may demux 256 MiB and drop 65,536 frames before the target (as the
 GStreamer graph bounds its pushes) before it fails, with 1,048,576 loop steps as a last
-guard against a demuxer or decoder that makes no progress (`src/decode_budget.rs`). Packets larger than one 256 KiB brokered read
+guard against a demuxer or decoder that makes no progress (`src/decode_budget.rs`). PCM
+pulls have the same byte and step bounds, so audio that ends long before the video, or a
+long stretch without audio, is read past to the next audio or the end and played as
+silence up to the container duration. Packets larger than one 256 KiB brokered read
 (uncompressed and FFV1 frames, large VP8/VP9 keyframes) are read in several reads.
 BT.709, unspecified and SD (BT.470BG, SMPTE 170M) primaries are shown without gamut
 mapping. BT.470M/BG transfer tags, which PAL and NTSC-M SD streams carry for the
@@ -145,14 +149,17 @@ Nothing is bundled, and the helpers link neither family: both are loaded at run 
   one decoder thread and the bundled profile's pixel bound.
 - Then GStreamer 1.x, declared by hand against its stable 1.x C ABI. A fixed list of
   plugins is loaded from the folder beside libgstreamer: base (typefind, converters,
-  Ogg, Theora, Vorbis, Opus), good (MP4/MOV, Matroska/WebM, AVI, audio parsers, VP8/VP9,
+  Theora, Vorbis, Opus), good (MP4/MOV, Matroska/WebM, AVI, audio parsers, VP8/VP9,
   FLAC, mpg123), bad (video parsers, OpenH264, libde265, dav1d, AOM AV1, faad, fdk-aac,
   DTS), ugly (a52dec, and the ASF demuxer `asf` for `.wmv`/`.asf`), and gst-libav only
   when no distribution FFmpeg was loaded; Windows Media Video (WMV 1/2/3, VC-1) and
   Windows Media Audio have no GStreamer decoder but gst-libav's. The `asf` plugin also
   registers an RTSP extension and an RTP depayloader, which no graph here selects (they
-  take no demuxed caps, and no network source is loaded). A test checks that every
-  extension in `thumbnailer.json` has its container in both lists. Device,
+  take no demuxed caps, and no network source is loaded). The Ogg demuxer is not
+  loaded: fed in push mode it starts a thread of its own, which the sandbox refuses and
+  on which GLib aborts the helper, so Ogg (`.ogg`, `.ogv`) reaches only FFmpeg and
+  GStreamer reports it as a missing decoder. A test checks that every other extension in
+  `thumbnailer.json` has its container in both lists. Device,
   hardware-decoder, network, display and capture plugins are never loaded, and neither
   are the user's plugin folders: there is no plugin registry at all.
 - The GStreamer graph runs on the helper's one thread with no pipeline, bus, queue,
@@ -163,7 +170,10 @@ Nothing is bundled, and the helpers link neither family: both are loaded at run 
   demuxer, a parser when one exists, the best-ranked decoder, each with one thread.
   Seeking uses the demuxers' push-mode seek: a demuxer turns a time seek into a byte
   seek on the helper's pad, which flushes and restarts the pushes there (this is also
-  how an MP4 whose index follows the media is read). Push sizes follow the observed
+  how an MP4 whose index follows the media is read). The video graph seeks to the key
+  frame before the target; the audio graph seeks to 80 ms before the target without
+  snapping to a key frame, so its segment does not move back with the video's key frame
+  and the audio decoder clips what precedes it. Push sizes follow the observed
   bytes per decoded frame, so one push completes about two frames. Frames before a
   playback seek target are dropped before they are copied, and decoded output waiting
   for its consumer is bounded to 64 MiB (always at least one frame): output beyond it
@@ -190,7 +200,10 @@ test time with the distribution's `ffmpeg` command (H.264 + AAC MP4, also with t
 index after the media, HEVC + AAC Matroska, MPEG-4 Part 2 + MP3 AVI, Windows Media
 Video 8 + Windows Media Audio 2 in `.wmv` and version 7 + 1 in `.asf`, a rotated MP4, a
 4K H.264 MP4); none is committed. FFmpeg encodes no WMV 9 or VC-1, so those decoders
-are not exercised. Each test that loads a family runs in a forked
+are not exercised. The audio timeline tests need no encoder: they author Matroska with
+raw video and silent Opus frames (`tests/fixtures/matroska.rs`, also used by the bundled
+profile's tests) and play it through GStreamer, the distribution's FFmpeg and each
+private build. Each test that loads a family runs in a forked
 child, because a process maps one FFmpeg series; some children enter the real worker
 sandbox first. `tests/system_linux.rs` runs the built helpers as the host does and
 checks their dynamic section. Optional coverage: `MIDNIGHT_TEST_FFMPEG_DIRS` (folders

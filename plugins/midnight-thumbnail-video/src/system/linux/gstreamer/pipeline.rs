@@ -420,13 +420,22 @@ impl<'s> Pipeline<'s> {
         }
     }
 
-    /// Seek to `nanos` of stream time: the demuxer restarts at the keyframe before it.
+    /// Seek to `nanos` of stream time. A video graph's segment restarts at the keyframe before
+    /// it. An audio graph's segment starts at the target itself: snapping to a key unit would
+    /// move it back to the video's keyframe, up to a whole group of pictures earlier, and every
+    /// clip of that preroll would reach the PCM timeline; the decoder clips it instead.
     pub(super) fn seek(&mut self, nanos: u64) -> io::Result<()> {
         let target = i64::try_from(nanos).map_err(|_| {
             io::Error::new(io::ErrorKind::InvalidInput, "Seek exceeds the time range")
         })?;
-        let flags =
-            api::GST_SEEK_FLAG_FLUSH | api::GST_SEEK_FLAG_KEY_UNIT | api::GST_SEEK_FLAG_SNAP_BEFORE;
+        let flags = match self.shared.kind {
+            Kind::Video => {
+                api::GST_SEEK_FLAG_FLUSH
+                    | api::GST_SEEK_FLAG_KEY_UNIT
+                    | api::GST_SEEK_FLAG_SNAP_BEFORE
+            }
+            Kind::Audio => api::GST_SEEK_FLAG_FLUSH,
+        };
         // SAFETY: a live demuxer; the event's ownership passes to it.
         let accepted = unsafe {
             let event = (self.api.gst_event_new_seek)(

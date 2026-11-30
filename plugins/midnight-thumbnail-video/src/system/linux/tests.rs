@@ -597,23 +597,83 @@ fn every_routed_extension_has_its_demuxer_in_both_families() {
     let extensions = routed_extensions();
     assert!(extensions.iter().any(|extension| extension == "wmv"));
     for extension in &extensions {
-        // FFmpeg's demuxer name and GStreamer's plugin of each extension's container.
+        // FFmpeg's demuxer name and GStreamer's plugin of each extension's container. Ogg
+        // has none in GStreamer: its demuxer starts a thread, which the sandbox refuses.
         let (demuxer, plugin) = match extension.as_str() {
-            "webm" | "mkv" | "mk3d" => ("matroska", "matroska"),
-            "avi" => ("avi", "avi"),
-            "ogg" | "ogv" => ("ogg", "ogg"),
-            "mp4" | "m4v" | "mov" | "qt" | "3gp" | "3g2" => ("mov", "isomp4"),
-            "wmv" | "asf" => ("asf", "asf"),
+            "webm" | "mkv" | "mk3d" => ("matroska", Some("matroska")),
+            "avi" => ("avi", Some("avi")),
+            "ogg" | "ogv" => ("ogg", None),
+            "mp4" | "m4v" | "mov" | "qt" | "3gp" | "3g2" => ("mov", Some("isomp4")),
+            "wmv" | "asf" => ("asf", Some("asf")),
             other => panic!("no container known for the routed extension {other}"),
         };
         assert!(
             whitelist.contains(&demuxer),
             "{extension}: FFmpeg {demuxer}"
         );
-        assert!(
-            gstreamer::PLUGINS.contains(&plugin),
-            "{extension}: GStreamer {plugin}"
+        assert_eq!(
+            plugin.is_some_and(|plugin| gstreamer::PLUGINS.contains(&plugin)),
+            plugin.is_some(),
+            "{extension}: GStreamer {plugin:?}"
         );
+    }
+    assert!(!gstreamer::PLUGINS.contains(&"ogg"));
+}
+
+/// The first page of an Ogg Theora stream (its identification header, for a 32x32 picture
+/// at 25 fps): what typefind recognizes as Ogg video.
+fn ogg_page() -> Vec<u8> {
+    let mut header = b"\x80theora\x03\x02\x01".to_vec();
+    header.extend_from_slice(&[0, 2, 0, 2]); // 2x2 macroblocks
+    header.extend_from_slice(&[0, 0, 32, 0, 0, 32, 0, 0]); // 32x32 picture at 0, 0
+    header.extend_from_slice(&[0, 0, 0, 25, 0, 0, 0, 1]); // 25 fps
+    header.extend_from_slice(&[0, 0, 1, 0, 0, 1, 0]); // square pixels, no colour space
+    header.extend_from_slice(&[0, 0, 0, 0xc0, 0]); // no bitrate, quality 48
+    let mut page = b"OggS\0\x02".to_vec();
+    page.extend_from_slice(&[0; 8]); // granule position
+    page.extend_from_slice(&1u32.to_le_bytes()); // serial number
+    page.extend_from_slice(&[0; 8]); // sequence number, checksum
+    page.extend_from_slice(&[1, header.len() as u8]);
+    page.extend_from_slice(&header);
+    page
+}
+
+#[cfg(feature = "playback-worker")]
+#[test]
+fn gstreamer_refuses_ogg_inside_the_sandbox_instead_of_aborting() {
+    // GStreamer's Ogg demuxer, fed in push mode, starts a thread when its input activates;
+    // inside the sandbox GLib aborts the helper when that thread is refused.
+    let result = in_child(|report| {
+        let decoders = Decoders::load(&options(Search::Hidden, Search::System));
+        if decoders.gstreamer.is_none() {
+            return Ok("skipped: GStreamer is not installed".into());
+        }
+        lockdown(report)?;
+        let bytes = ogg_page();
+        let missing = Some(NoDecoder {
+            codec: Codec::Unknown,
+            tried: Tried::GSTREAMER,
+        });
+        let error = thumbnail(&decoders, &bytes, 0, 64)
+            .err()
+            .ok_or("an Ogg page decoded")?;
+        check(NoDecoder::find(&error) == missing, || describe(&error))?;
+        let error = decoders
+            .playback(
+                &Memory(bytes),
+                OutputBounds {
+                    width: 32,
+                    height: 32,
+                },
+                &mut |_: &mut dyn PlaybackDecoder| Err(io::Error::other("an Ogg page played")),
+            )
+            .unwrap_err();
+        check(NoDecoder::find(&error) == missing, || describe(&error))?;
+        Ok("refused".into())
+    });
+    match result {
+        Ok(outcome) => eprintln!("{outcome}"),
+        Err(error) => panic!("{error}"),
     }
 }
 
@@ -1195,4 +1255,133 @@ fn gstreamer_constants_and_struct_offsets_match_the_installed_library() {
         Err(error) if error.contains("not installed") => eprintln!("skipped: {error}"),
         Err(error) => panic!("{error}"),
     }
+}
+
+// ---------------------------------------------------------------------------------------
+// Tests: audio across long stretches without it, on authored Matroska (raw video and Opus)
+
+#[path = "../../../tests/fixtures/matroska.rs"]
+mod matroska;
+
+/// Each family that plays the authored movies: GStreamer alone, the distribution's FFmpeg and
+/// each private FFmpeg build (`MIDNIGHT_TEST_FFMPEG_DIRS`).
+fn families() -> Vec<(String, Options)> {
+    let mut families = vec![
+        (
+            "GStreamer".to_owned(),
+            options(Search::Hidden, Search::System),
+        ),
+        (
+            "distribution FFmpeg".to_owned(),
+            options(Search::System, Search::Hidden),
+        ),
+    ];
+    for folder in private_builds() {
+        let name = folder.display().to_string();
+        let options = Options {
+            ffmpeg: Search::Folder(folder),
+            gstreamer: Search::Hidden,
+            trust: test_trust(),
+        };
+        families.push((name, options));
+    }
+    families
+}
+
+/// Every PCM block until the end of the audio and its silent tail, which must follow each
+/// other from the last seek target; the number of frames.
+fn pcm_to_the_end(decoder: &mut dyn PlaybackDecoder) -> io::Result<u64> {
+    let mut frames = 0;
+    while let Some(block) = decoder.pcm(4800)? {
+        if block.first_frame != frames {
+            return Err(io::Error::other(format!(
+                "PCM block at {} after {frames} frames",
+                block.first_frame
+            )));
+        }
+        frames += (block.samples.len() / 2) as u64;
+    }
+    Ok(frames)
+}
+
+/// Play `movie` in each family from `seek_micros`: the first frame's time and the PCM frames
+/// to the end must be `expected`.
+fn play_after_seek(movie: &matroska::Movie, seek_micros: u64, expected: (i64, u64)) {
+    let bytes = matroska::movie(movie);
+    for (name, options) in families() {
+        let bytes = bytes.clone();
+        let result = in_child(move |_| {
+            let decoders = Decoders::load(&options);
+            if decoders.ffmpeg.is_none() && decoders.gstreamer.is_none() {
+                return Ok("skipped: not installed".into());
+            }
+            let sources = Memory(bytes);
+            let mut seen = (None, None, 0);
+            let played = decoders.playback(
+                &sources,
+                OutputBounds {
+                    width: 32,
+                    height: 32,
+                },
+                &mut |decoder: &mut dyn PlaybackDecoder| {
+                    seen.0 = Some(decoder.audio_track());
+                    if seen.0 != Some(AudioTrack::Qualified) {
+                        return Ok(());
+                    }
+                    decoder.seek(seek_micros)?;
+                    seen.1 = decoder.next_frame()?.map(|frame| frame.presentation_micros);
+                    seen.2 = pcm_to_the_end(decoder)?;
+                    Ok(())
+                },
+            );
+            // A build without the raw video or Opus decoder (a private build may have
+            // neither) cannot play the movie: that part is skipped.
+            match played {
+                Err(error) if NoDecoder::find(&error).is_some() => {
+                    return Ok(format!("skipped: {}", describe(&error)));
+                }
+                Err(error) => return Err(describe(&error)),
+                Ok(()) if seen.0 != Some(AudioTrack::Qualified) => {
+                    return Ok(format!("skipped: audio {:?}", seen.0));
+                }
+                Ok(()) => {}
+            }
+            check((seen.1, seen.2) == (Some(expected.0), expected.1), || {
+                format!("first frame {:?}, {} PCM frames", seen.1, seen.2)
+            })?;
+            Ok("played".into())
+        });
+        match result {
+            Ok(outcome) => eprintln!("{name}: {outcome}"),
+            Err(error) => panic!("{name}: {error}"),
+        }
+    }
+}
+
+#[test]
+fn audio_ending_long_before_the_video_continues_as_silence_to_the_duration() {
+    // One second of Opus, then 4,900 packets of video alone: the audio demuxer reads past
+    // them all, within one pull, to find the end of its track.
+    let movie = matroska::Movie {
+        video_frames: 5_000,
+        fps: 100,
+        key_frame_interval: 100,
+        audio_millis: 1_000,
+    };
+    play_after_seek(&movie, 0, (0, movie.duration_millis() * 48));
+    // Past the end of the audio, silence starts at the target.
+    play_after_seek(&movie, 30_000_000, (30_000_000, 20 * 48_000));
+}
+
+#[test]
+fn a_seek_far_into_a_long_group_of_pictures_keeps_the_audio() {
+    // One key frame in 100 seconds: the video restarts at the start and drops 95 seconds of
+    // frames; the audio must not restart there with it.
+    let movie = matroska::Movie {
+        video_frames: 1_000,
+        fps: 10,
+        key_frame_interval: 100_000,
+        audio_millis: 100_000,
+    };
+    play_after_seek(&movie, 95_000_000, (95_000_000, 5 * 48_000));
 }

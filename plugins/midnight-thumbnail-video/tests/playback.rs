@@ -1,4 +1,9 @@
-use midnight_thumbnail_video::playback::{self, Frame, Metadata, OutputBounds};
+use midnight_thumbnail_sdk::ReadSeek;
+use midnight_thumbnail_video::{
+    media::{AudioTrack, MAX_PCM_FRAMES},
+    playback::{self, Frame, Metadata, OutputBounds},
+    playback_worker::{PlaybackDecoder, Sources},
+};
 use std::{
     cell::Cell,
     io::{self, Cursor, Read, Seek, SeekFrom},
@@ -7,6 +12,8 @@ use std::{
 
 #[path = "fixtures/avi.rs"]
 mod fixture;
+#[path = "fixtures/matroska.rs"]
+mod matroska;
 
 const SMALL: OutputBounds = OutputBounds {
     width: 32,
@@ -307,4 +314,85 @@ fn malformed_and_playlist_sources_are_rejected_without_a_playback_cursor() {
             });
         assert!(result.is_err());
     }
+}
+
+struct Memory(Vec<u8>);
+
+impl Sources for Memory {
+    fn length(&self) -> u64 {
+        self.0.len() as u64
+    }
+
+    fn cursor(&self) -> Box<dyn ReadSeek + '_> {
+        Box::new(Cursor::new(&self.0[..]))
+    }
+}
+
+/// Every PCM block until the end, checking that the blocks are contiguous from the last seek;
+/// returns the frame count.
+fn pcm_to_the_end(decoder: &mut dyn PlaybackDecoder) -> io::Result<u64> {
+    let mut frames = 0;
+    while let Some(block) = decoder.pcm(MAX_PCM_FRAMES)? {
+        assert_eq!(block.first_frame, frames);
+        frames += (block.samples.len() / 2) as u64;
+    }
+    Ok(frames)
+}
+
+#[test]
+fn audio_that_ends_long_before_the_video_continues_as_silence_to_the_duration() {
+    // One second of Opus, then 49 seconds and 4,900 packets of video alone: the audio cursor
+    // reads past all of them to find the end of its track.
+    let movie = matroska::Movie {
+        video_frames: 5_000,
+        fps: 100,
+        key_frame_interval: 100,
+        audio_millis: 1_000,
+    };
+    let sources = Memory(matroska::movie(&movie));
+    let mut opened = false;
+    playback::open(&sources, SMALL, &mut |decoder| {
+        opened = true;
+        assert_eq!(decoder.audio_track(), AudioTrack::Qualified);
+        let duration = decoder.metadata().duration_micros;
+        assert_eq!(duration, Some(movie.duration_millis() * 1000));
+        assert_eq!(pcm_to_the_end(decoder)?, movie.duration_millis() * 48);
+        // A seek past the end of the audio starts silence at the target.
+        decoder.seek(30_000_000)?;
+        assert_eq!(pcm_to_the_end(decoder)?, 20 * 48_000);
+        let frame = decoder.next_frame()?.expect("video after the seek");
+        assert_eq!(frame.presentation_micros, 30_000_000);
+        Ok(())
+    })
+    .unwrap();
+    assert!(opened);
+}
+
+#[test]
+fn an_opus_track_whose_decoder_cannot_open_plays_the_video_without_audio() {
+    let movie = matroska::Movie {
+        video_frames: 20,
+        fps: 10,
+        key_frame_interval: 10,
+        audio_millis: 2_000,
+    };
+    let mut bytes = matroska::movie(&movie);
+    // Channel mapping family 1 without its mapping table: the Opus decoder refuses the header.
+    let head = bytes
+        .windows(8)
+        .position(|window| window == b"OpusHead")
+        .expect("Opus header");
+    bytes[head + 18] = 1;
+    let sources = Memory(bytes);
+    let mut frames = 0;
+    playback::open(&sources, SMALL, &mut |decoder| {
+        assert_eq!(decoder.audio_track(), AudioTrack::Unqualified);
+        assert!(decoder.pcm(MAX_PCM_FRAMES)?.is_none());
+        while decoder.next_frame()?.is_some() {
+            frames += 1;
+        }
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(frames, movie.video_frames);
 }

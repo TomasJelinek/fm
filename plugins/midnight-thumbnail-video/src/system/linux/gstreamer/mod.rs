@@ -44,14 +44,15 @@ pub(super) use pipeline::Refusal;
 pub(super) const PLUGINS: &[&str] = &[
     // GStreamer core: capsfilter.
     "coreelements",
-    // gst-plugins-base: typefinding, converters, Ogg, Theora, Vorbis, Opus.
+    // gst-plugins-base: typefinding, converters, Theora, Vorbis, Opus. Not its Ogg demuxer:
+    // fed by a pad in push mode it starts a seek thread of its own (`g_thread_new`), which
+    // the sandbox refuses and on which GLib aborts the helper.
     "typefindfunctions",
     "videoconvertscale",
     "videoconvert",
     "videoscale",
     "audioconvert",
     "audioresample",
-    "ogg",
     "theora",
     "vorbis",
     "opus",
@@ -425,7 +426,6 @@ pub(super) struct Playback<'s> {
     audio: Option<(Pipeline<'s>, Timeline)>,
     track: AudioTrack,
     metadata: Metadata,
-    minimum_nanos: u64,
     ended: bool,
     failed: bool,
 }
@@ -470,7 +470,6 @@ impl<'s> Playback<'s> {
             audio,
             track,
             metadata,
-            minimum_nanos: 0,
             ended: false,
             failed: false,
         })
@@ -499,34 +498,24 @@ impl<'s> Playback<'s> {
     }
 
     fn next_inner(&mut self) -> io::Result<Option<Frame>> {
-        for _ in 0..4096 {
-            let Some(output) = self.video.next()? else {
-                self.ended = true;
-                return Ok(None);
-            };
-            // Frames before the seek target are dropped before rotation and the transfer
-            // table copy them.
-            if let Output::Video { nanos, .. } = &output
-                && *nanos < self.minimum_nanos
-            {
-                continue;
-            }
-            let (nanos, pixels) =
-                frame_of(output, self.video.rotation(), self.video.transfer_709())?;
-            let presentation_micros = i64::try_from(nanos / 1000).map_err(|_| {
-                io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "Video presentation timestamp overflow",
-                )
-            })?;
-            return Ok(Some(Frame {
-                presentation_micros,
-                width: pixels.width,
-                height: pixels.height,
-                rgba: pixels.rgba,
-            }));
-        }
-        Err(io::Error::other("Video decode work budget exhausted"))
+        // The graph drops frames before the seek target itself, before they are copied.
+        let Some(output) = self.video.next()? else {
+            self.ended = true;
+            return Ok(None);
+        };
+        let (nanos, pixels) = frame_of(output, self.video.rotation(), self.video.transfer_709())?;
+        let presentation_micros = i64::try_from(nanos / 1000).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Video presentation timestamp overflow",
+            )
+        })?;
+        Ok(Some(Frame {
+            presentation_micros,
+            width: pixels.width,
+            height: pixels.height,
+            rgba: pixels.rgba,
+        }))
     }
 
     pub(super) fn seek(&mut self, position_micros: u64) -> io::Result<()> {
@@ -553,7 +542,6 @@ impl<'s> Playback<'s> {
         } else {
             // The graph drops earlier frames before it copies or queues them.
             self.video.set_minimum(nanos);
-            self.minimum_nanos = nanos;
             self.ended = false;
         }
         result
