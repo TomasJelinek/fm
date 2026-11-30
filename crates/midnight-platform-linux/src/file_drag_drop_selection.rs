@@ -18,6 +18,10 @@ pub(super) struct SendTransfer {
     property: Atom,
     bytes: Arc<[u8]>,
     offset: usize,
+    /// This connection's event mask on `requestor` before its first running transfer,
+    /// given back when the requestor's last transfer ends. The requestor can be the
+    /// session's own proxy, whose `PROPERTY_CHANGE` the drop reads need.
+    mask: EventMask,
 }
 
 impl Session {
@@ -265,12 +269,29 @@ impl Session {
         {
             return Ok(false);
         }
+        // A requestor already being served keeps the mask saved by its first transfer.
+        let mask = match self
+            .transfers
+            .iter()
+            .find(|t| t.requestor == request.requestor)
+        {
+            Some(transfer) => transfer.mask,
+            None => match self
+                .connection
+                .get_window_attributes(request.requestor)
+                .map_err(failure)?
+                .reply()
+            {
+                Ok(attributes) => attributes.your_event_mask,
+                Err(_) => return Ok(false),
+            },
+        };
         if self
             .connection
             .change_window_attributes(
                 request.requestor,
                 &ChangeWindowAttributesAux::new()
-                    .event_mask(EventMask::PROPERTY_CHANGE | EventMask::STRUCTURE_NOTIFY),
+                    .event_mask(mask | EventMask::PROPERTY_CHANGE | EventMask::STRUCTURE_NOTIFY),
             )
             .map_err(failure)?
             .check()
@@ -278,7 +299,7 @@ impl Session {
         {
             return Ok(false);
         }
-        if self
+        let started = self
             .connection
             .change_property32(
                 PropMode::REPLACE,
@@ -289,18 +310,50 @@ impl Session {
             )
             .map_err(failure)?
             .check()
-            .is_err()
-        {
-            return Ok(false);
+            .is_ok();
+        if started {
+            self.transfers.push(SendTransfer {
+                requestor: request.requestor,
+                property,
+                bytes,
+                offset: 0,
+                updated: Instant::now(),
+                mask,
+            });
+        } else {
+            self.release_requestor(request.requestor, mask);
         }
-        self.transfers.push(SendTransfer {
-            requestor: request.requestor,
-            property,
-            bytes,
-            offset: 0,
-            updated: Instant::now(),
+        Ok(started)
+    }
+
+    /// Ends the transfers that `ended` selects. A requestor left with none gets back the
+    /// event mask this connection had on it, so its later property changes no longer
+    /// wake the session; the proxy keeps the `PROPERTY_CHANGE` it was created with.
+    pub(super) fn end_transfers(&mut self, mut ended: impl FnMut(&SendTransfer) -> bool) {
+        let mut released = Vec::new();
+        self.transfers.retain(|transfer| {
+            let end = ended(transfer);
+            if end {
+                released.push((transfer.requestor, transfer.mask));
+            }
+            !end
         });
-        Ok(true)
+        released.dedup_by_key(|(requestor, _)| *requestor);
+        for (requestor, mask) in released {
+            self.release_requestor(requestor, mask);
+        }
+    }
+
+    fn release_requestor(&self, requestor: Window, mask: EventMask) {
+        if self.transfers.iter().any(|t| t.requestor == requestor) {
+            return;
+        }
+        // A requestor that closed its window meanwhile answers with an error event,
+        // which the event loop ignores.
+        let _ = self.connection.change_window_attributes(
+            requestor,
+            &ChangeWindowAttributesAux::new().event_mask(mask),
+        );
     }
 
     pub(super) fn send_increment(&mut self, event: PropertyNotifyEvent) -> Result<(), FsError> {
@@ -325,7 +378,8 @@ impl Session {
             .map_err(failure)?
             .check();
         if sent.is_err() || transfer.offset == transfer.bytes.len() {
-            self.transfers.swap_remove(index);
+            let (requestor, property) = (transfer.requestor, transfer.property);
+            self.end_transfers(|t| t.requestor == requestor && t.property == property);
         } else {
             transfer.offset = end;
             transfer.updated = Instant::now();

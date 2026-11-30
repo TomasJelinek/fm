@@ -768,6 +768,101 @@ fn x11_source_and_target_share_proxy_for_incremental_internal_panel_copy() {
     );
 }
 
+/// Starts an incremental transfer of the outgoing list to `requestor`'s `property`, as
+/// a target's ConvertSelection of XdndSelection does.
+fn request_incremental(f: &mut Fixture, requestor: u32, property: u32) {
+    let request = xproto::SelectionRequestEvent {
+        response_type: xproto::SELECTION_REQUEST_EVENT,
+        sequence: 0,
+        time: x11rb::CURRENT_TIME,
+        owner: f.proxy,
+        requestor,
+        selection: f.atom("XdndSelection"),
+        target: f.atom("text/uri-list"),
+        property,
+    };
+    f.session.selection_request(request).unwrap();
+    assert_eq!(f.session.transfers.len(), 1, "the list goes in increments");
+}
+
+/// Reads an incremental transfer that `request_incremental` started, as its target does.
+fn read_incremental(f: &mut Fixture, requestor: u32, property: u32) -> Vec<u8> {
+    use x11rb::protocol::xproto::Property;
+    let mut bytes = Vec::new();
+    let mut announced = false;
+    loop {
+        f.next(|e| matches!(e, Event::PropertyNotify(e) if e.window == requestor && e.atom == property && e.state == Property::NEW_VALUE));
+        let reply = f
+            .connection
+            .get_property(true, requestor, property, AtomEnum::ANY, 0, u32::MAX / 4)
+            .unwrap()
+            .reply()
+            .unwrap();
+        if !announced {
+            assert_eq!(reply.type_, f.atom("INCR"));
+            announced = true;
+        } else if reply.value.is_empty() {
+            return bytes;
+        } else {
+            bytes.extend(reply.value);
+        }
+    }
+}
+
+/// This session's own event mask on `window` (event masks are per client).
+fn session_mask(f: &Fixture, window: u32) -> EventMask {
+    f.session
+        .connection
+        .get_window_attributes(window)
+        .unwrap()
+        .reply()
+        .unwrap()
+        .your_event_mask
+}
+
+#[test]
+#[ignore = "requires isolated Xvfb DISPLAY and MIDNIGHT_DND_TEST_ISOLATED=1"]
+fn x11_incremental_send_gives_each_requestor_its_event_mask_back() {
+    let mut f = Fixture::new();
+    let list: Vec<u8> = (0..3000)
+        .flat_map(|index| format!("file:///tmp/{index}-{}\r\n", "b".repeat(90)).into_bytes())
+        .collect();
+    assert!(list.len() > 4 * f.session.chunk);
+    f.session.outgoing = Some(source::Outgoing::offering(&list));
+    let property = f.atom("PEER_FILE_DROP");
+    let (peer, proxy) = (f.source, f.proxy);
+
+    // Another client's window: once its transfer ends, its property changes no longer
+    // reach this session.
+    assert_eq!(session_mask(&f, peer), EventMask::NO_EVENT);
+    request_incremental(&mut f, peer, property);
+    assert_eq!(read_incremental(&mut f, peer, property), list);
+    assert!(f.session.transfers.is_empty());
+    assert_eq!(session_mask(&f, peer), EventMask::NO_EVENT);
+
+    // The session's own proxy, the requestor of an internal panel copy, keeps the
+    // property changes its drop reads need.
+    f.connection
+        .change_window_attributes(
+            proxy,
+            &xproto::ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE),
+        )
+        .unwrap()
+        .check()
+        .unwrap();
+    assert_eq!(session_mask(&f, proxy), EventMask::PROPERTY_CHANGE);
+    request_incremental(&mut f, proxy, property);
+    assert_eq!(read_incremental(&mut f, proxy, property), list);
+    assert!(f.session.transfers.is_empty());
+    assert_eq!(session_mask(&f, proxy), EventMask::PROPERTY_CHANGE);
+
+    // A transfer that the drag's end cuts short gives the mask back too.
+    request_incremental(&mut f, peer, property);
+    f.session.clear_source();
+    assert!(f.session.transfers.is_empty());
+    assert_eq!(session_mask(&f, peer), EventMask::NO_EVENT);
+}
+
 #[test]
 fn xdnd_position_preserves_negative_monitor_coordinates() {
     assert_eq!(unpack_position(0xffff_fffe), (-1, -2));

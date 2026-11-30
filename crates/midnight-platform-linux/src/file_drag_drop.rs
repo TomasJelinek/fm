@@ -686,8 +686,7 @@ impl FileDragDropSession for Session {
             }
             self.sink.hover(None);
         }
-        self.transfers
-            .retain(|transfer| transfer.updated.elapsed() < TRANSFER_TIMEOUT);
+        self.end_transfers(|transfer| transfer.updated.elapsed() >= TRANSFER_TIMEOUT);
         self.serve_events().map(drop)
     }
 

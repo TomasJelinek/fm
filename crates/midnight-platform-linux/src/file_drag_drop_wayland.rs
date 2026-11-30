@@ -5,7 +5,9 @@
 //! backend actor dispatches: a `wl_seat` binding whose `wl_pointer` sees the same
 //! button serials as winit's, and a `wl_data_device` for that seat. Incoming drags
 //! are offered as `text/uri-list` and copied like X11 drops; outgoing drags are
-//! `wl_data_source` drags started with the serial of the press that began them.
+//! `wl_data_source` drags started with the serial of the press that began them. A drop
+//! of the application's own drag back on its window takes the drag's list directly
+//! (`receive_own`): the source would have to write it on the thread that reads it.
 //!
 //! The session never holds a prepared read longer than one bounded poll, so winit's
 //! own reads are never kept waiting. Requests are sent from the actor thread, which
@@ -100,6 +102,28 @@ impl Outgoing {
             None
         }
     }
+
+    /// Records how a drop of this drag on the application's own window ended; its list
+    /// was handed over there without the compositor (`WaylandSession::receive_own`), so
+    /// the outcome does not wait for the compositor's report. `accepted` is None when
+    /// the list was withheld (a release before the earliest drop time), else whether
+    /// the drop admitted it.
+    pub(super) fn own_drop(&mut self, accepted: Option<bool>) {
+        match accepted {
+            None => {
+                self.too_soon = true;
+                self.cancelled = true;
+            }
+            Some(true) => self.finished = true,
+            Some(false) => self.cancelled = true,
+        }
+    }
+}
+
+/// Whether an outgoing drag's list is withheld from a drop: it came before the drag's
+/// earliest drop time, judged by the source's drop report when it has one, else `now`.
+pub(super) fn withheld(dropped: Option<Instant>, earliest: Instant, now: Instant) -> bool {
+    dropped.is_some_and(|dropped| dropped < earliest) || now < earliest
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -122,6 +146,9 @@ struct Incoming {
     candidate: Option<Candidate>,
     /// The last answer told the source that Copy is accepted.
     copy_shown: bool,
+    /// Entered while this application's own drag ran: the offer is that drag's (a seat
+    /// runs one drag at a time).
+    own: bool,
 }
 
 struct State {
@@ -242,12 +269,15 @@ impl WaylandSession {
         Ok(())
     }
 
-    fn receive(&mut self, mut drop: Incoming) -> Result<(), FsError> {
+    /// Reads a parked drop and hands its list to the sink; returns whether it was
+    /// admitted. `own` is the list of this application's own running drag, which is
+    /// then taken instead of reading the offer.
+    fn receive(&mut self, mut drop: Incoming, own: Option<&[u8]>) -> Result<bool, FsError> {
         let Some(offer) = drop.offer.take() else {
-            return Ok(());
+            return Ok(false);
         };
         let shown = drop.copy_shown;
-        let result = self.read_drop(&offer, &drop);
+        let result = self.read_drop(&offer, &drop, own);
         let chosen = self
             .state
             .offers
@@ -261,28 +291,64 @@ impl WaylandSession {
         self.state.sink.hover(None);
         self.connection.flush().map_err(wayland_failure)?;
         match result {
-            Ok(()) => Ok(()),
+            Ok(()) => Ok(true),
             // Tell the user why only a drop that showed Copy did nothing.
             Err(error) if shown && !self.state.host.lifetime.is_cancelled() => {
                 self.state.sink.reject(error);
-                Ok(())
+                Ok(false)
             }
-            Err(_) => Ok(()),
+            Err(_) => Ok(false),
         }
     }
 
-    fn read_drop(&self, offer: &WlDataOffer, drop: &Incoming) -> Result<(), FsError> {
+    /// Takes a drop of this application's own running drag on its window. Its list is
+    /// handed over here, not read from the offer: the source's `send` is dispatched on
+    /// this thread, which would wait on the pipe that `send` is to fill until the read
+    /// timed out. The drag then ends with this drop's outcome.
+    fn receive_own(&mut self, drop: Incoming) -> Result<(), FsError> {
+        let (Some(outgoing), Some((bytes, earliest))) =
+            (self.state.outgoing, self.state.sending.clone())
+        else {
+            discard(&mut self.state, drop);
+            return Ok(());
+        };
+        let accepted = if withheld(outgoing.dropped, earliest, Instant::now()) {
+            // As an outside target gets an empty list: nothing is copied or reported.
+            discard(&mut self.state, drop);
+            None
+        } else {
+            Some(self.receive(drop, Some(&bytes))?)
+        };
+        if let Some(outgoing) = self.state.outgoing.as_mut() {
+            outgoing.own_drop(accepted);
+        }
+        self.connection.flush().map_err(wayland_failure)
+    }
+
+    fn read_drop(
+        &self,
+        offer: &WlDataOffer,
+        drop: &Incoming,
+        own: Option<&[u8]>,
+    ) -> Result<(), FsError> {
         let candidate = drop
             .candidate
             .clone()
             .filter(|candidate| self.state.current(candidate, drop.position))
             .ok_or_else(|| failure(DESTINATION_CHANGED))?;
-        let (reader, writer) = std::io::pipe().map_err(wayland_failure)?;
-        offer.receive(URI_LIST.into(), writer.as_fd());
-        self.connection.flush().map_err(wayland_failure)?;
-        drop_writer(writer);
-        let bytes = read_bounded(reader.into(), TRANSFER_TIMEOUT)?;
-        let paths = crate::file_clipboard::decode_uris(&bytes)
+        let received;
+        let bytes = match own {
+            Some(bytes) => bytes,
+            None => {
+                let (reader, writer) = std::io::pipe().map_err(wayland_failure)?;
+                offer.receive(URI_LIST.into(), writer.as_fd());
+                self.connection.flush().map_err(wayland_failure)?;
+                drop_writer(writer);
+                received = read_bounded(reader.into(), TRANSFER_TIMEOUT)?;
+                &received
+            }
+        };
+        let paths = crate::file_clipboard::decode_uris(bytes)
             .map_err(|_| failure("The dropped file list is malformed or not local."))?;
         self.state.sink.try_accept(FileDropRequest {
             files: FileClipboard {
@@ -305,6 +371,10 @@ impl WaylandSession {
             return Err(failure("Native dragging supports Copy only."));
         }
         self.dispatch()?;
+        // A drop parked before this drag is an outside one: read it first.
+        if let Some(dropped) = self.state.dropped.take() {
+            self.service_dropped(dropped)?;
+        }
         let (Some(manager), Some(device), Some(serial)) = (
             self.state.manager.clone(),
             self.state.device.clone(),
@@ -331,6 +401,13 @@ impl WaylandSession {
         let mut released: Option<Instant> = None;
         let result = loop {
             if let Err(error) = self.wait(DRAG_POLL).and_then(|()| self.dispatch()) {
+                break Err(error);
+            }
+            // A drop on this window while the drag runs: its own, or the rare outside
+            // one that entered before it.
+            if let Some(dropped) = self.state.dropped.take()
+                && let Err(error) = self.service_dropped(dropped)
+            {
                 break Err(error);
             }
             let outgoing = self.state.outgoing.unwrap_or_default();
@@ -376,6 +453,27 @@ impl WaylandSession {
         let _ = self.connection.flush();
         result
     }
+
+    fn service_dropped(&mut self, dropped: Incoming) -> Result<(), FsError> {
+        if !dropped.own {
+            return self.receive(dropped, None).map(drop);
+        }
+        if self.state.outgoing.is_some() {
+            return self.receive_own(dropped);
+        }
+        // Its drag ended before the drop arrived, and its source with it.
+        discard(&mut self.state, dropped);
+        Ok(())
+    }
+}
+
+/// Releases a parked drop without reading it.
+fn discard(state: &mut State, mut drop: Incoming) {
+    if let Some(offer) = drop.offer.take() {
+        state.offers.remove(&offer.id());
+        offer.destroy();
+    }
+    state.sink.hover(None);
 }
 
 /// Closes this side's write end so the source's end-of-file reaches the reader.
@@ -651,6 +749,7 @@ impl Dispatch<WlDataDevice, ()> for State {
                     position: (x, y),
                     candidate: None,
                     copy_shown: false,
+                    own: state.outgoing.is_some(),
                 });
                 state.evaluate();
             }
@@ -738,9 +837,7 @@ impl Dispatch<WlDataSource, ()> for State {
                 };
                 // A drop before the earliest drop time gets an empty list: the target
                 // already saw the drop, but receives nothing to copy.
-                if outgoing.dropped.is_some_and(|dropped| dropped < earliest)
-                    || Instant::now() < earliest
-                {
+                if withheld(outgoing.dropped, earliest, Instant::now()) {
                     outgoing.too_soon = true;
                     drop(fd);
                 } else if mime_type == URI_LIST {
@@ -778,7 +875,7 @@ impl FileDragDropSession for WaylandSession {
             return Ok(());
         }
         if let Some(dropped) = self.state.dropped.take() {
-            self.receive(dropped)?;
+            self.service_dropped(dropped)?;
         }
         Ok(())
     }

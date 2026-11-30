@@ -23,6 +23,25 @@ pub(super) struct Outgoing {
     updated: Instant,
 }
 
+#[cfg(test)]
+impl Outgoing {
+    /// A drag that offers `bytes` and has reached no target yet.
+    pub(super) fn offering(bytes: &[u8]) -> Self {
+        Self {
+            bytes: bytes.into(),
+            escape: Vec::new(),
+            cancelled: false,
+            route: None,
+            accepted: false,
+            awaiting: false,
+            finished: None,
+            dropped: false,
+            last_point: None,
+            updated: Instant::now(),
+        }
+    }
+}
+
 impl Session {
     pub(super) fn source_message(&mut self, event: &ClientMessageEvent, data: [u32; 5]) -> bool {
         if event.window != self.proxy {
@@ -424,7 +443,7 @@ impl Session {
             }
         }
         self.release_grabs();
-        self.transfers.clear();
+        self.end_transfers(|_| true);
         let _ = self.connection.flush();
     }
 }

@@ -81,6 +81,46 @@ fn an_outgoing_drag_ends_with_the_compositors_report() {
 }
 
 #[test]
+fn a_drop_on_the_own_window_ends_the_drag_without_the_compositors_report() {
+    // Nothing from the compositor: the source never sent its list, and a legacy device
+    // reports no dnd_finished.
+    for legacy in [false, true] {
+        let mut copied = Outgoing::default();
+        copied.own_drop(Some(true));
+        assert_eq!(copied.outcome(legacy), Some(DragFinish::Copied));
+        let mut refused = Outgoing::default();
+        refused.own_drop(Some(false));
+        assert_eq!(refused.outcome(legacy), Some(DragFinish::Cancelled));
+        let mut early = Outgoing {
+            dropped: Some(Instant::now()),
+            ..Outgoing::default()
+        };
+        early.own_drop(None);
+        assert_eq!(early.outcome(legacy), Some(DragFinish::ReleasedTooSoon));
+    }
+}
+
+#[test]
+fn a_list_is_withheld_from_a_drop_before_the_earliest_drop_time() {
+    let now = Instant::now();
+    let earliest = now + Duration::from_millis(400);
+    // The source's drop report decides; a list requested later still goes to nobody.
+    assert!(withheld(
+        Some(now),
+        earliest,
+        earliest + Duration::from_secs(1)
+    ));
+    assert!(!withheld(
+        Some(earliest),
+        earliest,
+        earliest + Duration::from_secs(1)
+    ));
+    // Without a report yet, the time of the request decides.
+    assert!(withheld(None, earliest, now));
+    assert!(!withheld(None, earliest, earliest));
+}
+
+#[test]
 fn transfers_are_bounded_in_size_and_time() {
     // A complete list arrives whole.
     let (reader, writer) = std::io::pipe().unwrap();
