@@ -434,7 +434,10 @@ subfolder is not reached.
 Find sets no limit of its own on archives: every archive the walk meets is opened,
 however large, and every member is examined, until the search ends or Stop. The
 search's budgets (`FindLimits`) apply to members as to native entries: members count
-as visited entries, folder levels inside an archive count against the depth limit,
+as visited entries, folder levels inside an archive count against the depth limit
+(`FindLimits::max_depth` bounds the whole walk: an archive's root folder is one level
+below the folder that holds the archive, and an archive whose root would be deeper
+than the limit is not opened),
 folders waiting to be listed count against retained memory like native directory
 frames, and the result, memory and content budgets are shared with the native walk.
 Neither the bundled archive plugin, the plugin host nor the engine (Find, panels,

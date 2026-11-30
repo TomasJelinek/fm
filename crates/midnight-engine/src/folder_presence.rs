@@ -27,7 +27,14 @@ pub(crate) struct Controller {
     lanes: [(Mailbox, Option<mpsc::SyncSender<()>>); 2],
     stop: Cancellation,
     outbox: Outbox,
+    /// The panes' authorization sessions, once the engine shares them.
+    authorizations: Authorizations,
 }
+
+/// The panes' live authorizations (Retry with authorization): a folder of an authorized
+/// listing that this process may not read is probed through its pane's session, as its
+/// listing is, so its row shows whether it has subfolders instead of a denial.
+type Authorizations = Arc<std::sync::OnceLock<crate::authorized_sessions::AuthorizedSessions>>;
 
 impl Controller {
     #[expect(
@@ -45,6 +52,7 @@ impl Controller {
         tasks: &mut ResidentTasks,
     ) -> Self {
         let stop = Cancellation::default();
+        let authorizations = Authorizations::default();
         // Both lanes serialize their storage classification queries.
         let classification = Arc::new(Gate::new(1));
         let lanes = std::array::from_fn(|side| {
@@ -57,6 +65,7 @@ impl Controller {
             let reports = reports.clone();
             let listing = listings[side].clone();
             let worker_outbox = outbox.clone();
+            let worker_authorizations = authorizations.clone();
             let admissions =
                 Admissions::new(midnight_work_budget::shared_io(), classification.clone());
             let work = scope.blocking(move || {
@@ -71,6 +80,7 @@ impl Controller {
                         outbox: worker_outbox,
                         reports,
                         admissions,
+                        authorizations: worker_authorizations,
                     },
                 )
             });
@@ -85,7 +95,17 @@ impl Controller {
             lanes,
             stop,
             outbox,
+            authorizations,
         }
+    }
+
+    /// Probe denied folders inside a pane's authorized folder through that pane's session.
+    pub(crate) fn with_authorizations(
+        self,
+        sessions: crate::authorized_sessions::AuthorizedSessions,
+    ) -> Self {
+        let _ = self.authorizations.set(sessions);
+        self
     }
     pub(crate) async fn submit(&self, request: Arc<FolderPresenceRequest>) {
         let (lane, wake) = &self.lanes[request.root.pane.index()];
@@ -160,6 +180,7 @@ struct WorkerContext {
     outbox: Outbox,
     reports: crate::ReportArena,
     admissions: Admissions,
+    authorizations: Authorizations,
 }
 
 /// One lane's probe admission. Storage classification is a serialized control
@@ -321,6 +342,7 @@ fn worker(lane: Mailbox, wake: mpsc::Receiver<()>, stop: Cancellation, context: 
         outbox,
         reports,
         mut admissions,
+        authorizations,
     } = context;
     let native = NativeProvider::new(filesystem);
     loop {
@@ -353,6 +375,7 @@ fn worker(lane: Mailbox, wake: mpsc::Receiver<()>, stop: Cancellation, context: 
             &listing,
             &reports,
             &mut admissions,
+            &authorizations,
         );
         if cancel.is_cancelled() {
             continue;
@@ -373,6 +396,10 @@ fn worker(lane: Mailbox, wake: mpsc::Receiver<()>, stop: Cancellation, context: 
     drop(retired);
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a probe pass's request, budgets and readers are explicit"
+)]
 fn run(
     request: &FolderPresenceRequest,
     cancel: &Cancellation,
@@ -381,6 +408,7 @@ fn run(
     listing: &Arc<Semaphore>,
     reports: &crate::ReportArena,
     admissions: &mut Admissions,
+    authorizations: &Authorizations,
 ) -> Option<Vec<(EntryId, FolderPresence)>> {
     if request.revision.0 == 0
         || request.visible.len() > FolderPresenceRequest::MAX_VISIBLE
@@ -467,7 +495,21 @@ fn run(
                 crate::providers::folder_probe::probe(&opened, cancel)
             } else {
                 let path = entry.native_path().ok_or(ProviderError::StaleReference)?;
-                native.has_subfolders(path, entry.kind == EntryKind::DirectoryLink, cancel)
+                match native.probe_subfolders(path, entry.kind == EntryKind::DirectoryLink, cancel)
+                {
+                    // A folder this process may not read, inside the pane's authorized
+                    // folder: probed as its authorized listing would list it. Any other
+                    // failure stands.
+                    Err((error, true)) => match authorizations.get().and_then(|sessions| {
+                        sessions.has_subfolders(request.root.pane, path, cancel)
+                    }) {
+                        Some(Ok(present)) => Ok(present),
+                        Some(Err(denied)) => Err(ProviderError::Failed(denied.to_string())),
+                        None => Err(error),
+                    },
+                    Err((error, false)) => Err(error),
+                    Ok(present) => Ok(present),
+                }
             }
         })();
         values.push((

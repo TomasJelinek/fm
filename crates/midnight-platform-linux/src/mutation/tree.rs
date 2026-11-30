@@ -93,9 +93,10 @@ fn restore_error(path: &Path, mode: RawMode, failure: Errno) -> FsError {
         path,
         ErrorKind::Other,
         &format!(
-            "This folder got owner write and search permission so that its entries could be \
-             deleted, and setting its own mode {mode:04o} again failed: {}. It keeps those \
-             permissions; remove them yourself if the folder should stay protected.",
+            "This folder got owner write and search permission for this change (its entries, \
+             or the folder itself, could not be moved otherwise), and setting its own mode \
+             {mode:04o} again failed: {}. It keeps those permissions; remove them yourself if \
+             the folder should stay protected.",
             io::Error::from(failure)
         ),
     )

@@ -34,6 +34,12 @@ const TREE_BYTES_PER_ELEMENT: u64 = 1024;
 const TREE_BYTES_PER_DATA_BYTE: u64 = 4;
 /// Most style rule checks: rules in the document's style sheets times converted elements.
 pub(super) const MAX_RULE_CHECKS: u64 = 1 << 27;
+/// Most bytes the style parser scans: declarations times the bytes of the style sheet or
+/// `style` attribute that holds them. simplecss, which usvg parses styles with, ends every
+/// declaration value with an error whose line and column it counts from the start of the
+/// text, so parsing is quadratic: a 4 MiB style sheet would take hours. 2^32 is a few
+/// seconds of release work for a sheet on one line, far less for one with line breaks.
+pub(super) const MAX_STYLE_SCAN: u64 = 1 << 32;
 
 /// What the expansion found.
 pub(super) struct Census {
@@ -65,10 +71,7 @@ pub(super) fn check(document: &Document<'_>) -> io::Result<Census> {
     walk.visit(document.root_element(), &context, Reached::Structure, 0)?;
     let checks = walk.instances.saturating_mul(walk.rule_count);
     if checks > MAX_RULE_CHECKS {
-        return Err(limit(format!(
-            "This SVG needs more than {MAX_RULE_CHECKS} style rule checks (rules times drawn \
-             elements), the limit for SVG images."
-        )));
+        return Err(rule_limit());
     }
     Ok(Census {
         omissions: walk.omissions,
@@ -76,6 +79,28 @@ pub(super) fn check(document: &Document<'_>) -> io::Result<Census> {
         instances: walk.instances,
         data: walk.data,
     })
+}
+
+/// The bytes simplecss scans to parse `css`: at most one error per declaration, each
+/// counting its line and column from the start of the text.
+fn style_scan(css: &str) -> u64 {
+    let declarations = css.bytes().filter(|byte| *byte == b':').count() as u64 + 1;
+    declarations.saturating_mul(css.len() as u64)
+}
+
+fn style_limit() -> io::Error {
+    limit(
+        "This SVG's style sheets and style attributes are too large to parse, the limit \
+         for SVG images."
+            .into(),
+    )
+}
+
+fn rule_limit() -> io::Error {
+    limit(format!(
+        "This SVG needs more than {MAX_RULE_CHECKS} style rule checks (rules times drawn \
+         elements), the limit for SVG images."
+    ))
 }
 
 /// Presentation properties whose values can refer to elements. Inherited ones come first.
@@ -207,6 +232,8 @@ struct Walk<'a, 'input> {
     /// Style rules that declare a reference property, with those declarations.
     rules: Vec<(simplecss::Selector<'a>, Vec<(&'a str, &'a str)>)>,
     rule_count: u64,
+    /// Elements matched against `rules` so far: the walk's own style work.
+    matched: u64,
     declared: Vec<Option<Rc<Declared<'a>>>>,
     ancestors: HashMap<usize, Context<'a>>,
     active: Vec<bool>,
@@ -227,6 +254,7 @@ impl<'a, 'input> Walk<'a, 'input> {
         let mut sheet = simplecss::StyleSheet::new();
         let mut omissions = BTreeSet::new();
         let mut text = false;
+        let mut scan = 0u64;
         for node in document.descendants().filter(Node::is_element) {
             let level = node
                 .parent_element()
@@ -240,6 +268,9 @@ impl<'a, 'input> Walk<'a, 'input> {
                 if attribute.name() == "id" {
                     ids.entry(attribute.value()).or_default().push(node);
                 }
+                if attribute.name() == "style" {
+                    scan = scan.saturating_add(style_scan(attribute.value()));
+                }
             }
             let svg = node
                 .tag_name()
@@ -251,6 +282,10 @@ impl<'a, 'input> Walk<'a, 'input> {
                 && node.attribute("type").is_none_or(|kind| kind == "text/css")
                 && let Some(css) = node.text()
             {
+                scan = scan.saturating_add(style_scan(css));
+                if scan > MAX_STYLE_SCAN {
+                    return Err(style_limit());
+                }
                 sheet.parse_more(css);
             }
             if !svg {
@@ -265,6 +300,9 @@ impl<'a, 'input> Walk<'a, 'input> {
                 omissions.insert(Omission::Scripts);
             }
             text |= name == "text";
+        }
+        if scan > MAX_STYLE_SCAN {
+            return Err(style_limit());
         }
         let rule_count = sheet.rules.len() as u64;
         let mut rules = Vec::new();
@@ -285,6 +323,7 @@ impl<'a, 'input> Walk<'a, 'input> {
             ids,
             rules,
             rule_count,
+            matched: 0,
             declared: vec![None; count],
             ancestors: HashMap::new(),
             active: vec![false; count],
@@ -326,7 +365,7 @@ impl<'a, 'input> Walk<'a, 'input> {
         }
         let index = node.id().get_usize();
         self.active[index] = true;
-        let own = self.context(node, parent);
+        let own = self.context(node, parent)?;
         let none = self.empty.clone();
         if shape(name) || text_content(name) {
             for property in [Property::Fill, Property::Stroke] {
@@ -380,7 +419,7 @@ impl<'a, 'input> Walk<'a, 'input> {
                     if self.active[target.id().get_usize()] {
                         return Err(cycle(self.document, node));
                     }
-                    let context = self.ancestor_context(target);
+                    let context = self.ancestor_context(target)?;
                     self.visit(target, &context, Reached::Reference, depth + 1)?;
                 }
             }
@@ -436,7 +475,7 @@ impl<'a, 'input> Walk<'a, 'input> {
                 }
                 return Err(cycle(self.document, from));
             }
-            let mut context = self.ancestor_context(target);
+            let mut context = self.ancestor_context(target)?;
             context.paint = paint.clone();
             self.repeat(count, |walk| {
                 walk.visit(target, &context, Reached::Reference, depth + 1)
@@ -492,8 +531,8 @@ impl<'a, 'input> Walk<'a, 'input> {
     }
 
     /// The values `node` declares, combined with the parent's.
-    fn context(&mut self, node: Node<'a, 'input>, parent: &Context<'a>) -> Context<'a> {
-        let declared = self.declared(node);
+    fn context(&mut self, node: Node<'a, 'input>, parent: &Context<'a>) -> io::Result<Context<'a>> {
+        let declared = self.declared(node)?;
         let mut own = parent.clone();
         for (index, value) in own.values.iter_mut().enumerate() {
             if !declared.declared[index] {
@@ -511,28 +550,37 @@ impl<'a, 'input> Walk<'a, 'input> {
             }
             *value = Rc::from(values);
         }
-        own
+        Ok(own)
     }
 
     /// The context that a definition's content inherits: its document ancestors' values.
-    fn ancestor_context(&mut self, node: Node<'a, 'input>) -> Context<'a> {
+    fn ancestor_context(&mut self, node: Node<'a, 'input>) -> io::Result<Context<'a>> {
         let Some(parent) = node.parent_element() else {
-            return self.blank();
+            return Ok(self.blank());
         };
         let index = parent.id().get_usize();
         if let Some(context) = self.ancestors.get(&index) {
-            return context.clone();
+            return Ok(context.clone());
         }
-        let above = self.ancestor_context(parent);
-        let context = self.context(parent, &above);
+        let above = self.ancestor_context(parent)?;
+        let context = self.context(parent, &above)?;
         self.ancestors.insert(index, context.clone());
-        context
+        Ok(context)
     }
 
-    fn declared(&mut self, node: Node<'a, 'input>) -> Rc<Declared<'a>> {
+    fn declared(&mut self, node: Node<'a, 'input>) -> io::Result<Rc<Declared<'a>>> {
         let index = node.id().get_usize();
         if let Some(declared) = &self.declared[index] {
-            return declared.clone();
+            return Ok(declared.clone());
+        }
+        // The final check bounds rules times drawn elements only after the walk; matching
+        // here is bounded as it goes, or a small file with many rules and elements would
+        // keep this pass busy for minutes before that check refuses it.
+        if !self.rules.is_empty() {
+            self.matched += 1;
+            if self.matched.saturating_mul(self.rule_count) > MAX_RULE_CHECKS {
+                return Err(rule_limit());
+            }
         }
         let mut declared = Declared::default();
         let mut any = false;
@@ -564,7 +612,7 @@ impl<'a, 'input> Walk<'a, 'input> {
             self.nothing.clone()
         };
         self.declared[index] = Some(declared.clone());
-        declared
+        Ok(declared)
     }
 }
 
@@ -823,6 +871,12 @@ fn cycle(document: &Document<'_>, node: Node<'_, '_>) -> io::Error {
     )
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Attribute comparisons made by style-rule matching on this thread.
+    static MATCHES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 /// Style-rule matching exactly as usvg does it, so the same rules apply.
 struct XmlNode<'a, 'input>(Node<'a, 'input>);
 
@@ -840,6 +894,8 @@ impl simplecss::Element for XmlNode<'_, '_> {
     }
 
     fn attribute_matches(&self, name: &str, operator: simplecss::AttributeOperator) -> bool {
+        #[cfg(test)]
+        MATCHES.set(MATCHES.get() + 1);
         self.0
             .attribute(name)
             .is_some_and(|value| operator.matches(value))
@@ -879,6 +935,60 @@ mod tests {
             r##"<style>.arrow {{ marker-mid: url(#m) }}</style>{DEFS}<path class="arrow" d="M0 0L1 0L2 0L3 0L4 0" fill="url(#p)"/>"##
         ));
         assert!(styled >= marked, "{marked} {styled}");
+    }
+
+    fn refusal(svg: String) -> String {
+        let mut text = svg;
+        let document = super::super::document::parse(&mut text).unwrap();
+        match check(&document) {
+            Ok(_) => panic!("the document was not refused"),
+            Err(error) => error.to_string(),
+        }
+    }
+
+    #[test]
+    fn style_rule_matching_is_bounded_while_walking() {
+        // 200 rules that declare a reference among 15,000, against 20,000 elements: four
+        // million selector matches if the walk matched every element before its final
+        // check, and 15,000 x 262,144 at the element limit. The walk stops matching once
+        // the elements it matched times the rules exceed the bound.
+        let rules = format!(
+            "{}{}",
+            ".c{fill:url(#a)}\n".repeat(200),
+            ".d{x:y}\n".repeat(14_800)
+        );
+        let elements = "<g/>".repeat(20_000);
+        super::MATCHES.set(0);
+        let error = refusal(format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><style>{rules}</style>{elements}</svg>"#
+        ));
+        assert!(error.contains("style rule checks"), "{error}");
+        let bound = super::MAX_RULE_CHECKS / 15_000 * 200 + 200;
+        let matches = super::MATCHES.get();
+        assert!(matches <= bound, "{matches} > {bound}");
+    }
+
+    #[test]
+    fn quadratic_style_parsing_is_refused_before_parsing() {
+        // simplecss counts each declaration's line and column from the start of the
+        // text: 30,000 declarations on one 210 KB line scan 6.3 billion bytes.
+        let rules = ".d{x:y}".repeat(30_000);
+        let error = refusal(format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><style>{rules}</style></svg>"#
+        ));
+        assert!(error.contains("too large to parse"), "{error}");
+        let declarations = "x:y;".repeat(40_000);
+        let error = refusal(format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><g style="{declarations}"/></svg>"#
+        ));
+        assert!(error.contains("too large to parse"), "{error}");
+        // An ordinary style sheet stays well inside the bound.
+        let rules = ".d{fill:red;stroke:blue}\n".repeat(2_000);
+        let mut text = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><style>{rules}</style><g class="d"/></svg>"#
+        );
+        let document = super::super::document::parse(&mut text).unwrap();
+        assert!(check(&document).is_ok());
     }
 
     #[test]

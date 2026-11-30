@@ -74,11 +74,22 @@ fn serve(broker: Broker) -> io::Result<()> {
                 message: "Unsupported read-only archive operation".into(),
             }),
         };
-        broker.send(&result.unwrap_or_else(|error| Message::Failed {
+        let reply = result.unwrap_or_else(|error| Message::Failed {
             request,
             code: error.code,
             message: error.message.chars().take(1024).collect(),
-        }))?;
+        });
+        match broker.send(&reply) {
+            // A reply the protocol cannot carry fails that request, not the whole mount.
+            Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
+                broker.send(&Message::Failed {
+                    request,
+                    code: ErrorCode::Limit,
+                    message: "The reply does not fit the worker protocol's limits".into(),
+                })?
+            }
+            sent => sent?,
+        }
     }
 }
 fn unopened() -> Error {

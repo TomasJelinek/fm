@@ -5,6 +5,7 @@
 pub use crate::media::{Frame, Metadata, OutputBounds};
 use crate::{
     bundled::{Video, ffmpeg},
+    decode_budget::DecodeBudget,
     media::{AudioTrack, Block},
     native, playback_audio,
     playback_audio::PcmCursor,
@@ -268,11 +269,16 @@ impl Cursor<'_> {
     }
 
     fn next_inner(&mut self) -> io::Result<Option<Frame>> {
-        for _ in 0..4096 {
+        // Bytes and frames, not steps: a seek far into a long group of pictures decodes
+        // every frame from the key frame before the target within one pull.
+        let mut budget = DecodeBudget::default();
+        loop {
+            budget.step()?;
             match self.video.decoder.receive_frame(&mut self.decoded) {
                 Ok(()) => {
                     let time = self.presentation_time()?;
                     if time < self.minimum_time {
+                        budget.skip()?;
                         continue;
                     }
                     let pixels = crate::bundled::pixels(
@@ -321,13 +327,16 @@ impl Cursor<'_> {
             }
             let mut packet = ffmpeg::Packet::empty();
             match packet.read(self.input) {
-                Ok(()) if packet.stream() == self.video.index => self.pending = Some(packet),
-                Ok(()) => {}
+                Ok(()) => {
+                    budget.read(packet.size() as u64)?;
+                    if packet.stream() == self.video.index {
+                        self.pending = Some(packet);
+                    }
+                }
                 Err(ffmpeg::Error::Eof) => self.phase = Phase::Draining,
                 Err(error) => return Err(io::Error::other(error)),
             }
         }
-        Err(io::Error::other("Video decode work budget exhausted"))
     }
 
     fn presentation_time(&self) -> io::Result<i64> {

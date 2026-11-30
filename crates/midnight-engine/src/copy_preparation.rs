@@ -90,12 +90,15 @@ impl Preparation {
     }
 
     /// Skip: plan the job again without the root at `path`. A namespace plan that is
-    /// already installed keeps claiming it, which only waits for more than needed.
+    /// already installed keeps claiming it, which only waits for more than needed. The
+    /// root's retained pins are released: the job no longer revalidates what it leaves
+    /// out, so a root that changed or vanished after it was pinned cannot fail the others.
     pub(super) fn skip_root(&mut self, path: &Path) {
         if let Some(PlannedInput::Native(request, _)) = &mut self.planned {
             request.clipboard.paths.retain(|root| root != path);
         }
         self.endpoints = None;
+        self.service.release_source(path);
     }
 
     /// Read-only endpoint capture. The caller must grant the complete union before
@@ -608,6 +611,15 @@ impl RetainedService {
             .get_mut()
             .unwrap_or_else(|error| error.into_inner());
         *pins = Pins::default();
+    }
+
+    /// Release the source pins of `path`, under every authority, for a root left out.
+    fn release_source(&mut self, path: &Path) {
+        let pins = self
+            .pins
+            .get_mut()
+            .unwrap_or_else(|error| error.into_inner());
+        pins.sources.retain(|(root, _), _| root != path);
     }
 
     fn source(

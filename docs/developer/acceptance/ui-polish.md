@@ -128,7 +128,7 @@ tooltips). Combinations are those of the scenario's matrix.
 | U-S10 | Delete to Trash (F8) | `ui_review`, `ui_polish_dialogs` | PASS (Linux) | PASS (Linux) |
 | U-S11 | Permanent delete (Shift+F8) | `ui_review`, `ui_polish_dialogs` | PASS (Linux) | PASS (Linux) |
 | U-S12 | Rename (F2) | `ui_review`, `ui_polish_dialogs` | PASS (Linux) | PASS (Linux) |
-| U-S13 | Create directory (F7) | `ui_review`, `ui_polish_dialogs` | PASS (Linux) | PASS (Linux) |
+| U-S13 | Create folder (F7) | `ui_review`, `ui_polish_dialogs` | PASS (Linux) | PASS (Linux) |
 | U-S14 | New empty file (Shift+F4) | `ui_review`, `ui_polish_dialogs` | PASS (Linux) | PASS (Linux) |
 | U-S15 | Compare directories (Ctrl+F10) | `ui_review`, `ui_polish_dialogs` | PASS (Linux) | PASS (Linux) |
 | U-S16 | Panel filter (Ctrl+F12) | `ui_review`, `ui_polish_dialogs` | PASS (Linux) | PASS (Linux) |
@@ -169,7 +169,7 @@ tooltips). Combinations are those of the scenario's matrix.
 | U-S51 | Options › Colors: the colour picker | `ui_review`, `ui_polish_dialogs` | PASS on Windows (`20261122-174336`, d96dec97: every swatch has a tooltip, U-D23 fixed); PASS on Linux (`20261122-201240`) | PASS on Windows (`20261122-174336`: tooltips, a hover ring, a doubled focus frame) and Linux (`20261122-201240`) |
 | U-S52 | Options › Keyboard: the Replace shortcut question and the Restore all defaults confirmation | `ui_review`, `ui_polish_dialogs` (Replace shortcut) | PASS (Windows, Linux; with the gate fix for surfaces wholly under another one) | PASS (Windows, Linux) |
 | U-S53 | Find and Checksums: the More… list of a footer too narrow for its actions (at the windows' minimum size) | `ui_review` | PASS (Windows, Linux) | – |
-| U-S54 | Custom Commands: the toolbar (every main-window capture now has two seeded commands) and, in a compact window, its "Custom commands" popup | `ui_review`, `ui_themes` | PASS for the toolbar (Windows, Linux); the popup SKIP: no size of the default matrix shows its button (see "Not covered yet") | – |
+| U-S54 | Custom Commands: the toolbar (every main-window capture now has two seeded commands) and, in a compact window, its "Custom Commands" popup | `ui_review`, `ui_themes` | PASS for the toolbar (Windows, Linux); the popup SKIP: no size of the default matrix shows its button (see "Not covered yet") | – |
 | U-S55 | Options, every page interactively (General's surface also clicks the page list and the footer; the other pages skip them, as the same controls) | `ui_polish_dialogs` | – | PASS on every page on Windows (`20261122-174336`, d96dec97: U-D24, U-D25 and U-D26 fixed; the Tab walk's hang guard counts the controls scrolled out of sight, U-K21); PASS on every page on Linux (`20261122-201240`) |
 | U-S56 | Archive password dialog: F3 on the encrypted member of a ZipCrypto archive (the gate never types its password) | `ui_polish_viewers` | PASS (Windows, Linux) | FAIL U-D28 (a notice after every dismissal; Windows, Linux) |
 | U-S57 | Checksums › Verify with a checksum file typed in (`checksums-verify`) | `ui_review` | PASS on Windows (`20261124-111500`, `20261124-114856`); FAIL on the base (`20261124-084612`): the owner's "…" button, U-K32, U-K33 and U-K35 | – |
@@ -181,7 +181,7 @@ thumbnail view, inline trees, tabs, the toolbar's other menus (Back/Forward hist
 Hot Paths, drives), the Links reason and warning lines (they need a FAT, removable or
 network destination), interactive checks of the calendar and time picker (each day
 cell is a button: clicking all of them is left to `panels_times`), and the compact
-window's Custom commands popup (no size of the default matrix shows its button: the
+window's Custom Commands popup (no size of the default matrix shows its button: the
 wider windows show the commands in the toolbar, and at 320×200 the toolbar clips the
 button away, which the sweep records as SKIP). The main window gets
 no Tab/Escape/Enter checks: Tab switches the panels there by design.

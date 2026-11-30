@@ -18,6 +18,8 @@ mod x11;
 const URI: &str = "text/uri-list";
 const GNOME: &str = "x-special/gnome-copied-files";
 const KDE: &str = "application/x-kde-cutselection";
+/// The refusal of a file list whose encoding exceeds `MAX_FILE_CLIPBOARD_BYTES`.
+const ENCODED_TOO_LARGE: &str = "Encoded file URIs exceed their 256 MiB resource budget.";
 
 fn error(message: impl std::fmt::Display) -> FsError {
     FsError::from_io(
@@ -44,9 +46,7 @@ pub(crate) fn encode_uris(files: &FileClipboard) -> Result<Vec<u8>, FsError> {
                 ]);
             }
             if bytes.len() > MAX_FILE_CLIPBOARD_BYTES - 8 {
-                return Err(error(
-                    "Encoded file URIs exceed their 4 MiB resource budget.",
-                ));
+                return Err(error(ENCODED_TOO_LARGE));
             }
         }
         bytes.extend_from_slice(b"\r\n");

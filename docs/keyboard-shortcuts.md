@@ -128,7 +128,7 @@ switching panels shows the other panel in its place.
 | F4 | Edit | Sort by extension | New file | Exit | — |
 | F5 | Copy | Sort by modified time | — | — | — |
 | F6 | Move | Sort by size | — | — | — |
-| F7 | Create directory | Filename case | — | Find | — |
+| F7 | Create folder | Filename case | — | Find | — |
 | F8 | Trash | Checksums | Permanent delete | — | — |
 | F9 | User menu | Refresh | — | — | — |
 | F10 | Main menu | Compare directories | — | — | Directory sizes |

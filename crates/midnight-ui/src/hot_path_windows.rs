@@ -64,7 +64,7 @@ pub(crate) fn install(
         let Some(location) = location else {
             state.borrow_mut().desktop.inform(
                 "Hot Paths",
-                "Wait for Network navigation to finish before saving this location.".into(),
+                "Wait for the network location to finish opening before saving it.".into(),
             );
             crate::refresh(&main, &state.borrow());
             return;

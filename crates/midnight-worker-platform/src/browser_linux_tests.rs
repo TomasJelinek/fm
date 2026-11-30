@@ -69,3 +69,44 @@ fn browser_temporary_is_short_private_and_retained_until_tree_reaping() {
         "owned browser temporary tree must be cleaned"
     );
 }
+
+/// The session folder's cache base may be reached through a link (a linked `~/.cache`,
+/// `/home` linked to `/var/home`): the link is resolved before the private walk, which
+/// follows none. An empty or relative `XDG_CACHE_HOME` falls back to `$HOME/.cache`.
+#[test]
+fn the_profile_parent_resolves_a_linked_cache_base_and_ignores_an_unusable_variable() {
+    use std::{ffi::OsString, path::Path};
+    let root = tempfile::tempdir().unwrap();
+    let real = root.path().join("real-cache");
+    fs::create_dir(&real).unwrap();
+    let link = root.path().join("linked-cache");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let variables = |cache: Option<&Path>, home: &str| {
+        let cache = cache.map(|path| path.as_os_str().to_owned());
+        let home = OsString::from(home);
+        move |name: &str| match name {
+            "XDG_CACHE_HOME" => cache.clone(),
+            "HOME" => Some(home.clone()),
+            _ => None,
+        }
+    };
+    let canonical = |path: &Path| fs::canonicalize(path).ok();
+    let parent = super::profile_parent_from(variables(Some(&link), "/h"), canonical).unwrap();
+    assert_eq!(
+        parent,
+        fs::canonicalize(&real)
+            .unwrap()
+            .join("midnight-explorer/web-viewer-sessions")
+    );
+    let store = crate::store::PrivateStore::open(&parent);
+    assert!(store.is_ok(), "{:?}", store.err());
+    for unusable in ["", "relative/cache"] {
+        let parent =
+            super::profile_parent_from(variables(Some(Path::new(unusable)), "/h"), |_| None)
+                .unwrap();
+        assert_eq!(
+            parent,
+            Path::new("/h/.cache/midnight-explorer/web-viewer-sessions")
+        );
+    }
+}

@@ -107,17 +107,23 @@ impl ElevatedDirectoryService for ElevatedDirectories {
         let checked = midnight_plugin_host::installed_executable()
             .map_err(io::Error::other)
             .and_then(|executable| authorization_beside(&executable, self.shipped.as_ref()));
+        // A refusal that the user can fix while the application runs (a folder made
+        // writable by a umask) is checked again next time, so the fix takes effect at once.
         let definite = checked.as_ref().is_err_and(|error| {
-            refusal_cause(error).is_some()
-                || matches!(
-                    error.kind(),
-                    io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
-                )
+            refusal_fix(error).is_none()
+                && (refusal_cause(error).is_some()
+                    || matches!(
+                        error.kind(),
+                        io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
+                    ))
         });
         let availability = match checked {
             Ok(()) => ElevationAvailability::Available,
             Err(error) => ElevationAvailability::Unavailable {
-                reason: unavailable_reason(refusal_cause(&error), self.shipped.is_some()),
+                reason: with_fix(
+                    unavailable_reason(refusal_cause(&error), self.shipped.is_some()),
+                    refusal_fix(&error),
+                ),
                 details: error.to_string(),
             },
         };
@@ -167,12 +173,18 @@ pub(crate) enum Cause {
     /// The system offers no trusted authorization program (Linux pkexec).
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     System,
+    /// Running from an AppImage: its files are on a temporary user mount that root does not
+    /// own, so the package ships no helper there.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    AppImage,
 }
 
 #[derive(Debug)]
 struct Refusal {
     cause: Cause,
     message: String,
+    /// A command that removes the refusal's reason, for the user to run.
+    fix: Option<String>,
 }
 impl fmt::Display for Refusal {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -183,7 +195,45 @@ impl std::error::Error for Refusal {}
 
 /// A refusal whose text is `message` and whose cause the availability check reports.
 pub(crate) fn refusal(kind: io::ErrorKind, cause: Cause, message: String) -> io::Error {
-    io::Error::new(kind, Refusal { cause, message })
+    io::Error::new(
+        kind,
+        Refusal {
+            cause,
+            message,
+            fix: None,
+        },
+    )
+}
+/// A refusal that the command `fix` removes, such as `chmod go-w` on a folder that other
+/// accounts may change.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn refusal_with_fix(
+    kind: io::ErrorKind,
+    cause: Cause,
+    message: String,
+    fix: String,
+) -> io::Error {
+    io::Error::new(
+        kind,
+        Refusal {
+            cause,
+            message,
+            fix: Some(fix),
+        },
+    )
+}
+fn refusal_fix(error: &io::Error) -> Option<String> {
+    error
+        .get_ref()?
+        .downcast_ref::<Refusal>()
+        .and_then(|refusal| refusal.fix.clone())
+}
+/// `reason` followed by the command that removes it, when there is one.
+fn with_fix(reason: String, fix: Option<String>) -> String {
+    match fix {
+        Some(fix) => format!("{reason} To fix it now, run {fix} in a terminal and try again."),
+        None => reason,
+    }
 }
 fn refusal_cause(error: &io::Error) -> Option<Cause> {
     error
@@ -214,6 +264,14 @@ fn unavailable_reason(cause: Option<Cause>, shipped: bool) -> String {
             return format!(
                 "Opening it needs {permission} permission, which this system cannot ask for: \
                  the polkit program pkexec is missing or not owned by root."
+            );
+        }
+        Some(Cause::AppImage) => {
+            return format!(
+                "Opening it needs {permission} permission, which an AppImage cannot ask for: \
+                 its files are on a temporary mount that {administrators} does not own. Install \
+                 the .deb or .rpm package (or the release archive in /opt/midnight-explorer) \
+                 to use Retry with authorization."
             );
         }
         Some(Cause::Missing) => format!(
@@ -306,11 +364,45 @@ pub(crate) fn trusted_helper(shipped: Option<&HelperDigest>) -> io::Result<PathB
     helper_beside(&executable, shipped)
 }
 /// Apply that policy to the helper beside `executable`.
+/// Whether `executable` runs from an AppImage: the AppImage runtime sets `APPIMAGE` (the
+/// image file) and `APPDIR` (its mount), and the executable lies inside that mount.
+#[cfg(target_os = "linux")]
+fn in_appimage(
+    executable: &Path,
+    appimage: Option<&std::ffi::OsStr>,
+    appdir: Option<&std::ffi::OsStr>,
+) -> bool {
+    match (appimage, appdir) {
+        (Some(image), Some(dir)) if !image.is_empty() && !dir.is_empty() => {
+            executable.starts_with(dir)
+        }
+        _ => false,
+    }
+}
+
 fn helper_beside(executable: &Path, shipped: Option<&HelperDigest>) -> io::Result<PathBuf> {
     let parent = executable
         .parent()
         .ok_or_else(|| protocol::invalid("Missing installation"))?;
     let helper = parent.join(HELPER);
+    #[cfg(target_os = "linux")]
+    if in_appimage(
+        executable,
+        std::env::var_os("APPIMAGE").as_deref(),
+        std::env::var_os("APPDIR").as_deref(),
+    ) {
+        // The variables only ever refuse: a forged pair cannot make anything trusted.
+        return Err(refusal(
+            io::ErrorKind::Unsupported,
+            Cause::AppImage,
+            format!(
+                "Midnight Explorer runs from an AppImage mounted at {}; the authorization \
+                 helper is not shipped there. {}",
+                parent.display(),
+                requirement(shipped.is_some())
+            ),
+        ));
+    }
     for component in helper.ancestors() {
         let metadata = match std::fs::symlink_metadata(component) {
             Ok(metadata) => metadata,
@@ -357,6 +449,21 @@ fn helper_beside(executable: &Path, shipped: Option<&HelperDigest>) -> io::Resul
     native::protected_helper(&helper, shipped)?;
     Ok(helper)
 }
+/// Whether this process may not read `path` for lack of permission (Linux: the kernel's
+/// access check with the effective identity; a missing file or any other failure is not a
+/// denial). Only such a denial is worth asking an authorization about. False elsewhere.
+pub fn read_denied(path: &Path) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        native::read_denied(path)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = path;
+        false
+    }
+}
+
 pub(crate) fn cancelled() -> io::Error {
     io::Error::new(
         io::ErrorKind::Interrupted,
@@ -448,11 +555,11 @@ mod tests {
         }
     }
 
-    /// A test installation in the build directory: the executable and the helper as the
-    /// current user created them. The build folder inherits write access for other accounts
-    /// on its drive (on Linux it is user-owned and the helper is no root-owned file there
-    /// either), so the retry is unavailable, and the notice says why without starting
-    /// anything.
+    /// A test installation in a folder that other accounts can change: the executable and
+    /// the helper as the current user created them (on Windows the build folder inherits
+    /// write access for other accounts on its drive; on Linux the test makes its folder
+    /// writable by everyone), so the retry is unavailable, and the notice says why without
+    /// starting anything.
     #[test]
     fn availability_of_a_test_installation_names_the_refusal() {
         let root = tempfile::tempdir().unwrap();
@@ -468,6 +575,9 @@ mod tests {
         {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o700)).unwrap();
+            // Writable by other accounts whatever the machine's own temporary folder is:
+            // a private build tree would otherwise make this a valid per-user installation.
+            std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o777)).unwrap();
         }
         let shipped: HelperDigest = Sha256::digest(b"test helper").into();
         for digest in [None, Some(&shipped)] {
@@ -527,6 +637,79 @@ mod tests {
             reason.contains("not the one this version shipped with"),
             "{reason}"
         );
+    }
+
+    /// An AppImage names itself instead of a missing helper: reinstalling would not help.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_appimage_explains_why_it_cannot_ask_for_root() {
+        use std::ffi::OsStr;
+        let executable = Path::new("/tmp/.mount_MidnigAbC123/usr/bin/midnight-explorer");
+        let image = Some(OsStr::new("/home/me/Midnight.AppImage"));
+        let mount = Some(OsStr::new("/tmp/.mount_MidnigAbC123"));
+        assert!(in_appimage(executable, image, mount));
+        assert!(!in_appimage(executable, None, mount));
+        assert!(!in_appimage(executable, image, None));
+        assert!(!in_appimage(
+            executable,
+            image,
+            Some(OsStr::new("/elsewhere"))
+        ));
+        assert!(!in_appimage(
+            Path::new("/opt/midnight-explorer/midnight-explorer"),
+            image,
+            mount
+        ));
+        let reason = unavailable_reason(Some(Cause::AppImage), true);
+        assert!(reason.contains("an AppImage cannot ask for"), "{reason}");
+        assert!(reason.contains(".deb or .rpm package"), "{reason}");
+        assert!(!reason.contains("Reinstall"), "{reason}");
+    }
+
+    /// The user's case: a per-user installation whose folder a umask of 0002 left writable
+    /// by the user's group. The notice names the exact command that fixes it, and the answer
+    /// is not remembered, so the retry is offered as soon as the folder is fixed.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_group_writable_installation_folder_names_the_command_that_fixes_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("it's app");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o775)).unwrap();
+        let helper = folder.join(HELPER);
+        std::fs::write(&helper, b"test helper").unwrap();
+        std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let shipped: HelperDigest = Sha256::digest(b"test helper").into();
+        let error =
+            authorization_beside(&folder.join("midnight-explorer"), Some(&shipped)).unwrap_err();
+        assert_eq!(refusal_cause(&error), Some(Cause::Location), "{error}");
+        let fix = refusal_fix(&error).expect("a fix command");
+        let quoted = folder.display().to_string().replace('\'', "'\\''");
+        assert_eq!(fix, format!("chmod go-w '{quoted}'"));
+        let reason = with_fix(unavailable_reason(refusal_cause(&error), true), Some(fix));
+        assert!(
+            reason.contains("other accounts on this computer"),
+            "{reason}"
+        );
+        assert!(
+            reason.ends_with(&format!(
+                "To fix it now, run chmod go-w '{quoted}' in a terminal and try again."
+            )),
+            "{reason}"
+        );
+        // After the fix the folder passes this check (other checks, such as root ownership
+        // of the temporary folder's ancestors, may still refuse it, but not for this folder).
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let after = authorization_beside(&folder.join("midnight-explorer"), Some(&shipped));
+        if let Err(error) = after {
+            assert!(
+                !error
+                    .to_string()
+                    .contains(&format!("{} is", folder.display())),
+                "{error}"
+            );
+        }
     }
 
     #[test]

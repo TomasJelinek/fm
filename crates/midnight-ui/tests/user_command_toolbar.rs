@@ -159,7 +159,7 @@ fn overflowing_toolbar_keeps_minimum_window_and_reveals_later_command_icons() {
     // Compact windows expose the shared popup instead of the separate row.
     // shared_toolbar's tiny-window test exercises reachability, execution and pane capture.
     assert!(
-        modeless::accessible_item(&native, AccessibleRole::Button, "Custom commands").is_some()
+        modeless::accessible_item(&native, AccessibleRole::Button, "Custom Commands").is_some()
     );
     assert!(
         modeless::accessible_item(&native, AccessibleRole::Button, "Custom command 1").is_none()

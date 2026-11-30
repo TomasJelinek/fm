@@ -38,7 +38,10 @@ special entries are skipped; a Windows volume mount point is a directory link an
 skipped as links are. Include subfolders walks every level, however deep, without
 recursion: the walk keeps a stack of the open folders on its way down. A folder reached
 again (another target, or a link that is followed in a projected tree) is recognized by
-its native identity and walked once, so a walk always ends. A subfolder that cannot be
+its native identity and walked once, so a walk always ends. A subfolder left out without
+Include subfolders does not count as reached: when it is also a target of its own (a
+tree selection of `A` and `A/B`), it still contributes its files
+(`checksum_worker.rs`). A subfolder that cannot be
 read is its own error row and the run goes on (it ends Incomplete). Rows keep the
 walk's order: each folder's entries as the filesystem lists them (NTFS by name; ext4
 in its hash order), subfolders where they occur; they are not sorted again.

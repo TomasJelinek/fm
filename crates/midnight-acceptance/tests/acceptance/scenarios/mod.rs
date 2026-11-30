@@ -374,7 +374,7 @@ pub fn all() -> &'static [Scenario] {
                 name: "files_transfer_errors",
                 isolation: crate::Isolation::Parallel,
                 area: "transfers",
-                summary: "Copy/Move errors: Retry after fixing a read-only destination or unreadable file, Skip all this error type, Cancel job, Skip of an unreadable folder, Retry of a refused Move, Decide later and Resolve, Merge all folders, error windows, another filesystem.",
+                summary: "Copy/Move errors: Retry after fixing a read-only destination or unreadable file, Skip all errors of this kind, Cancel job, Skip of an unreadable folder, Retry of a refused Move, Decide later and Resolve, Merge all folders, error windows, another filesystem.",
                 run: files_errors::transfer_errors,
                 timeout: minutes(10),
             },

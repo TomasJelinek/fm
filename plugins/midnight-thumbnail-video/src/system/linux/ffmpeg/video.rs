@@ -5,6 +5,7 @@ use super::{
     SWS_BILINEAR, SWS_CS_ITU601, SWS_CS_ITU709, Selected, field, input::Stream, set_field,
 };
 use crate::{
+    decode_budget::DecodeBudget,
     media::{Codec, Frame, Metadata, NoDecoder, OutputBounds, Tried, output_length},
     system::linux::picture::{self, Colour},
 };
@@ -15,7 +16,7 @@ use std::{
 
 /// Decoded pixels may not exceed this many (32 Mi), as in the bundled profile.
 const MAX_SOURCE_PIXELS: u64 = 32 * 1024 * 1024;
-/// Packets or decoder steps one call may take, including skipped preroll.
+/// Packets or decoder steps one thumbnail may take, including skipped preroll.
 const STEPS: usize = 4096;
 
 /// An opened decoder for one stream, with its frames, packet and cached scaler.
@@ -527,11 +528,17 @@ impl<'s> Video<'s> {
     }
 
     fn next_inner(&mut self) -> io::Result<Option<Frame>> {
-        for _ in 0..STEPS {
+        // Bytes and frames, not steps: a seek far into a long group of pictures decodes
+        // every frame from the key frame before the target within one pull.
+        let mut budget = DecodeBudget::default();
+        let mut read_bytes = self.input.read_bytes();
+        loop {
+            budget.step()?;
             let status = self.decoder.receive();
             if status == 0 {
                 let time = self.presentation_time()?;
                 if time < self.minimum_time {
+                    budget.skip()?;
                     continue;
                 }
                 let pixels = self.decoder.pixels(self.bounds, self.rotation)?;
@@ -575,14 +582,17 @@ impl<'s> Video<'s> {
                 }
                 continue;
             }
-            match self.input.read(self.decoder.packet)? {
+            let read = self.input.read(self.decoder.packet)?;
+            let now = self.input.read_bytes();
+            budget.read(now - read_bytes)?;
+            read_bytes = now;
+            match read {
                 0 if self.decoder.packet_stream() == Some(self.stream.index) => self.pending = true,
                 0 => self.decoder.unref_packet(),
                 AVERROR_EOF => self.phase = Phase::Draining,
                 _ => return Err(io::Error::other("Video demuxing failed")),
             }
         }
-        Err(io::Error::other("Video decode work budget exhausted"))
     }
 
     fn presentation_time(&self) -> io::Result<i64> {

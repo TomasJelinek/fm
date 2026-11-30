@@ -265,6 +265,34 @@ fn msiexec_installs_in_the_copys_scope_and_folder_without_restarting_windows() {
     assert!(installer::msiexec_command(&quoted).is_err());
 }
 
+/// `INSTALLDIR` never ends in a backslash before its closing quote, and a drive's root
+/// keeps its backslash: `C:` alone would name the drive's current folder.
+#[test]
+fn msiexec_keeps_a_drive_roots_backslash_and_no_folders_trailing_separator() {
+    let installed = |folder: &str| {
+        let mut request = request(Path::new(r"C:\Users\me"), Scope::Machine);
+        request.folder = PathBuf::from(folder);
+        let parameters = installer::msiexec_command(&request).unwrap().parameters;
+        parameters
+            .split_once("INSTALLDIR=")
+            .map(|(_, folder)| folder.to_owned())
+            .unwrap()
+    };
+    for (folder, expected) in [
+        (r"D:\", r"D:\"),
+        (r"D:\\", r"D:\"),
+        (r"\\?\D:\", r"\\?\D:\"),
+        (
+            r"D:\Apps\Midnight Explorer\",
+            r#""D:\Apps\Midnight Explorer""#,
+        ),
+        (r"D:\Apps\", r#""D:\Apps""#),
+        (r"\\server\share\", r#""\\server\share""#),
+    ] {
+        assert_eq!(installed(folder), expected, "{folder}");
+    }
+}
+
 #[test]
 fn the_request_travels_as_arguments() {
     let root = if cfg!(windows) {

@@ -273,6 +273,23 @@ fn quoted(path: &Path) -> Result<String, String> {
     Ok(format!("\"{text}\""))
 }
 
+/// The `INSTALLDIR` value for `folder`: quoted without its trailing separators, because
+/// a backslash before the closing quote would escape it. A drive's root keeps its
+/// backslash (`C:` alone names the drive's current folder) and needs no quotes: it holds
+/// no space.
+fn install_folder(folder: &Path) -> Result<String, String> {
+    let text = folder
+        .to_str()
+        .map(|text| text.trim_end_matches(['\\', '/']))
+        .ok_or_else(|| {
+            "The installation folder cannot be passed to Windows Installer.".to_owned()
+        })?;
+    if text.ends_with(':') && !text.contains(|unit: char| unit == '"' || unit.is_whitespace()) {
+        return Ok(format!("{text}\\"));
+    }
+    quoted(Path::new(text))
+}
+
 /// The `msiexec` command for `request`. `/passive` shows Windows Installer's progress
 /// window and asks nothing; `/norestart` never restarts Windows (a needed restart is
 /// reported as 3010). The scope matches the installed copy's, so the MSI's major upgrade
@@ -281,13 +298,7 @@ fn quoted(path: &Path) -> Result<String, String> {
 /// process must not write to a path that the user's programs can redirect.
 pub fn msiexec_command(request: &InstallRequest) -> Result<MsiCommand, String> {
     let package = quoted(&request.package)?;
-    let folder = request
-        .folder
-        .to_str()
-        .map(|text| text.trim_end_matches(['\\', '/']))
-        .map(Path::new)
-        .ok_or_else(|| "The installation folder cannot be passed to Windows Installer.".to_owned())
-        .and_then(quoted)?;
+    let folder = install_folder(&request.folder)?;
     let parameters = match request.scope {
         Scope::User => format!(
             "/i {package} /passive /norestart /l*v {} ALLUSERS=2 MSIINSTALLPERUSER=1 INSTALLDIR={folder}",
@@ -536,7 +547,7 @@ pub fn instance_lock_path(private_folder: &Path, folder: &Path) -> PathBuf {
 fn open_lock(private_folder: &Path, folder: &Path) -> io::Result<File> {
     let path = instance_lock_path(private_folder, folder);
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
+        crate::platform::create_folders(parent, crate::PRIVATE_FOLDER)?;
     }
     OpenOptions::new()
         .read(true)
@@ -596,7 +607,7 @@ pub fn prepare(
     }
     let helper_folder = private_folder.join(HELPER_FOLDER);
     remove_tree(&helper_folder)?;
-    fs::create_dir_all(&helper_folder)?;
+    crate::platform::create_folders(&helper_folder, crate::PRIVATE_FOLDER)?;
     let helper = helper_folder.join(
         current_executable
             .file_name()

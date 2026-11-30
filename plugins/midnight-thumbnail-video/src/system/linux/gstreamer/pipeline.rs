@@ -13,6 +13,7 @@ use super::{
     Gstreamer,
     api::{self, Api, MapInfo, Value},
     codec,
+    queue::{self, Queue},
 };
 use crate::{
     media::{Codec, OutputBounds},
@@ -21,7 +22,6 @@ use crate::{
 use midnight_thumbnail_sdk::ReadSeek;
 use std::{
     cell::{Cell, RefCell},
-    collections::VecDeque,
     ffi::{CStr, CString, c_char, c_int, c_void},
     io::{self, SeekFrom},
     panic::{AssertUnwindSafe, catch_unwind},
@@ -76,7 +76,9 @@ struct State {
     audio: Option<Discovered>,
     no_more_pads: bool,
     linked: bool,
-    queue: VecDeque<Output>,
+    queue: Queue,
+    /// Video output earlier than this stream time is dropped before it is copied.
+    minimum_nanos: u64,
     sink_eos: bool,
     error: Option<io::Error>,
     segment: *mut c_void,
@@ -162,7 +164,15 @@ impl<'s> Pipeline<'s> {
         let api = &gst.api;
         source.seek(SeekFrom::Start(0))?;
         let mut head = vec![0; TYPEFIND_BYTES.min(length as usize)];
-        read_fully(&mut *source, &mut head)?;
+        // A source shorter than its captured length (truncated since): typefind and the
+        // cache see only the bytes that were read, never the buffer's zero fill.
+        let read = read_fully(&mut *source, &mut head)?;
+        if read == 0 && length > 0 {
+            return Err(
+                io::Error::new(io::ErrorKind::UnexpectedEof, "Video source is empty").into(),
+            );
+        }
+        head.truncate(read);
         // SAFETY: typefind reads the bytes of `head` only; the caps are owned here.
         let caps = unsafe {
             let mut probability = 0;
@@ -214,7 +224,8 @@ impl<'s> Pipeline<'s> {
                 audio: None,
                 no_more_pads: false,
                 linked: false,
-                queue: VecDeque::new(),
+                queue: Queue::default(),
+                minimum_nanos: 0,
                 sink_eos: false,
                 error: None,
                 segment: ptr::null_mut(),
@@ -441,6 +452,13 @@ impl<'s> Pipeline<'s> {
         Ok(())
     }
 
+    /// Drop decoded output earlier than `nanos` of stream time before it is copied or
+    /// queued, until the next call. Playback sets it to its seek target.
+    pub(super) fn set_minimum(&mut self, nanos: u64) {
+        let mut state = self.shared.state.borrow_mut();
+        state.minimum_nanos = nanos;
+    }
+
     /// Push the next part of the source, or the end of stream once.
     fn pump(&mut self) -> io::Result<Pumped> {
         let api = self.api;
@@ -495,7 +513,7 @@ impl<'s> Pipeline<'s> {
         }
         let start = self.read_at(position)?;
         let count = (self.cache.len() - start).min(self.push);
-        let queued_before = self.shared.state.borrow().queue.len();
+        self.shared.state.borrow_mut().queue.take_offered();
         // SAFETY: a new buffer filled with `count` source bytes; gst_pad_push takes it.
         let flow = unsafe {
             let buffer = (api.gst_buffer_new_allocate)(ptr::null_mut(), count, ptr::null_mut());
@@ -518,14 +536,8 @@ impl<'s> Pipeline<'s> {
             state.position = position + count as u64;
         }
         // Keep each push to a few frames: decoded frames wait as RGBA until consumed.
-        let produced = state.queue.len().saturating_sub(queued_before);
-        self.push = if produced > 2 {
-            (self.push / 4).max(MIN_PUSH)
-        } else if produced == 0 {
-            (self.push * 2).min(MAX_PUSH)
-        } else {
-            self.push
-        };
+        let produced = state.queue.take_offered();
+        self.push = queue::next_push(self.push, count, produced, MIN_PUSH, MAX_PUSH);
         match flow {
             api::GST_FLOW_OK | api::GST_FLOW_NOT_LINKED | api::GST_FLOW_FLUSHING => {
                 Ok(Pumped::Pushed(count))
@@ -1286,7 +1298,10 @@ unsafe extern "C" fn output_chain(pad: *mut c_void, _: *mut c_void, buffer: *mut
         unsafe { (api.gst_mini_object_unref)(buffer) };
         match output {
             Ok(Some(output)) => {
-                shared.state.borrow_mut().queue.push_back(output);
+                // Past its byte bound the queue drops the output: the frame is skipped rather
+                // than the helper exceeding its memory limit. Pushes then shrink to the
+                // observed bytes per output, so this is rare.
+                shared.state.borrow_mut().queue.offer(output);
                 api::GST_FLOW_OK
             }
             Ok(None) => api::GST_FLOW_OK,
@@ -1332,7 +1347,8 @@ unsafe fn take_output(shared: &Shared, buffer: *mut c_void) -> io::Result<Option
     }
     // SAFETY: our copy of the current segment.
     let nanos = unsafe { (api.gst_segment_to_stream_time)(segment, api::GST_FORMAT_TIME, pts) };
-    if nanos == api::GST_CLOCK_TIME_NONE {
+    if nanos == api::GST_CLOCK_TIME_NONE || nanos < shared.state.borrow().minimum_nanos {
+        // Outside the segment, or before the playback seek target: dropped uncopied.
         return Ok(None);
     }
     let mut map = MapInfo::empty();

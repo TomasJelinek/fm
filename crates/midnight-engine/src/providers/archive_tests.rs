@@ -634,6 +634,66 @@ fn a_folder_of_more_than_100000_members_lists_completely() {
 }
 
 #[test]
+fn a_folder_of_360000_files_probes_and_lists_its_folders_within_the_ledger() {
+    use crate::providers::{FilesystemProvider, OpenedLocation, ProviderRegistry};
+    use midnight_core::{ProviderId, StoredLocation};
+    struct Captured(ArchiveLocation);
+    impl FilesystemProvider for Captured {
+        fn resolve(
+            &self,
+            _: &StoredLocation,
+            cancel: &Cancellation,
+        ) -> Result<OpenedLocation, ProviderError> {
+            captured_archive(&self.0, cancel)
+        }
+    }
+    // The probe's token ledger (32 MiB, about 96 bytes a token) once charged every
+    // file of the folder, so a folder of about 350,000 files and no subfolders
+    // probed as resource-limited.
+    const FILES: u64 = 360_000;
+    let (location, state) = fixture(19, 1);
+    let mut rows: Vec<_> = (2..FILES + 2)
+        .map(|entry| node(19, entry, 1, EntryKind::File))
+        .collect();
+    state.rows.lock().unwrap().insert(1, rows.clone());
+    let registry = ProviderRegistry::default();
+    let address = StoredLocation::new(
+        ProviderId::new("test.archive.files").unwrap(),
+        std::num::NonZeroU32::MIN,
+        Arc::from([]),
+    );
+    registry
+        .register(address.provider().clone(), Arc::new(Captured(location)))
+        .unwrap();
+    let mount = registry
+        .resolve(&address, &Cancellation::default())
+        .unwrap();
+    let cancel = Cancellation::default();
+    assert_eq!(mount.has_folders(mount.root(), &cancel), Ok(false));
+    assert!(
+        mount
+            .list_folders(mount.root(), &cancel, 10)
+            .unwrap()
+            .is_empty()
+    );
+    // A folder after all the files is found, and is the only row listed.
+    rows.push(node(19, FILES + 2, 1, EntryKind::Directory));
+    state.rows.lock().unwrap().insert(1, rows);
+    assert_eq!(mount.has_folders(mount.root(), &cancel), Ok(true));
+    let folders = mount.list_folders(mount.root(), &cancel, 10).unwrap();
+    assert_eq!(folders.len(), 1);
+    assert_eq!(folders[0].entry.kind, EntryKind::Directory);
+    // Files still pass validation: a file that turns into a folder is refused.
+    let mut changed = node(19, 2, 1, EntryKind::Directory);
+    changed.size = None;
+    state.rows.lock().unwrap().insert(1, vec![changed]);
+    assert!(matches!(
+        mount.list_folders(mount.root(), &cancel, 10),
+        Err(ProviderError::InvalidResponse(_))
+    ));
+}
+
+#[test]
 fn a_folder_with_more_than_8_mib_of_names_lists_completely() {
     // 65 members whose raw names and labels take 64 KiB each: 8 MiB and 128 KiB.
     let (location, state) = fixture(17, 1);

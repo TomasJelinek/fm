@@ -145,7 +145,9 @@ how much text it holds. An empty file copies empty text.
 ## Opening a viewer window
 
 `ViewerWindows` keeps at most one viewer component built ahead of the next opening, and
-none while Slint skips its adapter check (below).
+none while Slint skips its adapter check (below). The application builds none in a Wayland
+session either: there winit creates the component's xdg_toplevel with it, and the desktop
+lists that never-shown window (GNOME's dock showed two windows for one).
 - It is built on the UI thread after `prepare_spare_window` (the application calls it
   when it installs its viewers) and after each opening takes it, once the application is
   idle:
@@ -156,8 +158,8 @@ none while Slint skips its adapter check (below).
     main window to be shown and not minimized.
 
   It retries at least every 0.5 s, 40 times at most, then waits for the next opening.
-- It owns no native window, surface, engine session or helper process until an opening
-  shows it. `release_spare_window` drops it and stops refilling; the application calls
+- It owns no surface, engine session or helper process until an opening shows it (and,
+  outside Wayland, no mapped native window). `release_spare_window` drops it and stops refilling; the application calls
   it on exit.
 - Why: creating a component creates its window renderer. Slint's winit backend then
   enumerates every graphics adapter to check for a GPU, even with the application's

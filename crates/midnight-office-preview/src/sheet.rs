@@ -88,6 +88,8 @@ pub(crate) fn load(
     let mut omitted = false;
     let mut previous = None;
     let mut row_number = None;
+    // The row of the current `<row>`: its `r`, or the row after the previous one.
+    let mut row_index = 0u32;
     let mut text_bytes = 0usize;
     let mut sheet_data = false;
     loop {
@@ -120,7 +122,15 @@ pub(crate) fn load(
                                     .map_err(|_| OfficeError::Malformed("row coordinate"))
                             })
                             .transpose()?;
-                        if row_number.is_some_and(|r| r == 0 || r > 1_048_576) {
+                        // `r` is optional (ECMA-376 CT_Row): a row without it follows the
+                        // previous row, or the last cell seen.
+                        row_index = match row_number {
+                            Some(r) => r,
+                            None => previous
+                                .map_or(row_index, |(r, _): (u32, u16)| r.max(row_index))
+                                .saturating_add(1),
+                        };
+                        if row_index == 0 || row_index > 1_048_576 {
                             return Err(OfficeError::Malformed("row outside worksheet"));
                         }
                     }
@@ -128,7 +138,20 @@ pub(crate) fn load(
                         if pending.is_some() {
                             return Err(OfficeError::Malformed("worksheet cell structure"));
                         }
-                        let (row, column) = coordinate(element.required("r")?)?;
+                        let (row, column) = match element.attr("r") {
+                            Some(r) => coordinate(r)?,
+                            // `r` is optional (ECMA-376 CT_Cell): the cell follows the
+                            // previous cell of its row, or starts the row in column A.
+                            None => match previous {
+                                Some((r, c)) if r == row_index => (
+                                    row_index,
+                                    c.checked_add(1).filter(|c| *c <= 16_384).ok_or(
+                                        OfficeError::Malformed("cell outside XLSX coordinates"),
+                                    )?,
+                                ),
+                                _ => (row_index, 1),
+                            },
+                        };
                         if row_number.is_some_and(|r| r != row)
                             || previous.is_some_and(|value| value >= (row, column))
                         {

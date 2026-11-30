@@ -67,6 +67,7 @@ mod tests {
         assert_eq!(destination(1, 11, 0, 10, 4, 3), Some(0));
         assert_eq!(destination(1, 5, 8, 10, 4, 3), Some(9));
         assert_eq!(destination(0, 3, 2, 10, 1, 20), None);
+        assert_eq!(destination(0, 5, 2, 10, 1, 20), None);
         assert_eq!(destination(2, 8, 2, 10, 1, 20), None);
         assert_eq!(destination(1, 3, 0, 0, 0, 0), None);
         assert_eq!(destination(2, 3, 0, 10, 0, 0), Some(1));

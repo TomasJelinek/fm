@@ -157,9 +157,12 @@ pub struct ViewerWindows {
 /// input to any of its windows for `SPARE_QUIET` (`note_user_input_event`), no viewer
 /// opening or moving, and the application's gate (its main window shown and not
 /// minimized) open. Otherwise it tries again later, at most `SPARE_ATTEMPTS` times
-/// until the next opening. It is a component only: no native window, surface, backend
-/// session or helper process exists until an opening shows it. `release_spare_window`
-/// drops it and stops refilling.
+/// until the next opening. It is a component only: no surface, backend session or helper
+/// process exists until an opening shows it. Its native window may exist already: under
+/// Wayland, winit creates the window's xdg_toplevel with the component, and the desktop
+/// lists it (GNOME's dock counts a second window), so the application builds no spare in
+/// a Wayland session (`midnight-explorer` `viewers.rs`). `release_spare_window` drops it
+/// and stops refilling.
 ///
 /// When Slint skips that check (`SLINT_WGPU_CPU`, which the application sets on Windows
 /// while it shares one hardware device), a component is built in about 0.1 ms (1.6 ms the

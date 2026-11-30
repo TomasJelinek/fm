@@ -45,7 +45,8 @@ component CommandRow inherits Rectangle {
     height: Theme.control-height;
     background: root.command.selected ? Theme.selected-background : area.has-hover ? Theme.hover : Theme.pane-background;
     accessible-role: list-item; accessible-label: root.command.label; accessible-value: root.command.id;
-    accessible-checkable: true; accessible-checked: root.command.selected;
+    // The command the editor below acts on is the list's selected item, not a check box.
+    accessible-item-selectable: true; accessible-item-selected: root.command.selected;
     accessible-action-default => { root.select(); }
     HorizontalLayout {
         padding-left: 8px; padding-right: 8px; spacing: 8px;
@@ -106,8 +107,8 @@ export component KeyboardEditor inherits VerticalLayout {
                 x: 1px; y: 1px; width: parent.width - 2px; height: parent.height - 2px;
                 accessible-label: "Commands"; accessible-item-count: KeyboardEditorView.commands.length;
                 changed visible-height => { root.reveal-selection(); }
-                for command in KeyboardEditorView.commands : CommandRow {
-                    width: commands.visible-width; command: command;
+                for command[index] in KeyboardEditorView.commands : CommandRow {
+                    width: commands.visible-width; command: command; accessible-item-index: index;
                     select => { command-focus.focus(); KeyboardEditorView.select(command.id); }
                 }
             }

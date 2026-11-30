@@ -137,7 +137,7 @@ impl Presenter {
                         PathPickerKind::Program
                     },
                     if directory {
-                        "Choose comparator working directory"
+                        "Choose comparator working folder"
                     } else {
                         "Choose comparator program"
                     },
@@ -170,7 +170,7 @@ impl Presenter {
                     if target == Target::Editor {
                         "Choose editor"
                     } else {
-                        "Choose editor working directory"
+                        "Choose editor working folder"
                     },
                     initial,
                     self.editor.revision,
@@ -229,7 +229,7 @@ impl Presenter {
                     ),
                     Target::WorkingDirectory => (
                         PathPickerKind::Directory,
-                        "Choose initial directory",
+                        "Choose working folder",
                         UserCommandTemplate::parse(&draft.working_directory)
                             .ok()
                             .and_then(|template| {

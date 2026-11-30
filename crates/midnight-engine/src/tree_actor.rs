@@ -538,6 +538,9 @@ impl Session {
         Ok(())
     }
 
+    /// The current projection and selection. Reading them sends nothing, so a
+    /// recursive batch's publication stays due (`take_recursive_publication`);
+    /// a publication that is sent is made by [`Session::publish`].
     pub(crate) fn publication(&mut self) -> Result<TreePublication, ProviderError> {
         let publication = TreePublication::new(
             self.projection.clone(),
@@ -547,6 +550,13 @@ impl Session {
         .map_err(|message| ProviderError::Failed(message.into()))?;
         // Publishing the initial empty selection establishes revision zero too.
         self.selection_seeded = true;
+        Ok(publication)
+    }
+
+    /// The publication to send as `Published`: it shows the current projection,
+    /// so it includes a recursive batch's publication that was still due.
+    pub(crate) fn publish(&mut self) -> Result<TreePublication, ProviderError> {
+        let publication = self.publication()?;
         self.recursive_publication = false;
         Ok(publication)
     }

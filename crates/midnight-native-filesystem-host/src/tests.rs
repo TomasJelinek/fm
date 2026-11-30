@@ -130,6 +130,44 @@ fn stopping_listing_closes_cursor_before_mount_and_preserves_native_name() {
     ));
 }
 
+/// A faulty plugin that answers ListNext with another cursor (another panel's live listing
+/// of the same instance) fails this listing without closing that cursor: only the
+/// listing's own cursor is closed, once, before its mount.
+#[test]
+fn a_page_naming_another_cursor_fails_without_closing_that_cursor() {
+    let (host, fake) = fixture(vec![
+        resolve_directory(),
+        Response::Page {
+            cursor: 7,
+            page: 0,
+            done: false,
+            entries: vec![node()],
+        },
+        Response::Page {
+            cursor: 9,
+            page: 1,
+            done: true,
+            entries: vec![],
+        },
+    ]);
+    let result = host.read_directory(&path(), &|| false, &mut |_| true);
+    assert!(result.is_err());
+    let calls = fake.requests.lock().unwrap();
+    assert!(
+        matches!(
+            calls.as_slice(),
+            [
+                Request::Resolve { .. },
+                Request::ListBegin { .. },
+                Request::ListNext { cursor: 7, .. },
+                Request::CloseList { cursor: 7 },
+                Request::CloseMount { mount: 1 }
+            ]
+        ),
+        "{calls:?}"
+    );
+}
+
 /// ACC WP2, a file's path in the path bar: a listing of a node that is no directory
 /// fails with `NotADirectory`, as with every other provider, whoever finds it: the host
 /// before any listing request (a file, a special file), or the plugin when the operating
@@ -428,6 +466,51 @@ fn prepared_rename_unexpected_owned_reply_is_closed_on_legacy_operations() {
             assert!(matches!(calls[0], Request::Volumes));
         }
     }
+}
+
+/// An unexpected prepared-rename reply whose close fails leaves its native owner retained:
+/// the exchange reports its cleanup as unconfirmed, as for every other retained lease.
+#[test]
+fn an_unexpected_prepared_rename_whose_close_fails_is_unconfirmed() {
+    #[derive(Debug)]
+    struct FailingClose;
+    impl Transport for FailingClose {
+        fn call(&self, request: &Request, _: Cancel<'_>) -> Result<Response, Failure> {
+            match request {
+                Request::CloseRename { .. } => Err(Failure::new(ErrorCode::Io, "close failed")),
+                _ => Ok(Response::RenamePrepared(
+                    midnight_filesystem_plugin_api::PreparedRename {
+                        handle: 71,
+                        source: RenameObject {
+                            identity: vec![1],
+                            revision: vec![2],
+                            name: NativeText {
+                                encoding: test_path::encoding(),
+                                bytes: test_path::name("x"),
+                            },
+                            kind: Kind::File,
+                            metadata: Metadata::default(),
+                        },
+                        parent_identity: vec![3],
+                        recoverable_replace: true,
+                    },
+                )),
+            }
+        }
+    }
+    let host = NativeProvider {
+        transport: Arc::new(FailingClose),
+        capabilities: abi::CAP_NATIVE_ADDRESS,
+    };
+    let mut unconfirmed = false;
+    assert!(
+        host.resolve_status(&path(), &|| false, &mut unconfirmed)
+            .is_err()
+    );
+    assert!(
+        unconfirmed,
+        "a retained prepared rename was reported as closed"
+    );
 }
 
 #[test]

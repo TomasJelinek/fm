@@ -474,9 +474,14 @@ fn a_refresh_that_changes_nothing_visible_leaves_the_model_and_every_row_untouch
     let mut h = native::Harness::watched(0);
     let folder = h.left.clone();
     fs::write(folder.join("main.rs"), b"fn main() {}").unwrap();
-    settle_decorated(&mut h);
+    // Selecting changes no file: one quiet second after both covers them.
     select_two(&mut h);
     settle_decorated(&mut h);
+    assert_eq!(
+        selected_names(&h).len(),
+        2,
+        "the re-read kept the selection"
+    );
     let before = h.rows(PaneId::Left);
     let listings = h.listings[0];
     // Two notifications, and a folder that lists the same as before whenever

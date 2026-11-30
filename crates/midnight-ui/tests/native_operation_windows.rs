@@ -369,7 +369,7 @@ fn native_operation_rename_retains_exact_target_text_and_caret_across_resize_and
 fn native_operation_create_rejects_empty_then_accepts_unicode_and_parent_segments() {
     let h = Harness::new();
     for (pane, action, label, name) in [
-        (PaneId::Left, 3, "Directory name", "../new 文档/inside"),
+        (PaneId::Left, 3, "Folder name", "../new 文档/inside"),
         (PaneId::Right, 4, "File name", "created 文档.txt"),
     ] {
         let (id, child) = h.operation(pane, action);

@@ -100,9 +100,14 @@ pub(crate) fn secure_entry(path: &Path, expected: &Path) -> Result<(), Error> {
     remove_shared_writes(path, expected)
 }
 
-/// Keep a copied file's execute and read bits, without group or other write.
+/// Keep a copied file's execute and read bits, without group or other write. A copied
+/// folder is also always the owner's to change (`0o700`): the copy is filled after its
+/// folders are made, and a failed or replaced copy is removed again, which a read-only
+/// folder (unpacked read-only, or from a read-only mount) would refuse.
 pub(crate) fn copy_permissions(source: &Path, target: &Path) -> Result<(), Error> {
-    let mode = fs::symlink_metadata(source)?.mode() & 0o755;
+    let metadata = fs::symlink_metadata(source)?;
+    let owner = if metadata.is_dir() { 0o700 } else { 0 };
+    let mode = metadata.mode() & 0o755 | owner;
     fs::set_permissions(target, fs::Permissions::from_mode(mode))?;
     Ok(())
 }

@@ -91,8 +91,10 @@ AboutSlint attribution and release pages the Made with Slint badge. The decision
 the [dependency policy](dependency-policy.md#current-decisions).
 
 Slint's FemtoVG renderer crate, i-slint-renderer-femtovg 1.18.1, is vendored with a
-present-mode hook that the application sets on native Wayland, and keeps a window surface
-configured when a resize changes neither its size nor its present mode. The modified copy is
+present-mode hook that the application sets on native Wayland, keeps a window surface
+configured when a resize changes neither its size nor its present mode, and aligns the
+layer of a rounded clip to the device pixel grid so that its text is not resampled at
+fractional positions. The modified copy is
 conveyed under the same GPL-3.0-only branch; see the
 [vendor notes](../vendor/README.md#slints-femtovg-wgpu-adapter).
 
@@ -332,6 +334,11 @@ their versions vary by installation.
 | GNU binutils (strip) | Linux release build tool to strip staged CEF binaries; not shipped | GPL-3.0-or-later |
 | Windows Installer (`msi.dll`), `makecab.exe` and `expand.exe` | Windows release build tools of the MSI (`scripts/package-msi.py`); part of Windows, not shipped | Microsoft Windows license terms; no fee beyond Windows ([dependency policy](dependency-policy.md#current-decisions)) |
 | Windows SDK ICE rules (`darice.cub` of `MsiVal2-x86_en-us.msi`) | Test tool: ICE validation of the MSI (`scripts/test-msi-install.py ice`) where the SDK is installed; not downloaded, not shipped | Microsoft Software License Terms of the Windows SDK; no fee ([dependency policy](dependency-policy.md#current-decisions)) |
+| AppImage type 2 runtime, release `20251108` (commit `dd6cebed`; `runtime-x86_64`, SHA-256 `2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d`), with statically linked musl 1.2.5, libfuse 3.15.0, squashfuse 0.5.2, Zstandard 1.5.6, zlib 1.3.1 and mimalloc 2.1.7 | The first part of every Linux AppImage, which mounts it and starts the application; downloaded into `.tools/appimage/` by `scripts/package-linux.py` and checked by SHA-256, shipped in the AppImage | MIT (runtime, musl, mimalloc), LGPL-2.1 (libfuse; its corresponding source is published beside the AppImage), BSD-2-Clause (squashfuse), BSD-3-Clause (Zstandard, of BSD-3-Clause OR GPL-2.0-only), Zlib; notices in `packaging/linux/appimage-runtime/` ([source.md](../packaging/linux/appimage-runtime/source.md)) |
+| squashfs-tools (`mksquashfs` 4.6 or later) | Build tool of the AppImage's image; the distribution's package, not shipped | GPL-2.0-or-later |
+| RPM's `rpmbuild` | Build tool of the `.rpm`; the distribution's package or a Fedora container, not shipped | GPL-2.0-or-later |
+| dpkg-deb, desktop-file-validate (desktop-file-utils), appstreamcli (AppStream) | Optional checks of the Linux packages where installed; not shipped | GPL-2.0-or-later, GPL-2.0-or-later, LGPL-2.1-or-later |
+| Container images `ubuntu:24.04` and `fedora:44` (docker or podman) | Test installations of the Linux packages (`scripts/test-linux-packages.py`) and the optional rpmbuild container; not shipped | The distributions' licenses; no fee |
 | Fontconfig | Linux font discovery | MIT/X11-style notices |
 | FreeType | Linux font stack | FreeType License OR GPL-2.0; keep the FTL credit when choosing FTL ([terms](https://freetype.org/license.html)) |
 | GNU libc (`libc`, `libm`, loader) | Linux runtime | LGPL-2.1-or-later with exceptions ([upstream](https://sourceware.org/glibc/)) |

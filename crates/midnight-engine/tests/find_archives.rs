@@ -366,6 +366,56 @@ fn archive_search_honors_explicit_scan_budgets_without_limiting_default_searches
 }
 
 #[test]
+fn the_depth_limit_counts_archive_folders_below_the_native_folders() {
+    // root/a/b/bundle.zip: the walk holds three native folders when it meets the
+    // archive, whose root folder is the fourth level and its `docs` folder the fifth.
+    let temporary = tempfile::tempdir().unwrap();
+    let deep = temporary.path().join("a").join("b");
+    fs::create_dir_all(&deep).unwrap();
+    fs::write(deep.join("bundle.zip"), b"PK fake archive bytes").unwrap();
+    let archive = deep.join("bundle.zip");
+    let archives = FakeArchives::default();
+    let mut request = FindRequest::new(
+        FindSessionId(1),
+        FindGeneration(1),
+        vec![temporary.path().into()],
+    );
+    request.archives = true;
+    request.masks = "*.md".into();
+    let run_at = |depth| {
+        let mut request = request.clone();
+        request.limits.max_depth = depth;
+        run(Some(&archives), &request, &Cancellation::default())
+    };
+
+    let (summary, results) = run_at(3);
+    assert!(results.is_empty(), "{:?}", shown(&results));
+    assert_eq!(
+        summary.progress.archives, 0,
+        "the archive's root is too deep"
+    );
+    assert!(summary.reached_budgets.contains(&FindBudget::Depth));
+
+    let (summary, results) = run_at(4);
+    assert_eq!(shown(&results), [archive.join("readme.md")]);
+    assert!(summary.reached_budgets.contains(&FindBudget::Depth));
+
+    let (summary, results) = run_at(5);
+    assert_eq!(summary.completion, FindCompletion::Completed, "{summary:?}");
+    assert_eq!(
+        shown(&results),
+        [
+            archive.join("docs").join("notes.md"),
+            archive.join("readme.md")
+        ]
+    );
+    assert_eq!(
+        archives.released.load(Ordering::SeqCst),
+        archives.opened.load(Ordering::SeqCst)
+    );
+}
+
+#[test]
 fn member_contents_are_read_through_the_provider() {
     let temporary = fixture();
     let root = temporary.path();

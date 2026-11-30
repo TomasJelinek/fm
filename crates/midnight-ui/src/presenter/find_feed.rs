@@ -43,7 +43,8 @@ pub(crate) struct FeedPane {
     pub(crate) omitted: usize,
     /// The panel's location when it was fed; showing another location leaves the list.
     pub(crate) location: String,
-    /// Changes whenever rows, marks or the cursor change.
+    /// Changes whenever rows, marks or folder sizes change (a cursor move alone does not:
+    /// the cursor reaches the list through `FeedView::cursor`).
     pub(crate) revision: u64,
     pub(crate) selection_revision: u64,
     /// Unique to these rows: a new feed or rows a delete removed get a new value.

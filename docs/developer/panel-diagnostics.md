@@ -279,8 +279,8 @@ status for those rows once accepted (`Visible::authorized`). The presenter
 (`presenter/authorized_listing.rs`) records them per committed navigation: automatic
 re-reads (`refresh_if_changed` for watch hints, Show hidden files, removed drives and
 dropped trees; post-operation re-reads) skip them, the status row says *Listed with
-authorization; not updated automatically. Subfolders and Refresh do not ask again for a
-while.*, Refresh sends a `Navigate` (only a navigation's denial is offered a retry), and
+authorization; not updated automatically. Folders inside it open without asking again while
+this panel stays here.* (its details name the limits), Refresh sends a `Navigate` (only a navigation's denial is offered a retry), and
 a denied re-read never follows the backend's parent fallback.
 
 **One consent, a subtree.** The retry calls `ElevatedDirectoryService::open_session`,
@@ -299,8 +299,32 @@ original denial, which offers the retry as before; `Outside` (the helper's final
 check refused a link or mount point) reports `FsError::outside_authorization`, a denial
 with its own offer, and the presenter's **Cannot open folder** says "Access to this folder
 was denied. This folder is outside the authorized folder …"; `Failed` (missing, denied
-even with authorization) reports the failure without an offer or parent fallback. Tree
-disclosure, folder sizes and file actions do not use the session. Tests:
+even with authorization) reports the failure without an offer or parent fallback.
+
+The same sessions serve two more readers, never prompting. The folder presence worker
+(`folder_presence.rs`, `Controller::with_authorizations`) probes a folder row whose own
+probe was denied (`NativeProvider::probe_subfolders`) through its pane's live session when
+that session's root contains it by name (`AuthorizedSessions::has_subfolders`), so the rows of an authorized listing show
+**+** or nothing instead of the red unavailable mark. The engine exposes the sessions as
+`ElevatedReads` (`Engine::elevated_reads`); on Linux the host wraps its viewer and
+thumbnail captures (`native_content::with_elevated_reads`,
+`capture_with_elevated_reads`): a capture that failed for a file this process may not read
+(`midnight_elevation::read_denied`) and that a live session of either pane covers opens it through `ElevatedListingSession::open_file` (the helper's
+`Open` request, which hands back a read-only descriptor over `SCM_RIGHTS`) and serves it
+as a provider source (`elevated_content_linux.rs`, `CapturedFile::from_source`), so plugins
+receive content only, and is not persistable, so its thumbnails skip the disk cache
+([content reads](../../SECURITY.md#authorized-content-reads)). A denied folder that is a
+link is followed by `Event::DirectoryElevationTarget`, which names its target in the
+notice. Tree
+disclosure, folder sizes, Copy, Properties, checksums and comparisons do not use the
+session.
+
+The presenter keeps each folder row's presence across a background re-read of the shown
+folder (`presenter/folder_presence.rs`, `State::rebase`): a row still listed under the same
+ID and path keeps its value on screen, and rows whose metadata changed, directory links and
+unavailable rows are only marked `stale`, which the next flush probes again; the value is
+replaced when the new probe answers, so no interim "not checked" state is published. A
+replaced listing of the same folder carries values by path the same way. Tests:
 `crates/midnight-engine/tests/elevation.rs`
 (`an_authorized_listing_is_neither_watched_nor_checked_with_ordinary_rights`),
 `crates/midnight-engine/tests/elevation_sessions.rs`,

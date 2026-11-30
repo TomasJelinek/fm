@@ -1034,11 +1034,7 @@ fn collect_child_names(
             if !cancel.wait_if_paused() {
                 return Err(io::Error::new(
                     io::ErrorKind::Interrupted,
-                    if limits.snapshot {
-                        "metadata listing cancelled"
-                    } else {
-                        "deletion cancelled"
-                    },
+                    listing_cancelled(limits, find.is_some()),
                 ));
             }
             let mut name = OsString::from_wide(record.name);
@@ -1049,9 +1045,7 @@ fn collect_child_names(
             };
             name_bytes = name_bytes.saturating_add(size);
             if name_count >= limits.names || name_bytes > limits.bytes {
-                return Err(io::Error::other(
-                    "metadata directory snapshot exceeds its resource budget",
-                ));
+                return Err(io::Error::other(listing_over_budget(find.is_some())));
             }
             name_count += 1;
             match find {
@@ -1071,6 +1065,28 @@ fn collect_child_names(
         })?;
     }
     Ok(names)
+}
+
+/// Why a listing stopped when cancelled: the exact-name probe that a case-only rename or
+/// a hard-link alias check runs is neither a metadata listing nor a deletion.
+fn listing_cancelled(limits: Limits, probe: bool) -> &'static str {
+    if probe {
+        "the check for an entry with exactly this name was cancelled"
+    } else if limits.snapshot {
+        "metadata listing cancelled"
+    } else {
+        "deletion cancelled"
+    }
+}
+
+/// Why a listing stopped at its name budget. The metadata snapshot keeps its message,
+/// which the job details show; an exact-name probe says which check it could not finish.
+fn listing_over_budget(probe: bool) -> &'static str {
+    if probe {
+        "the folder holds too many entries to check whether one has exactly this name"
+    } else {
+        "metadata directory snapshot exceeds its resource budget"
+    }
 }
 
 #[cfg(test)]

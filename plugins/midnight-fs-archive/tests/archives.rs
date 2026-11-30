@@ -570,6 +570,46 @@ fn listing_pages_report_more_only_when_children_remain() {
     }
 }
 
+/// A page of members whose compression method is not supported (each reply node then
+/// names the method) still encodes within one frame, however long their names.
+#[test]
+fn a_listing_page_of_unsupported_methods_fits_one_frame() {
+    use midnight_filesystem_api::{MAX_FRAME, Message, Protocol, write_message_with_protocol};
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let options =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for index in 0..130 {
+        let name = format!("{index:03}{}", "n".repeat(4060));
+        writer.start_file(name, options).unwrap();
+    }
+    let mut bytes = writer.finish().unwrap().into_inner();
+    // Method 10 (PKWARE DCL Implode) in every local and central header.
+    for (signature, offset) in [(b"PK\x03\x04", 8), (b"PK\x01\x02", 10)] {
+        let mut at = 0;
+        while let Some(found) = bytes[at..].windows(4).position(|window| window == signature) {
+            let header = at + found;
+            bytes[header + offset..header + offset + 2].copy_from_slice(&10u16.to_le_bytes());
+            at = header + 4;
+        }
+    }
+    let archive = Archive::open(Format::Zip, bytes, Limits::default()).unwrap();
+    let (page, more) = archive.page(1, 0).unwrap();
+    assert!(more && !page.is_empty(), "{} nodes", page.len());
+    assert!(page.iter().all(|node| node.unreadable.is_some()));
+    let mut frame = Vec::new();
+    write_message_with_protocol(
+        &mut frame,
+        Protocol::V4,
+        &Message::Entries {
+            request: u64::MAX,
+            entries: page,
+            more,
+        },
+    )
+    .unwrap();
+    assert!(frame.len() <= MAX_FRAME, "{}", frame.len());
+}
+
 #[test]
 fn cp437_implicit_directory_preserves_decoded_display_and_raw_identity() {
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));

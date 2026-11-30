@@ -476,6 +476,33 @@ async fn observations_after_terminal_session_failure_are_ignored() {
     ));
 }
 
+/// An Enable that the accepted session cannot seed is answered with Unavailable, which
+/// ends the session as every Unavailable does: later observations of its view are
+/// ignored (regression: the session stayed alive behind its terminal event).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_enable_refused_by_the_accepted_session_ends_it() {
+    let mut fixture = fixture();
+    fixture.gate.release();
+    fixture.receiver.try_recv().unwrap(); // Drain the fixture output barrier.
+    let enable = TreeCommand::Enable {
+        root: fixture.view.root.clone(),
+        selection_revision: SelectionRevision(0),
+        selected: TreeRootSelection::Empty,
+    };
+    tokio::task::block_in_place(|| fixture.worker.command(enable));
+    assert!(matches!(
+        tree_event(&mut fixture.receiver),
+        TreeEvent::Unavailable { .. }
+    ));
+    assert!(fixture.worker.session.is_none());
+    let commit = TreeCommand::Commit(fixture.view.clone());
+    tokio::task::block_in_place(|| fixture.worker.command(commit));
+    assert!(matches!(
+        fixture.receiver.try_recv(),
+        Err(mpsc::error::TryRecvError::Empty)
+    ));
+}
+
 fn selection(view: Arc<TreeProjection>) -> TreeCommand {
     TreeCommand::Select(TreeSelectionRequest {
         revision: SelectionRevision(1),

@@ -373,7 +373,14 @@ fn create_native(
         kind @ (TransferLinkKind::WindowsDirectorySymbolicLink
         | TransferLinkKind::WindowsFileSymbolicLink) => {
             let directory = kind == TransferLinkKind::WindowsDirectorySymbolicLink;
-            let link = verbatim(&parent_path.join(name))?;
+            // `CreateSymbolicLinkW` takes a path only. Name the held folder by its own
+            // final path, not the display path, which a remapped drive letter or a
+            // retargeted junction on the way could resolve elsewhere since the folder was
+            // checked; the handle-relative open below must find the link it created.
+            let folder = super::final_path(parent, VOLUME_NAME_GUID)
+                .or_else(|_| super::final_path(parent, VOLUME_NAME_DOS))
+                .unwrap_or_else(|_| parent_path.to_owned());
+            let link = verbatim(&folder.join(name))?;
             let target: Vec<u16> = print.iter().copied().chain(Some(0)).collect();
             let flags = SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE
                 | if directory {
@@ -398,9 +405,52 @@ fn create_native(
                     FILE_NON_DIRECTORY_FILE
                 },
             )
+            .map_err(
+                |failure| match remove_unheld_link(parent, name, directory) {
+                    // Nothing this call created remains: report why it could not be held.
+                    Ok(()) => failure,
+                    Err(cleanup) => io::Error::new(
+                        failure.kind(),
+                        format!(
+                            "{failure}; the symbolic link created as {} stays: {cleanup}",
+                            name.display()
+                        ),
+                    ),
+                },
+            )
         }
         TransferLinkKind::LinuxSymbolicLink => Err(io::ErrorKind::Unsupported.into()),
     }
+}
+
+/// Removes the symbolic link `name` that `CreateSymbolicLinkW` has just made in `parent`
+/// when it could not be held, so no unreported link stays behind: through the held folder
+/// handle, never a path, and only while that name is still a symbolic link of the created
+/// kind. Removing a link never touches its target. An entry that is gone, of another kind
+/// or cannot be removed is left alone and reported.
+fn remove_unheld_link(parent: &File, name: &OsStr, directory: bool) -> io::Result<()> {
+    let link = native::open_relative(
+        parent,
+        name,
+        FILE_READ_ATTRIBUTES | DELETE | SYNCHRONIZE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        FILE_OPEN,
+        0,
+    )?;
+    if !created_symbolic_link(Native::query(&link)?, directory) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "the name no longer holds the symbolic link this job created",
+        ));
+    }
+    native::remove(&link)
+}
+
+/// Whether `found` is a symbolic link of the kind just created (`directory` or file).
+fn created_symbolic_link(found: Native, directory: bool) -> bool {
+    found.link()
+        && found.tag == super::super::source_links::SYMLINK
+        && found.directory() == directory
 }
 
 /// `path` as a NUL-terminated verbatim (`\\?\`) path, which has no length limit. The system
@@ -491,9 +541,14 @@ fn symbolic_target(
 }
 
 /// A relative link text resolved name by name from the folder `base` (a local drive's
-/// path), never above the drive's root; None when it cannot be.
+/// path), never above the drive's root; None when it cannot be. A rooted text (`\x`, which
+/// Windows resolves from the link's drive root) or one naming a drive or stream (a `:`) is
+/// not relative to the folder: None, as the source refuses such links.
 fn resolve_relative(base: &Path, relative: &[u16]) -> Option<Vec<u16>> {
     use std::os::windows::ffi::OsStrExt;
+    if matches!(relative.first(), Some(&SEPARATOR) | Some(&0x2f)) || relative.contains(&0x3a) {
+        return None;
+    }
     let mut components = base.components();
     let drive = match components.next()? {
         Component::Prefix(prefix) => match prefix.kind() {

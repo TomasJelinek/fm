@@ -133,6 +133,10 @@ export component OperationDialog inherits Rectangle {
     private property <length> combo-width: max(160px,
         max(first-choice-measure.preferred-width, second-choice-measure.preferred-width) + 54px);
     private property <length> combo-height: max(32px, Theme.control-height);
+    // The tallest height the dialog asks for: 640 px, or sixteen lines of the font where
+    // that is taller (fonts differ in line height), so that its regular layout still fits
+    // without scrolling at 32 px.
+    private property <length> tallest-height: max(640px, 16 * Theme.text-line);
     // The one note the Copy/Move form shows, first of: why Enter with an empty
     // destination did nothing, why the form does not start (`warning`), and what keeping
     // links does where none can be stored.
@@ -273,13 +277,13 @@ export component OperationDialog inherits Rectangle {
         2 * root.form-padding(false) + header.regular-height + 2 * root.regular-row-spacing
         + confirmation-measure.preferred-height
         + max(32px, Theme.control-height, cancel-button.min-height),
-        180px, 640px);
+        180px, root.tallest-height);
     private property <length> classic-height: clamp(
         42px + max(36px, Theme.font-size * 1.2 + 6px)
         + min(280px, summary-measure.preferred-height)
         + (root.has-name ? max(Theme.control-height, name.preferred-height) + root.regular-row-spacing : 0px)
         + (root.has-name && root.input-label != "" ? Theme.font-size * 1.5 + root.regular-row-spacing : 0px)
-        + max(32px, confirm-button.preferred-height) + 36px, 220px, 640px);
+        + max(32px, confirm-button.preferred-height) + 36px, 220px, root.tallest-height);
     // The Copy/Move form in its regular layout, block by block as the form lays it out:
     // the padding, the header and the gaps around the middle; the first line and its
     // gap, the field and its note; the options' heading after its gap, then each shown
@@ -295,7 +299,7 @@ export component OperationDialog inherits Rectangle {
         + (root.option-visible ? 6px + max(Theme.control-height, option-caption-measure.preferred-height) : 0px)
         + (root.wait-visible ? 6px + max(Theme.control-height, wait-caption-measure.preferred-height) : 0px)
         + max(32px, Theme.control-height, cancel-button.min-height, confirm-button.preferred-height),
-        220px, 640px);
+        220px, root.tallest-height);
     // The dialog height counts the summary at its regular-layout width, a warning
     // included as the compact layout draws it (standing in for the separate warning
     // text). It cannot follow `compact`, which depends on that height.

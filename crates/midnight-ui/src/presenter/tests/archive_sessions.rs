@@ -149,6 +149,32 @@ fn the_archive_opened_after_leaving_one_replaces_the_one_left() {
     assert_eq!(sent(&commands).1, None);
 }
 
+/// An open the full queue refused names nothing yet: the next attempt still replaces the
+/// session the tab let go of.
+#[test]
+fn an_open_the_queue_refused_still_replaces_the_archive_left() {
+    let mut p = super::archives::archive_pane();
+    p.apply(Event::ArchiveAvailability(vec![ArchiveFormat::SevenZip]));
+    let directory = test_root().to_string_lossy().into_owned();
+    let navigation = begin(&mut p, PaneId::Left, &directory);
+    let next = test_root().join("next.7z");
+    finish(
+        &mut p,
+        PaneId::Left,
+        navigation,
+        vec![Entry::new(EntryId(5), next, EntryKind::File)],
+    );
+    assert!(!p.open(PaneId::Left, p.panes[0].parent_offset(), &|_| false));
+    let commands = RefCell::new(Vec::new());
+    assert!(
+        p.open(PaneId::Left, p.panes[0].parent_offset(), &|command| {
+            commands.borrow_mut().push(command);
+            true
+        })
+    );
+    assert_eq!(sent(&commands).1, Some(SHOWN));
+}
+
 #[test]
 fn listing_inside_the_same_session_replaces_nothing() {
     let mut p = super::archives::archive_pane();

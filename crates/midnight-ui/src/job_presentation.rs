@@ -132,7 +132,7 @@ fn cached_mutation(p: &Presenter, progress: &std::sync::Arc<OperationProgress>) 
             .iter()
             .find(|failure| failure.id == progress.id)
     {
-        // Its progress window says what the job waits for, not "Calculating...".
+        // Its progress window says what the job waits for, not "Calculating…".
         row.activity_label = delete_waiting(failure).into();
         row.eta = SharedString::default();
     }
@@ -198,8 +198,8 @@ fn pause_state(state: &str, phase: bool, paused: bool, pause_requested: bool) ->
             format!("Paused · {first}{}", letters.as_str())
         }
         (true, true) => "Paused".into(),
-        (true, false) => "Resuming...".into(),
-        (false, true) => "Pausing...".into(),
+        (true, false) => "Resuming…".into(),
+        (false, true) => "Pausing…".into(),
         (false, false) => state.into(),
     }
 }
@@ -456,14 +456,10 @@ fn copy(p: &Presenter, progress: &CopyProgress) -> OperationRow {
             ));
         }
         if progress.source_removal_durability_unconfirmed > 0 {
+            let count = progress.source_removal_durability_unconfirmed;
             detail.push_str(&format!(
-                "\n{} without a confirmed directory durability flush",
-                counted(
-                    progress.source_removal_durability_unconfirmed,
-                    "source namespace change",
-                    "source namespace changes",
-                    locale
-                )
+                "\n{} not yet confirmed as written to disk",
+                counted(count, "source removal", "source removals", locale)
             ));
         }
         append_move_residuals(&mut detail, progress);
@@ -582,26 +578,26 @@ fn copy_activity(progress: &CopyProgress, discovering: bool) -> &'static str {
         return "";
     }
     if discovering && matches!(progress.state, S::Preparing | S::Running) {
-        return "Discovering items...";
+        return "Discovering items…";
     }
     match progress.state {
-        CopyOperationState::Preparing => "Preparing...",
+        CopyOperationState::Preparing => "Preparing…",
         CopyOperationState::Running => match progress.phase {
-            CopyOperationPhase::Planning => "Preparing...",
-            CopyOperationPhase::Copying => "Copying...",
-            CopyOperationPhase::Syncing => "Saving...",
-            CopyOperationPhase::Verifying => "Verifying current file...",
+            CopyOperationPhase::Planning => "Preparing…",
+            CopyOperationPhase::Copying => "Copying…",
+            CopyOperationPhase::Syncing => "Saving…",
+            CopyOperationPhase::Verifying => "Verifying current file…",
             CopyOperationPhase::Publishing => {
                 if progress.intent == TransferIntent::Move {
-                    "Moving..."
+                    "Moving…"
                 } else {
-                    "Copying..."
+                    "Copying…"
                 }
             }
             CopyOperationPhase::ValidatingBeforeMove | CopyOperationPhase::ValidatingAfterMove => {
-                "Checking Move..."
+                "Checking Move…"
             }
-            CopyOperationPhase::CapturingSources => "Preparing source removal...",
+            CopyOperationPhase::CapturingSources => "Preparing source removal…",
         },
         _ => "",
     }

@@ -327,7 +327,7 @@ current wait. While waiting, a Copy/Move shows Queued, Queued — waiting for
 earlier transfers, Waiting for disk capacity, Waiting for another job in the same
 folders to finish, Waiting for another job: jobs whose folders cannot be confirmed
 run alone, or Waiting for another file operation. It shows Discovering only while
-its discovery is actually scanning, and Time remaining: Calculating... only while its
+its discovery is actually scanning, and Time remaining: Calculating… only while its
 totals are known and it runs without an estimate yet (see ETA under
 [Verification and charts](#verification-and-charts)). Clear wait reasons on
 acquisition, cancel-request and terminal publication. Cancellation, pause and
@@ -478,6 +478,10 @@ terminal boundary delivery remain explicit, as do the boundary snapshots of each
 preparation attempt, the first namespace-grant wait and pause/resume
 acknowledgement. Neither the heartbeat nor the mutation queue's pause and
 cancellation rescan republishes a terminal state, so each job reports it once.
+A permanent Delete hands its entry counters to that timer for its first removed entry
+and for each discovery change at once, otherwise at most every 25 ms
+(`STATUS_INTERVAL` in `operation_delete.rs`), so a huge tree does not lock the shared
+status once per removed entry; only the timer builds display snapshots.
 
 ## Verification and charts
 
@@ -589,13 +593,13 @@ can be estimated, such as items without a byte budget, it uses that one. An esti
 is shown only while discovery is complete without skipped or failed items and the
 job runs, a Copy/Move also without a wait. A paused job keeps its estimate, marked
 as in `About 3 min (paused)`, and resumes from the same averages. Without an
-estimate, the time line reads `Paused` during a pause, `Discovering items...` during
-discovery, and `Calculating...` while a job with known totals runs without a wait,
+estimate, the time line reads `Paused` during a pause, `Discovering items…` during
+discovery, and `Calculating…` while a job with known totals runs without a wait,
 pause request or decision. Otherwise it reads `Unavailable`. Once cancellation
-is requested, Delete hides the estimate and shows `Cancelling...` in the headline.
+is requested, Delete hides the estimate and shows `Cancelling…` in the headline.
 A transfer estimate from approximate totals reads `~2 min`. Until the chart has
-samples it shows the current activity, such as `Verifying current file...` or
-`Deleting items...`.
+samples it shows the current activity, such as `Verifying current file…` or
+`Deleting items…`.
 The backend budgets writes and selected-policy readback for each discovered file:
 full length for SHA-256, or up to 192 KiB of disjoint samples. Cross-volume Move
 also includes source and destination proof reads both before and after source

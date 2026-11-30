@@ -181,3 +181,38 @@ fn pointer_action_does_not_leave_a_checked_looking_outline_but_keyboard_focus_is
     }
     render::snapshot(&test, "toolbar-keyboard-focus");
 }
+
+/// A panel's filter line holds a line of its hint font where that font's line is taller
+/// than the font size and 8 px: the test stands in for such a font (Adwaita Sans) by
+/// raising `Theme.text-line` as the window's probe would measure it (wave 3 of the
+/// layout review). Its text keeps the line's room at every font size and density.
+#[test]
+fn the_filter_line_holds_a_measured_line_of_its_text() {
+    use midnight_ui::Theme;
+    let mut ui = ui::TestUi::new();
+    ui.window.set_left_filter_label("*.rs;*.toml".into());
+    let mut findings = Vec::new();
+    for (density, font) in [(0, 12), (0, 32), (1, 15), (1, 32)] {
+        ui.window.invoke_apply_fonts("".into(), font, font);
+        ui.window.invoke_apply_preferences(0, density);
+        for scale in [None, Some(1.45_f32)] {
+            let theme = ui.window.global::<Theme>();
+            if let Some(scale) = scale {
+                theme.set_text_line((theme.get_font_size() * scale).ceil());
+            }
+            ui.draw();
+            let theme = ui.window.global::<Theme>();
+            let line =
+                (theme.get_text_line() * theme.get_hint_font() / theme.get_font_size()).ceil();
+            let strip = ui::root_item(&ui.window, "*.rs;*.toml", AccessibleRole::Button);
+            let height = strip.geometry().height();
+            if height + 0.5 < line + 4.0 || height + 0.5 < theme.get_hint_font() + 8.0 {
+                findings.push(format!(
+                    "density {density}, font {font}, line {:?}: the filter line is {height}px for a {line}px line",
+                    scale
+                ));
+            }
+        }
+    }
+    assert!(findings.is_empty(), "{findings:#?}");
+}

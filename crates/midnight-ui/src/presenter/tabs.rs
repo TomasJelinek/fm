@@ -367,6 +367,7 @@ impl Presenter {
                 .set_error("Archive navigation queue is busy", &mut self.retired);
             return false;
         }
+        self.replacement_sent(pane);
         // The tab keeps its history, without the sessions it let go of: the archive
         // location is recorded once it is listed.
         let p = &mut self.panes[pane.index()];
@@ -411,7 +412,7 @@ impl Presenter {
             TabLocation::from_saved(origin, None, Some(address.clone()), current.sort);
         if !send(location.command(pane, navigation, None)) {
             self.panes[pane.index()].set_error(
-                "Network navigation queue is busy. Try again.",
+                "The network location is still opening. Try again.",
                 &mut self.retired,
             );
             return false;

@@ -196,6 +196,25 @@ fn arrow_keys_step_the_part_under_the_cursor_and_wrap_like_a_spinner() {
         step("Z", Field::Offset, 0, 0, "", &plain()).unwrap().0,
         "+00:00"
     );
+    // A typed offset beyond UTC+14 steps from where it is instead of jumping to +14:00.
+    assert_eq!(
+        step("+20:00", Field::Offset, 1, 1, "", &plain()).unwrap().0,
+        "+20:15"
+    );
+    assert_eq!(
+        step("+20:00", Field::Offset, 0, -1, "", &plain())
+            .unwrap()
+            .0,
+        "+19:00"
+    );
+}
+
+/// An hour or minute out of range is an invalid time, not a leap second.
+#[test]
+fn an_invalid_time_ending_in_sixty_seconds_is_invalid_not_a_leap_second() {
+    assert_eq!(parse_time("99:99:60", &plain()), Err(TimeError::Invalid));
+    assert_eq!(parse_time("25:00:60", &plain()), Err(TimeError::Invalid));
+    assert_eq!(parse_time("23:59:60", &plain()), Err(TimeError::LeapSecond));
 }
 
 #[test]

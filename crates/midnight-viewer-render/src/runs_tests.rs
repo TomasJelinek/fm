@@ -124,14 +124,32 @@ fn spans(text: &str) -> (Vec<ColorSpan>, Vec<StyleSpan>) {
     )
 }
 
-/// Everything a layout gives the painter, line by line.
+/// Everything a layout gives the painter, line by line. Lengths are compared to a
+/// thousandth of a pixel: a line's advance and its glyph positions are sums of f32
+/// advances, which a font with fractional advances (Adwaita Sans, for one) rounds
+/// differently when the text is shaped in pieces. Painted pixels, carets and hit tests
+/// stay exact (`assert_same`).
 fn glyphs(page: &TextPage) -> Vec<String> {
     page.layout
         .lines()
         .map(|line| {
+            let metrics = line.metrics();
             let mut description = format!(
-                "{:?} {:?} {:?}",
-                line.metrics(),
+                "ascent {:.3} descent {:.3} leading {:.3} height {:.3} baseline {:.3} \
+                 offset {:.3} advance {:.3} trailing {:.3} inline {:.3}..{:.3} \
+                 block {:.3}..{:.3} {:?} {:?}",
+                metrics.ascent,
+                metrics.descent,
+                metrics.leading,
+                metrics.line_height,
+                metrics.baseline,
+                metrics.offset,
+                metrics.advance,
+                metrics.trailing_whitespace,
+                metrics.inline_min_coord,
+                metrics.inline_max_coord,
+                metrics.block_min_coord,
+                metrics.block_max_coord,
                 line.text_range(),
                 line.break_reason()
             );
@@ -143,7 +161,7 @@ fn glyphs(page: &TextPage) -> Vec<String> {
                 let font = run.font();
                 for glyph in glyph_run.positioned_glyphs() {
                     description += &format!(
-                        " {}@{},{}+{} font {}#{} {} {:?} {:?}",
+                        " {}@{:.3},{:.3}+{:.3} font {}#{} {} {:?} {:?}",
                         glyph.id,
                         glyph.x,
                         glyph.y,

@@ -5,6 +5,7 @@ mod archive_shared;
 mod archive_sizes;
 mod archives;
 pub use archives::ArchiveCapture;
+pub use authorized_sessions::ElevatedReads;
 mod authorized_sessions;
 mod captured_native;
 mod checksum;
@@ -270,6 +271,9 @@ struct EngineServices {
     qualified_transfers: Option<transfer_composition::QualifiedTransferInstallation>,
     qualified_locale: Option<transfer_composition::QualifiedLocaleInstallation>,
     elevation: Option<Arc<dyn midnight_core::ElevatedDirectoryService>>,
+    /// The panes' authorization sessions, shared with the host's content reads
+    /// ([`ElevatedReads`]).
+    authorized_sessions: authorized_sessions::AuthorizedSessions,
     archive_capture: Option<ArchiveCapture>,
     navigation_fallback: Option<Arc<dyn midnight_core::NavigationFallbackService>>,
     user_commands: Option<Arc<dyn midnight_core::UserCommandService>>,
@@ -400,6 +404,7 @@ impl Engine {
             qualified_transfers: None,
             qualified_locale: None,
             elevation: None,
+            authorized_sessions: authorized_sessions::AuthorizedSessions::default(),
             archive_capture: None,
             navigation_fallback: None,
             user_commands: None,
@@ -544,7 +549,7 @@ impl EngineServices {
         let mut locale_requested = false;
         let mut requests: [Option<Request>; 2] = [None, None];
         let denied_navigations = elevation::DeniedNavigations::default();
-        let authorized_sessions = authorized_sessions::AuthorizedSessions::default();
+        let authorized_sessions = self.authorized_sessions.clone();
         let mut navigation_high_water: [Option<NavigationId>; 2] = [None, None];
         let mut tasks = JoinSet::new();
         // Copy/Move and mutation actors retire native ownership before the task drain.
@@ -683,7 +688,8 @@ impl EngineServices {
             listing_budgets.clone(),
             self.outbox.clone(),
             &mut resident_tasks,
-        );
+        )
+        .with_authorizations(authorized_sessions.clone());
         let mut neighborhood = network_neighborhood::Controller::new(
             resources.network,
             scope.clone(),
@@ -1728,6 +1734,7 @@ fn list_directory(task: ListingTask) {
                 availability == midnight_core::ElevationAvailability::Available,
             )
         {
+            let available = availability == midnight_core::ElevationAvailability::Available;
             if outbox.blocking_send(
                 Event::ListingFailed {
                     pane,
@@ -1735,13 +1742,27 @@ fn list_directory(task: ListingTask) {
                     error,
                 },
                 &cancel,
-            ) {
+            ) && outbox.blocking_send(
+                Event::DirectoryElevationAvailable {
+                    pane,
+                    navigation,
+                    path: path.clone(),
+                    availability,
+                },
+                &cancel,
+            ) && available
+                // Where a link leads, when this account may resolve it: the consent covers
+                // the target, which the notice names before the user gives it.
+                && let Some(target) = std::fs::canonicalize(&path)
+                    .ok()
+                    .filter(|target| *target != path)
+            {
                 outbox.blocking_send(
-                    Event::DirectoryElevationAvailable {
+                    Event::DirectoryElevationTarget {
                         pane,
                         navigation,
                         path,
-                        availability,
+                        target,
                     },
                     &cancel,
                 );

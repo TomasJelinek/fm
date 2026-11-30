@@ -23,6 +23,8 @@ pub struct Process {
     child: Child,
     cgroup: cgroup::Session,
     temporary: temporary::Directory,
+    /// Tells the browser's profile that the tree no longer uses it (`Profile`).
+    profile: super::profile::TreeReaped,
     executable: PathBuf,
 }
 impl Process {
@@ -39,6 +41,7 @@ impl Process {
         self.cgroup.kill()?;
         self.cgroup.wait_empty()?;
         self.temporary.tree_reaped();
+        self.profile.set();
         Ok(status.success())
     }
     /// Why a browser that ended before its first message could not start, once `wait`
@@ -68,21 +71,35 @@ pub(super) fn process_alive(pid: u32) -> bool {
     };
     rustix::process::test_kill_process(pid) != Err(rustix::io::Errno::SRCH)
 }
-pub(super) fn profile_parent() -> io::Result<std::path::PathBuf> {
-    let base = std::env::var_os("XDG_CACHE_HOME")
-        .map(std::path::PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME").map(|value| std::path::PathBuf::from(value).join(".cache"))
-        })
+pub(super) fn profile_parent() -> io::Result<PathBuf> {
+    profile_parent_from(
+        |name| std::env::var_os(name),
+        |path| std::fs::canonicalize(path).ok(),
+    )
+}
+/// The folder of web viewer sessions below the cache base: `$XDG_CACHE_HOME`, or
+/// `$HOME/.cache` when that is unset, empty or relative (as for the archive spool). Links
+/// in the base are resolved first (`resolve_base`), such as a linked `~/.cache` or `/home`
+/// linked to `/var/home`: the private walk below it (`PrivateStore::open`) follows no link.
+fn profile_parent_from(
+    variable: impl Fn(&str) -> Option<std::ffi::OsString>,
+    canonical: impl Fn(&Path) -> Option<PathBuf>,
+) -> io::Result<PathBuf> {
+    let absolute = |name: &str| {
+        variable(name)
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+    };
+    let base = absolute("XDG_CACHE_HOME")
+        .or_else(|| absolute("HOME").map(|home| home.join(".cache")))
         .ok_or_else(|| io::Error::other("Private cache directory unavailable"))?;
-    if !base.is_absolute() {
-        return Err(io::Error::other("Invalid cache directory"));
-    }
-    Ok(base.join("midnight-explorer").join("web-viewer-sessions"))
+    Ok(crate::spool::resolve_base(&base, canonical)
+        .join("midnight-explorer")
+        .join("web-viewer-sessions"))
 }
 pub(super) fn spawn(
     executable: &Path,
-    profile: super::profile::Profile,
+    mut profile: super::profile::Profile,
     extensions: super::Extensions,
 ) -> io::Result<Browser> {
     let namespaces = sandbox::namespaces(executable);
@@ -125,6 +142,7 @@ pub(super) fn spawn(
         child,
         cgroup,
         temporary,
+        profile: profile.retain_until_reaped(),
         executable: executable.to_path_buf(),
     };
     // Checked as soon as Chromium has executed, when its AppArmor label is final and long

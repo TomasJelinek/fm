@@ -490,8 +490,7 @@ impl Directory {
         // would keep the stage's own retirement below from certifying its close.
         stage.namespace.parent_removed();
         let synced = if sync {
-            self.file
-                .sync_all()
+            sync_folder(&self.file, &self.path)
                 .map_err(|e| StageRemovalError::Unsynced(error(&stage.path, e)))
         } else {
             Ok(())

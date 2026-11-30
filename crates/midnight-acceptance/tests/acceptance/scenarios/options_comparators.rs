@@ -178,7 +178,7 @@ pub fn comparators(context: &mut Context) -> Result<(), String> {
     options::page(&mut app, "Comparators")?;
     wait_ready(&mut app)?;
     options::press(&mut app, "Add comparator rule")?;
-    options::choose(&mut app, "Comparator matching mode", "RegEx")?;
+    options::choose(&mut app, "Comparator matching mode", "Regex")?;
     options::fill(&mut app, "Comparator filename pattern", "([")?;
     let saves = store.saves();
     input_ok(&mut app)?;

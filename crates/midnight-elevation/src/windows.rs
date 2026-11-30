@@ -249,6 +249,12 @@ fn launch_elevated(
             // SAFETY: all terminated strings remain live; this is the sole explicit UAC launch.
             let result = if unsafe { ShellExecuteExW(&mut launch) } == 0 {
                 Err(io::Error::last_os_error())
+            } else if launch.hProcess.is_null() {
+                // A successful launch may hand over no process (a DDE or reused instance);
+                // the thread's last error would then name an unrelated or no failure.
+                Err(io::Error::other(
+                    "Windows started no authorization helper process",
+                ))
             } else {
                 handle(launch.hProcess)
             };

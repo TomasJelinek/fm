@@ -87,6 +87,9 @@ impl TransferMoveFinalizer for FailFinalizer {
         self.outcome = Some(outcome.clone());
         outcome
     }
+    fn take_removal_confirmation(&mut self) -> Option<Box<dyn TransferDurabilityConfirmation>> {
+        self.inner.take_removal_confirmation()
+    }
 }
 
 struct FailProofRead {
@@ -201,7 +204,8 @@ fn prepared_with(
         fail: fail_read,
     }));
     let work = job.move_work.as_mut().unwrap();
-    work.captures[0] = wrap(work.captures[0].clone());
+    let first = work.captures.first().unwrap();
+    work.captures.replace(wrap(first));
     let mut discovery = OperationDiscovery::scanning(DiscoveryScope::Recursive);
     let mut budget = work_budget::Budget::discovery();
     for source in &job.roots {

@@ -170,7 +170,9 @@ component ColorField inherits VerticalLayout {
         HintedLineEdit {
             row: 0; col: 1;
             // A cut value would read as a different color.
-            text <=> root.value; placeholder-text: "Theme default"; horizontal-stretch: 1;
+            // Short enough to show whole at 320×200 with a 32 px font: a placeholder cannot
+            // elide. The swatch beside it shows the theme's colour; the tooltip says so.
+            text <=> root.value; placeholder-text: "Default"; horizontal-stretch: 1;
             min-width: hex-metrics.preferred-width + 28px;
             enabled: !ColorOptionsView.busy;
             accessible-label: root.label + " hex color";
@@ -262,7 +264,7 @@ export component ColorOptions inherits VerticalLayout {
             HintedComboBox {
                 row: 0; col: 0; min-width: 0px;
                 model: ["Masks", "Regex"]; current-index <=> ColorOptionsView.draft.mode; enabled: !ColorOptionsView.busy;
-                accessible-label: "Color rule syntax"; hint: "Masks use * and ?, ; separates alternatives and | starts exclusions. Regex uses bounded Rust regular expressions.";
+                accessible-label: "Color rule syntax"; hint: "Masks use * and ?, ; separates alternatives and | starts exclusions. Regex matches a regular expression anywhere in the name.";
                 selected(value) => { ColorOptionsView.edit(ColorOptionsView.draft); }
             }
             HintedComboBox {

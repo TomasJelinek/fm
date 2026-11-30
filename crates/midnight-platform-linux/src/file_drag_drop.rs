@@ -47,7 +47,8 @@ const DROP_RECHECK: Duration = Duration::from_millis(10);
 /// with the Windows target; none ever repeats source-supplied data.
 const DESTINATION_CHANGED: &str = midnight_core::DROP_DESTINATION_CHANGED;
 const SOURCE_LIST_MISSING: &str = midnight_core::DROP_SOURCE_LIST_MISSING;
-const LIST_TOO_LARGE: &str = "The dropped file list exceeds the 4 MiB limit.";
+/// The refusal of a list over `MAX_FILE_CLIPBOARD_BYTES`.
+const LIST_TOO_LARGE: &str = "The dropped file list exceeds the 256 MiB limit.";
 
 pub(crate) struct NativeFileDragDrop;
 

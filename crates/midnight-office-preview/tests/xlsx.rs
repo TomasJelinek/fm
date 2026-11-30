@@ -679,3 +679,25 @@ fn sparse_shadow_zip64_extensible_claim_is_rejected_without_large_read_or_alloca
     ));
     assert_eq!(captured.calls.load(Ordering::Relaxed), 3);
 }
+
+/// `r` is optional on rows and cells (ECMA-376): streaming writers leave it out. A cell
+/// without it follows the previous cell of its row, and a row without it follows the
+/// previous row.
+#[test]
+fn rows_and_cells_without_coordinates_follow_their_predecessors() {
+    let sheet = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row><c><v>1</v></c><c t="inlineStr"><is><t>b</t></is></c></row><row r="4"><c r="B4"><v>7</v></c><c><v>8</v></c></row><row><c><v>9</v></c></row></sheetData></worksheet>"#;
+    let mut session = open(package(sheet, SHARED));
+    let page = html(&mut session, OfficeTarget::SheetFirst { sheet: SheetId(0) });
+    assert!(
+        page.contains(r#"<tr><th scope="row">1</th><td>1</td><td>b</td><td></td>"#),
+        "{page}"
+    );
+    assert!(
+        page.contains(r#"<tr><th scope="row">4</th><td></td><td>7</td><td>8</td><td></td>"#),
+        "{page}"
+    );
+    assert!(
+        page.contains(r#"<tr><th scope="row">5</th><td>9</td><td></td>"#),
+        "{page}"
+    );
+}

@@ -558,14 +558,6 @@ impl Job {
                         }
                     }
                 }
-                Err(error)
-                    if matches!(progress.kind, MutationKind::Delete(_))
-                        && error.kind == io::ErrorKind::Interrupted
-                        && self.cancel.is_cancelled() =>
-                {
-                    // Native cancellation can follow already-reported deletions.
-                    break;
-                }
                 Err(error) => {
                     progress.failed += 1;
                     if progress.errors.len() < 16 {

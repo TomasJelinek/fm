@@ -56,7 +56,7 @@ pub(super) fn copy_waiting_label(p: &CopyProgress) -> Option<&'static str> {
 
 pub(super) fn copy_status_label(p: &CopyProgress) -> Option<&'static str> {
     match p.state {
-        CopyOperationState::CancelRequested => return Some("Cancelling..."),
+        CopyOperationState::CancelRequested => return Some("Cancelling…"),
         CopyOperationState::WaitingForDecision => return Some("Waiting for your decision"),
         state if state.is_terminal() => return None,
         _ => {}
@@ -65,7 +65,7 @@ pub(super) fn copy_status_label(p: &CopyProgress) -> Option<&'static str> {
         return Some("Paused");
     }
     if p.pause_requested {
-        return Some("Pausing...");
+        return Some("Pausing…");
     }
     copy_waiting_label(p)
 }
@@ -319,11 +319,11 @@ pub(super) fn deletion(p: &OperationProgress, locale: &NumberLocale) -> Meter {
     meter.totals = deletion_totals(p, mode, completed, locale);
     use OperationState as S;
     let status = match p.state {
-        S::CancelRequested => Some("Cancelling..."),
+        S::CancelRequested => Some("Cancelling…"),
         state if state.is_terminal() => None,
         _ if p.paused && p.pause_requested => Some("Paused"),
-        _ if p.paused => Some("Resuming..."),
-        _ if p.pause_requested => Some("Pausing..."),
+        _ if p.paused => Some("Resuming…"),
+        _ if p.pause_requested => Some("Pausing…"),
         S::Queued => Some("Queued — waiting to start"),
         S::AwaitingConfirmation => Some("Awaiting confirmation"),
         S::Preparing => Some("Preparing"),
@@ -336,9 +336,9 @@ pub(super) fn deletion(p: &OperationProgress, locale: &NumberLocale) -> Meter {
         meter.label = label.into();
         meter.activity_label = label;
     } else if meter.discovering {
-        meter.activity_label = "Discovering items...";
+        meter.activity_label = "Discovering items…";
     } else if p.state == S::Running && !meter.determinate {
-        meter.activity_label = "Deleting items...";
+        meter.activity_label = "Deleting items…";
     }
     // A pause holds the estimate still; it resumes from the same averages.
     if known && p.state == S::Running {

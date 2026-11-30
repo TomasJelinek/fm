@@ -208,13 +208,13 @@ fn finished_job(app: &mut App) -> Result<(), String> {
         "finished job {}",
         MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     );
-    key_dialog(app, "alpha.bin", &[], Key::F7, "Create directory", |app| {
+    key_dialog(app, "alpha.bin", &[], Key::F7, "Create folder", |app| {
         !app.window.get_operation_token().is_empty()
     })?;
     input::chord(app.slint(), &[Key::Control], "a");
     input::type_text(app.slint(), &name);
     input::key(app.slint(), Key::Return);
-    app.until("the Create directory job to finish", move |app| {
+    app.until("the Create folder job to finish", move |app| {
         app.window.get_operation_token().is_empty() && app.names(LEFT).contains(&name)
     });
     Ok(())
@@ -385,7 +385,7 @@ const SPECS: &[Spec] = &[
     Spec {
         name: "mkdir",
         open: |app| {
-            key_dialog(app, "alpha.bin", &[], Key::F7, "Create directory", |app| {
+            key_dialog(app, "alpha.bin", &[], Key::F7, "Create folder", |app| {
                 !app.window.get_operation_token().is_empty()
             })
         },

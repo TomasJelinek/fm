@@ -263,13 +263,18 @@ has no per-library instance count limit. Open returns
 Opened; the host then requests its first viewport. All reads use owned SDK
 continuations. Short reads continue until the requested bounded slice or EOF.
 Close discards session state; the host owns closing the content reader lease.
+Requests and Close of another envelope generation of a session ID are stale:
+they are rejected, and a stale Close leaves the live session open.
 
 Optional `PrepareSource` (request 7) is separate from ordinary Open/Viewport.
 Each successful quantum emits one `SourcePrepared` (event 8), then Completed;
 readiness is provisional until that terminal event. The full Viewport and source
 revision identify the reservation. Its exact lexer snapshot and any resolved
 token-role hints survive ordinary checkpoint insertion until a matching foreground
-request takes an owned copy before its asynchronous read. Older hosts never send
+request takes an owned copy before its asynchronous read. One preparation runs per
+session; a second is refused with QUEUE_FULL unless the running one was cancelled,
+which a new Prepare replaces at once instead of waiting for its pending read. Older
+hosts never send
 this optional request and retain ordinary viewing; C ABI remains 1.0.
 
 Preparation uses at most one 16 KiB positional read at a time, at most 64 service
@@ -323,9 +328,14 @@ lexical replay polls between bounded chunks rather than once per token or line.
 Search uses streaming KMP with a bounded query window across page boundaries.
 Insensitive search compares Unicode lowercase expansions; this is not locale
 collation or full Unicode case folding. Each 32 KiB read is decoded and scanned
-completely, so source bytes are requested about once. Backward search scans from the start
-and retains the last match before the supplied anchor, trading latency for
-bounded memory. Reads yield host workers; progress is emitted at most four
+completely, so source bytes are requested about once. Backward search of a source
+of known length scans 16 KiB windows backwards from the anchor, each decoded like a
+scan from the start four bytes after its beginning, and stops at the first window
+whose last match before the anchor ends where no match can begin before the window
+(four bytes per folded query scalar plus four); repeated "find previous" therefore
+costs about one window. A query longer than about 2,000 scalars, or a source of
+unknown length, is scanned from the start, retaining the last match before the
+anchor. Reads yield host workers; progress is emitted at most four
 times per second. There is no whole-file size cap and cancellation interrupts
 the scan.
 

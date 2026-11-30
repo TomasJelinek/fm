@@ -961,11 +961,13 @@ impl DirectoryTree {
         branch: BranchId,
         error: &ProviderError,
     ) -> Option<Arc<dyn GeneratedTextSource>> {
-        let node = self.nodes.get(&branch)?;
-        let message = match error {
-            ProviderError::Failed(message) => std::borrow::Cow::Borrowed(message.as_str()),
-            _ => std::borrow::Cow::Owned(error.to_string()),
+        // As `tree_diagnostics::diagnostic`: only provider-supplied failure
+        // text gets a report; capacity, staleness and cancellation outcomes are
+        // routine and their bounded message is complete.
+        let ProviderError::Failed(message) = error else {
+            return None;
         };
+        let node = self.nodes.get(&branch)?;
         Some(crate::tree_diagnostics::report(
             &self.reports,
             format_args!(
@@ -973,7 +975,7 @@ impl DirectoryTree {
                 node.entry.display_name,
                 node.source.address().provider().as_str(),
             ),
-            &message,
+            message,
         ))
     }
 

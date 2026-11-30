@@ -61,7 +61,7 @@ the focused item. The group variable occupies a complete Program argv element
 and cannot be combined with PerItem. Empty extension is an available empty value;
 missing required context is an error.
 
-Working directory expands to one native path and is passed via the process API.
+Working folder expands to one native path and is passed via the process API.
 There is no generated `cd` source. Program arguments are separate `OsString`
 values, preserving invalid Unix UTF-8 and native Windows UTF-16. On Windows, Run directly accepts absolute
 .exe, .com, .bat and .cmd paths. Rust's process API launches batch files with the
@@ -78,7 +78,10 @@ uses an owned, sorted Unicode child environment, including per-drive cwd records
 cwd yields its root). Hidden process-private records inherited from a launching
 Command Prompt or the Shell, such as `=ExitCode`, `=ExitCodeAscii` and `=::`, are
 dropped; caller-supplied records are never exempt from validation.
-Linux uses native environment values on the terminal builder. Parent
+Linux uses native environment values on the terminal builder; the script and its shell
+reach the terminal through a [terminal request file](../glossary.md#terminal-request-file),
+never as arguments that the terminal could rewrite (with an inline fallback when
+`$XDG_RUNTIME_DIR` is unusable). Parent
 environment and process cwd are never changed. Script text is not automatically
 added to command history or logs; process debug output redacts source/argv/env.
 
@@ -223,8 +226,10 @@ and `.cmd` files using its batch syntax.
 - **Console window** — `launch_user_program_console` starts the application's own
   launcher, `midnight-explorer --run-and-wait <program> [argument…]` (`RUN_AND_WAIT_ARGUMENT`),
   in a new console (Windows, `CREATE_NEW_CONSOLE`, without inherited handles) or in the
-  terminal emulator the Run in terminal mode already uses (Linux, after its execute
-  option). Each argument is one native argv element of the launcher, which starts the
+  terminal emulator the Run in terminal mode already uses (Linux: the launcher and its
+  arguments reach the terminal's fixed wrapper as data in a one-use
+  [request file](../glossary.md#terminal-request-file), and the wrapper replaces itself
+  with the launcher; `TerminalLaunch::run`). Each argument is one native argv element of the launcher, which starts the
   program with the same elements (`std::process::Command`), shows the command line
   after the command's folder as a shell prompt does (`console_prompt_line`:
   `C:\Projects\site> npm run build`), waits, shows the exit code and duration and waits

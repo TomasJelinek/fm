@@ -11,6 +11,8 @@ struct Counts {
     capture_drops: AtomicUsize,
     fail_second: AtomicBool,
     invalid_source: AtomicBool,
+    /// Only the root named `first` fails its revalidation.
+    invalid_first: AtomicBool,
     invalid_destination: AtomicBool,
     invalid_capture: AtomicBool,
     retry_offset: AtomicUsize,
@@ -144,7 +146,10 @@ impl TransferSource for Source {
     }
 
     fn revalidate(&self, _: &Cancellation) -> Result<(), FsError> {
-        if self.counts.invalid_source.load(Ordering::SeqCst) {
+        let first = self.entry.item.path.file_name() == Some(OsStr::new("first"));
+        if self.counts.invalid_source.load(Ordering::SeqCst)
+            || (first && self.counts.invalid_first.load(Ordering::SeqCst))
+        {
             Err(error(
                 &self.entry.item.path,
                 io::ErrorKind::InvalidData,
@@ -328,6 +333,48 @@ fn retry_refuses_changed_held_source_instead_of_reopening_the_path() {
     assert_eq!(failure.kind, io::ErrorKind::InvalidData);
     assert_eq!(counts.source_opens.load(Ordering::SeqCst), 2);
     assert_eq!(counts.destination_opens.load(Ordering::SeqCst), 1);
+}
+
+/// Regression: a selected item that changed after it was pinned fails the attempt with
+/// its own path; Skip leaves it out, and the job then starts with the others instead of
+/// failing again on the left-out item's retained pin (which no Skip could clear).
+#[test]
+fn a_skipped_root_that_changed_after_its_pin_does_not_fail_the_others() {
+    let (mut preparation, status, counts) = setup();
+    counts.fail_second.store(false, Ordering::SeqCst);
+    let cancel = Cancellation::default();
+    let resolved = preparation
+        .input
+        .clone()
+        .resolve(&preparation.service, &cancel)
+        .unwrap();
+    preparation.planned = Some(PlannedInput::new(resolved));
+    let root = std::env::current_dir().unwrap();
+    let first = root.join("first");
+    let roots = preparation
+        .planned
+        .as_ref()
+        .unwrap()
+        .roots(&preparation.service, CopyLinkPolicy::Reject, &cancel)
+        .unwrap();
+    assert_eq!(roots.len(), 2);
+    drop(roots);
+    counts.invalid_first.store(true, Ordering::SeqCst);
+    let failure = preparation
+        .attempt(cancel.clone(), status.clone())
+        .err()
+        .unwrap();
+    assert_eq!(
+        (failure.kind, &failure.path),
+        (io::ErrorKind::InvalidData, &first)
+    );
+    assert!(preparation.skippable_root(&first));
+    preparation.skip_root(&first);
+    let job = preparation
+        .attempt(cancel, status.clone())
+        .unwrap_or_else(|failure| panic!("the remaining root must start: {failure:?}"));
+    assert_eq!(status.lock().unwrap().requested_roots, 1);
+    drop(job);
 }
 
 #[test]

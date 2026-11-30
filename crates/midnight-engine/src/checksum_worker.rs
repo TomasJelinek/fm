@@ -1,7 +1,7 @@
 //! Serial, pinned native reads. Called only from a bounded backend blocking worker.
 use md5::Md5;
 use midnight_core::*;
-use midnight_work_budget::Admission;
+use midnight_work_budget::{Admission, Permit};
 use sha1::Sha1;
 use sha2::{Digest, Sha256, Sha512};
 use std::{
@@ -120,6 +120,9 @@ const CALCULATION: Settings = Settings {
 const UPDATE_INTERVAL: Duration = Duration::from_millis(100);
 /// Listed files go to the window in batches of at most this many.
 const PLANNED_BATCH: usize = 512;
+/// A chunk larger than this (about a tenth of a millisecond of digesting) is hashed
+/// after the run gave its disk permit back, so other disk users never wait for it.
+const HELD_HASH_BYTES: usize = 64 * 1024;
 
 pub(super) fn calculate_captured(
     request: ChecksumRequest,
@@ -380,6 +383,8 @@ struct State<'a, F> {
     storage: &'a dyn Storage,
     /// Disk admission for the current root's volume.
     admission: Admission,
+    /// The permit of that admission while the run keeps it between calls.
+    io: Io,
     /// Classified directories, queried once per run: the reading pass reuses what
     /// the listing pass learned.
     admissions: std::collections::HashMap<PathBuf, Admission>,
@@ -425,6 +430,7 @@ impl<'a, F: FnMut(ChecksumUpdate) -> bool> State<'a, F> {
             cancel,
             storage,
             admission: Admission::Exclusive,
+            io: Io::default(),
             admissions: std::collections::HashMap::new(),
             retention,
             rows: ChecksumRows::default(),
@@ -493,7 +499,7 @@ impl<F: FnMut(ChecksumUpdate) -> bool> State<'_, F> {
             self.discover();
             // An entry lives on its directory's volume.
             self.classify_parent(target.path.parent().unwrap_or(&target.path));
-            let opened = with_io(self.admission, cancel, &target.path, || {
+            let opened = self.io.call(self.admission, cancel, &target.path, || {
                 service.prepare_transfer_source(&target.path, cancel)
             });
             match opened {
@@ -582,16 +588,6 @@ impl<F: FnMut(ChecksumUpdate) -> bool> State<'_, F> {
             }
             if let Some(child) = current.take() {
                 let entry = child.entry().clone();
-                // A selected folder contributes its own files; Include subfolders adds
-                // the levels below, whose folders are otherwise left out without rows,
-                // also one that is a mount point of another volume.
-                let left_out = entry.item.kind == EntryKind::Directory
-                    && !self.request.recursive
-                    && self.settings.folders
-                    && !stack.is_empty();
-                if left_out {
-                    continue;
-                }
                 if entry.identity.device != root_device {
                     self.incomplete |= entry.item.kind == EntryKind::Directory;
                     self.failed(
@@ -618,7 +614,7 @@ impl<F: FnMut(ChecksumUpdate) -> bool> State<'_, F> {
                             continue;
                         };
                         if !self.directories.insert(entry.identity) { continue; }
-                        if let Err(error) = with_io(self.admission, self.cancel,&entry.item.path, || source.revalidate(self.cancel)) {
+                        if let Err(error) = self.io.call(self.admission, self.cancel, &entry.item.path, || source.revalidate(self.cancel)) {
                             self.failed(&entry.item.path, Some(&entry), ChecksumRowState::ReadError, error);
                             self.incomplete = true;
                         } else { stack.push(source); }
@@ -632,12 +628,19 @@ impl<F: FnMut(ChecksumUpdate) -> bool> State<'_, F> {
                 break;
             };
             let parent_path = parent.entry().item.path.clone();
-            let next = with_io(self.admission, self.cancel, &parent_path, || {
+            let next = self.io.call(self.admission, self.cancel, &parent_path, || {
                 parent.next_listed_child(&open, self.cancel)
             });
             match next {
                 Ok(Some(child)) => {
-                    if self.first_time(&child.entry().item.path) {
+                    // A selected folder contributes its own files; Include subfolders
+                    // adds the levels below, whose folders are otherwise left out
+                    // without rows, also one that is a mount point of another volume.
+                    // A folder left out is not met: another target may name it.
+                    let left_out = child.entry().item.kind == EntryKind::Directory
+                        && !recursive
+                        && self.settings.folders;
+                    if !left_out && self.first_time(&child.entry().item.path) {
                         self.discover();
                         current = Some(child);
                     }
@@ -694,9 +697,10 @@ impl<F: FnMut(ChecksumUpdate) -> bool> State<'_, F> {
         let mut hashers = Hashers::new(self.request.algorithms);
         let mut read = 0u64;
         let result = (|| {
-            with_io(self.admission, self.cancel, &entry.item.path, || {
-                source.revalidate(self.cancel)
-            })?;
+            self.io
+                .call(self.admission, self.cancel, &entry.item.path, || {
+                    source.revalidate(self.cancel)
+                })?;
             let mut cadence = Cadence::new(self.settings.revalidation);
             loop {
                 if self.cancel.is_cancelled() {
@@ -706,9 +710,12 @@ impl<F: FnMut(ChecksumUpdate) -> bool> State<'_, F> {
                         "Checksum calculation cancelled.",
                     ));
                 }
-                let count = match with_io(self.admission, self.cancel, &entry.item.path, || {
-                    source.read_chunk(&mut self.buffer, self.cancel)
-                }) {
+                let result = self
+                    .io
+                    .call(self.admission, self.cancel, &entry.item.path, || {
+                        source.read_chunk(&mut self.buffer, self.cancel)
+                    });
+                let count = match result {
                     Err(error)
                         if error.kind == io::ErrorKind::Interrupted
                             && !self.cancel.is_cancelled() =>
@@ -752,18 +759,23 @@ impl<F: FnMut(ChecksumUpdate) -> bool> State<'_, F> {
                         "Source grew or has no regular-file length.",
                     ));
                 }
+                if count > HELD_HASH_BYTES {
+                    self.io.release();
+                }
                 hashers.update(&self.buffer[..count]);
                 if cadence.due() {
-                    with_io(self.admission, self.cancel, &entry.item.path, || {
-                        source.revalidate(self.cancel)
-                    })?;
+                    self.io
+                        .call(self.admission, self.cancel, &entry.item.path, || {
+                            source.revalidate(self.cancel)
+                        })?;
                 }
                 self.progress.current_read = read;
                 self.progress();
             }
-            with_io(self.admission, self.cancel, &entry.item.path, || {
-                source.revalidate(self.cancel)
-            })?;
+            self.io
+                .call(self.admission, self.cancel, &entry.item.path, || {
+                    source.revalidate(self.cancel)
+                })?;
             if entry.item.metadata.size != Some(read) {
                 return Err(failure(
                     &entry.item.path,
@@ -886,6 +898,7 @@ impl<F: FnMut(ChecksumUpdate) -> bool> State<'_, F> {
         if self.batch.is_empty() {
             return;
         }
+        self.io.release();
         let chunk = Arc::new(ChecksumChunk {
             base: self.base.clone(),
             rows: std::mem::take(&mut self.batch).into_boxed_slice(),
@@ -911,12 +924,14 @@ impl<F: FnMut(ChecksumUpdate) -> bool> State<'_, F> {
     }
     fn flush_planned(&mut self) {
         self.last_flush = Instant::now();
-        if !self.planned.is_empty()
-            && !(self.emit)(ChecksumUpdate::Planned(Arc::new(ChecksumPlanned {
-                base: self.base.clone(),
-                files: std::mem::take(&mut self.planned).into_boxed_slice(),
-            })))
-        {
+        if self.planned.is_empty() {
+            return;
+        }
+        self.io.release();
+        if !(self.emit)(ChecksumUpdate::Planned(Arc::new(ChecksumPlanned {
+            base: self.base.clone(),
+            files: std::mem::take(&mut self.planned).into_boxed_slice(),
+        }))) {
             self.cancel.cancel();
         }
     }
@@ -935,6 +950,7 @@ impl<F: FnMut(ChecksumUpdate) -> bool> State<'_, F> {
     /// Report progress now, for example as the reading pass starts.
     fn announce(&mut self) {
         self.last_progress = Instant::now();
+        self.io.release();
         if !(self.emit)(ChecksumUpdate::Progress(self.progress.clone())) {
             self.cancel.cancel();
         }
@@ -1017,18 +1033,59 @@ impl Hashers {
     }
 }
 
-/// One call-scoped admission on the process-wide disk gate per native call, so
-/// other disk users interleave between a run's chunks (see `Storage`).
+/// A run's admission on the process-wide disk gate (see `Storage`), taken for a native
+/// call and kept for the next one while no other request waits and the admission stays
+/// the same. When a request waits, the next call gives the permit back and queues behind
+/// it, so other disk users still wait for at most one call of the run, as when each call
+/// queued on its own. The permit is also given back before the window is sent anything
+/// and before a chunk of more than `HELD_HASH_BYTES` is hashed: a run never holds the
+/// disk while it waits for the window or digests. A run alone on the gate thus queues
+/// once, not for each of the about five calls per small file (listing it, opening it,
+/// checking it before and after its reads, reading it), each a FIFO round trip that,
+/// when exclusive, first waited for every shared reader to drain.
+#[derive(Default)]
+struct Io(Option<Permit>);
+impl Io {
+    /// Run one native call under `admission`.
+    fn call<T>(
+        &mut self,
+        admission: Admission,
+        cancel: &Cancellation,
+        path: &Path,
+        action: impl FnOnce() -> Result<T, FsError>,
+    ) -> Result<T, FsError> {
+        let interrupted = || failure(path, io::ErrorKind::Interrupted, "Checksum I/O cancelled.");
+        if cancel.is_cancelled() {
+            self.release();
+            return Err(interrupted());
+        }
+        if self.0.as_ref().is_some_and(|permit| {
+            permit.is_shared() != (admission == Admission::Shared) || permit.is_contended()
+        }) {
+            self.release();
+        }
+        if self.0.is_none() {
+            self.0 = Some(
+                midnight_work_budget::shared_io()
+                    .acquire(admission, || cancel.is_cancelled())
+                    .ok_or_else(interrupted)?,
+            );
+        }
+        action()
+    }
+    /// Give the permit back, if held.
+    fn release(&mut self) {
+        self.0 = None;
+    }
+}
+/// One call-scoped admission on the process-wide disk gate for one native call.
 pub(super) fn with_io<T>(
     admission: Admission,
     cancel: &Cancellation,
     path: &Path,
     action: impl FnOnce() -> Result<T, FsError>,
 ) -> Result<T, FsError> {
-    let _permit = midnight_work_budget::shared_io()
-        .acquire(admission, || cancel.is_cancelled())
-        .ok_or_else(|| failure(path, io::ErrorKind::Interrupted, "Checksum I/O cancelled."))?;
-    action()
+    Io::default().call(admission, cancel, path, action)
 }
 pub(super) fn failure(path: &Path, kind: io::ErrorKind, message: &str) -> FsError {
     FsError::from_io("checksums", path, io::Error::new(kind, message))

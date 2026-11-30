@@ -98,13 +98,14 @@ fn candidate(mount: &Mount<'_>, parts: &[&[u8]], step: usize) -> Option<String> 
     }
 }
 
-/// Native bytes as text for one line: control characters and bytes that are not UTF-8
-/// show escaped (`\t`, `\xFF`), so distinct raw names stay distinct.
+/// Native bytes as text for one line: control characters, bytes that are not UTF-8 and
+/// the backslash that starts an escape show escaped (`\t`, `\xFF`, `\\`), so distinct
+/// raw names stay distinct.
 fn text(bytes: &[u8]) -> String {
     let mut text = String::with_capacity(bytes.len());
     for chunk in bytes.utf8_chunks() {
         for character in chunk.valid().chars() {
-            if character.is_control() {
+            if character.is_control() || character == '\\' {
                 text.extend(character.escape_default());
             } else {
                 text.push(character);

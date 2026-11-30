@@ -1,4 +1,4 @@
-//! Retained file receipts. Quick mode retains at most192 KiB of source evidence.
+//! Retained file receipts. Quick mode retains at most 192 KiB of source evidence.
 use super::*;
 use midnight_core::TransferReadGuard;
 

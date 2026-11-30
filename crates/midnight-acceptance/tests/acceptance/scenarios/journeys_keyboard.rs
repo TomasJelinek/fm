@@ -402,7 +402,7 @@ fn selected_job(jobs: &tools::Tool) -> Option<usize> {
         .map(|(_, item)| {
             (
                 inspect::rect(&item).1,
-                item.accessible_string_property(AccessibleStringProperty::Checked)
+                item.accessible_string_property(AccessibleStringProperty::ItemSelected)
                     .is_some_and(|value| value == "true"),
             )
         })

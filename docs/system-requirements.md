@@ -143,6 +143,9 @@ installed terminal ([which terminals](user-guide.md#linux--ubuntu--mint)). Exter
 drag and drop works through X11/XWayland and, not yet qualified and only with
 `MIDNIGHT_WAYLAND_DND=1`, the native Wayland data device (PLAT-03).
 
+The `.deb` and `.rpm` packages (from 0.6.7) declare these runtime libraries as
+dependencies, so apt, dnf or zypper installs them with the package; the tar.gz and the
+AppImage need them installed ([Linux packages](user-guide.md#linux-packages)).
 In a source checkout, `sh scripts/setup-linux.sh --install` installs the build
 packages and then these runtime libraries; it prints the plan without `--install`. On
 Ubuntu 24.04 and Mint 22 the runtime packages are:
@@ -325,9 +328,11 @@ on every mounted filesystem.
   shares opened from Network Neighborhood) cannot create `O_TMPFILE` files, so Copy into
   them fails with an explicit unsupported-filesystem error; copying from them works. A
   Move from another drive goes wherever Copy goes, so it fails on these destinations as
-  Copy does. A Move takes its sources only from folders on local ext2/3/4, XFS, Btrfs or
-  tmpfs: a Move from any other filesystem is refused when it is prepared ("Native Move
-  requires a local ext, XFS, Btrfs or tmpfs filesystem"); copy such items instead (FS-02).
+  Copy does. A Move takes its sources only from folders on local ext2/3/4, XFS, Btrfs,
+  tmpfs, or F2FS mounted without `nobarrier`, `fsync_mode=nobarrier` or
+  `checkpoint=disable`: a Move from any other filesystem is refused when it is prepared
+  ("Move removes sources only on a local ext, XFS, Btrfs, F2FS or tmpfs filesystem …
+  Copy it instead"); copy such items instead (FS-02).
 - Rename and permanent Delete on such media need a no-replace rename (the vfat, exfat,
   ntfs3 and CIFS kernel drivers implement it; FUSE mounts such as ntfs-3g only when
   their daemon does; the NFS client and sshfs do not, so Rename, Delete and Trash are

@@ -368,12 +368,13 @@ pub(crate) fn install(
     filesystem: std::sync::Arc<midnight_native_filesystem_host::InstalledProvider>,
     send: Rc<dyn Fn(Command) -> bool>,
     routing: Arc<Routing>,
+    elevated: midnight_engine::ElevatedReads,
 ) -> Controller {
     install_service_with_routing(
         window,
         presenter,
         Rc::new(Service::installed()),
-        content::Factory::installed(filesystem),
+        content::Factory::installed(filesystem).with_elevated_reads(elevated),
         send,
         Arc::new(|pass| slint::invoke_from_event_loop(pass).is_ok()),
         routing,

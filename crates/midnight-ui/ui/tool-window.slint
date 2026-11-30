@@ -1,6 +1,6 @@
 import { Palette } from "std-widgets.slint";
 import { AppBranding } from "app-branding.slint";
-import { Theme } from "theme.slint";
+import { Theme, ThemeLineProbe } from "theme.slint";
 
 // Shared native modeless tool-window theme, minimum size and Escape routing.
 export component ToolWindow inherits Window {
@@ -16,6 +16,7 @@ export component ToolWindow inherits Window {
         Theme.desktop-font-size = desktop; Theme.touch-font-size = touch;
         Palette.color-scheme = Theme.light ? ColorScheme.light : ColorScheme.dark;
     }
+    ThemeLineProbe {}
     scope := FocusScope {
         x: 0px; y: 0px; width: root.width; height: root.height;
         preferred-width: 0px; preferred-height: 0px;

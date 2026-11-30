@@ -118,6 +118,45 @@ fn browsing_is_streamed_and_never_activates_or_requests_native_content() {
     );
 }
 
+/// A page that names another cursor fails the listing without closing that cursor.
+#[test]
+fn a_page_naming_another_cursor_fails_without_closing_that_cursor() {
+    let (provider, fake) = fixture(vec![
+        resolved(),
+        Response::Page {
+            cursor: 4,
+            page: 0,
+            done: false,
+            entries: vec![node(2)],
+        },
+        Response::Page {
+            cursor: 9,
+            page: 1,
+            done: true,
+            entries: vec![],
+        },
+    ]);
+    assert!(
+        provider
+            .list_inner(&address(), &|| false, &mut |_| true)
+            .is_err()
+    );
+    let calls = fake.calls.lock().unwrap();
+    assert!(
+        !calls
+            .iter()
+            .any(|call| matches!(call, Request::CloseList { cursor: 9 })),
+        "{calls:?}"
+    );
+    assert_eq!(
+        &calls[calls.len() - 2..],
+        &[
+            Request::CloseList { cursor: 4 },
+            Request::CloseMount { mount: 1 }
+        ]
+    );
+}
+
 #[test]
 fn activation_preserves_opaque_addresses_and_rejects_native_uri_confusion() {
     let (provider, fake) = fixture(vec![

@@ -205,3 +205,187 @@ fn host_side_cancellation_stops_a_running_search() {
         "the scan stops within one more read"
     );
 }
+
+fn absent_search(host: &mut Host) -> u64 {
+    host.submit(
+        abi::REQUEST_SEARCH,
+        &Search {
+            query: "absent needle".into(),
+            source_anchor: 0,
+            backwards: false,
+            case_sensitive: true,
+        },
+    )
+}
+
+#[test]
+fn running_searches_keep_their_work_slot_and_leave_one_to_viewports() {
+    let input = document();
+    let mut host = open(&input);
+    // Three searches each hold a slot for their whole scan, across reads.
+    let searches: Vec<u64> = (0..3)
+        .map(|_| {
+            let request = absent_search(&mut host);
+            let events = host.run_steps(1);
+            assert!(
+                events.iter().all(|e| e.kind != abi::EVENT_FAILED),
+                "{events:?}"
+            );
+            request
+        })
+        .collect();
+    // A fourth search finds no free search slot ...
+    let refused = absent_search(&mut host);
+    let events = host.run_steps(1);
+    assert!(
+        events
+            .iter()
+            .any(|e| e.id == refused && e.kind == abi::EVENT_FAILED),
+        "{events:?}"
+    );
+    // ... but viewports still run beside them, and every step of the running
+    // searches continues: none fails between its reads.
+    let viewport = host.submit(
+        abi::REQUEST_VIEWPORT,
+        &Viewport {
+            source_anchor: 0,
+            backwards: false,
+            max_bytes: 8192,
+            max_lines: 20,
+        },
+    );
+    let events = host.finish();
+    assert!(
+        events
+            .iter()
+            .any(|e| e.id == viewport && e.kind == abi::EVENT_DOCUMENT_PAGE),
+        "{events:?}"
+    );
+    for search in searches {
+        assert!(
+            events
+                .iter()
+                .any(|e| e.id == search && e.kind == abi::EVENT_COMPLETED),
+            "search {search} completes"
+        );
+        assert!(
+            events
+                .iter()
+                .all(|e| e.id != search || e.kind != abi::EVENT_FAILED),
+            "{events:?}"
+        );
+    }
+}
+
+#[test]
+fn superseded_searches_waiting_for_reads_do_not_exhaust_work_slots() {
+    let input = document();
+    let mut host = open(&input);
+    // Each search is admitted and cancelled while its read is still queued,
+    // as when the user retypes the query faster than slow storage answers.
+    for _ in 0..6 {
+        let request = absent_search(&mut host);
+        let events = host.run_steps(1);
+        assert!(
+            events.iter().all(|e| e.kind != abi::EVENT_FAILED),
+            "{events:?}"
+        );
+        host.cancel(request);
+    }
+    let found = search(&mut host, "Part 2999", 0, false).expect("the latest search runs");
+    assert_eq!(
+        &input[found.source.offset as usize..][..found.source.length as usize],
+        "Part 2999"
+    );
+}
+
+/// Visit the document with viewports every 16 KiB, as reading it does: the
+/// session then holds checkpoints across it.
+fn read_through(host: &mut Host, length: u64) {
+    for anchor in (0..length).step_by(16 * 1024) {
+        host.submit(
+            abi::REQUEST_VIEWPORT,
+            &Viewport {
+                source_anchor: anchor,
+                backwards: false,
+                max_bytes: 8192,
+                max_lines: 60,
+            },
+        );
+        host.finish();
+    }
+}
+
+#[test]
+fn find_previous_from_checkpoints_matches_a_scan_from_the_start() {
+    let mut input = String::new();
+    for index in 0..40 {
+        input.push_str(&document()[..20_000 + index * 37]);
+        input.push_str(&format!("Text with a **nee**dle {index} and `needle`.\n\n"));
+        if index % 7 == 0 {
+            input.push_str(
+                "```\nneedle in a fence\n```\n\n| a | needle |\n|---|---|\n| b | c |\n\n",
+            );
+        }
+    }
+    let length = input.len() as u64;
+    let mut read = open(&input);
+    read_through(&mut read, length);
+    let mut fresh = open(&input);
+    let mut found = 0;
+    for anchor in (0..=length).step_by(9_973).chain([length]) {
+        let near = search(&mut read, "needle", anchor, true);
+        let reference = search(&mut fresh, "needle", anchor, true);
+        let insensitive = |host: &mut Host| {
+            let request = host.submit(
+                abi::REQUEST_SEARCH,
+                &Search {
+                    query: "NEEDLE".into(),
+                    source_anchor: anchor,
+                    backwards: true,
+                    case_sensitive: false,
+                },
+            );
+            let events = host.finish();
+            events
+                .iter()
+                .find(|e| e.id == request && e.kind == abi::EVENT_SEARCH_MATCH)
+                .map(|e| codec::decode::<SearchMatch>(&e.payload).unwrap())
+        };
+        found += usize::from(near.is_some());
+        assert_eq!(
+            near.map(|found| found.source),
+            reference.map(|found| found.source),
+            "before {anchor}"
+        );
+        assert_eq!(
+            insensitive(&mut read).map(|found| found.source),
+            insensitive(&mut fresh).map(|found| found.source),
+            "before {anchor}"
+        );
+    }
+    assert!(found > 50, "{found} searches found a match");
+}
+
+#[test]
+fn find_previous_near_a_match_reads_about_one_window() {
+    let mut input = document();
+    let target = input.len();
+    input.push_str("The needle is here.\n\n");
+    input.push_str(&document());
+    let length = input.len() as u64;
+    let mut host = open(&input);
+    read_through(&mut host, length);
+    let anchor = (target + 30_000) as u64;
+    let reads = host.reads().len();
+    let found = search(&mut host, "needle", anchor, true).unwrap();
+    assert_eq!(found.source.offset, (target + 4) as u64);
+    let bytes: u64 = host.reads()[reads..]
+        .iter()
+        .map(|read| u64::from(read.length))
+        .sum();
+    assert!(
+        bytes <= 3 * 64 * 1024,
+        "requested {bytes} bytes of {length} for a match 30 KB back"
+    );
+}

@@ -389,10 +389,7 @@ impl Worker {
                 include_previews,
                 interval,
             } => {
-                let state = self.store.load();
-                let now = unix_now();
-                let due = now >= state.retry_after
-                    && now.saturating_sub(state.last_check) >= interval.as_secs();
+                let due = startup_due(&self.store.load(), unix_now(), interval);
                 if !busy && due {
                     self.check(false, include_previews);
                 }
@@ -429,15 +426,28 @@ impl Worker {
         let releases = match result {
             Ok(releases) => releases,
             Err(error) => {
-                state.failures = state.failures.saturating_add(1);
-                state.retry_after = match &error {
-                    FetchError::RateLimited { retry_at } => *retry_at,
-                    _ => {
+                let limited = match &error {
+                    // GitHub's answer names the time; no wait is longer than the longest
+                    // backoff (`startup_due` ignores a longer one anyway).
+                    FetchError::RateLimited { retry_at } => {
+                        Some((*retry_at).min(now.saturating_add(MAX_BACKOFF_SECONDS)))
+                    }
+                    _ => None,
+                };
+                if !manual {
+                    // Only failed automatic checks back off.
+                    state.failures = state.failures.saturating_add(1);
+                    state.retry_after = limited.unwrap_or_else(|| {
                         let shift = state.failures.saturating_sub(1).min(6);
                         now + (FIRST_BACKOFF_SECONDS << shift).min(MAX_BACKOFF_SECONDS)
-                    }
-                };
-                self.store.save(&state);
+                    });
+                    self.store.save(&state);
+                } else if let Some(retry_at) = limited {
+                    // GitHub's own limit holds for the startup check too, however it was
+                    // met; it never shortens a backoff already in place.
+                    state.retry_after = state.retry_after.max(retry_at);
+                    self.store.save(&state);
+                }
                 let message = error.to_string();
                 self.update(|snapshot| {
                     snapshot.phase = if manual {
@@ -539,7 +549,7 @@ impl Worker {
         let staging = installation.staging();
         let staged_folder = staging.join(&root);
         let staged = remove_tree(&staging)
-            .and_then(|()| fs::create_dir_all(&staging))
+            .and_then(|()| crate::platform::create_folders(&staging, crate::PRIVATE_FOLDER))
             .map_err(|error| error.to_string())
             .and_then(|()| {
                 archive::extract(checked, &platform, &root, &staged_folder)
@@ -629,7 +639,7 @@ impl Worker {
             .private_folder
             .join("download")
             .join(release.version.to_string());
-        fs::create_dir_all(&folder)
+        crate::platform::create_folders(&folder, crate::PRIVATE_FOLDER)
             .map_err(|error| format!("The download folder cannot be created: {error}"))?;
         // Only this version's download can be resumed: the folders that downloads of other
         // versions left (stopped, failed or never installed) go now.
@@ -706,6 +716,18 @@ impl Worker {
         }
         Ok((signed, folder, path))
     }
+}
+
+/// Whether the startup check asks GitHub at `now` (Unix seconds): not before
+/// `retry_after`, and at most once per `interval` after the last answered check. A time
+/// that the state file puts further ahead than this controller ever waits (the clock was
+/// set back since, or the file was changed) holds nothing back: otherwise the startup
+/// check would stay silent until the clock reached it.
+fn startup_due(state: &CheckState, now: u64, interval: Duration) -> bool {
+    let horizon = now.saturating_add(MAX_BACKOFF_SECONDS);
+    let waiting = now < state.retry_after && state.retry_after <= horizon;
+    let recent = now.abs_diff(state.last_check) < interval.as_secs();
+    !waiting && !recent
 }
 
 /// Remove the folders beside `current` in the download folder: downloads of other versions

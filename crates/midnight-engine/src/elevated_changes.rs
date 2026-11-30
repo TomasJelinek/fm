@@ -1,8 +1,9 @@
 //! Rename and permanent Delete with root permission (Linux), tried when the plain change was
 //! denied: the job asks the system for permission (its own prompt is the question) and
-//! repeats the change through an elevated change session. One job asks at most once per
-//! folder: a session serves the job's later denials in the same folder and the folders inside
-//! it, and a prompt that was dismissed or failed is not shown again for the job.
+//! repeats the change through an elevated change session. A session serves the job's later
+//! denials in the same folder and the folders inside it while it lives (5 minutes idle, 30
+//! minutes in all); a later denial after it expired asks again. A prompt that was dismissed
+//! or failed is not shown again for the job.
 use midnight_core::{
     Cancellation, ElevatedChangeSession, ElevatedDirectoryService, ElevationAvailability, FsError,
 };

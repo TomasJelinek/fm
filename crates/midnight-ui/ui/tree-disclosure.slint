@@ -18,12 +18,15 @@ export component TreeDisclosure inherits Rectangle {
     private property <string> label: root.expanded ? "Collapse folders in "
         : root.item.tree-disclosure == 1 ? "Discover folders in "
         : root.item.tree-disclosure == 2 ? "Loading folders in "
-        : root.item.tree-disclosure == 6 ? "Retry folders in " : "Expand folders in ";
+        : root.item.tree-disclosure == 6 ? "Check again for subfolders in " : "Expand folders in ";
     border-radius: 3px;
     background: pointer.has-hover && root.available ? Theme.hover : transparent;
     accessible-role: button;
     accessible-label: root.label + root.item.name;
     accessible-enabled: root.available;
+    // Screen readers announce the branch as collapsed or expanded, not only by the label.
+    accessible-expandable: root.available || root.item.tree-disclosure == 2;
+    accessible-expanded: root.expanded;
     accessible-action-default => { if root.available { root.disclose(root.item.identity); } }
     if !root.expanded && root.item.tree-disclosure == 6 : Image {
         source: FallbackIcons.refresh; colorize: Theme.secondary-text;
@@ -93,8 +96,13 @@ export component TreeDisclosure inherits Rectangle {
         clicked => { self.completed = self.left-pressed; }
     }
     // After the input area: a tooltip observes the pointer before input accepts it.
+    // The circular arrow (6) marks a folder whose subfolders could not be checked; the
+    // red mark beside it says why.
     Tip {
-        text: root.label + root.item.name
-            + "\nCtrl+click: expand subfolders, including links.\nCollapse to stop expanding this branch.";
+        text: !root.expanded && root.item.tree-disclosure == 6
+            ? "Could not check whether " + root.item.name + " has subfolders (the red mark says why)."
+                + "\nClick to check again and show its subfolders here.\nCtrl+click: expand subfolders, including links."
+            : root.label + root.item.name
+                + "\nCtrl+click: expand subfolders, including links.\nCollapse to stop expanding this branch.";
     }
 }

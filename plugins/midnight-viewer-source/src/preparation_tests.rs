@@ -62,6 +62,7 @@ fn session() -> Session {
     let mut hints = Hints::new("test.cpp", MODE_SOURCE);
     hints.initialize("", 0);
     Session {
+        generation: 2,
         reader: 1,
         revision: 3,
         length: None,

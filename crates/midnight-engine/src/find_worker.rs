@@ -389,6 +389,7 @@ fn search(
                     Some(archives) => archive::search(
                         archives,
                         source.as_mut(),
+                        stack.len(),
                         &filter,
                         &mut content,
                         &mut work,

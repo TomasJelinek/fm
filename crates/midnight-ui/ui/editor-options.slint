@@ -137,7 +137,7 @@ export component EditorOptions inherits VerticalLayout {
             spacing: 6px;
             HintedComboBox {
                 row: 0; col: 0;
-                model: ["Wildcards", "Regular expression"];
+                model: ["Wildcards", "Regex"];
                 current-index <=> EditorOptionsView.draft.mode;
                 accessible-label: "Editor matching mode";
                 hint: "Match the filename using wildcard masks or a regular expression.";
@@ -172,7 +172,8 @@ export component EditorOptions inherits VerticalLayout {
     }
     if !EditorOptionsView.draft.use-default : VerticalLayout {
         spacing: 6px; alignment: start;
-        Text { text: "Editor executable"; color: Theme.text; font-size: Theme.font-size; }
+        // Captions wrap, as on Comparators: at 320 px a 32 px font is wider than the page.
+        Text { text: "Editor executable"; color: Theme.text; font-size: Theme.font-size; wrap: word-wrap; }
         if EditorOptionsView.draft.executable == "" : Text {
             text: "Choose an editor executable to complete this rule, or select the system default editor.";
             color: Theme.secondary-text; font-size: Theme.small-font; wrap: word-wrap;
@@ -204,13 +205,13 @@ export component EditorOptions inherits VerticalLayout {
     }
     if root.rule-selected : VerticalLayout {
         spacing: 6px; alignment: start;
-        Text { text: "Working directory"; color: Theme.text; font-size: Theme.font-size; }
+        Text { text: "Working folder"; color: Theme.text; font-size: Theme.font-size; wrap: word-wrap; }
         GridLayout {
             spacing: 6px;
             HintedLineEdit {
                 row: 0; col: 0;
                 text <=> EditorOptionsView.draft.working-directory;
-                accessible-label: "Editor working directory";
+                accessible-label: "Editor working folder";
                 placeholder-text: "Executable folder (default)";
                 hint: "Absolute folder path. Leave empty to use the editor executable's folder.";
                 min-width: 0px; horizontal-stretch: 1;
@@ -218,7 +219,7 @@ export component EditorOptions inherits VerticalLayout {
             }
             ActionButton {
                 row: root.narrow ? 1 : 0; col: root.narrow ? 0 : 1;
-                text: "Browse…"; accessible-label: "Browse editor working directory";
+                text: "Browse…"; accessible-label: "Browse editor working folder";
                 enabled: !EditorOptionsView.busy;
                 clicked => { EditorOptionsView.browse-directory(); }
             }

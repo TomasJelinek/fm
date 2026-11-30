@@ -73,6 +73,13 @@ pub trait ContentSource: Send + Sync + std::fmt::Debug {
         false
     }
 
+    /// Whether what is derived from this content (a thumbnail) may be kept on disk beyond
+    /// this read. False for content read through an authorization that ends (Retry with
+    /// authorization): its derived data must not outlive the user's consent. No I/O.
+    fn persistable(&self) -> bool {
+        true
+    }
+
     /// Consume this reference on a backend worker. A known shared reference may
     /// return immediately; a last owner must confirm native cleanup before Ok.
     /// Errors/unwinds retain unconfirmed native and accounting tails. Unknown
@@ -142,6 +149,14 @@ impl CapturedFile {
         self.source
             .as_ref()
             .is_some_and(|source| source.changed_since_capture())
+    }
+
+    /// Whether data derived from this content may be kept on disk
+    /// (`ContentSource::persistable`); true for a native capture. No I/O.
+    pub fn persistable(&self) -> bool {
+        self.source
+            .as_ref()
+            .is_none_or(|source| source.persistable())
     }
 
     /// Explicit backend release of this capture's content, then resource authority.

@@ -172,7 +172,7 @@ fn refresh_preview(view: &UserCommandSettingsView<'_>, p: &Presenter, visible: b
         if let Some(preview) = &job.preview {
             crate::user_command_presentation::append_preview(&mut text, preview);
         } else if job.error.is_none() {
-            text = format!("{}...", job.state);
+            text = format!("{}…", job.state);
         }
     }
     view.set_preview_text(crate::shown_text(text.trim_start()));
@@ -350,20 +350,6 @@ pub(crate) fn install(
             crate::refresh(&window, &selected.borrow());
             crate::settings_picker_presentation::wake(&window, &selected, sender.clone());
         });
-    let weak = window.as_weak();
-    let selected = state.clone();
-    let sender = send.clone();
-    window.global::<UserCommandSettingsView>().on_save(move || {
-        let Some(window) = weak.upgrade() else {
-            return;
-        };
-        let form = from_view(window.global::<UserCommandSettingsView>().get_draft());
-        let token = selected.borrow().user_command_settings.token();
-        selected
-            .borrow_mut()
-            .apply_user_command_setting(&token, &form, sender.as_ref());
-        crate::refresh(&window, &selected.borrow());
-    });
     let weak = window.as_weak();
     let selected = state.clone();
     let sender = send.clone();

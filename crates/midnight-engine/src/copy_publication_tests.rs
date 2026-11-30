@@ -9,15 +9,16 @@ use std::{
 };
 
 const PUBLISHED: u8 = 0;
-const DURABILITY_UNCONFIRMED: u8 = 1;
+pub(super) const DURABILITY_UNCONFIRMED: u8 = 1;
 const RECOVERY_REQUIRED: u8 = 2;
 /// Flip one byte of the first independent readback of the first stage.
 const CORRUPT_READBACK: u8 = 3;
 
-/// Native service whose first publication reports the configured outcome.
-struct Service {
-    inner: midnight_platform::LocalFileSystem,
-    outcome: Arc<AtomicU8>,
+/// Native service whose first publication reports the configured outcome, also as a
+/// Move's destination.
+pub(super) struct Service {
+    pub(super) inner: midnight_platform::LocalFileSystem,
+    pub(super) outcome: Arc<AtomicU8>,
 }
 impl midnight_core::AuditedSynchronousTransferService for Service {}
 impl TransferService for Service {
@@ -35,6 +36,16 @@ impl TransferService for Service {
     ) -> Result<Arc<dyn TransferDirectory>, FsError> {
         Ok(Arc::new(Directory {
             inner: self.inner.prepare_transfer_destination(path, cancel)?,
+            outcome: self.outcome.clone(),
+        }))
+    }
+    fn prepare_move_destination(
+        &self,
+        path: &Path,
+        cancel: &Cancellation,
+    ) -> Result<Arc<dyn TransferDirectory>, FsError> {
+        Ok(Arc::new(Directory {
+            inner: self.inner.prepare_move_destination(path, cancel)?,
             outcome: self.outcome.clone(),
         }))
     }

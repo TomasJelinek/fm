@@ -343,7 +343,8 @@ fn security(file: &File, path: &Path) -> Result<Vec<u64>, FsError> {
             "Existing output security cannot be captured within its metadata budget.",
         ));
     }
-    let mut storage = vec![0u64; (needed as usize).div_ceil(8)];
+    let length = needed as usize;
+    let mut storage = vec![0u64; length.div_ceil(8)];
     // SAFETY: aligned writable storage covers the queried size. Races that increase the
     // required size fail this call; they never authorize partial security preservation.
     if unsafe {
@@ -358,6 +359,10 @@ fn security(file: &File, path: &Path) -> Result<Vec<u64>, FsError> {
     {
         return Err(error(path, io::Error::last_os_error()));
     }
+    // A share's server supplies these offsets and sizes. `initialize` hands the captured
+    // descriptor to SetKernelObjectSecurity, which follows them, before `verify` walks it:
+    // check it here, once, before anything follows an offset in it.
+    super::descriptor::checked(&storage, length).map_err(|e| error(path, e))?;
     Ok(storage)
 }
 

@@ -396,6 +396,94 @@ fn reopened_disk_frame_bypasses_decoder_and_content_reads_but_not_source_revisio
     );
 }
 
+/// The security review's case: a thumbnail of a file read through an authorization that
+/// ends (Retry with authorization) must not outlive it on disk. Such a source never reuses a
+/// disk frame of the same revision, and its frame is kept nowhere.
+#[test]
+fn frames_of_a_source_that_must_not_persist_never_reach_the_disk_cache() {
+    struct Authorized;
+    impl Source for Authorized {
+        fn length(&self) -> u64 {
+            17
+        }
+        fn version(&self) -> Vec<u8> {
+            vec![9]
+        }
+        fn validate(&self) -> io::Result<()> {
+            Ok(())
+        }
+        fn read_at(&self, _: u64, _: u32) -> io::Result<Vec<u8>> {
+            Err(io::ErrorKind::Unsupported.into())
+        }
+        fn persistable(&self) -> bool {
+            false
+        }
+    }
+    let root = private_root();
+    let provider = fixture_provider(root.path().join("decoder-deliberately-absent"));
+    let target = Target {
+        capture: Arc::new(|_| Ok(Arc::new(Authorized))),
+        ..target(77)
+    };
+    let identity = blake3::hash(&target.identity);
+    let key = Key::new(
+        "fixture",
+        identity.as_bytes(),
+        &Authorized,
+        (96, 96),
+        "v1",
+        0,
+    )
+    .unwrap();
+    let frame = Frame {
+        id: 5,
+        width: 1,
+        height: 1,
+        frame: 0,
+        rgba: vec![21, 34, 55, 255],
+    };
+    let cache_root = root.path().join("cache");
+    // A frame that an earlier persistable read of the same revision left on disk.
+    let mut cache = Cache::open(&cache_root, 1024 * 1024, 0).unwrap();
+    cache.put(&key, &Authorized, frame.clone()).unwrap();
+    drop(cache);
+    let cache = Mutex::new(Cache::open(&cache_root, 1024 * 1024, 0).unwrap());
+    let work = Work {
+        generation: 1,
+        token: 77,
+        edge: 96,
+        frame: 0,
+    };
+    assert!(
+        render(&target, &provider, work, &cache, &AtomicBool::new(false)).is_err(),
+        "the disk frame is not used: the source is decoded (no decoder here)"
+    );
+    // The decoded frame is handed over without being stored anywhere.
+    let cache = Mutex::new(Cache::open(&root.path().join("empty"), 1024 * 1024, 1024).unwrap());
+    let files = |cache_root: &std::path::Path| {
+        let mut names: Vec<_> = std::fs::read_dir(cache_root)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        names.sort();
+        names
+    };
+    let before = files(&root.path().join("empty"));
+    let transient = Cache::transient_frame(&key, frame.clone()).unwrap();
+    assert_eq!(transient.id, 0);
+    assert_eq!(transient.rgba, frame.rgba);
+    assert_eq!(files(&root.path().join("empty")), before);
+    assert_eq!(cache.lock().unwrap().memory_bytes(), 0);
+    assert!(
+        cache
+            .lock()
+            .unwrap()
+            .get(&key, &Authorized)
+            .unwrap()
+            .is_none()
+    );
+}
+
 #[test]
 fn every_animation_sample_retains_the_same_captured_source_revision() {
     struct Revision(u8);

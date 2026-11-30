@@ -669,9 +669,14 @@ async fn command_icon_admission_rejects_stale_and_oversized_views_and_cancels_re
     desktop.command_icons(3, vec![]);
     assert!(active.is_cancelled());
     let current = desktop.command_icons.borrow().cancel.clone();
+    let files = desktop.file_icons.borrow().cancel.clone();
     drop(desktop);
     assert!(
         current.is_cancelled(),
         "controller shutdown cancels native work"
+    );
+    assert!(
+        files.is_cancelled(),
+        "controller shutdown cancels the file icon load too"
     );
 }

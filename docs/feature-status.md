@@ -43,6 +43,14 @@ How to read it:
   the MSI and the tar.gz has a lowercase name (`readme.md`, `third-party.md`,
   `license-apache.md`), which packaging checks; measured on local release packages
   (198 in the Windows ZIP, 197 in the Linux tar.gz).
+- **Linux packages (0.6.7, first release with them):** `scripts/package-linux.py` makes a
+  `.deb`, an `.rpm` and an AppImage from the release tar.gz
+  ([Linux packages](release-build.md#linux-packages-deb-rpm-appimage),
+  [user guide](user-guide.md#linux-packages)); the `.deb` and `.rpm` install into
+  `/opt/midnight-explorer` owned by root, with the menu entry, the command and their
+  runtime dependencies; the AppImage omits the authorization helper. Their installation
+  tests (`scripts/test-linux-packages.py`, container installs on Ubuntu 24.04 and
+  Fedora 44) exist; no passing run is recorded in a verification record yet.
 - **Windows installer:** from 0.6.1 an MSI made from the release ZIP's files, with a
   Start menu shortcut and an Add/Remove Programs entry; a newer MSI replaces an older
   one. 0.6.1 installs per user only; 0.6.2's MSI, the first that asks, stops with
@@ -116,6 +124,14 @@ How to read it:
   `msiexec /i` of a real installation, in either scope, has not been run yet; it is
   first possible from an installed 0.6.3 to the release after it (earlier MSI
   installations offer the release page).
+- **Package installations and update state (0.6.7):** a copy from the `.deb`, `.rpm` or AppImage
+  (`package-manager.json` beside the executable) is never updated in place: the dialog
+  names the package manager or the new AppImage, and the copy takes no instance lock and
+  creates no `.update` folder. A failed Check now no longer counts toward the startup
+  check's backoff, and update state files are saved through a new file of their own, so
+  two processes saving at once cannot corrupt them. Covered by unit and integration tests
+  (`crates/midnight-update/tests/package_manager.rs`, `state.rs`, `controller.rs`); no
+  run on an installed package is recorded.
 - **Open:** extracted copies that only administrators can change are not updated in
   place; the release-build check of the test endpoint is not run by CI (REL-04); an
   end-to-end MSI update of an installed copy in both scopes (REL-05).
@@ -144,12 +160,19 @@ How to read it:
   retry runs pass, otherwise the message says why (a missing or altered helper, a folder
   other accounts can change, no trusted `pkexec`); one consent lists the folder and,
   without another prompt while the panel stays inside it (up to 30 minutes, 5 minutes
-  after the last listing), its subfolders and Refresh, refusing links and mount points
-  that lead elsewhere; the listing stays shown, unwatched, and file actions inside stay
-  denied; after the authorization ends, Refresh offers the retry again (tree disclosure
+  after the last use), its subfolders and Refresh, refusing links and mount points
+  that lead elsewhere; the subfolder marks of its rows are checked through it, and on
+  Linux the viewers and thumbnails read its files through it (the helper hands the host a
+  read-only descriptor; plugins get content only; not through a folder that is itself a
+  link, and not for a file the user's account could have planted; their thumbnails stay
+  out of the disk cache; a content read with actual polkit consent is not yet verified,
+  ELEV-01); the listing stays shown, unwatched, and
+  other file actions inside stay denied; after the authorization ends, Refresh offers the retry again (tree disclosure
   and folder sizes are not covered; actual UAC/polkit consent of a session is verified
   manually only); on Linux a denied Rename or permanent Delete asks for root permission
-  (polkit) and makes the change as root, one prompt per folder and job, never for the
+  (polkit) and makes the change as root, one prompt per folder and job while that
+  authorization lasts (asked again after it expired; never for the rest of a Delete
+  target inside which the user skipped an item), never for the
   Trash ([changes with root permission](../SECURITY.md#changes-with-root-permission);
   tested as an ordinary user, with a stand-in for the prompt; actual polkit consent not
   yet verified). Builds that record the shipped helper's
@@ -246,7 +269,8 @@ How to read it:
   first of 100,001 archive members is written (COPY-06); a job runs one native step at a
   time (IO-01); one namespace turn serves all jobs (IO-02); the shared disk-I/O gate can
   stall behind one hung call (IO-03); Linux syncs the folder after each copied file
-  (PERF-05).
+  (PERF-05), and a Move from another drive also syncs the source folder after each file
+  (MOVE-FSYNC-01).
 - **Documents:** [transfers](developer/transfers.md),
   [transfer options](developer/transfer-options.md),
   [disk operations](disk-operations.md),
@@ -519,6 +543,15 @@ How to read it:
   that stays open; the literal argument rows reach the program unchanged in every mode.
   Settings schema 39. Verified on Windows; the Linux code's unit tests pass in hosted
   CI on Ubuntu 24.04, and no acceptance check has run it on Linux.
+- **Linux terminals (0.6.7):** Ptyxis (GNOME 47 and later) is recognized and started as
+  its own instance (`ptyxis -s --`). Every terminal launch receives only a fixed wrapper
+  script's path and a one-use [request file](glossary.md#terminal-request-file) in
+  `$XDG_RUNTIME_DIR/midnight-explorer/terminal`, so a terminal that rewrites its
+  command's arguments cannot change the shell, the command or a Custom Command's
+  arguments; without a usable runtime folder the data are passed as arguments as before.
+  Unit tests cover the request files and the command lines
+  (`terminal_request_tests.rs`, `user_command_terminal_tests.rs`); no run in an actual
+  Ptyxis window is recorded.
 - **Open:** terminal sessions are not reused (TERM-01).
 - **Documents:** [Custom Commands](developer/user-commands.md),
   [Custom Command settings](developer/user-command-settings.md).
@@ -531,7 +564,7 @@ How to read it:
 
 - **Windows and Linux:** Options pages for general settings, appearance (three application icons with
   Harvest Navigator by default, independent dark and light theme choices that follow the OS (Dark and Light by default),
-  a preview of the last theme picked while Options is open, 30 dark and 16 light palettes,
+  a preview of the last theme picked while Options is open, 32 dark and 16 light palettes,
   density, fonts, the Scrolling glide slider: Off, Very short, Short, Default, Long or
   Very long, and the Scrolling speed slider: Very slow, Slow, Medium, Fast or Very fast
   wheel notches, both applied at once to panels, lists, dialogs and every viewer),

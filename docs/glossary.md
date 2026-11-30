@@ -48,9 +48,20 @@ regular expression or a metadata expression. See
 
 ### Inline folder tree
 
-Folders expanded in place within a [panel](#panel) with their **+** button; a
-Ctrl+click on it expands the levels below as well, down to 64 levels below the panel's
-own entries. See [tree behavior and limits](developer/tree-panel.md).
+Folders expanded in place within a [panel](#panel) with their **+** button (a
+[folder row mark](#folder-row-marks)); a Ctrl+click on it expands the levels below as
+well, down to 64 levels below the panel's own entries. See
+[tree behavior and limits](developer/tree-panel.md).
+
+### Folder row marks
+
+The small button at the left of a folder row that says whether the folder has
+subfolders: **›** not checked yet, **+** has subfolders, no mark for none, **−** shown,
+**…** being listed, and a circular arrow with a red **!** when the check failed. The
+panel checks the visible folders in the background and keeps a row's mark across a
+re-read of the folder until a new check answers. Documents also call them subfolder
+marks; code calls the check folder presence (`folder_presence.rs`). See
+[Folder row marks](user-guide.md#folder-row-marks).
 
 ### Captured selection
 
@@ -79,6 +90,17 @@ Command Prompt script in a terminal, and **Separator** groups them. They appear 
 own toolbar above the command editor and in the F9 User menu, at most 128, and each can
 get a shortcut as the action `user-command.<id>`. See the
 [Custom Commands contract](developer/user-commands.md).
+
+### Terminal request file
+
+On Linux, what a launched terminal (a shell, a submitted command, an executable script,
+a Custom Command run in a terminal) receives instead of its command as arguments: a
+fixed wrapper script and a one-use request file holding the shell, the command or the
+program, both in `$XDG_RUNTIME_DIR/midnight-explorer/terminal` (mode 0700). Some
+terminals, such as Ptyxis, rewrite their command's arguments; plain file paths pass
+unchanged. The wrapper deletes the request once it has read it. See
+[which terminals](user-guide.md#linux--ubuntu--mint) and
+[browsing and explicit operations](../SECURITY.md#browsing-and-explicit-operations).
 
 ### Comparator
 
@@ -197,14 +219,29 @@ application hands them and the libraries they are granted to load. See
 application. When a folder cannot be opened because access was denied, **Retry with
 authorization** runs it as administrator (after the UAC prompt) or as root (through
 polkit) to list that folder; it then stays as a short session that lists the folders
-inside it without another prompt, and nothing outside it. On Linux, a denied Rename or
-permanent Delete also runs it as root, as a session that renames or deletes the job's
-items in that folder and below it and lists nothing
-([changes with root permission](../SECURITY.md#changes-with-root-permission)). It opens no
-file to read it and loads no plugins. The application runs it only from a folder that no
+inside it without another prompt, and nothing outside it. On Linux the session also opens
+files inside that folder read-only and hands the application the open file, which the
+application reads for its viewers and thumbnails; the helper reads no file itself. On
+Linux, a denied Rename or permanent Delete also runs it as root, as a session that renames
+or deletes the job's items in that folder and below it and lists nothing
+([changes with root permission](../SECURITY.md#changes-with-root-permission)). It loads no
+plugins. The application runs it only from a folder that no
 other account can change. See the
 [directory authorization helper](../SECURITY.md#directory-authorization-helper) and
 [Troubleshooting](troubleshooting.md#cannot-open-folder-access-denied).
+
+### Authorization session
+
+The live connection to the [elevated listing helper](#elevated-listing-helper) that one
+consent opens. A **listing session** belongs to one panel: while the panel stays inside
+the authorized folder (at most 30 minutes, 5 minutes after its last use) it lists denied
+subfolders, serves Refresh and checks the [folder row marks](#folder-row-marks) of their
+rows, and on Linux it also serves **content reads**: it opens a file below the folder
+read-only for the application's viewers and thumbnails, which read it themselves
+(`ElevatedReads`). A **change session** (Linux) renames or deletes one job's items as
+root and lists nothing. Neither prompts again while it lives. See
+[the session](../SECURITY.md#authorization-session) and
+[content reads](../SECURITY.md#authorized-content-reads).
 
 ## Installation and releases
 
@@ -215,6 +252,15 @@ the Linux download is `midnight-explorer-<version>-x86_64-unknown-linux-gnu.tar.
 Extract the complete archive and run the executable; keep the `viewers`, `filesystems`
 and `thumbnailers` folders beside it. An extracted copy that your account can change
 updates itself. See [Download and install](../README.md#download-and-install).
+
+### Linux packages
+
+From 0.6.7, the `.deb` and `.rpm` packages, which install the same files as the tar.gz
+into `/opt/midnight-explorer` with a menu entry and are updated by the package manager,
+and the AppImage, one file that runs without installing and has no
+[elevated listing helper](#elevated-listing-helper). A `package-manager.json` beside the
+executable marks such a copy, which the updater then leaves to the package manager or a
+new download. See [Linux packages](user-guide.md#linux-packages).
 
 ### MSI installation
 

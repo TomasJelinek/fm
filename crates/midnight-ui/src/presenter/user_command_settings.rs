@@ -586,7 +586,7 @@ impl Presenter {
             self.user_command_settings.error.clear();
             self.user_command_settings.status = if self.current_settings_command_preview().is_none()
             {
-                "Waiting for panel selection...".into()
+                "Waiting for panel selection…".into()
             } else {
                 String::new()
             };

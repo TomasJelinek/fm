@@ -1,4 +1,4 @@
-//! Bounded viewer choices; schema22 adds the independent text comparator font and
+//! Bounded viewer choices; schema 22 adds the independent text comparator font and
 //! schema 36 the PDF layout chosen last.
 use midnight_core::{
     DocumentLayout, MarkdownPreset, ViewerFontPreferences, ViewerPreferences, ViewerZoomPreference,

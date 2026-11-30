@@ -190,6 +190,9 @@ struct Request {
     changes: Option<row_continuity::PendingChanges>,
 }
 
+/// Page Up and Page Down rows before a view has reported how many rows it shows.
+const DEFAULT_PAGE_ROWS: usize = 20;
+
 /// The scan owns its original identities independently of listing/sort generations.
 pub(crate) struct SizeScanScope {
     navigation: NavigationId,
@@ -246,6 +249,9 @@ pub(crate) struct Pane {
     folder_presence: folder_presence::State,
     folder_errors: Option<folder_presence::Retained>,
     pub(crate) preserve_viewport: bool,
+    /// Rows Page Up and Page Down move in Detailed view: the rows the list shows, which
+    /// the view reports before each key (20 until it has).
+    pub(crate) page_rows: usize,
     /// A cursor-navigation key asks to show the cursor row even where the cursor stays
     /// (Home on the first row of a list the wheel scrolled away). The next refresh
     /// reveals it once.
@@ -1178,6 +1184,28 @@ impl Presenter {
             }
             return;
         }
+        if let Event::DirectoryElevationTarget {
+            pane,
+            navigation,
+            path,
+            target,
+        } = event
+        {
+            if self.panes[pane.index()]
+                .elevation_retry
+                .as_ref()
+                .is_some_and(|(retry, retried)| *retry == navigation && *retried == path)
+            {
+                let reason = format!(
+                    "This folder is a link to {}: Retry with authorization authorizes that \
+                     folder. Its folders are listed, but its files are not opened with the \
+                     authorization.",
+                    target.display()
+                );
+                self.explain_unavailable_elevation(pane, navigation, &path, &reason, "");
+            }
+            return;
+        }
         let Some(event) = self.apply_authorized_listing(event) else {
             return;
         };
@@ -1987,11 +2015,12 @@ impl Presenter {
                 self.measure_entry(pane, entry, send);
             }
         }
+        let page = self.panes[pane.index()].page_rows.max(1);
         let row = match key {
             2 => current.saturating_sub(1),
             3 | 8 | 9 => (current + 1).min(count - 1),
-            4 => current.saturating_sub(20),
-            5 => (current + 20).min(count - 1),
+            4 => current.saturating_sub(page),
+            5 => current.saturating_add(page).min(count - 1),
             6 => 0,
             7 => count - 1,
             _ => current,
@@ -2140,6 +2169,7 @@ impl Pane {
             folder_presence: folder_presence::State::default(),
             folder_errors: None,
             preserve_viewport: false,
+            page_rows: DEFAULT_PAGE_ROWS,
             reveal_cursor: std::cell::Cell::new(false),
             size_scan_generation: 0,
             selection_sizes: selection_sizes::State::default(),

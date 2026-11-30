@@ -343,6 +343,107 @@ fn rate_limits_and_offline_checks_back_off_quietly_at_startup() {
     );
 }
 
+/// A failed Check now shows its failure but starts no backoff: only failed automatic
+/// checks back off, so the startup check still asks. GitHub's rate limit, met by Check
+/// now, is kept for the startup check.
+#[test]
+fn a_failed_manual_check_does_not_back_off_the_startup_check() {
+    let fixture = fixture(None, |transport| transport.set_offline(true));
+    let private = fixture.folder.path().join("private");
+    fixture.controller.check(true, true);
+    wait_for(&fixture, "a manual failure", |snapshot| {
+        matches!(snapshot.phase, Phase::Failed { .. })
+    });
+    let state = midnight_update::controller::check_state(&private);
+    assert_eq!((state.failures, state.retry_after), (0, 0), "{state:?}");
+    fixture.controller.startup_check(true, Duration::ZERO);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while fixture.transport.request_count() < 2 {
+        assert!(Instant::now() < deadline, "the startup check did not ask");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    wait_for(&fixture, "quiet", |snapshot| snapshot.phase == Phase::Idle);
+    let state = midnight_update::controller::check_state(&private);
+    assert_eq!(state.failures, 1, "{state:?}");
+    assert!(state.retry_after > 0, "{state:?}");
+
+    let limited = self::fixture(None, |transport| {
+        transport.answer(
+            API,
+            Answer {
+                head: midnight_update::transport::Head {
+                    status: 429,
+                    retry_after: Some(3600),
+                    ..Default::default()
+                },
+                body: Vec::new(),
+                cut_after: None,
+            },
+        );
+    });
+    limited.controller.check(true, true);
+    wait_for(&limited, "a rate-limited manual check", |snapshot| {
+        matches!(snapshot.phase, Phase::Failed { .. })
+    });
+    let state = midnight_update::controller::check_state(&limited.folder.path().join("private"));
+    assert_eq!(state.failures, 0, "{state:?}");
+    assert!(state.retry_after > 0, "{state:?}");
+}
+
+/// Times in update-state.json further ahead than any wait the controller sets (the clock
+/// was set back since they were saved, or a server named an absurd limit) do not silence
+/// the startup check until the clock reaches them, and a rate limit is never saved for
+/// longer than the longest backoff.
+#[test]
+fn far_future_check_times_do_not_silence_the_startup_check() {
+    let unix_now = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+    };
+    let now = unix_now();
+    let years = 10 * 365 * 24 * 60 * 60;
+    let fixture = fixture(None, |transport| transport.answer(API, listing(&[])));
+    let private = fixture.folder.path().join("private");
+    midnight_update::state::StateStore::new(&private).save(&midnight_update::state::CheckState {
+        last_check: now + years,
+        retry_after: now + years,
+        ..Default::default()
+    });
+    fixture
+        .controller
+        .startup_check(true, Duration::from_secs(3600));
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while fixture.transport.request_count() < 1 {
+        assert!(Instant::now() < deadline, "the startup check did not ask");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    wait_for(&fixture, "quiet", settled);
+
+    let limited = self::fixture(None, |transport| {
+        transport.answer(
+            API,
+            Answer {
+                head: midnight_update::transport::Head {
+                    status: 429,
+                    retry_after: Some(years),
+                    ..Default::default()
+                },
+                body: Vec::new(),
+                cut_after: None,
+            },
+        );
+    });
+    limited.controller.check(true, true);
+    wait_for(&limited, "a rate-limited manual check", |snapshot| {
+        matches!(snapshot.phase, Phase::Failed { .. })
+    });
+    let state = midnight_update::controller::check_state(&limited.folder.path().join("private"));
+    assert!(state.retry_after > now, "{state:?}");
+    assert!(state.retry_after <= unix_now() + 24 * 60 * 60, "{state:?}");
+}
+
 #[test]
 fn nothing_newer_is_up_to_date_and_a_staged_update_survives_a_restart() {
     let fixture = fixture(None, |transport| transport.answer(API, listing(&[])));

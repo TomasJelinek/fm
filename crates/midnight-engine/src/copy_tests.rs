@@ -136,6 +136,23 @@ async fn eventually(mut ready: impl FnMut() -> bool, what: &str) {
     }
 }
 
+/// One step of `job`, admitted as the controller admits it: its native calls borrow a
+/// held Shared permit (`CallContext::invoke`) instead of each queuing on the
+/// process-wide disk gate, where a test that steps a job directly would wait for every
+/// other test's disk calls (and a Move call for all of them to drain).
+fn admitted_step(job: &mut worker::Job) -> worker::Step {
+    let gate = Arc::new(midnight_work_budget::Gate::new(
+        midnight_work_budget::DEFAULT_IO_LIMIT,
+    ));
+    let permit = gate
+        .try_acquire(midnight_work_budget::Admission::Shared)
+        .expect("a gate of its own admits at once");
+    midnight_platform_common::transfer_io::with_transfer_io_permit_from(&gate, &permit, || {
+        job.step()
+    })
+    .expect("a held Shared permit of the gate")
+}
+
 fn fixture() -> tempfile::TempDir {
     let root = std::env::temp_dir().join("midnight-copy-queue/_build/tmp");
     fs::create_dir_all(&root).unwrap();

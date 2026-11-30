@@ -1009,6 +1009,32 @@ fn copy_writes_the_lines_a_saved_checksum_file_has() {
     assert!(written(&mut p, &commands).is_empty());
 }
 
+/// A copy the clipboard worker finishes after Calculate started a new run leaves the
+/// new run's window without a note about the previous run's rows.
+#[test]
+fn a_copy_that_finishes_after_a_new_run_leaves_no_note_in_it() {
+    let commands = std::cell::RefCell::new(Vec::new());
+    let send = |command| {
+        commands.borrow_mut().push(command);
+        true
+    };
+    let (mut p, id) = setup(&send);
+    finish(&mut p, id, ChecksumCompletion::Completed);
+    let s = p.checksums.sessions.get_mut(&id).unwrap();
+    s.select_all_rows();
+    // The only row is not below the checksum file's folder: the copy leaves it out.
+    s.suggested = s.directory.join("jinde").join("checksums.sha256");
+    commands.borrow_mut().clear();
+    p.copy_checksum_file(id, ChecksumAlgorithm::Sha256, &send);
+    let copy = std::mem::take(&mut *commands.borrow_mut());
+    let algorithms = p.checksums.sessions[&id].algorithms;
+    assert!(p.start_checksums(id, algorithms, false, &send));
+    p.run_checksum_copies(&copy);
+    let s = &p.checksums.sessions[&id];
+    assert!(s.copy_note.is_none(), "the note describes the previous run");
+    assert_eq!(s.save_status(&NumberLocale::default()), "");
+}
+
 #[test]
 fn copy_says_how_many_files_it_left_out_for_each_reason() {
     let commands = std::cell::RefCell::new(Vec::new());

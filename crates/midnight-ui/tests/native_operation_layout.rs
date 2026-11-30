@@ -33,41 +33,44 @@ fn native_operation_layout_preserves_long_unicode_content_and_action_bounds() {
     test.resize(1040, 720);
     // Themes select colours only (ui/theme.slint), so every theme is laid out and
     // checked, but only the first one is software-rendered per density, font and kind.
+    // Each form is begun once per density, font and kind and then shown in every theme:
+    // a theme change re-lays out the open form, as switching themes with it open does,
+    // without re-creating it and shaping all of its text again.
     let themes = midnight_core::PreferenceTheme::ALL.map(|theme| theme.index());
-    for scheme in themes {
-        let render = scheme == themes[0]
-            || std::env::var_os("MIDNIGHT_UI_RENDER_DIR").is_some_and(|dir| !dir.is_empty());
-        for (density, font) in [(0, 11), (1, 15), (0, 32), (1, 32)] {
-            test.apply_preferences(scheme, density, "", font, font);
-            let label = format!("native-theme-{scheme}-density-{density}-font-{font}");
-            for (kind, title, has_name, warning) in [
-                (0, "Rename", true, ""),
-                (
-                    1,
-                    "Move to Trash",
-                    false,
-                    "Selected items will be removed from this folder and moved to Trash.",
-                ),
-                (
-                    2,
-                    "Permanently delete",
-                    false,
-                    "Permanent deletion cannot be undone.",
-                ),
-                (3, "Create directory", true, ""),
-                (4, "New empty file", true, ""),
-            ] {
-                let form = test.form();
-                form.set_kind(kind);
-                form.set_title_text(title.into());
-                form.set_confirm_text(title.into());
-                form.set_has_name(has_name);
-                form.set_dangerous(kind == 2);
-                form.set_warning(warning.into());
-                form.set_initial_name("文档 👩🏽‍💻.txt".into());
-                form.set_body(format!("Location: /very/long/文档/e\u{301}/👩🏽‍💻/folder\n\n{}\n123 456 789 bytes · 06.11.2026 10:20:30", "source-file-with-long-Unicode-name-文档.txt\n".repeat(20)).into());
-                test.begin();
-                if render {
+    let render_all = std::env::var_os("MIDNIGHT_UI_RENDER_DIR").is_some_and(|dir| !dir.is_empty());
+    for (density, font) in [(0, 11), (1, 15), (0, 32), (1, 32)] {
+        for (kind, title, has_name, warning) in [
+            (0, "Rename", true, ""),
+            (
+                1,
+                "Move to Trash",
+                false,
+                "Selected items will be removed from this folder and moved to Trash.",
+            ),
+            (
+                2,
+                "Permanently delete",
+                false,
+                "Permanent deletion cannot be undone.",
+            ),
+            (3, "Create folder", true, ""),
+            (4, "New empty file", true, ""),
+        ] {
+            test.apply_preferences(themes[0], density, "", font, font);
+            let form = test.form();
+            form.set_kind(kind);
+            form.set_title_text(title.into());
+            form.set_confirm_text(title.into());
+            form.set_has_name(has_name);
+            form.set_dangerous(kind == 2);
+            form.set_warning(warning.into());
+            form.set_initial_name("文档 👩🏽‍💻.txt".into());
+            form.set_body(format!("Location: /very/long/文档/e\u{301}/👩🏽‍💻/folder\n\n{}\n123 456 789 bytes · 06.11.2026 10:20:30", "source-file-with-long-Unicode-name-文档.txt\n".repeat(20)).into());
+            test.begin();
+            for scheme in themes {
+                test.apply_preferences(scheme, density, "", font, font);
+                let label = format!("native-theme-{scheme}-density-{density}-font-{font}");
+                if scheme == themes[0] || render_all {
                     test.draw();
                 } else {
                     test.layout();

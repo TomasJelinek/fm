@@ -305,7 +305,7 @@ fn user_menu_has_selected_command_fields_argument_rows_and_per_field_browse() {
     no_json(&h);
     ui::popup_item(&h.window, "Command name", AccessibleRole::TextInput);
     ui::popup_item(&h.window, "Command argument 1", AccessibleRole::TextInput);
-    for label in ["Browse command executable", "Browse working directory"] {
+    for label in ["Browse command executable", "Browse working folder"] {
         ui::popup_item(&h.window, label, AccessibleRole::Button);
     }
     assert!(ui::try_popup_item(&h.window, "Browse command icon", AccessibleRole::Button).is_none());

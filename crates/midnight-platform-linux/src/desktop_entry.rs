@@ -8,6 +8,8 @@
 //! (`$XDG_DATA_HOME`, default `$HOME/.local/share`), as `scripts/install-linux-desktop.py`
 //! writes them: an entry that already starts an existing executable is kept, so the
 //! launcher keeps starting the copy it named, and an unrelated file is never replaced.
+//! The `.deb` and `.rpm` packages install a system-wide entry, which this leaves alone; a
+//! copy that runs from an AppImage names the AppImage file in its entry.
 
 use std::{
     ffi::OsString,
@@ -18,6 +20,7 @@ use std::{
         fs::{OpenOptionsExt, PermissionsExt},
     },
     path::{Path, PathBuf},
+    time::SystemTime,
 };
 
 /// The application ID that `slint::set_xdg_app_id` gives every window.
@@ -36,7 +39,8 @@ pub const DISABLE_VARIABLE: &str = "MIDNIGHT_DESKTOP_ENTRY";
 pub enum Registration {
     /// The entry and icon were there already.
     Present,
-    /// The entry, the icon or both were written.
+    /// The entry (and perhaps the icon) was written, at this path; or only the icon,
+    /// at the icon's path.
     Written(PathBuf),
     /// Nothing was written, for this reason.
     Skipped(&'static str),
@@ -49,8 +53,6 @@ pub struct Environment {
     pub data_home: Option<PathBuf>,
     /// `$XDG_DATA_DIRS` (default `/usr/local/share:/usr/share`): system-wide entries.
     pub data_dirs: Vec<PathBuf>,
-    /// `$PATH`, for an entry that names its executable without a folder.
-    pub path: Option<OsString>,
     /// `MIDNIGHT_DESKTOP_ENTRY`.
     pub disabled: bool,
 }
@@ -72,7 +74,6 @@ impl Environment {
         Self {
             data_home,
             data_dirs,
-            path: std::env::var_os("PATH"),
             disabled: std::env::var_os(DISABLE_VARIABLE).is_some_and(|value| value == "0"),
         }
     }
@@ -81,7 +82,36 @@ impl Environment {
 /// Make sure the desktop can find this executable's launcher entry and icon.
 pub fn register_desktop_entry() -> io::Result<Registration> {
     let executable = std::env::current_exe()?;
-    register(&Environment::from_process(), &executable)
+    let launcher = appimage_launcher(
+        &executable,
+        std::env::var_os("APPIMAGE"),
+        std::env::var_os("APPDIR"),
+    );
+    register(
+        &Environment::from_process(),
+        launcher.as_ref().unwrap_or(&executable),
+    )
+}
+
+/// The AppImage file that started `executable`, when it runs from one: the AppImage
+/// runtime mounts the image at a new temporary folder for each start (`APPDIR`) and names
+/// the image file in `APPIMAGE`. An entry naming the executable inside the mount would
+/// start nothing once the program exits, so the launcher starts the image instead. `None`
+/// unless both are absolute, `executable` lies below `APPDIR` and `APPIMAGE` is an
+/// executable file.
+pub fn appimage_launcher(
+    executable: &Path,
+    appimage: Option<OsString>,
+    appdir: Option<OsString>,
+) -> Option<PathBuf> {
+    let appimage = PathBuf::from(appimage?);
+    let appdir = PathBuf::from(appdir?);
+    (appimage.is_absolute()
+        && appdir.is_absolute()
+        && executable.starts_with(&appdir)
+        && !appimage.starts_with(&appdir)
+        && is_executable(&appimage))
+    .then_some(appimage)
 }
 
 /// [`register_desktop_entry`] for `executable` in `environment`.
@@ -95,7 +125,7 @@ pub fn register(environment: &Environment, executable: &Path) -> io::Result<Regi
         ));
     };
     let name = format!("{APP_ID}.desktop");
-    // A system-wide entry is found before the user's; an entry of ours there would hide it.
+    // A packaged installation owns the launcher: an entry of ours would override it.
     if environment
         .data_dirs
         .iter()
@@ -108,7 +138,7 @@ pub fn register(environment: &Environment, executable: &Path) -> io::Result<Regi
     let entry = match read_entry(&entry_path)? {
         Existing::Unrelated => return Ok(Registration::Skipped("an unrelated file has its name")),
         // It starts a copy that exists, perhaps another one: the launcher keeps it.
-        Existing::Ours(text) if starts_an_executable(&text, environment.path.as_deref()) => None,
+        Existing::Ours(text) if starts_an_executable(&text) => None,
         Existing::Missing | Existing::Ours(_) => {
             // A replaced executable reads as "… (deleted)": no entry names it.
             if !is_executable(executable) {
@@ -132,14 +162,18 @@ pub fn register(environment: &Environment, executable: &Path) -> io::Result<Regi
     if write_icon {
         fs::create_dir_all(&icons)?;
         publish(&icon_path, ICON)?;
-        // GTK watches the theme folder's time, not its nested folders.
-        fs::File::open(&theme)?.set_modified(std::time::SystemTime::now())?;
+        // GTK watches the theme folder's time, not its nested folders. Only the folder's
+        // owner may set it; the icon is in place either way.
+        let _ = fs::File::open(&theme).and_then(|folder| folder.set_modified(SystemTime::now()));
     }
-    if let Some(text) = entry {
-        fs::create_dir_all(&applications)?;
-        publish(&entry_path, text.as_bytes())?;
-    }
-    Ok(Registration::Written(entry_path))
+    Ok(Registration::Written(match entry {
+        Some(text) => {
+            fs::create_dir_all(&applications)?;
+            publish(&entry_path, text.as_bytes())?;
+            entry_path
+        }
+        None => icon_path,
+    }))
 }
 
 enum Existing {
@@ -200,9 +234,11 @@ fn value<'a>(text: &'a str, key: &str) -> Option<&'a str> {
     None
 }
 
-/// Whether the entry's `TryExec` (or else the program of its `Exec`) is an executable
-/// file: a folder-less name on `PATH`, as the desktop looks for it.
-fn starts_an_executable(text: &str, path: Option<&std::ffi::OsStr>) -> bool {
+/// Whether the entry's `TryExec` (or else the program of its `Exec`) names an executable
+/// file by its absolute path. A folder-less name is looked up in the desktop session's
+/// `PATH`, which this process (often started from a terminal) cannot see, so such an
+/// entry is rewritten with this executable's path.
+fn starts_an_executable(text: &str) -> bool {
     let program = match value(text, "TryExec") {
         Some(program) => unescape(program),
         None => {
@@ -215,17 +251,8 @@ fn starts_an_executable(text: &str, path: Option<&std::ffi::OsStr>) -> bool {
             }
         }
     };
-    if program.is_empty() {
-        return false;
-    }
-    if program.contains('/') {
-        return is_executable(Path::new(&program));
-    }
-    path.is_some_and(|path| {
-        std::env::split_paths(path)
-            .filter(|dir| dir.is_absolute())
-            .any(|dir| is_executable(&dir.join(&program)))
-    })
+    let program = Path::new(&program);
+    program.is_absolute() && is_executable(program)
 }
 
 fn is_executable(path: &Path) -> bool {

@@ -207,6 +207,7 @@ impl TransferLinkRepresentation {
         self.flags
     }
 
+    #[cfg(test)]
     pub fn payload_len(&self) -> usize {
         match &self.payload {
             LinkPayload::Linux(target) => target.len(),
@@ -232,7 +233,9 @@ impl TransferLinkRepresentation {
     /// Whether this link's relative text, resolved name by name from a folder `depth`
     /// levels below a reference folder, leads above that folder, as `../x` does from the
     /// reference folder itself. Only the text decides, never what exists; absolute texts
-    /// (and junctions, which are always absolute) never do.
+    /// (and junctions, which are always absolute) never do. A relative Windows text that
+    /// starts at a drive's root (`\x`) or names a drive (`C:x`) always does: it starts
+    /// from no folder of the copied items.
     pub fn relative_text_leaves(&self, depth: usize) -> bool {
         // Each element is a name: `..` goes up, `.` and empty names stay.
         fn leaves<'a>(depth: usize, names: impl Iterator<Item = &'a [u8]>) -> bool {
@@ -262,9 +265,21 @@ impl TransferLinkRepresentation {
                 if !symbolic || self.flags & 1 == 0 {
                     return false;
                 }
+                // A relative text rooted at the current drive (`\x`) or naming a drive
+                // without a root (`C:x`) starts from no folder of the copied items: like
+                // `..` from the reference folder, it leads outside them.
+                let separator = |unit: u16| unit == u16::from(b'\\') || unit == u16::from(b'/');
+                let drive = |units: &[u16]| {
+                    matches!(units, [letter, colon, ..]
+                        if u8::try_from(*letter).is_ok_and(|letter| letter.is_ascii_alphabetic())
+                            && *colon == u16::from(b':'))
+                };
+                if substitute.first().is_some_and(|unit| separator(*unit)) || drive(substitute) {
+                    return true;
+                }
                 // Only `.` and `..` matter; any other name is one level down.
-                let names: Vec<&[u8]> = substitute
-                    .split(|unit| *unit == u16::from(b'\\') || *unit == u16::from(b'/'))
+                let names = substitute
+                    .split(|unit| separator(*unit))
                     .map(|name| match name {
                         [] => b"".as_slice(),
                         [dot] if *dot == u16::from(b'.') => b".".as_slice(),
@@ -274,9 +289,8 @@ impl TransferLinkRepresentation {
                             b"..".as_slice()
                         }
                         _ => b"name".as_slice(),
-                    })
-                    .collect();
-                leaves(depth, names.into_iter())
+                    });
+                leaves(depth, names)
             }
         }
     }
@@ -538,6 +552,14 @@ mod tests {
             TransferLinkRepresentation::windows_symbolic_link(true, 1, &wide("../x"), &wide(""))
                 .unwrap();
         assert!(slashes.relative_text_leaves(0));
+        // A relative text rooted at the drive (`\x`, `/x`) or naming a drive (`C:x`)
+        // starts outside the copied items, however deep the link is.
+        for rooted in [r"\x", "/x", r"\..\x", "C:x", r"d:..\x"] {
+            let link =
+                TransferLinkRepresentation::windows_symbolic_link(true, 1, &wide(rooted), &[])
+                    .unwrap();
+            assert!(link.relative_text_leaves(8), "{rooted}");
+        }
         // Absolute symbolic links and junctions never count as relative.
         let absolute = TransferLinkRepresentation::windows_symbolic_link(
             true,

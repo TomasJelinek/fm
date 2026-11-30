@@ -24,11 +24,12 @@ fn ordinary_move_finalization_unlinks_the_selected_source_and_cleans_empty_stage
         panic!("not captured")
     };
     let mut finalizer = capture.prepare_finalization(&cancel).unwrap();
+    // Saved by its confirmation, after the stage cleanup.
     assert!(matches!(
         finalizer.finalize(&cancel),
         midnight_core::TransferMoveFinalizeOutcome::Removed {
             state: midnight_core::TransferSourceRemoval::Unlinked,
-            durability_confirmed: true,
+            durability_confirmed: false,
             ..
         }
     ));
@@ -37,10 +38,16 @@ fn ordinary_move_finalization_unlinks_the_selected_source_and_cleans_empty_stage
         midnight_core::TransferMoveFinalizeOutcome::Removed { .. }
     ));
     let cleanup = capture.take_stage_cleanup().unwrap();
+    let confirmation = finalizer.take_removal_confirmation().unwrap();
+    assert!(
+        finalizer.take_removal_confirmation().is_none(),
+        "taken once"
+    );
     drop(finalizer);
     drop(source);
     drop(capture);
     cleanup.cleanup().unwrap();
+    assert!(confirmation.confirm(&mut midnight_core::TransferDurabilityRound::default()));
     assert!(!path.exists());
     assert!(!recovery.path.exists());
     assert_eq!(fs::read_dir(parent).unwrap().count(), 0);
@@ -314,4 +321,152 @@ fn a_move_capture_and_finalization_accept_only_a_moved_ctime() {
     drop(capture);
     cleanup.cleanup().unwrap();
     assert!(!recovery.path.exists());
+}
+
+/// The folders flushed while `run` runs, each with the names its folder `listed` held then.
+fn flushed<T>(
+    listed: &Path,
+    run: impl FnOnce() -> T,
+) -> (T, Vec<(PathBuf, Vec<std::ffi::OsString>)>) {
+    let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let observed = seen.clone();
+    let listed = listed.to_owned();
+    let result = destination::observe::synced_folders(
+        move |folder| {
+            let mut names: Vec<_> = fs::read_dir(&listed)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name())
+                .collect();
+            names.sort();
+            observed.borrow_mut().push((folder.to_owned(), names));
+        },
+        run,
+    );
+    let seen = seen.borrow().clone();
+    (result, seen)
+}
+
+/// Captures, removes and cleans up after `path` as the engine does once its copy is
+/// verified, the confirmation last; returns its outcome and the confirmation's answer.
+fn removed_as_the_engine_does(
+    path: &Path,
+    cancel: &Cancellation,
+    before_cleanup: impl FnOnce(&Path),
+) -> (
+    midnight_core::TransferMoveFinalizeOutcome,
+    Result<(), FsError>,
+    bool,
+) {
+    let (source, capture) = prepare_native(path, cancel).unwrap();
+    capture.preflight_finalization(cancel).unwrap();
+    let TransferMoveCaptureOutcome::Captured { recovery, .. } = capture.capture(cancel).unwrap()
+    else {
+        panic!("not captured")
+    };
+    let mut finalizer = capture.prepare_finalization(cancel).unwrap();
+    let outcome = finalizer.finalize(cancel);
+    let cleanup = capture.take_stage_cleanup().unwrap();
+    let confirmation = finalizer.take_removal_confirmation().unwrap();
+    drop(finalizer);
+    drop(source);
+    drop(capture);
+    before_cleanup(recovery.path.parent().unwrap());
+    let cleaned = cleanup.cleanup();
+    let confirmed = confirmation.confirm(&mut midnight_core::TransferDurabilityRound::default());
+    (outcome, cleaned, confirmed)
+}
+
+/// MOVE-FSYNC-01: the capture, the removal and the stage cleanup flush nothing; the
+/// removal's confirmation flushes the source folder once, when it holds neither the
+/// source nor the private stage. Before, each moved file flushed its stage and its folder
+/// twice each.
+#[test]
+fn a_removed_source_flushes_only_its_folder_once_after_its_stage_is_gone() {
+    let Some((_temp, parent)) = fixture() else {
+        return;
+    };
+    let cancel = Cancellation::default();
+    for name in ["first", "second 文档"] {
+        let path = parent.join(name);
+        fs::write(&path, b"verified original").unwrap();
+        let ((outcome, cleaned, confirmed), flushes) = flushed(&parent, || {
+            removed_as_the_engine_does(&path, &cancel, |_| {})
+        });
+        assert!(matches!(
+            outcome,
+            midnight_core::TransferMoveFinalizeOutcome::Removed {
+                state: midnight_core::TransferSourceRemoval::Unlinked,
+                durability_confirmed: false,
+                ..
+            }
+        ));
+        cleaned.unwrap();
+        assert!(confirmed);
+        assert_eq!(flushes, [(parent.clone(), vec![])], "{name}");
+    }
+}
+
+/// A stage the cleanup cannot remove still holds the unlinked name: the cleanup flushes it,
+/// and the confirmation flushes the source folder and counts that flush.
+#[test]
+fn a_kept_stage_is_flushed_before_the_removal_is_confirmed() {
+    let Some((_temp, parent)) = fixture() else {
+        return;
+    };
+    let path = parent.join("source");
+    fs::write(&path, b"verified original").unwrap();
+    let cancel = Cancellation::default();
+    let mut stage = PathBuf::new();
+    let ((outcome, cleaned, confirmed), flushes) = flushed(&parent, || {
+        removed_as_the_engine_does(&path, &cancel, |kept| {
+            fs::write(kept.join("another program's file"), b"kept").unwrap();
+            stage = kept.to_owned();
+        })
+    });
+    assert!(matches!(
+        outcome,
+        midnight_core::TransferMoveFinalizeOutcome::Removed { .. }
+    ));
+    assert!(cleaned.is_err());
+    assert!(confirmed);
+    let kept = vec![stage.file_name().unwrap().to_owned()];
+    assert_eq!(
+        flushes,
+        [(stage.clone(), kept.clone()), (parent.clone(), kept)]
+    );
+    assert_eq!(
+        fs::read(stage.join("another program's file")).unwrap(),
+        b"kept"
+    );
+}
+
+/// A confirmation that runs before the stage cleanup cannot confirm the removal: the
+/// stage, which holds the unlinked name, was not flushed. Then, as without a confirmation,
+/// the stage cleanup flushes the source folder itself, as for a restored source.
+#[test]
+fn a_removal_is_unconfirmed_unless_its_stage_cleanup_ran_first() {
+    let Some((_temp, parent)) = fixture() else {
+        return;
+    };
+    let cancel = Cancellation::default();
+    for confirmed in [false, true] {
+        let path = parent.join("source");
+        fs::write(&path, b"verified original").unwrap();
+        let (source, capture) = prepare_native(&path, &cancel).unwrap();
+        capture.capture(&cancel).unwrap();
+        let mut finalizer = capture.prepare_finalization(&cancel).unwrap();
+        finalizer.finalize(&cancel);
+        let cleanup = capture.take_stage_cleanup().unwrap();
+        if confirmed {
+            let confirmation = finalizer.take_removal_confirmation().unwrap();
+            assert!(!confirmation.confirm(&mut midnight_core::TransferDurabilityRound::default()));
+        }
+        drop(finalizer);
+        drop(source);
+        drop(capture);
+        let (cleaned, flushes) = flushed(&parent, || cleanup.cleanup());
+        cleaned.unwrap();
+        assert_eq!(flushes, [(parent.clone(), vec![])], "{confirmed}");
+        assert_eq!(fs::read_dir(&parent).unwrap().count(), 0);
+    }
 }

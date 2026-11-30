@@ -28,7 +28,8 @@ pub struct CapturedPathsDelete {
 impl CapturedPathsDelete {
     /// `serial` must be positive and unique per capture. Targets inside another
     /// target are dropped: deleting a folder deletes its contents. Only absolute
-    /// native files and folders are accepted, at most MAX_CAPTURED_DELETE_ROOTS.
+    /// native files and folders without NUL or `..` steps are accepted, at most
+    /// MAX_CAPTURED_DELETE_ROOTS.
     pub fn new(
         pane: PaneId,
         serial: u64,
@@ -38,11 +39,11 @@ impl CapturedPathsDelete {
         if serial == 0 {
             return Err("A delete capture needs a positive serial.");
         }
-        if targets.iter().any(|target| {
-            !target.path.is_absolute()
-                || target.path.file_name().is_none()
-                || !matches!(target.kind, EntryKind::File | EntryKind::Directory)
-        }) {
+        // Containment below is lexical: `a/../b` would look inside `a`.
+        if targets
+            .iter()
+            .any(|target| crate::path_mutation::validate_target(target).is_err())
+        {
             return Err("Only absolute native files and folders can be deleted here.");
         }
         let mut sorted: Vec<&CapturedPath> = targets.iter().collect();
@@ -186,6 +187,44 @@ mod tests {
                     kind: EntryKind::File,
                     size: None,
                 }]
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn a_parent_step_never_hides_a_target_outside_a_selected_folder() {
+        // `a/../b.txt` names `b.txt`, beside `a`, yet lexically starts with `a`: dropping
+        // it as covered by `a` would silently leave a selected file undeleted.
+        let mut outside = absolute("a");
+        outside.push("..");
+        outside.push("b.txt");
+        let capture = CapturedPathsDelete::new(
+            PaneId::Left,
+            4,
+            DeleteMode::Permanent,
+            vec![
+                target("a", EntryKind::Directory),
+                CapturedPath {
+                    path: outside,
+                    kind: EntryKind::File,
+                    size: None,
+                },
+            ],
+        );
+        assert!(capture.is_err(), "{capture:?}");
+        let mut nul = absolute("c").into_os_string();
+        nul.push("\0");
+        assert!(
+            CapturedPathsDelete::new(
+                PaneId::Left,
+                5,
+                DeleteMode::Trash,
+                vec![CapturedPath {
+                    path: nul.into(),
+                    kind: EntryKind::File,
+                    size: None,
+                }],
             )
             .is_err()
         );

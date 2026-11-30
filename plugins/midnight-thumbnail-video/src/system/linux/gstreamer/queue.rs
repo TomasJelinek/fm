@@ -1,0 +1,146 @@
+//! Decoded output waiting for its consumer, bounded in bytes.
+//!
+//! GStreamer decodes synchronously inside each push, so a single push of highly compressed
+//! data (a static screencast, for example) can complete hundreds of frames before it returns.
+//! Each waits as RGBA of up to 16 MiB; without a bound one push could exhaust the helper's
+//! memory limit.
+use super::pipeline::Output;
+use std::collections::VecDeque;
+
+/// Bytes the queue holds before it refuses more output. One output is always accepted, so an
+/// output larger than this still reaches the consumer.
+pub(super) const QUEUE_BYTES: usize = 64 * 1024 * 1024;
+
+#[derive(Default)]
+pub(super) struct Queue {
+    outputs: VecDeque<Output>,
+    bytes: usize,
+    /// Outputs offered since the last `take_offered`, queued or refused.
+    offered: usize,
+}
+
+impl Queue {
+    /// Queue `output`, or drop it when the queue already holds `QUEUE_BYTES`. Returns whether
+    /// it was queued.
+    pub(super) fn offer(&mut self, output: Output) -> bool {
+        self.offered += 1;
+        let size = bytes_of(&output);
+        if !self.outputs.is_empty() && self.bytes.saturating_add(size) > QUEUE_BYTES {
+            return false;
+        }
+        self.bytes += size;
+        self.outputs.push_back(output);
+        true
+    }
+
+    pub(super) fn pop_front(&mut self) -> Option<Output> {
+        let output = self.outputs.pop_front()?;
+        self.bytes -= bytes_of(&output);
+        Some(output)
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.outputs.clear();
+        self.bytes = 0;
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.outputs.is_empty()
+    }
+
+    /// Outputs offered since the previous call, including those the bound dropped.
+    pub(super) fn take_offered(&mut self) -> usize {
+        std::mem::take(&mut self.offered)
+    }
+}
+
+fn bytes_of(output: &Output) -> usize {
+    match output {
+        Output::Video { rgba, .. } => rgba.len(),
+        Output::Audio { samples, .. } => samples.len() * size_of::<i16>(),
+    }
+}
+
+/// The next push size from the last push: `count` bytes that completed `produced` outputs.
+/// Pushes aim at about two outputs, so decoded frames waiting as RGBA stay few.
+pub(super) fn next_push(
+    current: usize,
+    count: usize,
+    produced: usize,
+    min: usize,
+    max: usize,
+) -> usize {
+    match produced {
+        0 => current.saturating_mul(2).clamp(min, max),
+        1 | 2 => current.clamp(min, max),
+        // Size from the observed bytes per output; never grow from a push that overshot.
+        _ => (count.saturating_mul(2) / produced).clamp(min, current.clamp(min, max)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frame(bytes: usize) -> Output {
+        Output::Video {
+            nanos: 0,
+            width: 1,
+            height: 1,
+            rgba: vec![0; bytes],
+        }
+    }
+
+    #[test]
+    fn queue_is_bounded_in_bytes_but_always_takes_one_output() {
+        let mut queue = Queue::default();
+        let frame_bytes = 16 * 1024 * 1024;
+        let mut queued = 0;
+        for _ in 0..300 {
+            queued += usize::from(queue.offer(frame(frame_bytes)));
+        }
+        assert_eq!(queued, QUEUE_BYTES / frame_bytes);
+        assert_eq!(queue.take_offered(), 300);
+        assert_eq!(queue.take_offered(), 0);
+        while queue.pop_front().is_some() {}
+        assert!(queue.is_empty());
+        // Emptied, it accepts again, even an output larger than the bound.
+        assert!(queue.offer(frame(QUEUE_BYTES + 1)));
+        assert!(!queue.offer(frame(1)));
+        queue.clear();
+        assert!(queue.offer(frame(QUEUE_BYTES)));
+        assert!(!queue.offer(frame(1)));
+    }
+
+    #[test]
+    fn audio_counts_its_sample_bytes() {
+        let mut queue = Queue::default();
+        let samples = QUEUE_BYTES / 2 / size_of::<i16>();
+        for _ in 0..2 {
+            assert!(queue.offer(Output::Audio {
+                nanos: 0,
+                samples: vec![0; samples],
+            }));
+        }
+        assert!(!queue.offer(Output::Audio {
+            nanos: 0,
+            samples: vec![0; 1],
+        }));
+    }
+
+    #[test]
+    fn pushes_shrink_to_the_observed_bytes_per_output() {
+        let (min, max) = (512, 64 * 1024);
+        // A static screencast: 64 KiB completed 400 frames; the next push aims at two.
+        assert_eq!(next_push(max, max, 400, min, max), min);
+        assert_eq!(next_push(max, max, 8, min, max), 16 * 1024);
+        // Nothing completed: grow up to the maximum.
+        assert_eq!(next_push(min, min, 0, min, max), 2 * min);
+        assert_eq!(next_push(max, max, 0, min, max), max);
+        // One or two outputs: keep the size.
+        assert_eq!(next_push(4096, 4096, 2, min, max), 4096);
+        // Many outputs never grow the push beyond its current size.
+        assert_eq!(next_push(1024, 1024, 3, min, max), 682);
+        assert_eq!(next_push(1024, 100, 3, min, max), min);
+    }
+}

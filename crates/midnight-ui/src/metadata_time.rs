@@ -689,6 +689,10 @@ fn parse_clock(text: &str) -> Result<NaiveTime, TimeError> {
         field(1).map_err(|_| TimeError::Invalid)?,
         field(2).map_err(|_| TimeError::Invalid)?,
     );
+    // An hour or minute out of range is a typing error, whatever the seconds say.
+    if hour > 23 || minute > 59 {
+        return Err(TimeError::Invalid);
+    }
     if second == 60 {
         return Err(TimeError::LeapSecond);
     }
@@ -841,15 +845,23 @@ pub(crate) fn step(
                 values[part] = (values[part] + i64::from(delta)).rem_euclid(high + 1);
             }
             Field::Offset => {
-                // Hours keep the minutes; minutes snap to quarter hours. UTC-12..UTC+14.
+                // Hours keep the minutes; minutes snap to quarter hours. UTC-12..UTC+14,
+                // except that a typed offset outside it (the field takes up to ±23:59)
+                // steps from where it is rather than jumping to the nearest end.
                 let minutes = values[0];
+                let usual = -12 * 60..=14 * 60;
+                let (low, high) = if usual.contains(&minutes) {
+                    (*usual.start(), *usual.end())
+                } else {
+                    (-(23 * 60 + 59), 23 * 60 + 59)
+                };
                 let next = match (part, delta.signum()) {
                     (0, _) => minutes + 60 * i64::from(delta),
                     (_, 1) => minutes.div_euclid(15) * 15 + 15 * i64::from(delta),
                     (_, -1) => (minutes + 14).div_euclid(15) * 15 + 15 * i64::from(delta),
                     _ => minutes,
                 };
-                values[0] = next.clamp(-12 * 60, 14 * 60);
+                values[0] = next.clamp(low, high);
             }
         }
     }

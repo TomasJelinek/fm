@@ -221,9 +221,12 @@ fn icon_in(item: ItemRc) -> Option<ItemRc> {
     None
 }
 
+/// Visible items named `label`; the dialog's group, which takes its heading's name for
+/// assistive technology, draws nothing of its own and is not counted.
 fn visible_label_count(item: ItemRc, label: &str) -> usize {
     let mut count = usize::from(
         item.is_visible()
+            && item.accessible_role() != AccessibleRole::Groupbox
             && item
                 .accessible_string_property(AccessibleStringProperty::Label)
                 .is_some_and(|value| value == label),

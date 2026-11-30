@@ -232,9 +232,9 @@ pub struct CopyProgress {
     pub source_removal_durability_unconfirmed: u64,
     /// Exceptional failed restore/cleanup locations only. Normal staging is private.
     pub source_residual_count: u64,
-    /// First16 exact raw source/residual mappings; count above remains exact.
+    /// First 16 exact raw source/residual mappings; count above remains exact.
     pub source_residuals: Vec<MoveSourceResidual>,
-    /// At most64 source parents to refresh after actual source namespace mutation.
+    /// At most 64 source parents to refresh after actual source namespace mutation.
     pub source_directories: Vec<PathBuf>,
     /// Exact number of retained recovery objects; display paths are bounded below.
     pub recovery_count: u64,

@@ -109,7 +109,7 @@ fn verification_keeps_the_whole_job_chart_and_the_file_bar_shows_readback() {
     row.file_percent = "Verifying 25%".into();
     row.file_progress_title = "Current file verification".into();
     row.file_progress_label = "Verifying samples: 49152 / 196608 bytes".into();
-    row.activity_label = "Verifying current file...".into();
+    row.activity_label = "Verifying current file…".into();
     row.transfer_speed_chart = SpeedChartData {
         primary: "M 0 20 L 1000 40".into(),
         verification: "M 0 100 L 1000 50".into(),
@@ -615,7 +615,7 @@ fn delete_uses_the_transfer_layout_for_its_estimate_folder_and_name() {
     test.draw();
     ui::popup_item(
         &test.window,
-        "Time remaining: Calculating...",
+        "Time remaining: Calculating…",
         AccessibleRole::Text,
     );
     delete.determinate = false;
@@ -624,7 +624,7 @@ fn delete_uses_the_transfer_layout_for_its_estimate_folder_and_name() {
     test.draw();
     ui::popup_item(
         &test.window,
-        "Time remaining: Discovering items...",
+        "Time remaining: Discovering items…",
         AccessibleRole::Text,
     );
 }

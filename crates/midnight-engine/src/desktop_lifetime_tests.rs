@@ -370,3 +370,48 @@ fn desktop_unconsumed_editor_output_survives_runtime_loss() {
     };
     assert_ne!(on, std::thread::current().id());
 }
+
+struct Unwinding;
+impl TerminalProcess for Unwinding {
+    fn id(&self) -> u32 {
+        8
+    }
+    fn try_wait(&mut self) -> io::Result<Option<std::process::ExitStatus>> {
+        panic!("provider wait unwinds")
+    }
+}
+
+#[test]
+fn an_unwinding_opener_wait_is_reported_and_the_reaper_keeps_polling() {
+    let slots = Arc::new(tokio::sync::Semaphore::new(2));
+    let tracked = |child: Box<dyn TerminalProcess>, request| TrackedChild {
+        child,
+        _slot: Arc::new(slots.clone().try_acquire_owned().unwrap()),
+        completion: Some((
+            DesktopRequestId(request),
+            OpenCompletionTarget::File("opened".into()),
+        )),
+    };
+    let exited = Arc::new(AtomicBool::new(true));
+    let children = vec![
+        tracked(Box::new(Unwinding), 1),
+        tracked(
+            Box::new(Process {
+                exited,
+                dropped: None,
+            }),
+            2,
+        ),
+    ];
+    let (remaining, completed) = poll_children(children);
+    // The unwinding wait never proves exit: its child stays owned.
+    assert_eq!(remaining.len(), 1);
+    let finished: Vec<_> = completed
+        .into_iter()
+        .map(|event| match event {
+            Event::DesktopActionFinished { request, result } => (request.0, result.is_ok()),
+            _ => panic!("unexpected event"),
+        })
+        .collect();
+    assert_eq!(finished, [(1, false), (2, true)]);
+}

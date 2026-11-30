@@ -778,8 +778,10 @@ impl Job {
                 },
             };
             taken.map(|source| {
+                // Streamed items not taken yet are unstarted too (`unstarted_roots`).
+                let remaining = self.unstarted_roots();
                 if let Some(unstarted) = &self.unstarted {
-                    unstarted.set(self.roots.len());
+                    unstarted.set(remaining);
                 }
                 self.active_root = Some(RootCompletion {
                     source: source

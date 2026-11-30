@@ -166,7 +166,12 @@ impl TransferNamespaceChange for AnnouncementTurn {
 #[test]
 fn refused_recovery_item_observer_removes_the_new_directory_without_publishing_file() {
     use std::io::Write;
-    let temp = tempfile::tempdir().unwrap();
+    // Recoverable replacement is qualified on ext only.
+    let Some(temp) =
+        crate::test_support::ext_temporary("refused-recovery-", "refused recovery observer")
+    else {
+        return;
+    };
     std::fs::write(temp.path().join("target"), b"old bytes").unwrap();
     let events = Arc::new(AnnouncementEvents::default());
     events.reject_item.store(true, Ordering::SeqCst);
@@ -226,7 +231,11 @@ fn recovery_directories(parent: &Path) -> Vec<OsString> {
 /// instead of failing on the missing parent or keeping an unknown pin.
 fn recovery_item_failing_after_its_observer(cancelled: bool) {
     use std::io::Write;
-    let temp = tempfile::tempdir().unwrap();
+    // Recoverable replacement is qualified on ext only.
+    let Some(temp) = crate::test_support::ext_temporary("recovery-item-", "recovery item observer")
+    else {
+        return;
+    };
     std::fs::write(temp.path().join("target"), b"old bytes").unwrap();
     let events = Arc::new(AnnouncementEvents::default());
     let context: Arc<dyn TransferNamespaceChanges> = Arc::new(AnnouncementContext(events.clone()));
@@ -392,7 +401,12 @@ fn actual_published_file_aliases_keep_objects_and_readback_owner_without_history
 #[test]
 fn native_replacement_file_observers_keep_old_and_new_objects_with_real_read_guards_held() {
     use std::io::Write;
-    let temp = tempfile::tempdir().unwrap();
+    // Recoverable replacement is qualified on ext only.
+    let Some(temp) =
+        crate::test_support::ext_temporary("replacement-observers-", "replacement observers")
+    else {
+        return;
+    };
     std::fs::create_dir(temp.path().join("tree")).unwrap();
     std::fs::create_dir(temp.path().join("outside")).unwrap();
     let target_path = temp.path().join("tree/target");
@@ -691,7 +705,12 @@ fn dropped_planning_roots_cannot_leave_a_private_pin_as_the_next_sentinel() {
 #[test]
 fn native_replacement_announces_original_displaced_object_aliases() {
     use std::io::Write;
-    let temp = tempfile::tempdir().unwrap();
+    // Recoverable replacement is qualified on ext only.
+    let Some(temp) =
+        crate::test_support::ext_temporary("replacement-aliases-", "replacement aliases")
+    else {
+        return;
+    };
     std::fs::write(temp.path().join("target"), b"original").unwrap();
     std::fs::hard_link(temp.path().join("target"), temp.path().join("alias")).unwrap();
     let events = Arc::new(AnnouncementEvents::default());

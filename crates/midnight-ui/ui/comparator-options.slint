@@ -168,7 +168,7 @@ component ComparatorRuleFields inherits VerticalLayout {
         spacing: 6px;
         mode := HintedComboBox {
             row: 0; col: 0;
-            model: ["Wildcards", "RegEx"];
+            model: ["Wildcards", "Regex"];
             current-index <=> ComparatorOptionsView.draft.mode;
             enabled: root.enabled; accessible-label: "Comparator matching mode";
             min-width: 0px; horizontal-stretch: root.narrow ? 1 : 0;
@@ -251,13 +251,13 @@ component ComparatorRuleFields inherits VerticalLayout {
                 remove(row) => { ComparatorOptionsView.argument(2, row, ""); }
                 move(row, direction) => { ComparatorOptionsView.argument(direction < 0 ? -1 : 3, row, ""); }
             }
-            Text { text: "Working directory"; color: Theme.text; font-size: Theme.font-size; wrap: word-wrap; }
+            Text { text: "Working folder"; color: Theme.text; font-size: Theme.font-size; wrap: word-wrap; }
             GridLayout {
                 spacing: 6px;
                 directory := HintedLineEdit {
                     row: 0; col: 0;
                     text <=> ComparatorOptionsView.draft.working-directory;
-                    enabled: root.enabled && root.external; accessible-label: "Comparator working directory";
+                    enabled: root.enabled && root.external; accessible-label: "Comparator working folder";
                     placeholder-text: "Executable folder (default)";
                     hint: "Absolute folder path. Leave empty to use the executable's folder.";
                     min-width: 0px; horizontal-stretch: 1;
@@ -265,8 +265,8 @@ component ComparatorRuleFields inherits VerticalLayout {
                 }
                 HintedActionButton {
                     row: root.narrow ? 1 : 0; col: root.narrow ? 0 : 1;
-                    text: "Browse…"; accessible-label: "Browse comparator working directory";
-                    hint: "Choose the working directory for this draft.";
+                    text: "Browse…"; accessible-label: "Browse comparator working folder";
+                    hint: "Choose the working folder for this draft.";
                     enabled: root.enabled && root.external;
                     clicked => { ComparatorOptionsView.browse-directory(); }
                 }
@@ -290,8 +290,8 @@ component ComparatorRuleFields inherits VerticalLayout {
                 text: "No arguments"; color: Theme.secondary-text; font-size: Theme.small-font; wrap: word-wrap;
             }
             Text {
-                accessible-label: "Comparator working directory value";
-                text: "Working directory: " + (ComparatorOptionsView.draft.working-directory == ""
+                accessible-label: "Comparator working folder value";
+                text: "Working folder: " + (ComparatorOptionsView.draft.working-directory == ""
                     ? "Executable folder (default)" : ComparatorOptionsView.draft.working-directory);
                 color: Theme.secondary-text; font-size: Theme.small-font; wrap: char-wrap; min-width: 0px;
             }

@@ -242,3 +242,163 @@ fn backward_dense_utf16_output_keeps_the_requested_end_and_styles() {
         page.validate().unwrap();
     }
 }
+
+fn viewport_bytes() -> Vec<u8> {
+    codec::encode(&Viewport {
+        source_anchor: 0,
+        backwards: false,
+        max_bytes: 8192,
+        max_lines: 20,
+    })
+    .unwrap()
+}
+
+fn terminal(events: &[support::Event], request: u64) -> u32 {
+    events
+        .iter()
+        .find(|e| {
+            e.id == request
+                && [
+                    abi::EVENT_COMPLETED,
+                    abi::EVENT_FAILED,
+                    abi::EVENT_CANCELLED,
+                ]
+                .contains(&e.kind)
+        })
+        .unwrap_or_else(|| panic!("request {request} has no terminal event: {events:?}"))
+        .kind
+}
+
+#[test]
+fn requests_of_a_stale_generation_are_rejected_after_reopen() {
+    let input = b"fn main() {}\n";
+    let mut host = Host::new(input, entry);
+    open(&mut host, input.len() as u64);
+    host.submit_bytes(abi::REQUEST_CLOSE, &[]);
+    host.finish();
+    let reopen = codec::encode(&Open {
+        reader: 1,
+        length: Some(input.len() as u64),
+        revision: 4,
+        mode: MODE_SOURCE,
+        display_name: "test.rs".into(),
+    })
+    .unwrap();
+    host.submit_generation(abi::REQUEST_OPEN, &reopen, 3);
+    assert!(host.finish().iter().any(|e| e.kind == abi::EVENT_OPENED));
+    let stale = host.submit_generation(abi::REQUEST_VIEWPORT, &viewport_bytes(), 2);
+    let events = host.finish();
+    assert_eq!(terminal(&events, stale), abi::EVENT_FAILED, "{events:?}");
+    assert!(events.iter().all(|e| e.kind != abi::EVENT_TEXT_PAGE));
+    // A stale Close leaves the live generation open.
+    host.submit_generation(abi::REQUEST_CLOSE, &[], 2);
+    host.finish();
+    let live = host.submit_generation(abi::REQUEST_VIEWPORT, &viewport_bytes(), 3);
+    let events = host.finish();
+    let page: TextPage = codec::decode(
+        &events
+            .iter()
+            .find(|e| e.id == live && e.kind == abi::EVENT_TEXT_PAGE)
+            .expect("live generation page")
+            .payload,
+    )
+    .unwrap();
+    assert_eq!(page.revision, 4);
+    // The live generation's Close closes it.
+    host.submit_generation(abi::REQUEST_CLOSE, &[], 3);
+    host.finish();
+    let closed = host.submit_generation(abi::REQUEST_VIEWPORT, &viewport_bytes(), 3);
+    let events = host.finish();
+    assert_eq!(terminal(&events, closed), abi::EVENT_FAILED, "{events:?}");
+}
+
+/// The nearest match before `anchor`, from a host that either states the
+/// length (bounded backward windows) or does not (a linear scan from the BOM).
+fn find_previous(input: &[u8], known: bool, query: &str, anchor: u64, sensitive: bool) -> String {
+    let mut host = Host::new(input, entry);
+    host.submit(
+        abi::REQUEST_OPEN,
+        &Open {
+            reader: 1,
+            length: known.then_some(input.len() as u64),
+            revision: 3,
+            mode: MODE_SOURCE,
+            display_name: "mixed.txt".into(),
+        },
+    );
+    assert!(host.finish().iter().any(|e| e.kind == abi::EVENT_OPENED));
+    let id = host.submit(
+        abi::REQUEST_SEARCH,
+        &Search {
+            query: query.into(),
+            source_anchor: anchor,
+            backwards: true,
+            case_sensitive: sensitive,
+        },
+    );
+    let events = host.finish();
+    assert!(
+        events.iter().all(|e| e.kind != abi::EVENT_FAILED),
+        "{events:?}"
+    );
+    events
+        .iter()
+        .find(|e| e.id == id && e.kind == abi::EVENT_SEARCH_MATCH)
+        .map(|e| {
+            let found: SearchMatch = codec::decode(&e.payload).unwrap();
+            format!("{}+{}", found.source.offset, found.source.length)
+        })
+        .unwrap_or_default()
+}
+
+#[test]
+fn backward_windows_find_the_same_match_as_a_scan_from_the_start() {
+    // Multi-byte and four-byte scalars, CRLF, controls, invalid UTF-8 and a
+    // capital whose lowercase is two scalars, across several 16 KiB windows.
+    let mut unit = Vec::new();
+    for index in 0..9000 {
+        match index % 9 {
+            0 => unit.extend_from_slice("needle ".as_bytes()),
+            1 => unit.extend_from_slice("NÉÉDLE\r\n".as_bytes()),
+            2 => unit.extend_from_slice("x😀x needle\x01".as_bytes()),
+            3 => unit.extend_from_slice(b"ne\xffedle \xe2\x82"),
+            4 => unit.extend_from_slice("İstanbul\r\nneedle".as_bytes()),
+            _ => unit.extend_from_slice(format!("filler {index} ").as_bytes()),
+        }
+    }
+    let utf8 = unit;
+    let text = String::from_utf8_lossy(&utf8).into_owned();
+    let mut utf16 = vec![0xff, 0xfe];
+    for code in text.encode_utf16() {
+        utf16.extend_from_slice(&code.to_le_bytes());
+    }
+    let queries = [
+        ("needle", true),
+        ("néédle", false),
+        ("le\nne", true),
+        ("😀x", true),
+        ("i̇stanbul", false),
+    ];
+    let mut found = 0;
+    for input in [&utf8, &utf16] {
+        let length = input.len() as u64;
+        let anchors = (0..24).map(|step| length * step / 23).chain([
+            length - 1,
+            16 * 1024,
+            16 * 1024 + 1,
+            length - 16 * 1024 + 3,
+        ]);
+        for anchor in anchors {
+            for (query, sensitive) in queries {
+                let windowed = find_previous(input, true, query, anchor, sensitive);
+                assert_eq!(
+                    windowed,
+                    find_previous(input, false, query, anchor, sensitive),
+                    "query {query:?} before {anchor} of {length}"
+                );
+                found += usize::from(!windowed.is_empty());
+            }
+        }
+    }
+    assert!(found > 200, "only {found} searches found a match");
+}

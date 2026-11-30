@@ -134,11 +134,13 @@ pub enum PreferenceTheme {
     WarmAsh = 43,
     Pewter = 44,
     PlumSmoke = 45,
+    NightSignal = 46,
+    Malachite = 47,
 }
 
 impl PreferenceTheme {
     /// Stable ID order. Replaced names retain a storage migration alias.
-    pub const ALL: [Self; 46] = [
+    pub const ALL: [Self; 48] = [
         Self::Blue,
         Self::Dark,
         Self::Light,
@@ -185,6 +187,8 @@ impl PreferenceTheme {
         Self::WarmAsh,
         Self::Pewter,
         Self::PlumSmoke,
+        Self::NightSignal,
+        Self::Malachite,
     ];
 
     pub const DEFAULT_DARK: Self = Self::Dark;
@@ -270,6 +274,8 @@ impl PreferenceTheme {
             Self::WarmAsh => "warm-ash",
             Self::Pewter => "pewter",
             Self::PlumSmoke => "plum-smoke",
+            Self::NightSignal => "night-signal",
+            Self::Malachite => "malachite",
         }
     }
 

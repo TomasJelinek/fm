@@ -186,7 +186,6 @@ component PickerButton inherits Rectangle {
 component PopupCell inherits Rectangle {
     in property <string> text;
     in property <bool> selected;
-    in property <bool> strong;
     in property <length> text-size: Theme.font-size;
     callback activate();
     border-radius: 3px;
@@ -194,11 +193,11 @@ component PopupCell inherits Rectangle {
     // The active frame shows the pointer in every theme, also where the hover colour is
     // close to the surface.
     border-width: root.selected || area.has-hover ? 1px : 0px; border-color: Theme.active-frame;
-    accessible-role: button;
+    accessible-role: button; accessible-label: root.text;
     accessible-action-default => { root.activate(); }
     Text {
-        text: root.text; color: Theme.text; font-size: root.text-size;
-        font-weight: root.selected || root.strong ? 600 : 400;
+        text: root.text; color: Theme.text; font-size: root.text-size; accessible-role: none;
+        font-weight: root.selected ? 600 : 400;
         horizontal-alignment: center; vertical-alignment: center;
     }
     area := TouchArea { clicked => { root.activate(); } }
@@ -566,7 +565,7 @@ component TimeField inherits HorizontalLayout {
         field: 1; label: root.label + " time"; enabled: root.enabled;
         text <=> root.text; placeholder: root.placeholder; fallback: root.fallback;
         min-width: Theme.font-size * 5; horizontal-stretch: 2;
-        hint: "Type 24-hour " + MetadataTimeCodec.time-forms + " Up/Down change the part under the cursor; Alt+Down opens the picker.";
+        hint: "Type " + MetadataTimeCodec.time-forms + " Up/Down change the part under the cursor; Alt+Down opens the picker.";
         edited => { root.edited(); }
         open-picker => { root.open(); }
         pointer-edit => { root.pointer-edit(); }

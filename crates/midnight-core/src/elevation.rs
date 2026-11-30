@@ -39,8 +39,9 @@ pub enum SessionListingError {
 }
 
 /// A live authorization for one folder and the folders inside it: after the consent that
-/// opened it, its helper lists them without another prompt until the session ends. It lists
-/// folders only; it never opens, reads or changes a file. Dropping it ends it.
+/// opened it, its helper lists them without another prompt until the session ends, and on
+/// Linux opens their regular files for reading ([`open_file`](Self::open_file)), as `sudo`
+/// would for the same folder. It never changes anything. Dropping it ends it.
 pub trait ElevatedListingSession: Send + Sync {
     /// The folder the user authorized, as it was requested.
     fn root(&self) -> &Path;
@@ -58,6 +59,28 @@ pub trait ElevatedListingSession: Send + Sync {
         cancel: &Cancellation,
         emit: &mut dyn FnMut(Entry) -> bool,
     ) -> Result<(), SessionListingError>;
+
+    /// Open the regular file `path`, in the authorized folder or a folder inside it, for
+    /// reading: the helper opens it with the authorization and hands this process a
+    /// read-only descriptor of it; the helper decides containment on the opened file's
+    /// location, as for folders. Only this host process reads through it, and it hands
+    /// plugins the content, never the descriptor. Unsupported (`Failed`) where the platform
+    /// cannot pass descriptors (Windows).
+    fn open_file(
+        &self,
+        path: &Path,
+        cancel: &Cancellation,
+    ) -> Result<std::fs::File, SessionListingError> {
+        let _ = cancel;
+        Err(SessionListingError::Failed(FsError::from_io(
+            "authorized file read",
+            path,
+            io::Error::new(
+                io::ErrorKind::Unsupported,
+                "Files cannot be read with this authorization on this system.",
+            ),
+        )))
+    }
 }
 
 /// A live authorization to rename and delete items in one folder and the folders inside it:

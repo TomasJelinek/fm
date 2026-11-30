@@ -27,8 +27,84 @@ enum Phase {
     Halted,
 }
 
+/// The Move authority of every entry the job holds, by the entry's identity (each
+/// identity is held once), with the order it was admitted in. A captured Move can hold
+/// the authority of up to `MAX_NATIVE_TRANSFER_ROOTS` selected items at once, so finding
+/// or releasing one costs O(1) rather than a scan of every capture still held.
+#[derive(Default)]
+pub(super) struct Captures {
+    held: HashMap<TransferIdentity, (u64, Arc<dyn TransferMoveCapture>)>,
+    admitted: u64,
+}
+
+impl Captures {
+    fn get(&self, identity: &TransferIdentity) -> Option<&Arc<dyn TransferMoveCapture>> {
+        self.held.get(identity).map(|(_, capture)| capture)
+    }
+    fn contains(&self, identity: &TransferIdentity) -> bool {
+        self.held.contains_key(identity)
+    }
+    /// Holds `capture` under its entry's identity; one already held for that identity
+    /// stays, and `capture` is returned.
+    fn push(
+        &mut self,
+        capture: Arc<dyn TransferMoveCapture>,
+    ) -> Result<(), Arc<dyn TransferMoveCapture>> {
+        match self.held.entry(capture.entry().identity) {
+            std::collections::hash_map::Entry::Occupied(_) => Err(capture),
+            std::collections::hash_map::Entry::Vacant(free) => {
+                self.admitted += 1;
+                free.insert((self.admitted, capture));
+                Ok(())
+            }
+        }
+    }
+    fn remove(&mut self, identity: &TransferIdentity) -> Option<Arc<dyn TransferMoveCapture>> {
+        self.held.remove(identity).map(|(_, capture)| capture)
+    }
+    #[cfg(test)]
+    pub(super) fn len(&self) -> usize {
+        self.held.len()
+    }
+    /// Every held capture, in the order it was admitted; none is held afterwards.
+    fn drain(&mut self) -> Vec<Arc<dyn TransferMoveCapture>> {
+        let mut held: Vec<_> = self.held.drain().map(|(_, held)| held).collect();
+        held.sort_unstable_by_key(|(admitted, _)| *admitted);
+        held.into_iter().map(|(_, capture)| capture).collect()
+    }
+    /// The capture admitted first, for tests that wrap it.
+    #[cfg(test)]
+    pub(super) fn first(&self) -> Option<Arc<dyn TransferMoveCapture>> {
+        self.held
+            .values()
+            .min_by_key(|(admitted, _)| *admitted)
+            .map(|(_, capture)| capture.clone())
+    }
+    /// Replaces the capture held for `capture`'s identity, keeping its admission order.
+    #[cfg(test)]
+    pub(super) fn replace(&mut self, capture: Arc<dyn TransferMoveCapture>) {
+        let held = self
+            .held
+            .get_mut(&capture.entry().identity)
+            .expect("a held capture is replaced");
+        held.1 = capture;
+    }
+}
+
+#[cfg(test)]
+impl FromIterator<Arc<dyn TransferMoveCapture>> for Captures {
+    /// Holds each capture in order; a later one for an identity already held is dropped.
+    fn from_iter<I: IntoIterator<Item = Arc<dyn TransferMoveCapture>>>(captures: I) -> Self {
+        let mut held = Self::default();
+        for capture in captures {
+            let _ = held.push(capture);
+        }
+        held
+    }
+}
+
 pub(super) struct MoveWork {
-    captures: Vec<Arc<dyn TransferMoveCapture>>,
+    captures: Captures,
     link_captures: HashMap<TransferIdentity, LinkAuthority>,
     /// The job's frozen link policy; Preserve admits links as movable entries.
     links: CopyLinkPolicy,
@@ -250,7 +326,7 @@ fn prepare_sources_inner(
         ));
     }
     let mut roots = VecDeque::new();
-    let mut captures = Vec::new();
+    let mut captures = Captures::default();
     let mut link_captures = HashMap::new();
     let mut identities = HashSet::new();
     for prepared in prepared_roots {
@@ -344,7 +420,7 @@ pub(super) fn prepare_streamed(
     job.progress.intent = TransferIntent::Move;
     job.links = links;
     job.move_work = Some(MoveWork::new(
-        Vec::new(),
+        Captures::default(),
         HashMap::new(),
         links,
         TransferMetadataPolicy::ContentOnly,
@@ -382,7 +458,7 @@ fn refresh_parents<'a>(paths: impl IntoIterator<Item = &'a Path>) -> Vec<std::pa
 /// original identity.
 fn admit_root(
     prepared: PreparedTransferMoveEntry,
-    captures: &mut Vec<Arc<dyn TransferMoveCapture>>,
+    captures: &mut Captures,
     link_captures: &mut HashMap<TransferIdentity, LinkAuthority>,
     links: CopyLinkPolicy,
     cancel: &Cancellation,
@@ -404,7 +480,12 @@ fn admit_root(
             }
             let original = entry.identity;
             prepared.capture.revalidate(cancel)?;
-            captures.push(prepared.capture);
+            if captures.push(prepared.capture).is_err() {
+                return Err(unsupported(
+                    &path,
+                    "The same native source appears more than once. All source names were retained.",
+                ));
+            }
             Ok((prepared.source, original))
         }
         PreparedTransferMoveEntry::DirectoryLink { source, capture } => {
@@ -508,7 +589,7 @@ fn reject_nested_roots(
 
 impl MoveWork {
     fn new(
-        captures: Vec<Arc<dyn TransferMoveCapture>>,
+        captures: Captures,
         link_captures: HashMap<TransferIdentity, LinkAuthority>,
         links: CopyLinkPolicy,
         metadata_policy: TransferMetadataPolicy,
@@ -549,12 +630,7 @@ impl MoveWork {
             .source()
             .native_original_identity()
             .unwrap_or(prepared.source().entry().identity);
-        if self
-            .captures
-            .iter()
-            .any(|capture| capture.entry().identity == original)
-            || self.link_captures.contains_key(&original)
-        {
+        if self.captures.contains(&original) || self.link_captures.contains_key(&original) {
             return Err(unsupported(
                 &path,
                 "The same native source appears more than once. All source names were retained.",
@@ -603,10 +679,7 @@ impl MoveWork {
                     validate_link_source(&*source, &*capture, deferred, self.links, cancel)?;
                 if path.parent() != Some(parent)
                     || self.link_captures.contains_key(&original)
-                    || self
-                        .captures
-                        .iter()
-                        .any(|capture| capture.entry().identity == original)
+                    || self.captures.contains(&original)
                 {
                     return Err(unsupported(
                         path,
@@ -640,8 +713,7 @@ impl MoveWork {
         entry: &TransferEntry,
     ) -> Result<Arc<dyn TransferMoveCapture>, FsError> {
         self.captures
-            .iter()
-            .find(|capture| capture.entry().identity == entry.identity)
+            .get(&entry.identity)
             .cloned()
             .ok_or_else(|| unsupported(&entry.item.path, "Move source authority missing."))
     }
@@ -750,10 +822,7 @@ impl MoveWork {
             || prepared.capture.entry().identity != entry.identity
             || prepared.capture.entry().item.path != entry.item.path
             || !movable_kind(entry.item.kind, self.links)
-            || self
-                .captures
-                .iter()
-                .any(|capture| capture.entry().identity == entry.identity)
+            || self.captures.contains(&entry.identity)
             || self.link_captures.contains_key(&entry.identity)
         {
             return Err(unsupported(
@@ -763,12 +832,16 @@ impl MoveWork {
         }
         prepared.source.revalidate(cancel)?;
         prepared.capture.revalidate(cancel)?;
-        self.captures.push(prepared.capture);
+        if self.captures.push(prepared.capture).is_err() {
+            return Err(unsupported(
+                &entry.item.path,
+                "Recursive Move child authority is invalid or overlaps an active source.",
+            ));
+        }
         Ok(prepared.source)
     }
     pub(super) fn discard(&mut self, identity: TransferIdentity) -> Result<(), FsError> {
-        self.captures
-            .retain(|capture| capture.entry().identity != identity);
+        drop(self.captures.remove(&identity));
         if let Some(mut stage) = self.stages.remove(&identity) {
             stage.cleanup()?;
         }
@@ -859,8 +932,7 @@ impl MoveWork {
         self.confirm_pending(&mut job.progress);
         let capture = self
             .captures
-            .iter()
-            .find(|capture| capture.entry().identity == entry.identity)
+            .get(&entry.identity)
             .ok_or_else(|| unsupported(&entry.item.path, "Move directory authority missing."))?;
         let _permit = permit(&job.cancel, &entry.item.path)?;
         let outcome = capture.remove_empty_directory(&job.cancel)?;
@@ -870,8 +942,7 @@ impl MoveWork {
             confirmation: capture.take_removal_confirmation(),
         };
         // Directory handles close with this frame before any subsequent traversal.
-        self.captures
-            .retain(|capture| capture.entry().identity != entry.identity);
+        drop(self.captures.remove(&entry.identity));
         self.record_parents(job, &entry.item.path);
         Ok(removal)
     }
@@ -984,16 +1055,12 @@ impl MoveWork {
         let proof = &self.proofs[0];
         proof.revalidate_finalization(&job.cancel)?;
         let expected = proof.source_entry().identity;
-        let capture = self
-            .captures
-            .iter()
-            .find(|capture| capture.entry().identity == expected)
-            .ok_or_else(|| {
-                unsupported(
-                    &proof.source_entry().item.path,
-                    "Move source authority missing.",
-                )
-            })?;
+        let capture = self.captures.get(&expected).ok_or_else(|| {
+            unsupported(
+                &proof.source_entry().item.path,
+                "Move source authority missing.",
+            )
+        })?;
         let path = capture.entry().item.path.clone();
         job.progress.current_path = Some(path.clone());
         job.progress.phase = CopyOperationPhase::CapturingSources;
@@ -1081,8 +1148,7 @@ impl MoveWork {
                     .unwrap_or_else(|| job.progress.destination_directory.clone());
                 let cleanup = self
                     .captures
-                    .iter()
-                    .find(|capture| capture.entry().identity == identity)
+                    .get(&identity)
                     .and_then(|capture| capture.take_stage_cleanup());
                 let removal = PendingRemoval {
                     state,
@@ -1097,21 +1163,23 @@ impl MoveWork {
                 // the next file. Destination proof owners also end here.
                 self.proofs.clear();
                 self.finalizer = None;
-                self.captures
-                    .retain(|capture| capture.entry().identity != identity);
+                drop(self.captures.remove(&identity));
                 self.buffer = Vec::new();
                 self.phase = Phase::Copying;
                 self.active = None;
                 // Every handle on the source is closed: a removal Windows completes only
-                // now is confirmed (and counted) before its stage is removed.
-                let (state, durability_confirmed) = removal.count(&mut job.progress);
+                // now is confirmed (and counted) before its stage is removed; one that
+                // Linux saves by flushing the source folder, after its stage is removed.
+                let ((state, durability_confirmed), cleaned) = removal
+                    .count_around_stage_cleanup(&mut job.progress, || {
+                        cleanup.map(|cleanup| (cleanup.path().to_owned(), cleanup.cleanup()))
+                    });
                 // The source is gone and its copy verified: what fails now leaves only
                 // an empty private folder, or the removal's durability, uncertain. The
                 // job asks whether to go on (a provider that omits the cleanup still
                 // ends it).
-                let uncertain = if let Some(cleanup) = cleanup {
-                    let path = cleanup.path().to_owned();
-                    match cleanup.cleanup() {
+                let uncertain = if let Some((path, cleaned)) = cleaned {
+                    match cleaned {
                         Err(error) => {
                             record_source(
                                 job,
@@ -1130,7 +1198,7 @@ impl MoveWork {
                         {
                             let error = unsupported(
                                 &source,
-                                "Verified source was removed, but temporary-directory sync failed; removal durability is unconfirmed.",
+                                "Verified source was removed, but saving its folder to disk failed; removal durability is unconfirmed.",
                             );
                             Some((error, CopyErrorStage::RemovingSource))
                         }
@@ -1187,7 +1255,7 @@ impl MoveWork {
         }
         drop(links.into_inner());
         let mut tickets = ownership::Armed::new(VecDeque::new());
-        let mut captures = ownership::Armed::new(self.captures.drain(..));
+        let mut captures = ownership::Armed::new(self.captures.drain().into_iter());
         for capture in captures.by_ref() {
             let capture = ownership::Armed::new(capture);
             let source = capture.entry().item.path.clone();
@@ -1246,14 +1314,13 @@ pub(super) struct PendingRemoval {
     confirmation: Option<Box<dyn TransferDurabilityConfirmation>>,
 }
 impl PendingRemoval {
-    /// Runs the provider's confirmation of a delete-pending removal, if it gave one, and
-    /// counts the removal as it then stands; returns its final state and durability.
-    /// Call only after the removed entry's source, capture and finalizer are dropped.
+    /// Runs the provider's confirmation of the removal, if it gave one, and counts the
+    /// removal as it then stands; returns its final state and durability. Call only after
+    /// the removed entry's source, capture and finalizer are dropped.
     pub(super) fn count(self, progress: &mut CopyProgress) -> (TransferSourceRemoval, bool) {
-        let confirmed = self.state == TransferSourceRemoval::DeletePending
-            && self.confirmation.is_some_and(|confirmation| {
-                confirmation.confirm(&mut TransferDurabilityRound::default())
-            });
+        let confirmed = self.confirmation.is_some_and(|confirmation| {
+            confirmation.confirm(&mut TransferDurabilityRound::default())
+        });
         let (state, durability_confirmed) = if confirmed {
             (TransferSourceRemoval::Unlinked, true)
         } else {
@@ -1266,6 +1333,24 @@ impl PendingRemoval {
             progress.source_removal_durability_unconfirmed += 1;
         }
         (state, durability_confirmed)
+    }
+
+    /// Counts a file's removal around `stage_cleanup`, the removal of its empty private
+    /// stage: before it, as a removal by delete disposition must be confirmed while the
+    /// stage holds its name (Windows); after it for an unlinked removal whose confirmation
+    /// flushes the source folder, which then saves the stage's removal too (Linux).
+    pub(super) fn count_around_stage_cleanup<T>(
+        self,
+        progress: &mut CopyProgress,
+        stage_cleanup: impl FnOnce() -> T,
+    ) -> ((TransferSourceRemoval, bool), T) {
+        if self.state == TransferSourceRemoval::Unlinked && self.confirmation.is_some() {
+            let cleaned = stage_cleanup();
+            (self.count(progress), cleaned)
+        } else {
+            let counted = self.count(progress);
+            (counted, stage_cleanup())
+        }
     }
 }
 
@@ -1332,4 +1417,80 @@ pub(super) fn permit(
 }
 fn unsupported(path: &Path, message: &str) -> FsError {
     move_error(path, io::ErrorKind::Unsupported, message)
+}
+
+#[cfg(test)]
+mod capture_lookup_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// Move authority that counts how often the job reads its entry to find it.
+    struct Counted {
+        entry: TransferEntry,
+        reads: Arc<AtomicUsize>,
+    }
+    impl TransferMoveCapture for Counted {
+        fn entry(&self) -> &TransferEntry {
+            self.reads.fetch_add(1, Ordering::Relaxed);
+            &self.entry
+        }
+        fn revalidate(&self, _: &Cancellation) -> Result<(), FsError> {
+            Ok(())
+        }
+        fn capture(&self, _: &Cancellation) -> Result<TransferMoveCaptureOutcome, FsError> {
+            unreachable!("only looked up")
+        }
+    }
+
+    fn entry(index: u64) -> TransferEntry {
+        let mut object = [0; 16];
+        object[..8].copy_from_slice(&index.to_le_bytes());
+        TransferEntry {
+            item: MutationItem {
+                path: std::path::PathBuf::from(format!("/source/{index}")),
+                kind: EntryKind::File,
+                metadata: EntryMetadata::default(),
+            },
+            identity: TransferIdentity { device: 1, object },
+        }
+    }
+
+    /// Regression: a captured Move holds the authority of up to a million selected items
+    /// at once, and finding and releasing each one scanned every capture still held, so
+    /// the job did O(n²) work. Each lookup and release now costs O(1).
+    #[test]
+    fn finding_and_releasing_each_selected_item_does_linear_work() {
+        const ITEMS: u64 = 4_000;
+        let reads = Arc::new(AtomicUsize::new(0));
+        let captures = (0..ITEMS)
+            .map(|index| {
+                Arc::new(Counted {
+                    entry: entry(index),
+                    reads: reads.clone(),
+                }) as Arc<dyn TransferMoveCapture>
+            })
+            .collect();
+        let mut work = MoveWork::new(
+            captures,
+            HashMap::new(),
+            CopyLinkPolicy::Reject,
+            TransferMetadataPolicy::ContentOnly,
+            Vec::new(),
+        );
+        let before = reads.load(Ordering::Relaxed);
+        for index in 0..ITEMS {
+            let wanted = entry(index);
+            let capture = work.capture_for(&wanted).unwrap();
+            assert_eq!(capture.entry().identity, wanted.identity);
+            drop(capture);
+            work.discard(wanted.identity).unwrap();
+        }
+        assert!(work.capture_for(&entry(0)).is_err(), "each one is released");
+        let work = reads.load(Ordering::Relaxed) - before;
+        assert!(
+            work <= 4 * ITEMS as usize,
+            "{work} capture reads for {ITEMS} items; at most {}",
+            4 * ITEMS
+        );
+    }
 }

@@ -140,8 +140,11 @@ seconds to exit, up to 8 s and once more than 34 s, while its job already report
 active process; a tree still exiting after the bound is reported as timed out rather than
 awaited further. The viewer's worker (and an application exit, which waits
 2.5 s for viewer workers) is then not held; the terminated processes run no more code.
-A directory that could not be removed then, or one left by a crashed
-session, is removed when a later application process starts its first browser. The
+A directory is removed only once the wait confirmed that the whole tree ended
+(`TreeReaped` in `browser_profile.rs`): a tree reported as timed out may still write its
+profile, which then stays with its released lock. Such a directory, one that could not be
+removed, or one left by a crashed session, is removed when a later application process
+starts its first browser. The
 user's normal browser profile is never used. Linux has its own launcher and
 requires Linux 5.14+ with cgroup v2 and an existing writable user delegation with
 `memory` and `pids` already enabled. It creates an owned child cgroup with 2 GiB

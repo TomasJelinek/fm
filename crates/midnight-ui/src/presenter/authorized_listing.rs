@@ -18,16 +18,29 @@
 use super::*;
 
 /// The pane's status row while it shows such rows.
-const AUTHORIZED: &str = "Listed with authorization; not updated automatically. Subfolders and \
-    Refresh do not ask again for a while.";
+const AUTHORIZED: &str = "Listed with authorization; not updated automatically. Folders inside \
+    it open without asking again while this panel stays here.";
+/// What the authorization covers, and until when.
+#[cfg(target_os = "linux")]
+const AUTHORIZED_DETAILS: &str = "The authorization helper listed this folder with root \
+    permission. Your account cannot read it, so Midnight Explorer neither watches it for \
+    changes nor lists it again on its own. While this panel stays in the folder you \
+    authorized, its subfolders, Refresh and the subfolder marks of its folders use the same \
+    authorization without asking again, as a sudo session would, and the viewers and \
+    thumbnails read its files through it (the plugins receive the content, never root \
+    permission). Copying, Properties, checksums and folder sizes still use your account's \
+    rights. The authorization ends when the panel leaves the folder, after 5 minutes without \
+    use, or 30 minutes after you gave it; Refresh then lists the folder with your account's \
+    rights first and, while access is still denied, offers Retry with authorization.";
+#[cfg(not(target_os = "linux"))]
 const AUTHORIZED_DETAILS: &str = "The authorization helper listed this folder. Your account \
     cannot read it, so Midnight Explorer neither watches it for changes nor lists it again on \
-    its own. While this panel stays in the folder you authorized, its subfolders and Refresh \
-    are listed through the same authorization without asking again, until it has been unused \
-    for 5 minutes or 30 minutes have passed. Files in it still cannot be opened, viewed or \
-    copied. After that, or once the panel has left the folder, Refresh lists it with your \
-    account's rights first and, while access is still denied, offers Retry with \
-    authorization.";
+    its own. While this panel stays in the folder you authorized, its subfolders, Refresh and \
+    the subfolder marks of its folders use the same authorization without asking again. \
+    Files in it still cannot be opened, viewed or copied. The authorization ends when the \
+    panel leaves the folder, after 5 minutes without use, or 30 minutes after you gave it; \
+    Refresh then lists the folder with your account's rights first and, while access is \
+    still denied, offers Retry with authorization.";
 
 impl Pane {
     /// The pane shows the committed rows of an authorized listing.

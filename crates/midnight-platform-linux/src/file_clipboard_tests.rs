@@ -88,3 +88,10 @@ fn clipboard_backend_retains_read_only_fallback_and_reports_missing_displays() {
     });
     assert_eq!(missing.unwrap_err().kind, io::ErrorKind::Unsupported);
 }
+
+/// The refusal of an oversized encoded list names the bound it enforces.
+#[test]
+fn an_oversized_encoding_refusal_names_its_bound() {
+    let bound = format!(" {} MiB ", MAX_FILE_CLIPBOARD_BYTES >> 20);
+    assert!(ENCODED_TOO_LARGE.contains(&bound), "{ENCODED_TOO_LARGE}");
+}

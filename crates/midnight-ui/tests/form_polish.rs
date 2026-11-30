@@ -844,8 +844,8 @@ fn enter_with_an_empty_name_keeps_create_dialogs_open_and_says_why() {
     for (kind, title, input_label, reason) in [
         (
             3,
-            "Create directory",
-            "Directory name",
+            "Create folder",
+            "Folder name",
             "Type the folder name or path first.",
         ),
         (4, "New file", "File name", "Type the file name first."),

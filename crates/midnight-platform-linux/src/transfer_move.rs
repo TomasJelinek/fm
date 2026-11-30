@@ -234,7 +234,17 @@ impl SourceFolder {
             path,
             Some(namespace.clone()),
         )?;
-        native::qualify(&parent)?;
+        // A source folder is removed from only where the native rename's guarantees are
+        // proven (an F2FS mount only while its flushes are durable); elsewhere (network
+        // and FUSE mounts) the item keeps its source and the reason says to copy it.
+        native::qualify(&parent).map_err(|_| {
+            unsupported(
+                parent.path(),
+                "Move removes sources only on a local ext, XFS, Btrfs, F2FS or tmpfs \
+                 filesystem (F2FS mounted without nobarrier or checkpoint=disable); this item \
+                 stays where it is. Copy it instead",
+            )
+        })?;
         if folder == Folder::Moved {
             check_moved_folder(&parent, cancel)?;
         }
@@ -319,7 +329,7 @@ impl SourceFolder {
         if self.folder == Folder::ContainsSelection && !projects_links {
             check_containing_folder(&parent, &path, cancel)?;
         }
-        let source = source::Source::open_below(
+        let mut source = source::Source::open_below(
             self.file.clone(),
             parent.path().to_owned(),
             name,
@@ -327,6 +337,12 @@ impl SourceFolder {
             traversal,
             cancel,
         )?;
+        // A folder of the moved tree is entered as Copy enters it: a folder below it
+        // holds descriptors while the Move works inside it. The selected item is not a
+        // level, as with Copy.
+        if self.folder == Folder::Moved {
+            source.enter_level()?;
+        }
         let original_link = source.original_link();
         let parent = match &original_link {
             Some(original) => parent.with_link_source(original)?,
@@ -499,6 +515,8 @@ struct State {
     /// `take_stage_cleanup` hands it to the engine's cleanup. A capture that moves the
     /// source consumes it, so it is never set together with `retained`.
     unused: Option<destination::Directory>,
+    /// What the stage cleanup reports to the removal of the last prepared finalizer.
+    removal: Option<Arc<finalization::StageAfterRemoval>>,
 }
 struct Capture {
     namespace: Arc<namespace::Bindings>,
@@ -587,6 +605,7 @@ impl TransferMoveCapture for Capture {
             parent: self.parent.clone(),
             folder: self.folder,
             stage,
+            removal: state.removal.clone(),
         }))
     }
 }
@@ -594,6 +613,8 @@ struct StageCleanup {
     parent: destination::Directory,
     folder: Folder,
     stage: destination::Directory,
+    /// The removal of the source the stage held, if a finalizer was prepared.
+    removal: Option<Arc<finalization::StageAfterRemoval>>,
 }
 impl midnight_core::TransferMoveStageCleanup for StageCleanup {
     fn path(&self) -> &Path {
@@ -604,11 +625,41 @@ impl midnight_core::TransferMoveStageCleanup for StageCleanup {
             parent,
             folder,
             stage,
+            removal,
         } = *self;
         let writable = folder.writable(&parent);
-        let removed = parent.remove_empty_stage(stage);
+        let removed = match removal.filter(|removal| removal.confirmed_later()) {
+            // The removal's confirmation flushes the source folder next, once for the
+            // stage's removal and the source's.
+            Some(removal) => remove_stage_for_confirmation(&parent, stage, &removal),
+            None => parent.remove_empty_stage(stage),
+        };
         writable::restored(removed, [writable])
     }
+}
+
+/// Removes the empty `stage` of a removed source from `parent` without flushing `parent`,
+/// which the removal's confirmation does next. A stage that cannot be removed still holds
+/// the unlinked name and is flushed instead; the confirmation learns either outcome.
+fn remove_stage_for_confirmation(
+    parent: &destination::Directory,
+    stage: destination::Directory,
+    removal: &finalization::StageAfterRemoval,
+) -> Result<(), FsError> {
+    namespace::change(&Cancellation::default(), |mut change| {
+        match parent.remove_empty_stage_unsynced(stage, &mut change) {
+            Ok(()) => {
+                removal.removed();
+                Ok(())
+            }
+            Err(destination::recovery::StageRemovalError::Retained(failure, stage)) => {
+                removal.kept(destination::sync_folder(stage.native_file(), stage.path()).is_ok());
+                Err(failure)
+            }
+            // Never without a sync; the confirmation reports the removal unconfirmed.
+            Err(destination::recovery::StageRemovalError::Unsynced(failure)) => Err(failure),
+        }
+    })
 }
 impl Capture {
     fn restore_with(
@@ -653,10 +704,8 @@ impl Capture {
         })
     }
     fn sync_names(&self, recovery: &destination::Directory) -> Result<(), FsError> {
-        recovery
-            .native_file()
-            .sync_all()
-            .and_then(|()| self.parent.native_file().sync_all())
+        destination::sync_folder(recovery.native_file(), recovery.path())
+            .and_then(|()| destination::sync_folder(self.parent.native_file(), self.parent.path()))
             .map_err(|e| error(&self.entry.item.path, e))
     }
 }
@@ -731,7 +780,11 @@ impl Capture {
                 .changed(self.parent.native_file(), self.parent.path(), &self.name);
             midnight_core::TransferDirectoryRemoval {
                 state: midnight_core::TransferSourceRemoval::Unlinked,
-                durability_confirmed: self.parent.native_file().sync_all().is_ok(),
+                durability_confirmed: destination::sync_folder(
+                    self.parent.native_file(),
+                    self.parent.path(),
+                )
+                .is_ok(),
             }
         });
         writable::restored(removed, [writable])
@@ -981,13 +1034,10 @@ impl Capture {
                     }
                 }
             }
-        } else if let Err(error) = self.sync_names(&recovery) {
-            TransferMoveCaptureOutcome::RecoveryRequired {
-                source: self.entry.item.path.clone(),
-                recovery: vec![receipt],
-                error,
-            }
         } else {
+            // Not flushed: a crash before the removal leaves the source under its name or
+            // in the stage, and the removal's one flush of this folder, after the stage is
+            // removed, saves this rename with it (`finalization::Removal`).
             TransferMoveCaptureOutcome::Captured {
                 source: self.entry.item.path.clone(),
                 recovery: receipt,

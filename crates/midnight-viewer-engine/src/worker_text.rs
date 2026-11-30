@@ -43,21 +43,26 @@ pub(super) struct LineIndex {
 
 impl LineIndex {
     fn new(text: &Arc<str>) -> Self {
-        let bytes = text.as_bytes();
-        let (mut lines, mut returns) = (Vec::new(), Vec::new());
-        for (at, byte) in bytes.iter().enumerate() {
-            match byte {
-                b'\n' => lines.push(at),
-                b'\r' => returns.push(at),
-                // U+2028 and U+2029 are E2 80 A8 and E2 80 A9; E2 only starts a character.
-                0xe2 if bytes.get(at + 1) == Some(&0x80)
-                    && matches!(bytes.get(at + 2), Some(0xa8 | 0xa9)) =>
-                {
-                    lines.push(at);
-                }
-                _ => {}
+        // Each kind of break is searched for on its own (`str::find` skips the bytes between
+        // them word by word): a page of long rows holds up to a MiB, and each refill
+        // indexes a new one.
+        let breaks = |kind: char| {
+            let (mut found, mut from) = (Vec::new(), 0);
+            while let Some(at) = text[from..].find(kind) {
+                found.push(from + at);
+                from += at + kind.len_utf8();
+            }
+            found
+        };
+        let mut lines = breaks('\n');
+        for separator in ['\u{2028}', '\u{2029}'] {
+            let separators = breaks(separator);
+            if !separators.is_empty() {
+                lines.extend(separators);
+                lines.sort_unstable();
             }
         }
+        let returns = breaks('\r');
         Self {
             text: text.clone(),
             lines,

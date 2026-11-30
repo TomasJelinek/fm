@@ -6,6 +6,9 @@ mod command_reclaim;
 mod comparator;
 mod comparator_external;
 mod content_appearance;
+#[cfg(target_os = "linux")]
+#[path = "elevated_content_linux.rs"]
+mod elevated_content;
 mod idle_probe;
 mod native_content;
 mod native_events;
@@ -85,8 +88,18 @@ struct Options {
     snapshot: Option<PathBuf>,
 }
 
+/// The working folder, or, when it was deleted or cannot be read (getcwd fails), the
+/// home folder or the root: a file manager started there still opens.
+fn start_folder() -> PathBuf {
+    std::env::current_dir()
+        .ok()
+        .or_else(home_directory)
+        .unwrap_or_else(|| PathBuf::from(std::path::MAIN_SEPARATOR_STR))
+}
+
 fn options() -> Result<Option<Options>, String> {
-    let current = std::env::current_dir().map_err(|error| error.to_string())?;
+    let working = std::env::current_dir();
+    let current = working.as_ref().cloned().unwrap_or_else(|_| start_folder());
     let mut result = Options {
         explicit_paths: [false; 2],
         left: current.clone(),
@@ -121,7 +134,11 @@ fn options() -> Result<Option<Options>, String> {
                 let path = if path.is_absolute() {
                     path
                 } else {
-                    current.join(path)
+                    // A relative path needs the working folder itself, not a fallback.
+                    working
+                        .as_ref()
+                        .map_err(|error| format!("{} cannot be resolved: {error}", path.display()))?
+                        .join(path)
                 };
                 match argument.to_str() {
                     Some("--left") => {
@@ -231,7 +248,7 @@ fn run() -> Result<u8, String> {
         return result.map(|()| 0);
     }
     let restart_arguments = std::env::args_os().skip(1).collect::<Vec<_>>();
-    let restart_cwd = std::env::current_dir().map_err(|error| error.to_string())?;
+    let restart_cwd = start_folder();
     // Held until the process exits: an updater (or the Windows Installer hand-off) waits
     // until no copy runs from the installation.
     let (_instance, update_start) = updates::at_start();
@@ -651,6 +668,8 @@ fn run_window(
         .configure_archive_capture()
         .map_err(|error| error.to_string())?
         .install(native_content::archive(filesystem.clone()));
+    // Viewers and thumbnails read files of an authorized folder through its authorization.
+    let elevated_reads = engine.elevated_reads();
     engine
         .configure_elevated_directories()
         .map_err(|error| error.to_string())?
@@ -863,6 +882,7 @@ fn run_window(
                             Event::FolderSizeUpdated { .. }
                                 | Event::FolderSizesFinished { .. }
                                 | Event::ArchiveSizes(_)
+                                | Event::FindFeedSize(_)
                         );
                         if let Event::ListingFinished { pane, .. }
                         | Event::ListingFailed { pane, .. } = &event
@@ -1009,6 +1029,7 @@ fn run_window(
         &content_workers.viewer,
         filesystem.clone(),
         local.clone(),
+        elevated_reads.clone(),
         &mut *image_spare_retirement,
     );
     content_workers.viewer_windows = Some(viewers.clone());
@@ -1019,6 +1040,7 @@ fn run_window(
         filesystem.clone(),
         control_send.clone(),
         thumbnail_routing,
+        elevated_reads,
     );
     let comparators = comparator::install(
         &window,

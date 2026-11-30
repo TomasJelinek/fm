@@ -299,3 +299,43 @@ fn captured_responses_serve_untyped_stylesheets_and_sandboxed_fonts() {
         assert_eq!(header(&headers, "Access-Control-Allow-Origin"), None);
     }
 }
+
+#[test]
+fn a_resolved_reply_to_a_read_returns_its_lease_and_keeps_the_stream_lease_once() {
+    let (doc, events) = document();
+    let stream = Arc::new(Mutex::new(Stream::new(&doc, None)));
+    stream.lock().unwrap().resource = Some(api::Resource {
+        id: 42,
+        length: 20,
+        mime: "text/css".into(),
+    });
+    doc.requests
+        .lock()
+        .unwrap()
+        .active
+        .insert(8, stream.clone());
+    // The host answers the stream's Read with a new capability instead of data.
+    reply(
+        &doc,
+        api::ResourceReply::Resolved {
+            request: 8,
+            resource: api::Resource {
+                id: 43,
+                length: 20,
+                mime: "text/css".into(),
+            },
+        },
+    );
+    assert!(stream.lock().unwrap().failed);
+    drop(stream);
+    let (output, mut receiver) = (doc.output.clone(), events);
+    output.finish();
+    let mut released = Vec::new();
+    while let Some(event) = receiver.next(&output) {
+        if let api::EventKind::ResourceRelease { resource } = event.kind {
+            released.push(resource);
+        }
+    }
+    released.sort_unstable();
+    assert_eq!(released, [42, 43]);
+}

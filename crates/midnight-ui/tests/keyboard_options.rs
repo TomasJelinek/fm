@@ -204,6 +204,23 @@ fn shortcut_editor_filters_commands_and_captures_without_dispatching_actions() {
         "Copy files to clipboard",
         AccessibleRole::ListItem,
     );
+    h.draw();
+    // Screen readers hear the chosen command as the list's selected item, not a check box.
+    let row = ui::popup_item(
+        &h.ui.window,
+        "Copy files to clipboard",
+        AccessibleRole::ListItem,
+    );
+    assert_eq!(
+        row.accessible_string_property(AccessibleStringProperty::ItemSelected)
+            .as_deref(),
+        Some("true")
+    );
+    assert_ne!(
+        row.accessible_string_property(AccessibleStringProperty::Checkable)
+            .as_deref(),
+        Some("true")
+    );
     ui::click_popup(
         &h.ui.window,
         "Press shortcut keys",

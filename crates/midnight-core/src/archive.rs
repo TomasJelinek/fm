@@ -692,8 +692,9 @@ impl ArchiveLocation {
         self.mount.as_ref()?.parent()
     }
 
-    /// Every enclosing archive, innermost first. A chain is never longer than the
-    /// deepest path that can be opened, so a malformed chain cannot loop.
+    /// Every enclosing archive, innermost first. A chain is cut after
+    /// `MAX_ARCHIVE_DEPTH` archives, one more than the deepest path that can be opened
+    /// has, so a malformed chain cannot loop.
     pub fn enclosing(&self) -> Vec<ArchiveParent> {
         let mut chain: Vec<ArchiveParent> = Vec::new();
         let mut next = self.parent();

@@ -95,6 +95,9 @@ fn payload_budget_reclaims_replaced_entries_and_removed_descendants() {
     run_checked(&mut tree, Some(first), TreeRequest::Expand);
     run_checked(&mut tree, Some(second), TreeRequest::Expand);
     assert_eq!(row(&tree, 2).error, Some(ProviderError::ResourceLimited));
+    // A capacity outcome is routine: its bounded message is complete, and it
+    // writes no spool report (tree-controller.md).
+    assert!(row(&tree, 2).error_details.is_none());
 
     graph.set(1, vec![directory(4)]);
     run_checked(&mut tree, Some(first), TreeRequest::Refresh);

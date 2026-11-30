@@ -13,7 +13,7 @@ mod clipboard;
 mod clipboard_text;
 mod desktop;
 mod desktop_entry;
-pub use desktop_entry::{Registration, register_desktop_entry};
+pub use desktop_entry::{APP_ID, Registration, register_desktop_entry};
 mod directory_links;
 mod editor;
 mod file_clipboard;

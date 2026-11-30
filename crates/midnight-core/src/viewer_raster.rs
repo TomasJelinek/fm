@@ -127,17 +127,18 @@ impl ViewerRasterBands {
         let mut next = None;
         for band in self.list.iter() {
             let rows = u64::from(band.height);
+            // Checked: a wrapped product could match an empty or short buffer.
+            let expected_gutter = if self.gutter_width == 0 {
+                Some(0)
+            } else {
+                gutter.checked_mul(rows)
+            };
             if band.id == 0
                 || band.height == 0
                 || !band.top.is_finite()
                 || band.top.fract() != 0.0
-                || band.pixels.len() as u64 != body * rows
-                || band.gutter.as_ref().map_or(0, |g| g.len() as u64)
-                    != if self.gutter_width == 0 {
-                        0
-                    } else {
-                        gutter * rows
-                    }
+                || body.checked_mul(rows) != Some(band.pixels.len() as u64)
+                || expected_gutter != Some(band.gutter.as_ref().map_or(0, |g| g.len() as u64))
                 || next.is_some_and(|top| top != band.top)
             {
                 return Err("Invalid prepared text strip.");
@@ -200,6 +201,27 @@ mod tests {
         ];
         for (index, case) in cases.iter().enumerate() {
             assert!(case.validate(u64::MAX).is_err(), "case {index}");
+        }
+    }
+
+    #[test]
+    fn huge_dimensions_never_wrap_into_a_matching_buffer_length() {
+        // 2^31 columns × 4 bytes × 2^31 rows is 2^64: wrapped to 0, empty buffers matched.
+        for gutter_width in [0, 1 << 31] {
+            let huge = ViewerRasterBands {
+                width: 1 << 31,
+                left: 0.0,
+                gutter_width,
+                list: vec![ViewerRasterBand {
+                    id: 1,
+                    top: 0.0,
+                    height: 1 << 31,
+                    pixels: Vec::new().into(),
+                    gutter: (gutter_width != 0).then(|| Vec::new().into()),
+                }]
+                .into(),
+            };
+            assert!(huge.validate(u64::MAX).is_err(), "gutter {gutter_width}");
         }
     }
 }

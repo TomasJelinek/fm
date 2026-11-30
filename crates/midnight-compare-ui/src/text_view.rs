@@ -46,6 +46,12 @@ impl TextView {
         self.frame.is_some()
     }
 
+    /// Whether the presented frame includes all the scrolling the session took.
+    #[cfg(test)]
+    pub fn painted_all_sent(&self) -> bool {
+        self.frame.is_some_and(|frame| frame.scrolled == self.sent)
+    }
+
     /// The session took this scroll input.
     pub fn sent(&mut self, x: f32, y: f32) {
         self.sent[0] += f64::from(x);

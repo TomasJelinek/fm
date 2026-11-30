@@ -109,7 +109,8 @@ export component ArchiveOptions inherits FocusScope {
         Text {
             text: "Custom extensions";
             color: Theme.strong-text; font-size: Theme.font-size; wrap: word-wrap;
-            min-height: Theme.control-height; vertical-alignment: center;
+            // A control's height while it is one line; every line once it wraps.
+            min-height: max(Theme.control-height, self.preferred-height); vertical-alignment: center;
         }
         for extension in ArchiveOptionsView.custom-extensions : Rectangle {
             horizontal-stretch: 1; min-width: 0px; height: chip.height;

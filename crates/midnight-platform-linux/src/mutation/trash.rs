@@ -1,11 +1,15 @@
 //! Freedesktop home trash, on the source device only. Metadata is reserved with
-//! O_EXCL and flushed before the no-replace move into files/. No copying or
-//! permanent-delete fallback is performed. All trash directories are opened
-//! without symlinks and must be owned by the effective uid with mode 0700.
-//! Their identities are excluded from trash operations before reservation.
+//! O_EXCL and flushed, its content and then its name in info/, before the
+//! no-replace move into files/. No copying or permanent-delete fallback is
+//! performed. All trash directories are opened without symlinks and must be owned
+//! by the effective uid with mode 0700. Their identities are excluded from trash
+//! operations before reservation.
 //! See https://specifications.freedesktop.org/trash/1.0/ (sections 5 and 6).
 //! The two-directory update is not crash-atomic: interrupted operations can
-//! leave orphan metadata or private staging, never an intentional data purge.
+//! leave orphan metadata or private staging, never an intentional data purge. The
+//! move itself is not flushed, as no Rename or Delete is: after a crash the item is
+//! in files/ with its metadata, or still beside its folder (at its name or in its
+//! private staging) with orphan metadata, never in files/ without its metadata.
 //! A completed move whose staging directory cannot be removed afterwards is
 //! reported as completed with that directory as its residue.
 use super::*;
@@ -228,9 +232,13 @@ impl Trash {
                 percent_encode(prepared.item.path.as_os_str().as_bytes()),
                 chrono::Local::now().format("%Y-%m-%dT%H:%M:%S")
             );
+            // The metadata and its name in info/ are both on disk before the item moves
+            // into files/: a crash after the move never leaves a trashed item without its
+            // metadata, which the specification calls an emergency.
             if let Err(failure) = file
                 .write_all(metadata.as_bytes())
                 .and_then(|()| file.sync_all())
+                .and_then(|()| self.sync_info())
             {
                 return Err(
                     reservation.remove(self, FsError::from_io(OPERATION, &info_path, failure))
@@ -238,6 +246,20 @@ impl Trash {
             }
             return Ok(reservation);
         }
+    }
+
+    /// Flushes the names in info/. Its held descriptor is path-only, which `fsync`
+    /// refuses, so the folder is opened again through it (`.`), never by path.
+    fn sync_info(&self) -> io::Result<()> {
+        let info = File::from(openat(
+            &self.info,
+            ".",
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?);
+        #[cfg(test)]
+        observe::synced(&self.path.join("info"));
+        info.sync_all()
     }
 }
 
@@ -311,4 +333,35 @@ fn percent_encode(bytes: &[u8]) -> String {
         }
     }
     encoded
+}
+
+/// Test-only observation of the trash folders this thread flushes.
+#[cfg(test)]
+pub(super) mod observe {
+    use std::{cell::RefCell, path::Path};
+
+    type Observer = Box<dyn FnMut(&Path)>;
+
+    thread_local! {
+        static SYNCED: RefCell<Option<Observer>> = const { RefCell::new(None) };
+    }
+
+    /// Calls `observer` with each trash folder `run` flushes, as it flushes it.
+    pub(in crate::mutation) fn synced_folders<T>(
+        observer: impl FnMut(&Path) + 'static,
+        run: impl FnOnce() -> T,
+    ) -> T {
+        SYNCED.with(|hook| *hook.borrow_mut() = Some(Box::new(observer)));
+        let result = run();
+        SYNCED.with(|hook| hook.borrow_mut().take());
+        result
+    }
+
+    pub(super) fn synced(folder: &Path) {
+        SYNCED.with(|hook| {
+            if let Some(observer) = hook.borrow_mut().as_mut() {
+                observer(folder);
+            }
+        });
+    }
 }

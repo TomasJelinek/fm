@@ -19,7 +19,7 @@ export component ThumbnailOptions inherits VerticalLayout {
     WrappingCheckBox {
         text: "Show image and video previews";
         checked <=> root.thumbnails-enabled; min-height: Theme.control-height;
-        hint: "Use installed thumbnail plugins in Thumbnails view. Decoding runs in background workers and results are cached.";
+        hint: "Use installed thumbnail plugins in Thumbnails view. Thumbnails are made in the background and kept for reuse.";
         toggled => { root.changed(self.checked, root.thumbnails-network, root.thumbnails-archives, 0); }
     }
     WrappingCheckBox {

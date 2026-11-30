@@ -696,3 +696,69 @@ async fn an_authorized_listing_is_neither_watched_nor_checked_with_ordinary_righ
         "an authorized listing's folder is never subscribed"
     );
 }
+
+/// A denied folder reached through a link: the offer is followed by the folder that the
+/// authorization would cover, so that the notice names it before the user consents.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_denied_link_reports_the_folder_that_authorization_covers() {
+    let base = tempfile::tempdir().unwrap();
+    let target = base.path().join("target");
+    std::fs::create_dir(&target).unwrap();
+    let link = base.path().join("link");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    let (sender, mut events) = mpsc::channel(32);
+    let mut engine = Engine::new(
+        Engine::lifetime().expect("engine cleanup worker"),
+        Arc::new(Denied::default()),
+        sender,
+    );
+    let (commands, receiver) = engine.command_channel(16).unwrap();
+    engine
+        .configure_elevated_directories()
+        .unwrap()
+        .install(Arc::new(Authorized::default()));
+    let task = tokio::spawn(engine.run(receiver));
+    for (navigation, path, expected) in [(1, &target, None), (2, &link, Some(&target))] {
+        commands
+            .send(Command::Navigate {
+                pane: PaneId::Left,
+                navigation: NavigationId(navigation),
+                path: path.clone(),
+                sort: SortSpec::default(),
+            })
+            .await
+            .unwrap();
+        while !matches!(
+            next(&mut events).await,
+            Event::DirectoryElevationAvailable { navigation: id, .. } if id == NavigationId(navigation)
+        ) {}
+        // Whatever else arrives meanwhile, the target follows within a moment or not at all.
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(1500);
+        let mut reported = None;
+        while let Ok(Some(event)) = tokio::time::timeout_at(deadline, events.recv()).await {
+            if let Event::DirectoryElevationTarget {
+                navigation: id,
+                path: link,
+                target,
+                ..
+            } = event
+            {
+                assert_eq!(id, NavigationId(navigation));
+                assert_eq!(&link, path);
+                reported = Some(target);
+                break;
+            }
+        }
+        assert_eq!(
+            reported.as_ref(),
+            expected
+                .map(|target| target.canonicalize().unwrap())
+                .as_ref(),
+            "{}",
+            path.display()
+        );
+    }
+    drop(commands);
+    task.await.unwrap();
+}

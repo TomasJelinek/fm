@@ -32,7 +32,7 @@ impl Predicate {
             Self::Name(filter) => entry
                 .path
                 .file_name()
-                .is_some_and(|name| filter.matches(name)),
+                .is_some_and(|name| filter.selects(name)),
             Self::Expression(expression) => {
                 let mut native = Entry::new(EntryId(0), entry.path.clone(), entry.kind);
                 native.metadata = entry.metadata.clone();

@@ -302,7 +302,7 @@ fn unfinished_directory_sizes_are_marked_until_their_own_clean_completion() {
     assert!(!model.row_data(0).unwrap().size_running);
     assert_eq!(model.row_data(0).unwrap().size.as_str(), "≈ 1.0 KiB");
     assert!(model.row_data(0).unwrap().size_hint.contains("partial"));
-    assert!(model.row_data(0).unwrap().size_hint.contains("1 errors"));
+    assert!(model.row_data(0).unwrap().size_hint.contains("1 warning."));
 }
 
 #[test]

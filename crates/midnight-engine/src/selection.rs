@@ -622,7 +622,7 @@ fn apply_mask(
             continue;
         };
         if !mask.includes(view.is_directory(*id))
-            || !path.file_name().is_some_and(|name| matcher.matches(name))
+            || !path.file_name().is_some_and(|name| matcher.selects(name))
         {
             continue;
         }

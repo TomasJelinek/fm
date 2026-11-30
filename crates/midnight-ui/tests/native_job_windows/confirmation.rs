@@ -319,13 +319,13 @@ fn cancelling_delete_shows_one_status_with_progress_and_keeps_its_details() {
     let h = Harness::new();
     let mut snapshot = deletion(93, DeleteMode::Permanent);
     snapshot.state = OperationState::CancelRequested;
-    snapshot.message = "Cancelling...".into();
+    snapshot.message = "Cancelling…".into();
     h.apply(Event::Operation(OperationEvent::Progress(Arc::new(
         snapshot,
     ))));
     let progress = h.children(1).remove(0);
     let status_count = || {
-        ["Cancelling", "Cancelling..."]
+        ["Cancelling", "Cancelling…"]
             .into_iter()
             .flat_map(|label| modeless::accessible_items(&progress, AccessibleRole::Text, label))
             .filter(|item| item.is_visible())
@@ -359,7 +359,7 @@ fn cancelling_delete_shows_one_status_with_progress_and_keeps_its_details() {
     let detail = row
         .detail
         .strip_prefix("Permanently delete\nCancelling\n\n")
-        .and_then(|body| body.strip_suffix("\n\nCancelling..."))
+        .and_then(|body| body.strip_suffix("\n\nCancelling…"))
         .expect("Jobs clipboard details retain their full title, state and message");
     for label in ["Close", "Jobs"] {
         assert!(modeless::accessible_item(&progress, AccessibleRole::Button, label).is_some());
@@ -507,8 +507,8 @@ fn accepted_copy_cancel_updates_paused_header_and_keeps_it_cancelling_through_cl
     let h = Harness::new();
     for (id, paused, pause_requested, prior_header) in [
         (1, true, true, "Paused"),
-        (2, false, true, "Pausing..."),
-        (3, true, false, "Resuming..."),
+        (2, false, true, "Pausing…"),
+        (3, true, false, "Resuming…"),
     ] {
         h.start(id);
         let mut snapshot = CopyProgress::queued(

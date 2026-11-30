@@ -503,11 +503,15 @@ fn shortened_name_retry_button_and_splitter_show_tooltips() {
     let (mut test, clock) = ui::TestUi::with_virtual_clock();
     furnish(&test);
     test.draw();
-    let retry = format!("Retry folders in {LONG_FOLDER}");
+    let retry = format!("Check again for subfolders in {LONG_FOLDER}");
     let mut missing = Vec::new();
     for (role, name, expected) in [
         (AccessibleRole::Text, LONG_FOLDER, LONG_FOLDER),
-        (AccessibleRole::Button, retry.as_str(), "Retry folders in"),
+        (
+            AccessibleRole::Button,
+            retry.as_str(),
+            "Could not check whether",
+        ),
         (
             AccessibleRole::Button,
             "Panel splitter",

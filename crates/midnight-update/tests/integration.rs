@@ -9,7 +9,9 @@ mod client;
 mod controller;
 mod installer;
 mod loopback;
+mod package_manager;
 mod release;
+mod state;
 mod trust;
 
 #[test]

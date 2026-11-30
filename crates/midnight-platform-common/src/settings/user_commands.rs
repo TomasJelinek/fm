@@ -1,4 +1,4 @@
-//! Strict, ordered schema17 DTOs. Native paths use the existing lossless per-OS codec.
+//! Strict, ordered schema 17 DTOs. Native paths use the existing lossless per-OS codec.
 use super::{NativePath, invalid};
 use midnight_core::*;
 use serde::{Deserialize, Serialize};

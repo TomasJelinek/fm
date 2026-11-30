@@ -81,7 +81,7 @@ fn label_icon<'a>(id: &str, label: &'a str) -> (&'a str, i32) {
         "files.copy" | "files.copy-to" => ("Copy", 4),
         "files.move-to" => ("Move", 5),
         "files.paste" => ("Paste", 4),
-        "files.create-directory" => ("Create dir", 6),
+        "files.create-directory" => ("Create folder", 6),
         "files.trash" => ("Delete", 7),
         "files.delete" => ("Erase", 7),
         "app.help" => ("Help", 0),

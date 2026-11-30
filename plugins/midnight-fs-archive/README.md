@@ -193,6 +193,14 @@ the host's sandboxed-worker check. Ordinary tests (`tests/many_members.rs`) open
 page through ZIP, TAR and 7z archives, including a 7z with an uncompressed header,
 of 100,001 members and of 100 members whose names take over 11 MiB.
 
+A listing page is cut by each node's largest encoded length in a protocol-4 `Entries`
+reply (`encoded_len` in `src/lib.rs`: both names, the name of an unsupported compression
+method and the fixed fields), so a page of long names or unsupported methods still fits
+one frame (`tests/archives.rs`,
+`a_listing_page_of_unsupported_methods_fits_one_frame`). A reply that the protocol still
+cannot carry is answered with `Failed` (`Limit`, "The reply does not fit the worker
+protocol's limits") for that request instead of the worker exiting.
+
 Host browsing uses opaque member IDs. Saved tabs store the provider ID, native
 container path, captured source revision and raw member components separately.
 On restart only active tabs reopen; missing providers and changed sources remain

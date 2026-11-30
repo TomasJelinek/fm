@@ -119,16 +119,6 @@ impl Archive {
         (name, String::from_utf8_lossy(display))
     }
 
-    /// Bytes of both names of the member at `position`, as a listing frame holds them.
-    pub(crate) fn name_bytes(&self, position: usize) -> usize {
-        let member = &self.members[position];
-        let name = member.name_length as usize;
-        name + match member.display_length {
-            SAME_DISPLAY => name,
-            length => length as usize,
-        }
-    }
-
     /// The public node of the member at `position`.
     pub(crate) fn node(&self, position: usize) -> Node {
         let member = &self.members[position];

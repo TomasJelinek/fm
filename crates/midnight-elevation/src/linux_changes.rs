@@ -3,8 +3,9 @@
 //! Every step is relative to an open descriptor and follows no link: a link is renamed or
 //! deleted itself, never what it points to. A delete removes a folder's contents depth first
 //! through descriptors of the folders it opened without following links, and stops at a
-//! folder of another filesystem (a mount point), which it neither enters nor removes.
-use super::listing::Directory;
+//! mount point, which it neither enters nor removes: a folder of another filesystem, or the
+//! root of any other mount, a bind mount of a folder of the same filesystem included.
+use super::listing::{Directory, mount_id};
 use crate::protocol;
 use midnight_core::Cancellation;
 use std::{
@@ -67,8 +68,46 @@ pub(crate) fn rename_in(folder: &Directory, from: &[u8], to: &[u8]) -> io::Resul
 /// In the opened `folder`, delete `name` permanently: a folder with everything inside it.
 pub(crate) fn delete_in(folder: &Directory, name: &[u8], cancel: &Cancellation) -> io::Result<()> {
     let name = item_name(name)?;
-    let device = fstat(folder.descriptor())?.st_dev;
-    remove(folder.descriptor(), &name, device, 0, cancel)
+    let mount = Mount::of(folder.descriptor())?;
+    remove(folder.descriptor(), &name, mount, 0, cancel)
+}
+
+/// The filesystem of an opened folder and the mount it was opened through. A bind mount of
+/// a folder of the same filesystem has the same device but a mount of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Mount {
+    device: u64,
+    id: u64,
+}
+
+impl Mount {
+    fn of(descriptor: BorrowedFd<'_>) -> io::Result<Self> {
+        Ok(Self {
+            device: fstat(descriptor)?.st_dev,
+            id: mount_id(descriptor)?,
+        })
+    }
+}
+
+/// The refusal of the folder `name`, a mount point: it is neither entered nor removed.
+fn mount_point(name: &CStr) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::PermissionDenied,
+        format!(
+            "{} is a mount point; it was not deleted.",
+            name.to_string_lossy()
+        ),
+    )
+}
+
+/// Whether the delete may enter the folder `name`, opened as `found`: only when it is on
+/// the mount of the folder above it, `expected`.
+fn enter(name: &CStr, expected: Mount, found: Mount) -> io::Result<()> {
+    if found == expected {
+        Ok(())
+    } else {
+        Err(mount_point(name))
+    }
 }
 
 /// The no-follow status of `name` in `folder`; `None` when nothing has that name.
@@ -110,11 +149,11 @@ fn is_directory(status: &libc::stat) -> bool {
     status.st_mode & libc::S_IFMT == libc::S_IFDIR
 }
 
-/// Remove `name` in `folder`, whose filesystem is `device`.
+/// Remove `name` in `folder`, which is on `mount`.
 fn remove(
     folder: BorrowedFd<'_>,
     name: &CStr,
-    device: u64,
+    mount: Mount,
     depth: usize,
     cancel: &Cancellation,
 ) -> io::Result<()> {
@@ -124,14 +163,9 @@ fn remove(
     let status =
         stat_at(folder, name)?.ok_or_else(|| io::Error::from_raw_os_error(libc::ENOENT))?;
     if is_directory(&status) {
-        if status.st_dev != device {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                format!(
-                    "{} is a mount point of another filesystem; it was not deleted.",
-                    name.to_string_lossy()
-                ),
-            ));
+        // A folder of another filesystem is refused without being opened.
+        if status.st_dev != mount.device {
+            return Err(mount_point(name));
         }
         if depth >= MAX_DEPTH {
             return Err(io::Error::other(format!(
@@ -147,7 +181,10 @@ fn remove(
                 name.to_string_lossy()
             )));
         }
-        empty(&child, device, depth + 1, cancel)?;
+        // A bind mount shows a folder of the same filesystem, so only the mount that the
+        // open went through tells it apart.
+        enter(name, mount, Mount::of(child.as_fd())?)?;
+        empty(&child, mount, depth + 1, cancel)?;
         // SAFETY: an open descriptor and a terminated name, valid for the call.
         if unsafe { libc::unlinkat(folder.as_raw_fd(), name.as_ptr(), libc::AT_REMOVEDIR) } != 0 {
             return Err(last_error());
@@ -183,7 +220,7 @@ fn open_child_folder(folder: BorrowedFd<'_>, name: &CStr) -> io::Result<OwnedFd>
 }
 
 /// Remove everything inside the opened `folder`.
-fn empty(folder: &OwnedFd, device: u64, depth: usize, cancel: &Cancellation) -> io::Result<()> {
+fn empty(folder: &OwnedFd, mount: Mount, depth: usize, cancel: &Cancellation) -> io::Result<()> {
     // The descriptor's /proc path names exactly the opened folder; the names are read
     // completely before any is removed, so removing does not disturb the enumeration.
     let mut names = Vec::new();
@@ -196,7 +233,7 @@ fn empty(folder: &OwnedFd, device: u64, depth: usize, cancel: &Cancellation) -> 
     for name in names {
         let name = CString::new(OsStr::as_bytes(&name))
             .map_err(|_| protocol::invalid("NUL in an item name"))?;
-        remove(folder.as_fd(), &name, device, depth, cancel)?;
+        remove(folder.as_fd(), &name, mount, depth, cancel)?;
     }
     Ok(())
 }

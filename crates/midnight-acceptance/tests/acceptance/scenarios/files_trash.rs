@@ -478,7 +478,11 @@ fn run(context: &mut Context) -> Result<(), String> {
             let clicked = support::answer_delete(
                 &mut app,
                 &window,
-                &["Skip all", "Skip all errors", "Skip all this error type"],
+                &[
+                    "Skip all",
+                    "Skip all errors",
+                    "Skip all errors of this kind",
+                ],
             );
             match (clicked, support::wait_delete(&mut app, start)) {
                 (Err(error), DeleteEnd::Asked(window)) => {

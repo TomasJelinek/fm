@@ -68,7 +68,7 @@ fn run(
 ) -> Vec<Arc<CopyFailure>> {
     let mut failures = Vec::new();
     for _ in 0..1_000_000 {
-        match job.step() {
+        match admitted_step(job) {
             worker::Step::Done => return failures,
             worker::Step::Continue => {}
             worker::Step::Failure(failure) => {
@@ -275,81 +275,88 @@ fn a_streamed_move_moves_each_item_and_keeps_no_item_prepared_ahead() {
 /// Across volumes a streamed Move copies each item as Copy does, under the job's
 /// verification policy (full or sampled), and removes its source once that copy is
 /// verified; an item that fails and is skipped keeps its source, and only that one.
+/// Each policy moves its own fixture; the two run side by side, since each waits on
+/// its items' disk flushes, not on the processor.
 #[test]
 fn a_streamed_move_across_volumes_removes_each_source_only_after_its_verified_copy() {
-    for verification in [
-        TransferVerification::FullSha256,
-        TransferVerification::SizeAndSamples,
-    ] {
-        let (_temp, root) = moves::protected_fixture();
-        let source = root.join("source");
-        let destination = root.join("destination");
-        fs::create_dir(&destination).unwrap();
-        let mut paths = files(&source, MANY);
-        let folder = source.join("folder");
-        files(&folder, 2);
-        paths.push(folder.clone());
-        let expected: Vec<_> = paths[..MANY]
-            .iter()
-            .map(|path| fs::read(path).unwrap())
-            .collect();
-        let status = status_for(TransferIntent::Move, &destination);
-        let mut request = streamed_request(paths.clone(), &destination, true);
-        request.verification = verification;
-        let mut job = worker::Job::prepare_streamed(
-            request,
-            Arc::new(moves::CrossDeviceService(
-                midnight_platform::LocalFileSystem::new(None),
-            )),
-            Cancellation::default(),
-            status.clone(),
-            CopyLinkPolicy::Reject,
-        )
-        .unwrap();
-        job.discover_cross_device_fixture();
-        job.identify_streamed_for_test();
-        // One item is replaced after its identity was read: it fails alone, and Skip
-        // keeps the new file where it is.
-        let replaced = paths[5].clone();
-        fs::remove_file(&replaced).unwrap();
-        fs::write(&replaced, b"another file").unwrap();
-        let failures = run(&mut job, |failure| {
-            assert_eq!(failure.source.as_deref(), Some(replaced.as_path()));
-            CopyChoice::Skip
-        });
-        assert_eq!(failures.len(), 1, "{verification:?}: {failures:?}");
-        let done = job.finish();
-        let case = format!("{verification:?}: {done:?}");
-        assert_eq!(
-            done.state,
-            CopyOperationState::CompletedWithErrors,
-            "{case}"
-        );
-        assert_eq!(done.native_entries_moved, 0, "{case}");
-        assert_eq!(done.source_files_removed, MANY as u64 + 1, "{case}");
-        assert_eq!(done.completed_roots, MANY as u64, "{case}");
-        assert!(
-            done.verified_bytes > 0 && done.validation_bytes > 0,
-            "{case}"
-        );
-        assert_eq!(fs::read(&replaced).unwrap(), b"another file");
-        assert_eq!(
-            support_names(&source),
-            vec![replaced.file_name().unwrap().to_string_lossy().into_owned()]
-        );
-        for (index, path) in paths[..MANY].iter().enumerate() {
-            if index == 5 {
-                assert!(!destination.join(path.file_name().unwrap()).exists());
-            } else {
-                assert_eq!(
-                    fs::read(destination.join(path.file_name().unwrap())).unwrap(),
-                    expected[index],
-                    "{case}"
-                );
-            }
+    std::thread::scope(|scope| {
+        for verification in [
+            TransferVerification::FullSha256,
+            TransferVerification::SizeAndSamples,
+        ] {
+            scope.spawn(move || streamed_move_across_volumes(verification));
         }
-        assert_eq!(fs::read_dir(destination.join("folder")).unwrap().count(), 2);
+    });
+}
+fn streamed_move_across_volumes(verification: TransferVerification) {
+    let (_temp, root) = moves::protected_fixture();
+    let source = root.join("source");
+    let destination = root.join("destination");
+    fs::create_dir(&destination).unwrap();
+    let mut paths = files(&source, MANY);
+    let folder = source.join("folder");
+    files(&folder, 2);
+    paths.push(folder.clone());
+    let expected: Vec<_> = paths[..MANY]
+        .iter()
+        .map(|path| fs::read(path).unwrap())
+        .collect();
+    let status = status_for(TransferIntent::Move, &destination);
+    let mut request = streamed_request(paths.clone(), &destination, true);
+    request.verification = verification;
+    let mut job = worker::Job::prepare_streamed(
+        request,
+        Arc::new(moves::CrossDeviceService(
+            midnight_platform::LocalFileSystem::new(None),
+        )),
+        Cancellation::default(),
+        status.clone(),
+        CopyLinkPolicy::Reject,
+    )
+    .unwrap();
+    job.discover_cross_device_fixture();
+    job.identify_streamed_for_test();
+    // One item is replaced after its identity was read: it fails alone, and Skip
+    // keeps the new file where it is.
+    let replaced = paths[5].clone();
+    fs::remove_file(&replaced).unwrap();
+    fs::write(&replaced, b"another file").unwrap();
+    let failures = run(&mut job, |failure| {
+        assert_eq!(failure.source.as_deref(), Some(replaced.as_path()));
+        CopyChoice::Skip
+    });
+    assert_eq!(failures.len(), 1, "{verification:?}: {failures:?}");
+    let done = job.finish();
+    let case = format!("{verification:?}: {done:?}");
+    assert_eq!(
+        done.state,
+        CopyOperationState::CompletedWithErrors,
+        "{case}"
+    );
+    assert_eq!(done.native_entries_moved, 0, "{case}");
+    assert_eq!(done.source_files_removed, MANY as u64 + 1, "{case}");
+    assert_eq!(done.completed_roots, MANY as u64, "{case}");
+    assert!(
+        done.verified_bytes > 0 && done.validation_bytes > 0,
+        "{case}"
+    );
+    assert_eq!(fs::read(&replaced).unwrap(), b"another file");
+    assert_eq!(
+        support_names(&source),
+        vec![replaced.file_name().unwrap().to_string_lossy().into_owned()]
+    );
+    for (index, path) in paths[..MANY].iter().enumerate() {
+        if index == 5 {
+            assert!(!destination.join(path.file_name().unwrap()).exists());
+        } else {
+            assert_eq!(
+                fs::read(destination.join(path.file_name().unwrap())).unwrap(),
+                expected[index],
+                "{case}"
+            );
+        }
     }
+    assert_eq!(fs::read_dir(destination.join("folder")).unwrap().count(), 2);
 }
 
 fn support_names(folder: &Path) -> Vec<String> {

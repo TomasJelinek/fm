@@ -43,6 +43,27 @@ fn keyboard_selection_and_movement_keep_identity_and_clamp_at_boundaries() {
     move_cursor(&mut p, PaneId::Left, 2);
     assert_eq!(p.panes[0].cursor, Some(EntryId(1)));
 }
+/// Page Up and Page Down move by the rows the view reported, clamped at the ends.
+#[test]
+fn page_keys_move_by_the_reported_page() {
+    let mut p = Presenter::new("a".into(), "right".into());
+    let first = begin(&mut p, PaneId::Left, "a");
+    let entries = (1..=100)
+        .map(|id| entry(id, &format!("f{id:03}")))
+        .collect();
+    finish(&mut p, PaneId::Left, first, entries);
+    p.panes[0].page_rows = 37;
+    move_cursor(&mut p, PaneId::Left, 5);
+    assert_eq!(p.panes[0].cursor_index(), Some(37));
+    p.panes[0].page_rows = 8;
+    move_cursor(&mut p, PaneId::Left, 4);
+    assert_eq!(p.panes[0].cursor_index(), Some(29));
+    p.panes[0].page_rows = 1000;
+    move_cursor(&mut p, PaneId::Left, 5);
+    assert_eq!(p.panes[0].cursor_index(), Some(99));
+    move_cursor(&mut p, PaneId::Left, 4);
+    assert_eq!(p.panes[0].cursor_index(), Some(0));
+}
 #[test]
 fn refreshed_identities_preserve_selection_by_raw_path() {
     let mut p = Presenter::new("a".into(), "right".into());

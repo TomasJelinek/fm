@@ -67,10 +67,17 @@ impl Format {
         }
     }
 
+    /// Bytes of a luma row that the picture reads. Every layout shares chroma between a pair
+    /// of columns, so an odd last column reads its pair's chroma one column further: the
+    /// columns count to the next even one.
     fn row_bytes(&self) -> Option<u32> {
+        let columns = self
+            .left
+            .checked_add(self.width)?
+            .checked_next_multiple_of(2)?;
         match self.layout {
-            Layout::Nv12 | Layout::I420 | Layout::Yv12 => Some(self.left.checked_add(self.width)?),
-            Layout::P010 | Layout::Yuy2 => self.left.checked_add(self.width)?.checked_mul(2),
+            Layout::Nv12 | Layout::I420 | Layout::Yv12 => Some(columns),
+            Layout::P010 | Layout::Yuy2 => columns.checked_mul(2),
         }
     }
 
@@ -418,5 +425,43 @@ mod tests {
         turned.rotation = 45;
         assert!(convert(&bytes, &turned, (8, 8)).is_err());
         assert!(convert(&bytes, &format(Layout::Nv12, 8, 4, 8), (0, 8)).is_err());
+    }
+
+    /// Chroma is shared by a pair of columns, so a picture whose last column is odd reads the
+    /// pair's chroma one column (one sample pair) beyond it. A decoder type whose stride ends
+    /// exactly at that odd column used to read past the buffer and panic in the helper; it is
+    /// refused as a mismatched format instead, while the same picture in an even stride
+    /// converts.
+    #[test]
+    fn an_odd_last_column_needs_its_chroma_pair_inside_the_stride() {
+        // Two rows of a 3-pixel picture: the stride that ends at its odd last column, the one
+        // padded to the next even column, and the bytes either needs (`Format::required`).
+        let length = |layout, stride: u32| {
+            let stride = stride as usize;
+            match layout {
+                Layout::Nv12 | Layout::P010 => stride * 3,
+                Layout::I420 | Layout::Yv12 => stride * 2 + (stride / 2) * 2,
+                Layout::Yuy2 => stride * 2,
+            }
+        };
+        for (layout, odd, even) in [
+            (Layout::Nv12, 3, 4),
+            (Layout::I420, 3, 4),
+            (Layout::Yv12, 3, 4),
+            (Layout::P010, 6, 8),
+            (Layout::Yuy2, 6, 8),
+        ] {
+            let tight = vec![128; length(layout, odd)];
+            let result = std::panic::catch_unwind(|| {
+                convert(&tight, &format(layout, 3, 2, odd), (3, 2)).map(|pixels| pixels.width)
+            });
+            assert!(
+                matches!(result, Ok(Err(ref error)) if error.kind() == io::ErrorKind::InvalidData),
+                "{layout:?}: {result:?}"
+            );
+            let padded = vec![128; length(layout, even)];
+            let pixels = convert(&padded, &format(layout, 3, 2, even), (3, 2)).unwrap();
+            assert_eq!((pixels.width, pixels.height), (3, 2), "{layout:?}");
+        }
     }
 }

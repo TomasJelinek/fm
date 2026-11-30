@@ -667,7 +667,15 @@ fn append_to_spool(
     }
     pending.space_budget -= length;
     pending.spool.spill(root).map_err(fail)?;
-    let next = pending.spool.append(offset, bytes).map_err(fail)?;
+    let next = pending.spool.append(offset, bytes).map_err(|error| {
+        // The spool file refuses a worker's append at the wrong offset (or an empty or
+        // oversized chunk) as `InvalidInput` before it writes: nothing against the root.
+        if error.kind() == io::ErrorKind::InvalidInput {
+            error
+        } else {
+            fail(error)
+        }
+    })?;
     if let Some(claim) = &mut pending.claim {
         claim.wrote(length);
     }

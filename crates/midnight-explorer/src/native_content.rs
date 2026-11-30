@@ -56,6 +56,103 @@ pub(crate) fn thumbnail_factory(filesystem: Arc<InstalledProvider>) -> Capture {
     })
 }
 
+/// `capture`, and for a file that it cannot capture because this process may not read it,
+/// inside a folder that a live authorization covers (Retry with authorization), the file's
+/// content through that authorization (Linux; elsewhere `capture` alone). Viewers then show
+/// files of an authorized folder without the plugins gaining any permission. Any other
+/// failure (a missing file, an I/O error, a refused admission) stands.
+pub(crate) fn with_elevated_reads(
+    capture: midnight_viewer_engine::NativeCapture,
+    reads: midnight_engine::ElevatedReads,
+) -> midnight_viewer_engine::NativeCapture {
+    if !cfg!(target_os = "linux") {
+        return capture;
+    }
+    Arc::new(move |path, cancel| {
+        capture(path, cancel).or_else(|denied| {
+            if !authorizable(&reads, path, cancel) {
+                return Err(denied);
+            }
+            elevated(
+                &reads,
+                path,
+                &midnight_core::Cancellation::observing(cancel.clone()),
+                denied,
+            )
+        })
+    })
+}
+
+/// [`with_elevated_reads`] for thumbnail captures, whose cancellation flag is borrowed: a
+/// scoped watcher mirrors it into the authorization's cancellation, so a cancelled
+/// thumbnail never holds the authorization while a stalled path walk waits.
+pub(crate) fn capture_with_elevated_reads(
+    capture: Capture,
+    reads: midnight_engine::ElevatedReads,
+) -> Capture {
+    if !cfg!(target_os = "linux") {
+        return capture;
+    }
+    Arc::new(move |path, cancel| {
+        capture(path, cancel).or_else(|denied| {
+            if !authorizable(&reads, path, cancel) {
+                return Err(denied);
+            }
+            let mirror = Arc::new(AtomicBool::new(cancel.load(Ordering::Acquire)));
+            let finished = AtomicBool::new(false);
+            std::thread::scope(|scope| {
+                // The borrowed flag is mirrored for the read every 20 ms; the read's end
+                // wakes the watcher at once, so the scope never waits out a poll period.
+                let watcher = scope.spawn(|| {
+                    while !finished.load(Ordering::Acquire) {
+                        if cancel.load(Ordering::Acquire) {
+                            mirror.store(true, Ordering::Release);
+                            return;
+                        }
+                        std::thread::park_timeout(Duration::from_millis(20));
+                    }
+                });
+                let result = elevated(
+                    &reads,
+                    path,
+                    &midnight_core::Cancellation::observing(mirror.clone()),
+                    denied,
+                );
+                finished.store(true, Ordering::Release);
+                watcher.thread().unpark();
+                result
+            })
+        })
+    })
+}
+
+/// Whether a failed capture of `path` may be retried through an authorization: not
+/// cancelled, a live authorization covers it by name, and this process's own read of it is
+/// denied for lack of permission.
+fn authorizable(reads: &midnight_engine::ElevatedReads, path: &Path, cancel: &AtomicBool) -> bool {
+    !cancel.load(Ordering::Acquire) && reads.covers(path) && midnight_elevation::read_denied(path)
+}
+
+#[cfg(target_os = "linux")]
+fn elevated(
+    reads: &midnight_engine::ElevatedReads,
+    path: &Path,
+    cancel: &midnight_core::Cancellation,
+    denied: String,
+) -> Result<midnight_plugin_host::CapturedFile, String> {
+    crate::elevated_content::capture(reads, path, cancel, denied)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn elevated(
+    _: &midnight_engine::ElevatedReads,
+    _: &Path,
+    _: &midnight_core::Cancellation,
+    denied: String,
+) -> Result<midnight_plugin_host::CapturedFile, String> {
+    Err(denied)
+}
+
 /// Parent-directory pins shared by sibling viewer files: at most `MAX_PINS`, each released
 /// `PIN_IDLE` after its last use by a reaper armed for the earliest expiry. Pins are
 /// dropped only on backend workers, never on the UI: by `pin` (called on a worker), by

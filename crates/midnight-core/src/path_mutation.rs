@@ -148,7 +148,10 @@ fn stamp(pane: PaneId, serial: u64) -> Result<TreeViewStamp, &'static str> {
     })
 }
 
-fn validate_target(target: &CapturedPath) -> Result<(), &'static str> {
+/// Absolute native file or folder with a name, without NUL or `..` steps: path
+/// containment (`Path::starts_with`) is lexical, so a `..` step could make a target
+/// look inside a folder it is not in.
+pub(crate) fn validate_target(target: &CapturedPath) -> Result<(), &'static str> {
     if !target.path.is_absolute()
         || target.path.file_name().is_none()
         || target.path.as_os_str().as_encoded_bytes().contains(&0)

@@ -1,5 +1,6 @@
 //! A folder total is final only after a clean completion of that folder's scan.
 use super::*;
+use crate::job_presentation::counted;
 
 pub(super) fn file_size(bytes: u64, display: SizeDisplay, locale: &NumberLocale) -> String {
     match display {
@@ -21,10 +22,7 @@ pub(super) fn folder_size(
                 file_size(value.bytes, display, locale),
                 0,
                 false,
-                format!(
-                    "Complete logical size; {} files. {} file links or directory cycles skipped; special files excluded.",
-                    value.files, value.skipped_links
-                ),
+                complete_tooltip(value, locale),
             );
         }
         let active = running && !value.finished;
@@ -44,7 +42,7 @@ pub(super) fn folder_size(
                 "Unfinished or cancelled: partial total with warnings."
             };
             let details = value.warnings.as_ref().map_or_else(
-                || format!("{} errors.", value.errors),
+                || format!("{}.", counted(value.errors, "warning", "warnings", locale)),
                 |report| report.summary().tooltip.to_string(),
             );
             format!("{status}\n{details}")
@@ -84,6 +82,28 @@ pub(super) fn folder_size(
     }
 }
 
+/// What a complete total covers: its file count and, only when there were any, the links
+/// and cycles it did not follow.
+fn complete_tooltip(value: &FolderSize, locale: &NumberLocale) -> String {
+    let mut text = format!(
+        "Complete logical size; {}.",
+        counted(value.files, "file", "files", locale)
+    );
+    if value.skipped_links > 0 {
+        text.push_str(&format!(
+            " {} skipped.",
+            counted(
+                value.skipped_links,
+                "file link or directory cycle",
+                "file links or directory cycles",
+                locale
+            )
+        ));
+    }
+    text.push_str(" Special files excluded.");
+    text
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -106,7 +126,41 @@ mod tests {
         );
         assert_eq!((text.as_str(), state), ("23", 0));
         assert!(!running);
+        assert!(tooltip.contains("3 files."));
         assert!(tooltip.contains("2 file links or directory cycles skipped"));
+    }
+
+    #[test]
+    fn complete_tooltip_agrees_with_its_counts_and_omits_nothing_skipped() {
+        let size = FolderSize {
+            bytes: 7,
+            files: 1,
+            finished: true,
+            ..Default::default()
+        };
+        let (_, _, _, tooltip) = folder_size(
+            Some(&size),
+            false,
+            true,
+            SizeDisplay::Bytes,
+            &NumberLocale::default(),
+        );
+        assert_eq!(
+            tooltip,
+            "Complete logical size; 1 file. Special files excluded."
+        );
+        let one_link = FolderSize {
+            skipped_links: 1,
+            ..size
+        };
+        let (_, _, _, tooltip) = folder_size(
+            Some(&one_link),
+            false,
+            true,
+            SizeDisplay::Bytes,
+            &NumberLocale::default(),
+        );
+        assert!(tooltip.contains("1 file link or directory cycle skipped."));
     }
 
     #[test]
@@ -158,7 +212,7 @@ mod tests {
                 assert_eq!(text, "≈ 4096");
                 assert_eq!(state, 3);
                 assert_eq!(active, scan_running && !finished);
-                assert!(tooltip.contains("2 errors"));
+                assert!(tooltip.contains("2 warnings."));
                 if finished {
                     assert!(tooltip.contains("Completed with warnings"));
                     assert!(!tooltip.contains("not final"));

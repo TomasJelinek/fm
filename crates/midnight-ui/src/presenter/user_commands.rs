@@ -182,7 +182,7 @@ impl Presenter {
             self.report_user_command_error(
                 settings_preview.as_ref(),
                 "Custom Commands",
-                "Select a search result before running a custom command.".into(),
+                "Select a search result before running a Custom Command.".into(),
             );
             return false;
         }

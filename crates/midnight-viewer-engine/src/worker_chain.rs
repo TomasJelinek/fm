@@ -40,7 +40,20 @@ pub(super) struct Chain {
     logical: u64,
     physical: u64,
     viewport: messages::Viewport,
+    /// The rows read so far, joined; with the rows of the shown page before a forward
+    /// request's reads.
     page: Option<viewer::TextPage>,
+    /// A backward request's rows of the shown page (`Worker::overlap`), which follow the
+    /// rows it reads. They join those once, when the chain finishes (`Chain::take`): a page
+    /// of row groups holds up to `MAX_ROWS_BYTES` with an anchor per character, and joining
+    /// each read of about 8 KiB before them copied all of it again.
+    seed: Option<viewer::TextPage>,
+    /// The edge flags of the reads joined before `seed`: the newest one's, and whether an
+    /// older one's was set. Joined one by one before the seed, as each read arrives, the
+    /// page's flag would have kept those (`Chain::take`).
+    partial: (bool, bool),
+    /// What `page` and `seed` take together (`Measure`); the default without either.
+    measure: Measure,
     /// The range read last of a backward chain may start inside a row.
     cut_start: bool,
     /// Ranges read so far; the last one added no byte, or filled the layout, when `stalled`.
@@ -52,6 +65,29 @@ pub(super) struct Chain {
     budget: Budget,
     /// The range read after that part did not continue it: read the whole request.
     whole: bool,
+}
+
+impl Chain {
+    fn parts(&self) -> Parts<'_> {
+        Parts([self.page.as_ref(), self.seed.as_ref()])
+    }
+
+    /// The page the chain holds: the rows it read, then the seed's. Joining each read to
+    /// the seed as it arrived, the edge flag of `join` would have ended as the newest
+    /// read's, or the seed's cut end with the flag of any older read or of the seed.
+    fn take(&mut self) -> Option<viewer::TextPage> {
+        match (self.page.take(), self.seed.take()) {
+            (Some(page), Some(seed)) => {
+                let (newest, older) = self.partial;
+                let cut_end = seed.has_after && !seed.text.ends_with('\n');
+                let partial = newest || (cut_end && (older || seed.partial_line));
+                let mut joined = join(page, seed);
+                joined.partial_line = partial;
+                Some(joined)
+            }
+            (page, seed) => page.or(seed),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -70,10 +106,11 @@ pub(super) struct Budget {
 }
 
 impl Budget {
-    pub(super) fn new(rows: bool, seed: Option<&viewer::TextPage>) -> Self {
+    /// The budget of a request whose first part `seed` takes `measure`.
+    pub(super) fn new(rows: bool, seed: Option<(&viewer::TextPage, Measure)>) -> Self {
         let (bytes, spans) = seed
             .filter(|_| rows)
-            .map_or((0, 0), |seed| (layout_bytes(&seed.text), seed.spans.len()));
+            .map_or((0, 0), |(seed, measure)| (measure.bytes, seed.spans.len()));
         Self {
             bytes: if rows {
                 (bytes + JOIN_BYTES).min(midnight_viewer_render::MAX_ROWS_BYTES)
@@ -90,36 +127,124 @@ impl Budget {
     }
 
     /// The colour spans of the row a read in this direction continues (`open_row`).
-    fn open_row_spans(page: &viewer::TextPage, backwards: bool) -> usize {
-        let row = Self::open_row(page, backwards);
+    fn open_row_spans(parts: Parts<'_>, backwards: bool) -> usize {
+        let row = Self::open_row(parts, backwards);
+        let mut spans = 0;
         if backwards {
-            page.spans
-                .partition_point(|span| (span.start as usize) < row)
-        } else {
-            let start = page.text.len() - row;
-            page.spans.len()
-                - page
+            let mut offset = 0;
+            for part in parts.iter() {
+                if row <= offset {
+                    break;
+                }
+                spans += part
                     .spans
-                    .partition_point(|span| (span.end as usize) <= start)
+                    .partition_point(|span| span.start as usize + offset < row);
+                offset += part.text.len();
+            }
+        } else {
+            let start = parts.len() - row;
+            let mut offset = parts.len();
+            for part in parts.iter().rev() {
+                offset -= part.text.len();
+                spans += part.spans.len()
+                    - part
+                        .spans
+                        .partition_point(|span| span.end as usize + offset <= start);
+                if offset <= start {
+                    break;
+                }
+            }
         }
+        spans
     }
 
     /// The bytes of the row a read in this direction continues: after the page's last
     /// line break, or before its first one for a backward read.
-    fn open_row(page: &viewer::TextPage, backwards: bool) -> usize {
-        let text = &page.text;
+    fn open_row(parts: Parts<'_>, backwards: bool) -> usize {
+        let mut row = 0;
         if backwards {
-            text.find('\n').map_or(text.len(), |at| at + 1)
+            for part in parts.iter() {
+                match part.text.find('\n') {
+                    Some(at) => return row + at + 1,
+                    None => row += part.text.len(),
+                }
+            }
         } else {
-            text.rfind('\n')
-                .map_or(text.len(), |at| text.len() - at - 1)
+            for part in parts.iter().rev() {
+                match part.text.rfind('\n') {
+                    Some(at) => return row + part.text.len() - at - 1,
+                    None => row += part.text.len(),
+                }
+            }
         }
+        row
     }
 }
 
-/// Logical lines in `text`: the unit of a request's line budget.
-fn lines(text: &str) -> u32 {
-    u32::try_from(text.bytes().filter(|byte| *byte == b'\n').count()).unwrap_or(u32::MAX)
+/// The page a chain holds, as its parts in text order: the rows it read and, for a backward
+/// request, the rows of the shown page after them (`Chain::seed`), which join them once.
+#[derive(Clone, Copy)]
+struct Parts<'a>([Option<&'a viewer::TextPage>; 2]);
+
+impl<'a> Parts<'a> {
+    fn one(page: &'a viewer::TextPage) -> Self {
+        Self([Some(page), None])
+    }
+
+    fn iter(self) -> impl DoubleEndedIterator<Item = &'a viewer::TextPage> {
+        self.0.into_iter().flatten()
+    }
+
+    /// The first part, where a backward read continues the page.
+    fn first(self) -> Option<&'a viewer::TextPage> {
+        self.iter().next()
+    }
+
+    /// The last part, where a forward read continues the page.
+    fn last(self) -> Option<&'a viewer::TextPage> {
+        self.iter().next_back()
+    }
+
+    fn len(self) -> usize {
+        self.iter().map(|part| part.text.len()).sum()
+    }
+
+    fn spans(self) -> usize {
+        self.iter().map(|part| part.spans.len()).sum()
+    }
+}
+
+/// What a page's text takes: its layout bytes (`layout_bytes`) and its logical lines, the
+/// unit of a request's line budget. A chain keeps the measure of the page it holds and adds
+/// each joined read's, so that a page of row groups, up to `MAX_ROWS_BYTES`, is not counted
+/// again for every read of about 8 KiB that grows it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Measure {
+    pub bytes: usize,
+    pub lines: u32,
+}
+
+impl Measure {
+    pub(super) fn of(text: &str) -> Self {
+        let (mut tabs, mut lines) = (0usize, 0usize);
+        for byte in text.bytes() {
+            tabs += usize::from(byte == b'\t');
+            lines += usize::from(byte == b'\n');
+        }
+        let width = usize::from(TextOptions::default().tab_width);
+        Self {
+            bytes: text.len() + tabs * width.saturating_sub(1),
+            lines: u32::try_from(lines).unwrap_or(u32::MAX),
+        }
+    }
+
+    /// The measure of two texts joined.
+    fn and(self, other: Self) -> Self {
+        Self {
+            bytes: self.bytes + other.bytes,
+            lines: self.lines.saturating_add(other.lines),
+        }
+    }
 }
 
 /// The bytes `text` takes in its layout, which expands a tab to at most a tab width.
@@ -129,27 +254,27 @@ pub(super) fn layout_bytes(text: &str) -> usize {
     text.len() + tabs * width.saturating_sub(1)
 }
 
-/// Whether a joined page of `lines` rows reads on for a request of `max_lines`: up to its
+/// Whether a joined page of `measure` reads on for a request of `max_lines`: up to its
 /// line budget, while its layout has room. A backward page holds one newline less than its
 /// line budget: its last row runs up to the anchor. One missing line is enough.
 fn reads_on(
-    lines: u32,
-    page: &viewer::TextPage,
+    measure: Measure,
+    page: Parts<'_>,
     max_lines: u32,
     budget: Budget,
     backwards: bool,
 ) -> bool {
-    lines.saturating_add(1) < max_lines
-        && layout_bytes(&page.text) < budget.bytes
-        && page.spans.len() < budget.spans
+    measure.lines.saturating_add(1) < max_lines
+        && measure.bytes < budget.bytes
+        && page.spans() < budget.spans
         && (!budget.rows
             || Budget::open_row(page, backwards) < JOIN_BYTES
                 && Budget::open_row_spans(page, backwards) < JOIN_SPANS)
 }
 
-/// The bytes a read after `page` may add to its layout.
-fn room(page: &viewer::TextPage, budget: Budget, backwards: bool) -> u32 {
-    let mut room = budget.bytes.saturating_sub(layout_bytes(&page.text));
+/// The bytes a read after `page`, which takes `measure`, may add to its layout.
+fn room(page: Parts<'_>, measure: Measure, budget: Budget, backwards: bool) -> u32 {
+    let mut room = budget.bytes.saturating_sub(measure.bytes);
     if budget.rows {
         room = room.min(JOIN_BYTES.saturating_sub(Budget::open_row(page, backwards)));
     }
@@ -158,8 +283,8 @@ fn room(page: &viewer::TextPage, budget: Budget, backwards: bool) -> u32 {
 
 /// The colour spans a read after `page` may add: no row it continues grows past one
 /// layout's.
-fn span_room(page: &viewer::TextPage, budget: Budget, backwards: bool) -> usize {
-    let mut room = budget.spans.saturating_sub(page.spans.len());
+fn span_room(page: Parts<'_>, budget: Budget, backwards: bool) -> usize {
+    let mut room = budget.spans.saturating_sub(page.spans());
     if budget.rows {
         room = room.min(JOIN_SPANS.saturating_sub(Budget::open_row_spans(page, backwards)));
     }
@@ -364,14 +489,26 @@ impl Worker {
             return;
         }
         self.retire_stale_chains();
-        let budget = Budget::new(self.row_pages(), held.as_ref());
+        let measure = held
+            .as_ref()
+            .map_or_else(Measure::default, |held| Measure::of(&held.text));
+        let budget = Budget::new(self.row_pages(), held.as_ref().map(|held| (held, measure)));
+        let seeded = held.is_some();
+        let (page, seed) = if viewport.backwards {
+            (None, held)
+        } else {
+            (held, None)
+        };
         self.chains.0.push(Chain {
             logical: id,
             physical: id,
             viewport: viewport.clone(),
-            seeded: held.is_some(),
+            seeded,
             budget,
-            page: held,
+            page,
+            seed,
+            partial: (false, false),
+            measure,
             cut_start: false,
             reads: 1,
             stalled: false,
@@ -416,25 +553,33 @@ impl Worker {
             let end = page.text.len();
             (page.after.then(|| page.text_range(at..end))??, page.end)
         };
-        let lines = lines(&held.text);
+        let measure = Measure::of(&held.text);
         // The rows read after the held ones end where a whole read would: at the line
         // budget, or where one layout is full (`fit`), however the reads fall. A piece of
         // an enormous row, without a row of its own, is read whole.
-        if lines == 0 {
+        if measure.lines == 0 {
             return None;
         }
-        let budget = Budget::new(self.row_pages(), Some(&held));
-        reads_on(lines, &held, viewport.max_lines, budget, viewport.backwards).then(|| {
-            let read = messages::Viewport {
-                source_anchor,
-                backwards: viewport.backwards,
-                max_bytes: viewport
-                    .max_bytes
-                    .min(room(&held, budget, viewport.backwards)),
-                max_lines: viewport.max_lines - lines,
-            };
-            (held, read)
-        })
+        let budget = Budget::new(self.row_pages(), Some((&held, measure)));
+        let parts = Parts::one(&held);
+        if !reads_on(
+            measure,
+            parts,
+            viewport.max_lines,
+            budget,
+            viewport.backwards,
+        ) {
+            return None;
+        }
+        let read = messages::Viewport {
+            source_anchor,
+            backwards: viewport.backwards,
+            max_bytes: viewport
+                .max_bytes
+                .min(room(parts, measure, budget, viewport.backwards)),
+            max_lines: viewport.max_lines - measure.lines,
+        };
+        Some((held, read))
     }
 
     /// Whether `logical` is still a request the worker waits for.
@@ -482,19 +627,18 @@ impl Worker {
             EventKind::TextPage(page) => {
                 let chain = &mut self.chains.0[index];
                 // A reply joins the pages read before it within one layout.
-                let budget = chain.budget;
-                let (bytes, spans) =
-                    chain
-                        .page
-                        .as_ref()
-                        .map_or((budget.bytes, budget.spans), |held| {
-                            (
-                                room(held, budget, chain.viewport.backwards) as usize,
-                                span_room(held, budget, chain.viewport.backwards),
-                            )
-                        });
+                let (budget, backwards) = (chain.budget, chain.viewport.backwards);
+                let held = chain.parts();
+                let (bytes, spans) = match held.first() {
+                    None => (budget.bytes, budget.spans),
+                    Some(_) => (
+                        room(held, chain.measure, budget, backwards) as usize,
+                        span_room(held, budget, backwards),
+                    ),
+                };
                 let length = page.text.len();
-                let page = fit(page, bytes, spans, chain.viewport.backwards);
+                let page = fit(page, bytes, spans, backwards);
+                let measure = Measure::of(&page.text);
                 chain.stalled = page.source.length == 0 || page.text.len() < length;
                 // A backward read starts where its line budget or its byte budget ended:
                 // at a row, or inside one. Its edge flag tells them apart only when it
@@ -502,34 +646,39 @@ impl Worker {
                 // just where the line budget would have.
                 let cut_start =
                     page.has_before && !(page.text.ends_with('\n') && !page.partial_line);
+                let held = chain.parts();
+                let edge = if backwards { held.first() } else { held.last() };
+                if let Some(edge) = edge {
+                    let continues = if backwards {
+                        adjacent(&page, edge) && u32::try_from(page.text.len() + held.len()).is_ok()
+                    } else {
+                        adjacent(edge, &page)
+                    };
+                    if !continues && chain.seeded && chain.reads == 1 {
+                        // The rows read did not continue the shown page's: the
+                        // request is read whole once this range completes.
+                        chain.whole = true;
+                        (chain.page, chain.seed) = (None, None);
+                        return Vec::new();
+                    }
+                    if !continues {
+                        // Not adjacent after all: the pages joined so far are the reply.
+                        chain.physical = chain.logical;
+                        return self.finish_chain(index);
+                    }
+                    chain.measure = chain.measure.and(measure);
+                } else {
+                    chain.measure = measure;
+                }
+                if chain.seed.is_some() {
+                    chain.partial = (page.partial_line, chain.partial.0 || chain.partial.1);
+                }
                 let joined = match chain.page.take() {
                     None => page,
-                    Some(previous) => {
-                        let (first, second) = if chain.viewport.backwards {
-                            (page, previous)
-                        } else {
-                            (previous, page)
-                        };
-                        if !adjacent(&first, &second) && chain.seeded && chain.reads == 1 {
-                            // The rows read did not continue the shown page's: the
-                            // request is read whole once this range completes.
-                            chain.whole = true;
-                            return Vec::new();
-                        }
-                        if !adjacent(&first, &second) {
-                            // Not adjacent after all: the pages joined so far are the reply.
-                            chain.page = Some(if chain.viewport.backwards {
-                                second
-                            } else {
-                                first
-                            });
-                            chain.physical = chain.logical;
-                            return self.finish_chain(index);
-                        }
-                        join(first, second)
-                    }
+                    Some(previous) if backwards => join(page, previous),
+                    Some(previous) => join(previous, page),
                 };
-                if chain.viewport.backwards {
+                if backwards {
                     chain.cut_start = cut_start;
                 }
                 chain.page = Some(joined);
@@ -547,23 +696,28 @@ impl Worker {
                     chain.budget = Budget::new(rows, None);
                     chain.whole = false;
                     chain.stalled = false;
-                    chain.page = None;
+                    (chain.page, chain.seed) = (None, None);
+                    chain.partial = (false, false);
+                    chain.measure = Measure::default();
                     return Vec::new();
                 }
-                self.chains.0[index].page = None;
+                let chain = &mut self.chains.0[index];
+                (chain.page, chain.seed) = (None, None);
                 self.finish_chain(index)
             }
             EventKind::Completed => {
                 let next = {
                     let chain = &self.chains.0[index];
                     let more = !chain.stalled && chain.reads < JOIN_READS;
-                    chain.page.as_ref().filter(|_| more).and_then(|page| {
-                        let held = lines(&page.text);
+                    let page = chain.parts();
+                    page.first().filter(|_| more).and_then(|first| {
+                        let held = chain.measure;
                         let anchor = if chain.viewport.backwards {
-                            page.has_before.then_some(page.source.offset)
+                            first.has_before.then_some(first.source.offset)
                         } else {
-                            page.has_after
-                                .then(|| page.source.offset + page.source.length)
+                            let last = page.last()?;
+                            last.has_after
+                                .then(|| last.source.offset + last.source.length)
                         }?;
                         let (budget, backwards) = (chain.budget, chain.viewport.backwards);
                         reads_on(held, page, chain.viewport.max_lines, budget, backwards).then(
@@ -573,8 +727,8 @@ impl Worker {
                                 max_bytes: chain
                                     .viewport
                                     .max_bytes
-                                    .min(room(page, budget, backwards)),
-                                max_lines: chain.viewport.max_lines - held,
+                                    .min(room(page, held, budget, backwards)),
+                                max_lines: chain.viewport.max_lines - held.lines,
                             },
                         )
                     })
@@ -642,8 +796,8 @@ impl Worker {
     }
 
     fn finish_chain(&mut self, index: usize) -> Vec<(u64, EventKind)> {
-        let chain = self.chains.0.remove(index);
-        let Some(page) = chain.page else {
+        let mut chain = self.chains.0.remove(index);
+        let Some(page) = chain.take() else {
             return vec![(chain.logical, EventKind::Completed)];
         };
         // A backward chain ends with the range read last: it starts at the file's start or

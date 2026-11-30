@@ -52,3 +52,85 @@ fn a_session_covers_its_folder_and_plain_names_below_it() {
         assert!(!within(root, Path::new(outside)), "{outside}");
     }
 }
+
+/// Counts the prompts (opened change sessions); each session lives until `expired` is set.
+#[derive(Default)]
+struct Prompts {
+    opened: std::sync::atomic::AtomicUsize,
+    expired: Arc<std::sync::atomic::AtomicBool>,
+}
+struct Granted {
+    root: PathBuf,
+    expired: Arc<std::sync::atomic::AtomicBool>,
+}
+impl ElevatedChangeSession for Granted {
+    fn root(&self) -> &Path {
+        &self.root
+    }
+    fn is_live(&self) -> bool {
+        !self.expired.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    fn rename(&self, _: &Path, _: &OsStr, _: &Cancellation) -> Result<(), FsError> {
+        Ok(())
+    }
+    fn delete(&self, _: &Path, _: &Cancellation) -> Result<(), FsError> {
+        Ok(())
+    }
+}
+impl ElevatedDirectoryService for Prompts {
+    fn read_directory(
+        &self,
+        path: &Path,
+        _: &Cancellation,
+        _: &mut dyn FnMut(midnight_core::Entry) -> bool,
+    ) -> Result<(), FsError> {
+        Err(FsError::from_io(
+            "list",
+            path,
+            io::ErrorKind::Unsupported.into(),
+        ))
+    }
+    fn changes_supported(&self) -> bool {
+        true
+    }
+    fn open_change_session(
+        &self,
+        root: &Path,
+        _: &Cancellation,
+    ) -> Result<Option<Box<dyn ElevatedChangeSession>>, FsError> {
+        self.opened
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.expired
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        Ok(Some(Box::new(Granted {
+            root: root.to_owned(),
+            expired: self.expired.clone(),
+        })))
+    }
+}
+
+/// One prompt serves a job's denials in a folder and the folders inside it while its
+/// session lives; a denial after the session expired asks again (as SECURITY.md and the
+/// user guide say; they claimed one prompt per folder for the whole job).
+#[test]
+fn a_session_serves_a_folder_until_it_expires_and_then_the_job_asks_again() {
+    let prompts = Arc::new(Prompts::default());
+    let mut authorization = Authorization::new(Some(prompts.clone()));
+    let denied = error(io::ErrorKind::PermissionDenied);
+    let cancel = Cancellation::default();
+    let opened = || prompts.opened.load(std::sync::atomic::Ordering::SeqCst);
+    authorization
+        .delete(Path::new("/data/item"), &denied, &cancel)
+        .unwrap();
+    authorization
+        .delete(Path::new("/data/inside/other"), &denied, &cancel)
+        .unwrap();
+    assert_eq!(opened(), 1, "a live session serves the folder and below it");
+    prompts
+        .expired
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    authorization
+        .rename(Path::new("/data/item"), OsStr::new("new"), &denied, &cancel)
+        .unwrap();
+    assert_eq!(opened(), 2, "an expired session asks again");
+}

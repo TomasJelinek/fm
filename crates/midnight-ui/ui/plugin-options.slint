@@ -159,7 +159,7 @@ component PluginCatalog inherits VerticalLayout {
     private property <ViewerPluginRow> current: root.rows[root.selected];
     callback selected-row(int);
     spacing: 8px; alignment: start;
-    Text { text: root.label; color: Theme.strong-text; font-size: Theme.font-size; }
+    Text { text: root.label; color: Theme.strong-text; font-size: Theme.font-size; wrap: word-wrap; }
     PluginCatalogList {
         rows: root.rows; selected: root.selected; visible-rows: root.visible-rows;
         label: root.label;
@@ -207,7 +207,11 @@ component PluginExtensionEditor inherits VerticalLayout {
     spacing: 6px; alignment: start;
     HorizontalLayout {
         spacing: 6px;
-        Text { text: "Associated extensions"; color: Theme.strong-text; font-size: Theme.font-size; vertical-alignment: center; horizontal-stretch: 1; }
+        // Wraps beside Reset: at 320 px a large font is wider than the room it has.
+        Text {
+            text: "Associated extensions"; color: Theme.strong-text; font-size: Theme.font-size;
+            vertical-alignment: center; horizontal-stretch: 1; min-width: 0px; wrap: word-wrap;
+        }
         HintedActionButton {
             text: "Reset";
             accessible-label: root.thumbnailer ? "Reset thumbnailer extensions" : "Reset viewer extensions";
@@ -219,6 +223,9 @@ component PluginExtensionEditor inherits VerticalLayout {
     }
     extension-editor := HintedLineEdit {
         text <=> root.extensions; min-width: 0px;
+        // The stock field is one line of the application font tall; a fallback font's
+        // glyphs (such as Japanese extensions) make the line and the caret taller.
+        min-height: max(32px, Theme.control-height);
         accessible-label: root.thumbnailer ? "Thumbnailer extensions" : "Viewer extensions";
         enabled: root.settings-ready;
         edited => { root.edited(self.text); }

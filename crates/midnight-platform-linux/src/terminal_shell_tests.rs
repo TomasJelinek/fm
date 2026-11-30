@@ -5,7 +5,25 @@ fn temporary() -> tempfile::TempDir {
     crate::test_support::workspace_temporary("terminal-shell-")
 }
 
+/// Runs the terminal's command (after xterm's `-e`) without a terminal, in both forms:
+/// staged in a private folder and inline. Both must print the same; returns that.
 fn launch_shell(shell: &Path, source: &str, home: &Path, cwd: &Path, input: &[u8]) -> String {
+    let base = super::terminal_request_tests::base();
+    let staging = terminal_request::TerminalStaging::open(base.path()).unwrap();
+    let staged = run_shell(shell, source, home, cwd, input, Some(&staging));
+    let inline = run_shell(shell, source, home, cwd, input, None);
+    assert_eq!(staged, inline);
+    staged
+}
+
+fn run_shell(
+    shell: &Path,
+    source: &str,
+    home: &Path,
+    cwd: &Path,
+    input: &[u8],
+    staging: Option<&terminal_request::TerminalStaging>,
+) -> String {
     // A fresh HOME must not add distribution first-use notices to terminal output.
     fs::write(home.join(".hushlogin"), b"").unwrap();
     if shell.file_name() == Some(OsStr::new("bash")) {
@@ -24,8 +42,15 @@ fn launch_shell(shell: &Path, source: &str, home: &Path, cwd: &Path, input: &[u8
         command: source.into(),
         working_directory: cwd.into(),
     };
-    let terminal =
+    let launch =
         terminal_command_with_shell(Path::new("/usr/bin/xterm"), &request, shell, None).unwrap();
+    let (terminal, request) = match staging {
+        Some(staging) => {
+            let (command, request) = launch.staged_command(staging).unwrap();
+            (command, Some(request))
+        }
+        None => (launch.inline_command(), None),
+    };
     let mut arguments = terminal.get_args();
     assert_eq!(arguments.next(), Some(OsStr::new("-e")));
     let mut child = Command::new(arguments.next().unwrap())
@@ -46,6 +71,8 @@ fn launch_shell(shell: &Path, source: &str, home: &Path, cwd: &Path, input: &[u8
     child.stdin.take().unwrap().write_all(input).unwrap();
     let output = child.wait_with_output().unwrap();
     assert!(output.status.success(), "{output:?}");
+    // The wrapper deletes its request as soon as it has read it.
+    assert!(request.is_none_or(|request| !request.exists()));
     String::from_utf8(output.stderr).unwrap()
 }
 
@@ -91,6 +118,7 @@ fn configured_and_desktop_terminals_take_priority_over_xterm() {
             configured,
             "konsole",
             "gnome-terminal",
+            "ptyxis",
             "xfce4-terminal",
             "xterm"
         ]
@@ -100,6 +128,7 @@ fn configured_and_desktop_terminals_take_priority_over_xterm() {
         [
             configured,
             "gnome-terminal",
+            "ptyxis",
             "konsole",
             "xfce4-terminal",
             "xterm"
@@ -111,6 +140,7 @@ fn configured_and_desktop_terminals_take_priority_over_xterm() {
             configured,
             "konsole",
             "gnome-terminal",
+            "ptyxis",
             "xfce4-terminal",
             "xterm"
         ]
@@ -122,6 +152,7 @@ fn configured_and_desktop_terminals_take_priority_over_xterm() {
             "xfce4-terminal",
             "konsole",
             "gnome-terminal",
+            "ptyxis",
             "xterm"
         ]
     );
@@ -155,6 +186,8 @@ fn the_configured_alternative_launches_a_recognized_terminal_with_its_own_option
             &["--disable-server", "--execute"][..],
         ),
         ("/usr/bin/xterm", "/usr/bin/xterm", &["-e"][..]),
+        // Ptyxis has no `-e`; `-s` keeps the process until its window closes.
+        ("/usr/bin/ptyxis", "/usr/bin/ptyxis", &["-s", "--"][..]),
         // Other terminals keep the alternative's name and the policy's `-e`.
         ("/usr/bin/terminator", CONFIGURED_TERMINAL, &["-e"][..]),
         ("/usr/bin/tilix.wrapper", CONFIGURED_TERMINAL, &["-e"][..]),
@@ -168,7 +201,9 @@ fn the_configured_alternative_launches_a_recognized_terminal_with_its_own_option
             working_directory: PathBuf::from("/"),
         };
         let command =
-            terminal_command_with_shell(&executable, &request, Path::new("/bin/sh"), None).unwrap();
+            terminal_command_with_shell(&executable, &request, Path::new("/bin/sh"), None)
+                .unwrap()
+                .inline_command();
         let arguments: Vec<_> = command.get_args().take(options.len()).collect();
         assert_eq!(
             arguments,

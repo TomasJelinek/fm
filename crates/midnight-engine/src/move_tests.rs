@@ -17,6 +17,9 @@ mod linux;
 mod linux_links;
 #[path = "copy_metadata_tests.rs"]
 mod metadata;
+#[cfg(target_os = "linux")]
+#[path = "move_publication_order_tests.rs"]
+mod publication_order;
 #[path = "move_removal_confirmation_tests.rs"]
 mod removal_confirmation;
 #[path = "move_restore_tests.rs"]

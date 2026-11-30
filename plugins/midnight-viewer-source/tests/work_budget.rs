@@ -157,3 +157,37 @@ fn superseded_viewports_do_not_exhaust_the_work_budget() {
             .any(|e| e.id == last && e.kind == abi::EVENT_TEXT_PAGE)
     );
 }
+
+#[test]
+fn find_previous_near_a_match_reads_one_window_not_the_whole_prefix() {
+    let input = lines(1 << 20);
+    let length = input.len() as u64;
+    let mut host = opened(input.as_bytes(), "search.rs");
+    let target = input.rfind("value_00010000").unwrap() as u64;
+    let anchor = target + 5000;
+    let before = host.reads().len();
+    let id = host.submit(
+        abi::REQUEST_SEARCH,
+        &Search {
+            query: "VALUE_00010000".into(),
+            source_anchor: anchor,
+            backwards: true,
+            case_sensitive: false,
+        },
+    );
+    let events = host.finish();
+    let found: SearchMatch = codec::decode(
+        &events
+            .iter()
+            .find(|e| e.id == id && e.kind == abi::EVENT_SEARCH_MATCH)
+            .expect("the previous match")
+            .payload,
+    )
+    .unwrap();
+    assert_eq!(found.source.offset, target);
+    let bytes = requested(&host, before);
+    assert!(
+        bytes <= 32 * 1024,
+        "requested {bytes} bytes of {length} for a match 5000 bytes back"
+    );
+}

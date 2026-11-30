@@ -345,6 +345,81 @@ fn trash_never_overwrites_an_earlier_copy_of_the_same_name() {
     assert_eq!(fs::read_dir(trash.join("info")).unwrap().count(), 2);
 }
 
+/// Properties renames a write-protected folder of the user's as Rename does: its private
+/// staging needs owner write on the folder (its `..` entry changes), which it gets for
+/// the rename only, and the folder keeps its own mode, or the mode the edit sets.
+#[test]
+fn a_metadata_rename_moves_an_owned_write_protected_folder_and_keeps_its_mode() {
+    use midnight_core::{MetadataPatch, TimeEdit};
+    use std::os::unix::fs::PermissionsExt;
+    if rustix::process::geteuid().is_root() {
+        eprintln!("SKIP: permissions do not apply to the superuser");
+        return;
+    }
+    let fixture = tempfile::tempdir().unwrap();
+    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o7777;
+    let cancel = Cancellation::default();
+    for (patch, expected) in [
+        (MetadataPatch::default(), 0o555),
+        (
+            MetadataPatch {
+                unix_mask: 0o777,
+                unix_value: 0o500,
+                modified: TimeEdit::Keep,
+                ..MetadataPatch::default()
+            },
+            0o500,
+        ),
+    ] {
+        let folder = fixture.path().join("protected");
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("inside"), b"kept").unwrap();
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).unwrap();
+        let prepared = LinuxFileSystem::new(None)
+            .prepare(&folder, &cancel)
+            .unwrap();
+        let outcome = prepared.edit_metadata(&patch, Some(OsStr::new("renamed")), &cancel);
+        let renamed = fixture.path().join("renamed");
+        assert!(outcome.error.is_none(), "{outcome:?}");
+        assert!(outcome.changes.renamed, "{outcome:?}");
+        assert_eq!(outcome.current_path, renamed);
+        assert!(!folder.exists());
+        assert_eq!(fs::read(renamed.join("inside")).unwrap(), b"kept");
+        assert_eq!(mode(&renamed), expected);
+        fs::set_permissions(&renamed, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::remove_dir_all(&renamed).unwrap();
+    }
+}
+
+/// The metadata's name in info/ is flushed (its folder synced) before the item moves
+/// into files/, so a crash after the move never leaves a trashed item without metadata.
+#[test]
+fn trash_flushes_the_name_of_its_metadata_before_the_move() {
+    let fixture = tempfile::tempdir().unwrap();
+    let trash = fixture.path().join("Trash");
+    let source = fixture.path().join("flushed");
+    fs::write(&source, b"flushed").unwrap();
+    let cancel = Cancellation::default();
+    let prepared = super::Prepared::new(&source, Some(trash.clone()), &cancel).unwrap();
+    let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let observed = seen.clone();
+    let files = trash.join("files");
+    deleted_cleanly(super::trash::observe::synced_folders(
+        move |folder| {
+            let metadata = fs::read_dir(folder).unwrap().count();
+            let trashed = fs::read_dir(&files).unwrap().count();
+            observed
+                .borrow_mut()
+                .push((folder.to_owned(), metadata, trashed));
+        },
+        || prepared.delete(DeleteMode::Trash, &cancel, &mut |_| {}),
+    ));
+    // info/ held the metadata, and files/ nothing yet, when info/ was synced.
+    assert_eq!(*seen.borrow(), [(trash.join("info"), 1, 0)]);
+    assert!(!source.exists());
+    assert_eq!(fs::read_dir(trash.join("files")).unwrap().count(), 1);
+}
+
 #[test]
 fn unavailable_or_symlinked_trash_never_falls_back_to_permanent_deletion() {
     let fixture = tempfile::tempdir().unwrap();

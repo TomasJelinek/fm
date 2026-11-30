@@ -507,6 +507,56 @@ fn a_kept_root_with_room_serves_the_next_mount_without_a_walk() {
     assert!(!own.exists());
 }
 
+/// A worker's scratch append at the wrong offset (`InvalidInput` from the spool file) is
+/// the worker's fault, not the root's: the root is kept, and the next mount does not walk
+/// the candidates and create a test spool again.
+#[test]
+fn a_scratch_append_at_the_wrong_offset_keeps_the_root() {
+    static CACHE: RootCache = RootCache::new();
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("kept");
+    let walks = std::cell::Cell::new(0);
+    ABOVE_RESERVE.set(GIB);
+    let mut first = CACHE
+        .open(counting(vec![kept(&path)], &walks), fake_volume)
+        .unwrap();
+    first.spool_files_only();
+    let open = Message::Open {
+        request: 1,
+        format: midnight_filesystem_api::Format::TarGzip,
+        length: 10,
+    };
+    first
+        .nested(
+            &open,
+            &Message::StageBegin {
+                request: 1,
+                purpose: StagePurpose::Scratch,
+                expected_length: None,
+                max_length: u64::MAX,
+            },
+        )
+        .unwrap();
+    first.nested(&open, &append(1, 1)).unwrap();
+    let misplaced = Message::StageAppend {
+        request: 1,
+        stage: 1,
+        offset: 5,
+        bytes: b"late".to_vec(),
+    };
+    let error = first.nested(&open, &misplaced).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "{error}");
+    let second = CACHE
+        .open(counting(vec![kept(&path)], &walks), fake_volume)
+        .unwrap();
+    assert_eq!(
+        walks.get(),
+        1,
+        "a worker's bad append made the process walk again"
+    );
+    assert!(second.root.is_same(&first.root));
+}
+
 #[test]
 fn a_root_chosen_again_or_another_root_on_the_volume_counts_the_earlier_claims() {
     static CACHE: RootCache = RootCache::new();

@@ -700,6 +700,20 @@ impl TransferSource for LeasedSource {
             .next_child_or_failure(cancel)
             .map(|child| child.map(|child| child.map(|source| self.child(source))))
     }
+    /// Forwarded as the trait asks of wrappers that forward `next_child`: a described
+    /// child stays a description (it holds nothing), an opened one is leased as above.
+    fn next_listed_child(
+        &mut self,
+        open: &dyn Fn(EntryKind) -> bool,
+        cancel: &Cancellation,
+    ) -> Result<Option<ListedChild>, FsError> {
+        self.source.next_listed_child(open, cancel).map(|child| {
+            child.map(|child| match child {
+                ListedChild::Source(source) => ListedChild::Source(self.child(source)),
+                described @ ListedChild::Entry(_) => described,
+            })
+        })
+    }
 }
 
 fn lease_move_entry(

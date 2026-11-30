@@ -193,6 +193,17 @@ directories, so one directory link cannot discard the viewport batch. Archive ba
 still reject links and files; empty or unavailable native links keep individual hints
 without losing ordinary siblings' results. Presence probes do not recurse.
 
+A native probe denied for lack of permission inside a pane's live **Retry with
+authorization** session is probed again through that session
+(`AuthorizedSessions::has_subfolders`), never prompting; any other failure stands
+([panel diagnostics](panel-diagnostics.md#explicit-folder-opening-and-authorization)).
+A background re-read of the shown folder keeps each row's hint on screen until its new
+probe answers (`State::rebase` in `midnight-ui/src/presenter/folder_presence.rs`): a
+row under the same ID and path keeps its value, and changed rows, directory links and
+unavailable rows are only marked stale for the next flush. The rows' marks are listed
+in the [user guide](../user-guide.md#folder-row-marks); a failed probe shows the
+circular arrow (label "Check again for subfolders in …") beside the red warning.
+
 ## Retry diagnostics and recursive expansion
 
 A denied row, including `C:\Windows\CSC`, retains its warning throughout an

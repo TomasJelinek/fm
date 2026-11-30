@@ -802,7 +802,11 @@ impl Controller {
     pub(crate) async fn start(&self, id: DragId, earliest_drop: std::time::Instant) {
         let command = {
             let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            state.clear_preview();
+            // A stale start for an older drag leaves the current drag's hover
+            // preview alone.
+            if state.source.as_ref().is_none_or(|source| source.id == id) {
+                state.clear_preview();
+            }
             let host = state
                 .host
                 .as_ref()

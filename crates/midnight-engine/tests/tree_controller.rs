@@ -58,7 +58,8 @@ impl StorageService for Files {
 }
 
 async fn next(events: &mut mpsc::Receiver<Event>) -> Event {
-    tokio::time::timeout(Duration::from_secs(3), events.recv())
+    // A hang guard, not a speed bound: a loaded machine (a full validation) can take seconds.
+    tokio::time::timeout(Duration::from_secs(30), events.recv())
         .await
         .expect("engine event timeout")
         .expect("engine event stream")

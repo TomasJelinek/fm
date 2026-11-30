@@ -50,6 +50,46 @@ fn process_umask() -> u32 {
     })
 }
 
+/// Flushes the names the folder `file` (at `path`) holds to disk.
+pub(super) fn sync_folder(file: &File, path: &Path) -> io::Result<()> {
+    #[cfg(test)]
+    observe::synced(path);
+    #[cfg(not(test))]
+    let _ = path;
+    file.sync_all()
+}
+
+/// Lets a test see each folder a transfer flushes (`sync_folder`), as it flushes it.
+#[cfg(test)]
+pub(super) mod observe {
+    use std::{cell::RefCell, path::Path};
+
+    type Observer = Box<dyn FnMut(&Path)>;
+
+    thread_local! {
+        static SYNCED: RefCell<Option<Observer>> = const { RefCell::new(None) };
+    }
+
+    /// Calls `observer` with each folder this thread flushes while `run` runs.
+    pub(in crate::transfer) fn synced_folders<T>(
+        observer: impl FnMut(&Path) + 'static,
+        run: impl FnOnce() -> T,
+    ) -> T {
+        SYNCED.with(|hook| *hook.borrow_mut() = Some(Box::new(observer)));
+        let result = run();
+        SYNCED.with(|hook| hook.borrow_mut().take());
+        result
+    }
+
+    pub(super) fn synced(folder: &Path) {
+        SYNCED.with(|hook| {
+            if let Some(observer) = hook.borrow_mut().as_mut() {
+                observer(folder);
+            }
+        });
+    }
+}
+
 /// The use of a directory created by this provider.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum NewDirectory {
@@ -804,7 +844,7 @@ impl Stage {
         self.published = true;
         self.published_name = Some(name.to_owned());
         self.directory.namespace_changed(name);
-        match self.directory.file.sync_all() {
+        match sync_folder(&self.directory.file, &self.directory.path) {
             Ok(()) => Ok(TransferPublication::Published(path)),
             Err(failure) => Ok(TransferPublication::PublishedDurabilityUnconfirmed {
                 error: error(&path, failure),

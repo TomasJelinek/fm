@@ -323,7 +323,7 @@ fn inline_fields_emit_complete_literal_drafts_and_browse_only_requests_a_picker(
         "*.c;*.cpp|generated*",
     );
     set_value(&mut test, "Comparator executable", program);
-    set_value(&mut test, "Comparator working directory", directory);
+    set_value(&mut test, "Comparator working folder", directory);
     render::snapshot(&test, "comparator-options-normal-external");
     activate(
         &mut test,
@@ -351,7 +351,7 @@ fn inline_fields_emit_complete_literal_drafts_and_browse_only_requests_a_picker(
     );
     activate(
         &mut test,
-        "Browse comparator working directory",
+        "Browse comparator working folder",
         AccessibleRole::Button,
     );
     assert_eq!(picks.borrow().as_slice(), &["program", "directory"]);
@@ -360,8 +360,8 @@ fn inline_fields_emit_complete_literal_drafts_and_browse_only_requests_a_picker(
         format!("Program: {program}")
     );
     assert_eq!(
-        text(&test, "Comparator working directory value"),
-        format!("Working directory: {directory}")
+        text(&test, "Comparator working folder value"),
+        format!("Working folder: {directory}")
     );
     choose(&mut test, "Comparator matching mode", &[Key::DownArrow]);
     assert_eq!(view.get_draft().mode, 1);
@@ -537,7 +537,7 @@ fn diagnostic_init_and_revision_focus_the_specific_field_inside_the_scrolling_bo
         (2, "Comparator filename pattern", AccessibleRole::TextInput),
         (3, "Comparator executable", AccessibleRole::TextInput),
         (4, "Comparator argument 1", AccessibleRole::TextInput),
-        (5, "Comparator working directory", AccessibleRole::TextInput),
+        (5, "Comparator working folder", AccessibleRole::TextInput),
     ] {
         view.set_error_field(field);
         view.set_focus_revision(view.get_focus_revision() + 1);
@@ -587,7 +587,7 @@ fn a_late_layout_change_reveals_the_error_field_without_another_focus_revision()
     settle(&mut test);
     let directory = ui::popup_item(
         &test.window,
-        "Comparator working directory",
+        "Comparator working folder",
         AccessibleRole::TextInput,
     );
     assert!(focused_within(&test, &directory));

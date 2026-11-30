@@ -31,6 +31,8 @@ export component ChecksumAlgorithmMenu inherits Rectangle {
     private property <[string]> names: ["SHA-256", "SHA-512", "MD5", "SHA-1", "CRC32"];
     // The keyboard row: 0 to 4 are the algorithms, 5 is Include subfolders.
     private property <int> current;
+    // Popup rows grow with the font so their names are not clipped at large sizes.
+    private property <length> menu-row-height: max(30px, Theme.row-height + 6px);
     pure function included(index: int) -> bool {
         return index == 0 ? root.draft.sha256 : index == 1 ? root.draft.sha512
             : index == 2 ? root.draft.md5 : index == 3 ? root.draft.sha1 : root.draft.crc32;
@@ -86,7 +88,7 @@ export component ChecksumAlgorithmMenu inherits Rectangle {
         close-policy: close-on-click-outside;
         forward-focus: menu-focus;
         x: parent.width - self.width; y: parent.height + 2px;
-        width: max(210px, root.width); height: 6 * 30px + 12px;
+        width: max(210px, root.width); height: 6 * root.menu-row-height + 12px;
         menu-focus := FocusScope {
             key-pressed(event) => {
                 if event.text == Key.DownArrow { root.current = min(5, root.current + 1); return accept; }
@@ -108,7 +110,7 @@ export component ChecksumAlgorithmMenu inherits Rectangle {
             VerticalLayout {
                 padding: 4px; spacing: 0px;
                 for name[index] in root.names : Rectangle {
-                    height: 30px; border-radius: 3px;
+                    height: root.menu-row-height; border-radius: 3px;
                     accessible-role: checkbox; accessible-label: name; accessible-checked: root.included(index);
                     accessible-action-default => { root.toggle(index); }
                     background: index == root.algorithm ? Theme.active-header
@@ -133,7 +135,7 @@ export component ChecksumAlgorithmMenu inherits Rectangle {
                 }
                 Rectangle { height: 1px; background: Theme.frame; }
                 Rectangle {
-                    height: 30px; border-radius: 3px;
+                    height: root.menu-row-height; border-radius: 3px;
                     accessible-role: checkbox; accessible-label: "Include subfolders"; accessible-checked: root.draft.recursive;
                     accessible-action-default => { root.toggle(5); }
                     background: recursive-area.has-hover || (root.current == 5 && menu-focus.has-focus) ? Theme.hover : transparent;

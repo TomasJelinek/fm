@@ -236,8 +236,9 @@ impl Presenter {
         }
         if self.panes.iter().any(|p| !p.native_capabilities()) {
             self.desktop.report(
-                "Archive comparison unavailable",
-                "Directory comparison currently requires two native filesystem panels.".into(),
+                "Compare directories unavailable",
+                "Both panels must show ordinary folders, not an archive or a network location."
+                    .into(),
             );
             return;
         }
@@ -265,7 +266,8 @@ impl Presenter {
             .iter()
             .any(|pane| self.visible_directory(*pane).is_none())
         {
-            self.comparison.error = "Wait until both directories have finished loading.".into();
+            self.comparison.error =
+                "Wait until both panels have finished loading their folders.".into();
             return;
         }
         if self.panes[0].path == self.panes[1].path {
@@ -368,7 +370,7 @@ impl Presenter {
                 self.comparison.waiting = false;
                 self.comparison_stopped(
                     "Directory comparison cancelled",
-                    "Comparison cancelled because a directory changed.",
+                    "Comparison cancelled because a panel's folder changed.",
                 );
                 return;
             };

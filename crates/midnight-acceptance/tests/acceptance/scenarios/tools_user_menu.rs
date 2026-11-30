@@ -358,7 +358,7 @@ fn compact_popup(app: &mut App, context: &mut Context, setup: &Setup) -> Result<
                 "at 600 px the toolbar still shows {STAMP:?} itself"
             ));
         }
-        input::click_button(app.slint(), "Custom commands")?;
+        input::click_button(app.slint(), "Custom Commands")?;
         wait(
             app,
             "the Custom commands popup to open",
@@ -377,14 +377,14 @@ fn compact_popup(app: &mut App, context: &mut Context, setup: &Setup) -> Result<
             !commands_popup_open(app)
         })?;
         // Escape closes it.
-        input::click_button(app.slint(), "Custom commands")?;
+        input::click_button(app.slint(), "Custom Commands")?;
         wait(app, "the popup to open again", commands_popup_open)?;
         input::key(app.slint(), Key::Escape);
         wait(app, "Escape to close the popup", |app| {
             !commands_popup_open(app)
         })?;
         // A click outside the bar closes it.
-        input::click_button(app.slint(), "Custom commands")?;
+        input::click_button(app.slint(), "Custom Commands")?;
         wait(app, "the popup to open once more", commands_popup_open)?;
         let below = app.height as f32 - 40.0;
         input::click_at(app.slint(), LogicalPosition::new(300.0, below));

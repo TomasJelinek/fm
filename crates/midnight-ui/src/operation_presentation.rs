@@ -115,7 +115,7 @@ pub(super) fn title(kind: MutationKind) -> &'static str {
         MutationKind::Rename => "Rename",
         MutationKind::EditMetadata => "Attributes, times and case",
         MutationKind::CreateFile => "New empty file",
-        MutationKind::CreateDirectory => "Create directory",
+        MutationKind::CreateDirectory => "Create folder",
         MutationKind::Delete(DeleteMode::Trash) => "Move to Trash",
         MutationKind::Delete(DeleteMode::Permanent) => "Permanently delete",
     }

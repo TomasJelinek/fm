@@ -77,6 +77,8 @@ component ListPreview inherits Rectangle {
 export component FileListDialog inherits Rectangle {
     background: Theme.surface; border-color: Theme.active-frame;
     border-width: 1px; border-radius: 6px;
+    accessible-role: groupbox;
+    accessible-label: root.conflict-pending ? "Confirm existing output" : "Make File List";
 
     in-out property <string> template-text: "$(FileName)$(CRLF)";
     in property <[string]> template-history;

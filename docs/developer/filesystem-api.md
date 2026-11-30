@@ -280,7 +280,10 @@ arrives within 2 seconds of the cancellation (`Budget::cancel_grace`) is discard
 and the mount serves on, and a worker that has not answered by then is stopped, which
 retires the mount (it reports why, and opening the archive again starts a new worker).
 A cancelled `Unlock` (the engine cancels it when it stops) ends the same way; an answer
-within the grace still records whether the worker now holds the password. Protocol-3
+within the grace still records whether the worker now holds the password. A request
+of any kind, a listing's or an unlock's included, that is cancelled before it is sent ends
+without an exchange: the grace and the worker stop apply only to a request the worker
+already serves (`session.rs` in `midnight-filesystem-host`). Protocol-3
 member reads cancel cooperatively through both the ordinary
 and the preview read entry points; a protocol-1/2 member read cannot be interrupted,
 so a cancelled one finishes its exchange under the idle-progress watchdog and the

@@ -487,6 +487,9 @@ impl Source for CapturedSource {
     fn changed_since_capture(&self) -> bool {
         self.file.changed_since_capture()
     }
+    fn persistable(&self) -> bool {
+        self.file.persistable()
+    }
 }
 impl Drop for Service {
     fn drop(&mut self) {
@@ -785,11 +788,18 @@ fn render(
     // The source checks reopen the file or ask its archive provider: they run outside the
     // cache lock that every render worker shares, so a stalled share delays only its job.
     // `Key::new` checked the source just now; a hit is checked again after the lookup.
-    let hit = cache
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .lookup_covering(&key)
-        .map_err(cache_failure)?;
+    // A source whose frames must not outlive its authorization neither reads nor writes
+    // the persistent cache.
+    let persistable = source.persistable();
+    let hit = if persistable {
+        cache
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .lookup_covering(&key)
+            .map_err(cache_failure)?
+    } else {
+        None
+    };
     key.validate(&*source).map_err(cache_failure)?;
     if let Some(frame) = hit {
         check_cancel(cancel)?;
@@ -831,11 +841,15 @@ fn render(
         return Err(io::ErrorKind::Interrupted.into());
     }
     key.validate(&*source).map_err(cache_failure)?;
-    let stored = cache
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .store_frame(&key, frame)
-        .map_err(cache_failure)?;
+    let stored = if persistable {
+        cache
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .store_frame(&key, frame)
+            .map_err(cache_failure)?
+    } else {
+        Cache::transient_frame(&key, frame).map_err(cache_failure)?
+    };
     key.validate(&*source).map_err(cache_failure)?;
     Ok(CachedFrame {
         frame: stored,

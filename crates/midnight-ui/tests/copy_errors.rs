@@ -270,7 +270,7 @@ fn error_skip_all_dispatches_a_separate_policy_from_name_conflict_skip_all() {
     h.start(1);
     for (version, label) in [
         (1, "Skip"),
-        (2, "Skip all this error type"),
+        (2, "Skip all errors of this kind"),
         (3, "Cancel job"),
     ] {
         h.failure(1, version, false, true);

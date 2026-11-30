@@ -200,7 +200,7 @@ impl Harness {
     async fn next(&mut self) -> DragDropEvent {
         loop {
             if let Event::DragDrop(event) =
-                tokio::time::timeout(Duration::from_secs(5), self.events.recv())
+                tokio::time::timeout(Duration::from_secs(30), self.events.recv())
                     .await
                     .unwrap()
                     .unwrap()
@@ -398,7 +398,7 @@ async fn blocked_preview_keeps_only_latest_waiter_and_suppresses_old_receipt() {
     let first = h
         .preview(1, h.destination(), InternalDropIntent::Auto)
         .await;
-    tokio::task::spawn_blocking(move || waiting.recv_timeout(Duration::from_secs(3)).unwrap())
+    tokio::task::spawn_blocking(move || waiting.recv_timeout(Duration::from_secs(30)).unwrap())
         .await
         .unwrap();
     h.preview(2, h.destination(), InternalDropIntent::Move)
@@ -428,6 +428,26 @@ async fn blocked_preview_keeps_only_latest_waiter_and_suppresses_old_receipt() {
 }
 
 #[tokio::test]
+async fn a_stale_start_keeps_the_current_drags_preview() {
+    let mut h = Harness::new(false).await;
+    let (entered, waiting) = sync_mpsc::sync_channel(1);
+    let (release, receiver) = sync_mpsc::sync_channel(1);
+    *h.service.blocked.lock().unwrap() = Some((entered, receiver));
+    h.preview(1, h.destination(), InternalDropIntent::Auto)
+        .await;
+    tokio::task::spawn_blocking(move || waiting.recv_timeout(Duration::from_secs(30)).unwrap())
+        .await
+        .unwrap();
+    // A start for an older drag arrives late; drag 1 is still being hovered.
+    h.controller
+        .start(DragId(0), std::time::Instant::now())
+        .await;
+    release.send(()).unwrap();
+    assert_eq!(h.result().await, (1, Some(TransferIntent::Move)));
+    h.close().await;
+}
+
+#[tokio::test]
 async fn cancelled_or_navigated_preview_never_reports_success() {
     for navigate in [false, true] {
         let mut h = Harness::new(false).await;
@@ -437,7 +457,7 @@ async fn cancelled_or_navigated_preview_never_reports_success() {
         let cancel = h
             .preview(1, h.destination(), InternalDropIntent::Auto)
             .await;
-        tokio::task::spawn_blocking(move || waiting.recv_timeout(Duration::from_secs(3)).unwrap())
+        tokio::task::spawn_blocking(move || waiting.recv_timeout(Duration::from_secs(30)).unwrap())
             .await
             .unwrap();
         if navigate {
@@ -476,7 +496,7 @@ async fn release_while_preview_is_pending_revalidates_and_rejects_recursive_drop
     *h.service.blocked.lock().unwrap() = Some((entered, receiver));
     h.preview(1, h.destination(), InternalDropIntent::Auto)
         .await;
-    tokio::task::spawn_blocking(move || waiting.recv_timeout(Duration::from_secs(3)).unwrap())
+    tokio::task::spawn_blocking(move || waiting.recv_timeout(Duration::from_secs(30)).unwrap())
         .await
         .unwrap();
     h.controller.snapshots.lock().unwrap()[1]

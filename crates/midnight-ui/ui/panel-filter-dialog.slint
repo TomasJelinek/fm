@@ -40,6 +40,8 @@ export component PanelFilterDialog inherits Rectangle {
     }
     background: Theme.surface; border-radius: 8px;
     border-width: 1px; border-color: Theme.active-frame;
+    accessible-role: groupbox;
+    accessible-label: "Panel filter";
     FocusScope {
         // A key router, not a Tab stop.
         focus-on-tab-navigation: false;

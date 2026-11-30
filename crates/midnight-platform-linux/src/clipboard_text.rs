@@ -6,7 +6,7 @@ use std::{io, path::Path};
 pub(crate) fn decode(bytes: Vec<u8>) -> Result<String, FsError> {
     if bytes.len() > midnight_core::MAX_FILE_CLIPBOARD_BYTES {
         return Err(error(
-            "Clipboard text exceeds its 4 MiB operation resource budget.",
+            "Clipboard text exceeds its 256 MiB operation resource budget.",
         ));
     }
     String::from_utf8(bytes).map_err(|_| {
@@ -54,5 +54,14 @@ mod tests {
             assert_eq!(decode(text.as_bytes().to_vec()).unwrap(), text);
         }
         assert!(decode(vec![0xff]).is_err());
+    }
+
+    /// The refusal names the bound it enforces (`MAX_FILE_CLIPBOARD_BYTES`).
+    #[test]
+    fn oversized_text_is_refused_naming_its_bound() {
+        // Zeroed pages are mapped lazily; the length alone is refused.
+        let error = decode(vec![0; midnight_core::MAX_FILE_CLIPBOARD_BYTES + 1]).unwrap_err();
+        let bound = format!(" {} MiB ", midnight_core::MAX_FILE_CLIPBOARD_BYTES >> 20);
+        assert!(error.to_string().contains(&bound), "{error}");
     }
 }

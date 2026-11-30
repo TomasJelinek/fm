@@ -69,6 +69,8 @@ export component ViewerFindBar inherits Rectangle {
         WrappingCheckBox {
             font-size: root.font-size; control-height: root.control-height;
             text: "Aa"; checked <=> root.case-sensitive; accessible-name: "Case sensitive";
+            // "Aa" alone could be the footer's font button: the tooltip says what it does.
+            Tooltip { text: @markdown("Match case: find only text in the same upper and lower case."); }
             toggled => { root.case-changed(self.checked); }
         }
         WrappingCheckBox {
@@ -97,7 +99,7 @@ export component ViewerFindBar inherits Rectangle {
         if root.closable: ActionButton {
             font-size: root.font-size; control-height: root.control-height;
             compact: true; fallback-icon: FallbackIcons.close;
-            accessible-label: "Close find";
+            accessible-label: "Close Find";
             Tooltip { text: @markdown("Close Find to show the controls it covers. Ctrl+F opens it again."); }
             clicked => { root.close(); }
         }

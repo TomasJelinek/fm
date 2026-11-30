@@ -101,9 +101,12 @@ export component UpdateButton inherits Rectangle {
 component Fact inherits HorizontalLayout {
     in property <string> label;
     in property <string> value;
+    // The label column; the dialog widens it for its widest label, as About does.
     in property <length> label-width: 120px;
+    // What this row's label needs.
+    out property <length> label-needs: label-text.preferred-width;
     spacing: 8px;
-    Text { text: root.label; color: Theme.secondary-text; font-size: Theme.small-font; width: root.label-width; vertical-alignment: top; }
+    label-text := Text { text: root.label; color: Theme.secondary-text; font-size: Theme.small-font; width: root.label-width; vertical-alignment: top; }
     Text { text: root.value; color: Theme.text; font-size: Theme.small-font; wrap: word-wrap; horizontal-stretch: 1; }
 }
 
@@ -182,17 +185,19 @@ export component UpdateDialog inherits Rectangle {
                     }
                     if root.phase == 7 : FormNote { text: UpdateState.message; error: true; }
                     if UpdateState.notice != "" : FormNote { text: UpdateState.notice; }
-                    VerticalLayout {
+                    facts := VerticalLayout {
+                        // "Installed version" is the widest label and always shown.
+                        property <length> labels: max(120px, installed-fact.label-needs);
                         spacing: 4px;
-                        Fact { label: "Installed version"; value: UpdateState.current-version; }
+                        installed-fact := Fact { label: "Installed version"; value: UpdateState.current-version; label-width: facts.labels; }
                         if UpdateState.latest-version != "" : Fact {
-                            label: "Newest version";
+                            label: "Newest version"; label-width: facts.labels;
                             value: UpdateState.latest-version
                                 + (UpdateState.preview ? " (preview)" : "")
                                 + (UpdateState.published != "" ? ", published " + UpdateState.published : "")
                                 + (UpdateState.skipped ? ", skipped" : "");
                         }
-                        if UpdateState.last-checked != "" : Fact { label: "Last checked"; value: UpdateState.last-checked; }
+                        if UpdateState.last-checked != "" : Fact { label: "Last checked"; value: UpdateState.last-checked; label-width: facts.labels; }
                     }
                     if UpdateState.blocked != "" && (UpdateState.offer || root.phase == 0 || root.phase == 2) : FormNote {
                         text: UpdateState.blocked;

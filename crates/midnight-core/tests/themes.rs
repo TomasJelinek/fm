@@ -59,6 +59,8 @@ fn appended_themes_keep_their_stable_ids_and_storage_names() {
         (43, "warm-ash"),
         (44, "pewter"),
         (45, "plum-smoke"),
+        (46, "night-signal"),
+        (47, "malachite"),
     ] {
         let theme = PreferenceTheme::from_storage_name(name)
             .unwrap_or_else(|| panic!("missing saved theme {name}"));

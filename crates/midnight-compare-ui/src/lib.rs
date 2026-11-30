@@ -123,9 +123,16 @@ struct OpenWindow {
     scroll_preferences: ScrollPreferences,
     #[cfg(feature = "acceptance-seams")]
     seam: acceptance_seams::Seam,
+    /// Inputs other than scrolling, and palettes, the session accepted: a test waits for
+    /// the worker only after it was given something to do (`scroll_parity_tests`). The
+    /// scrolling it was given is `TextView`'s, which its frames acknowledge.
+    #[cfg(test)]
+    accepted: Cell<u64>,
 }
 /// Inputs waiting for room in the bounded session queue.
 const MAX_PENDING: usize = 64;
+/// The largest scroll, in logical pixels per axis, that one queued input carries.
+const MAX_SCROLL: f32 = 262_144.0;
 /// Inputs that arrive within this interval after a sent batch wait for the next batch, so
 /// continuous input reaches the worker at most about once per display frame. An input
 /// after a quiet interval is sent at once.
@@ -200,6 +207,8 @@ impl OpenWindow {
             scroll_preferences,
             #[cfg(feature = "acceptance-seams")]
             seam: acceptance_seams::Seam::default(),
+            #[cfg(test)]
+            accepted: Cell::new(0),
         })
     }
     fn send(&self, input: Input) -> bool {
@@ -213,6 +222,7 @@ impl OpenWindow {
             if self.session.send(input).is_err() {
                 return false;
             }
+            self.count_accepted();
             self.external_outcome.set(None);
             if compare {
                 self.reset_find();
@@ -231,6 +241,11 @@ impl OpenWindow {
             self.flush();
         }
         true
+    }
+    /// An input other than scrolling, or a palette, that the worker answers was accepted.
+    fn count_accepted(&self) {
+        #[cfg(test)]
+        self.accepted.set(self.accepted.get() + 1);
     }
     /// Queue the scrolling that moved the view here, for the worker to paint around it.
     fn queue_unsent(&self) {
@@ -284,6 +299,8 @@ impl OpenWindow {
                 Ok(()) => {
                     if let Input::Scroll { x, y } = input {
                         self.view.borrow_mut().sent(*x, *y);
+                    } else {
+                        self.count_accepted();
                     }
                     true
                 }
@@ -900,6 +917,9 @@ fn queue_input(pending: &mut Vec<Input>, input: Input) {
         }
         input => input,
     };
+    // What a merged scroll cannot hold: the view has already moved by it, so it is
+    // queued as a scroll of its own rather than lost (the view would jump back).
+    let mut carried = None;
     if !navigation(&input) {
         pending.retain(|old| !same_state(old, &input));
         pending.push(input);
@@ -911,8 +931,18 @@ fn queue_input(pending: &mut Vec<Input>, input: Input) {
     }) {
         match (&mut *old, input) {
             (Input::Scroll { x, y }, Input::Scroll { x: new_x, y: new_y }) => {
-                *x = (*x + new_x).clamp(-262144.0, 262144.0);
-                *y = (*y + new_y).clamp(-262144.0, 262144.0);
+                let merge = |old: &mut f32, new: f32| {
+                    let sum = *old + new;
+                    *old = sum.clamp(-MAX_SCROLL, MAX_SCROLL);
+                    sum - *old
+                };
+                let (rest_x, rest_y) = (merge(x, new_x), merge(y, new_y));
+                if rest_x != 0.0 || rest_y != 0.0 {
+                    carried = Some(Input::Scroll {
+                        x: rest_x,
+                        y: rest_y,
+                    });
+                }
             }
             // Key repeats accumulate; replacing them would lose steps.
             (Input::Lines(lines), Input::Lines(more))
@@ -925,8 +955,15 @@ fn queue_input(pending: &mut Vec<Input>, input: Input) {
     } else {
         pending.push(input);
     }
+    pending.extend(carried);
+    // Over the limit the oldest navigation goes, scrolling last: the view has already
+    // moved by a queued scroll, so dropping one would leave it where no frame follows.
     while pending.len() > MAX_PENDING {
-        let Some(oldest) = pending.iter().position(navigation) else {
+        let Some(oldest) = pending
+            .iter()
+            .position(|input| navigation(input) && !matches!(input, Input::Scroll { .. }))
+            .or_else(|| pending.iter().position(navigation))
+        else {
             break;
         };
         pending.remove(oldest);
@@ -1191,6 +1228,43 @@ mod queue_tests {
         assert_eq!(
             count(&pending, |input| matches!(input, Input::FontFamily(_))),
             1
+        );
+    }
+
+    /// A long fling while the worker is busy queues every pixel the view moved: what one
+    /// scroll cannot hold is a scroll of its own, and scrolling is shed last.
+    #[test]
+    fn merged_scrolling_beyond_one_inputs_limit_is_queued_whole() {
+        let scrolled = |pending: &[Input]| {
+            pending
+                .iter()
+                .map(|input| match input {
+                    Input::Scroll { y, .. } => f64::from(*y),
+                    _ => 0.0,
+                })
+                .sum::<f64>()
+        };
+        let mut pending = Vec::new();
+        for _ in 0..10 {
+            queue_input(
+                &mut pending,
+                Input::Scroll {
+                    x: 0.0,
+                    y: -100_000.0,
+                },
+            );
+        }
+        assert_eq!(scrolled(&pending), -1_000_000.0);
+        assert!(pending.iter().all(|input| matches!(input,
+            Input::Scroll { y, .. } if y.abs() <= MAX_SCROLL)));
+        for _ in 0..2 * MAX_PENDING {
+            queue_input(&mut pending, Input::Difference { backwards: false });
+        }
+        assert_eq!(pending.len(), MAX_PENDING);
+        assert_eq!(
+            scrolled(&pending),
+            -1_000_000.0,
+            "no queued scroll was shed"
         );
     }
 

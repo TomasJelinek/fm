@@ -421,7 +421,8 @@ pub(super) fn qualify(directory: &destination::Directory) -> Result<(), FsError>
     } else {
         Err(unsupported(
             directory.path(),
-            "Native Move requires a local ext, XFS, Btrfs or tmpfs filesystem",
+            "Native Move requires a local ext, XFS, Btrfs, F2FS or tmpfs filesystem (F2FS mounted \
+             without nobarrier or checkpoint=disable)",
         ))
     }
 }

@@ -170,12 +170,16 @@ impl Host {
         self.submit_bytes(kind, &codec::encode(value).unwrap())
     }
     pub fn submit_bytes(&mut self, kind: u32, payload: &[u8]) -> u64 {
+        self.submit_generation(kind, payload, 2)
+    }
+    /// Submit within session 7 under an explicit envelope generation.
+    pub fn submit_generation(&mut self, kind: u32, payload: &[u8], generation: u64) -> u64 {
         let id = self.next;
         self.next += 1;
         let request = abi::Request {
             id,
             session: 7,
-            generation: 2,
+            generation,
             kind,
             flags: 0,
             payload: slice(payload),

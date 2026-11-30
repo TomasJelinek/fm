@@ -347,3 +347,45 @@ fn a_set_group_id_folder_that_stays_keeps_the_bit() {
     }));
     assert!(tree::SET_GROUP_ID_KEPT.contains("set-group-ID"));
 }
+
+/// Renaming a folder the user owns that lacks owner write works as `mv` does, although
+/// the staging moves it into another folder (which changes its `..` entry and so needs
+/// write permission on the folder itself), and the folder keeps its own mode.
+#[test]
+fn a_write_protected_owned_folder_is_renamed_and_keeps_its_mode() {
+    if privileged() {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("locked");
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join("inside.txt"), b"kept").unwrap();
+    chmod(&folder, 0o555);
+    let renamed = root.path().join("renamed");
+    let done = prepared(&folder)
+        .rename(OsStr::new("renamed"), &Cancellation::default())
+        .unwrap();
+    assert_eq!(done.destination, renamed);
+    assert!(done.residue.is_none());
+    assert!(!folder.exists());
+    assert_eq!(mode(&renamed), 0o555);
+    assert_eq!(fs::read(renamed.join("inside.txt")).unwrap(), b"kept");
+    // A refused rename (the name is taken) gives the folder its mode back too.
+    fs::create_dir(&folder).unwrap();
+    let refused = prepared(&renamed)
+        .rename(OsStr::new("locked"), &Cancellation::default())
+        .unwrap_err();
+    assert_eq!(refused.kind, ErrorKind::AlreadyExists, "{refused:?}");
+    assert_eq!(mode(&renamed), 0o555);
+    // A mode that cannot be set back after the rename is reported with the new name.
+    fs::remove_dir(&folder).unwrap();
+    tree::FAIL_RESTORE.set(Some(rustix::io::Errno::ROFS));
+    let kept = prepared(&renamed)
+        .rename(OsStr::new("locked"), &Cancellation::default())
+        .unwrap_err();
+    assert_eq!(kept.kind, ErrorKind::Other, "{kept:?}");
+    assert!(kept.message.contains("renamed to"), "{kept:?}");
+    assert!(kept.message.contains("0555"), "{kept:?}");
+    assert!(folder.is_dir() && !renamed.exists());
+    chmod(&folder, 0o755);
+}

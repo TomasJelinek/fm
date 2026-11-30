@@ -116,6 +116,8 @@ pub(super) struct Harness {
     delivered: Rc<Cell<[f64; 2]>>,
     /// Whether the last frame moved anything (the next one waits for the worker too).
     moving: bool,
+    /// The inputs accepted (`OpenWindow::accepted`) when the worker last fell quiet.
+    answered: u64,
     /// Samples follow the horizontal axis.
     horizontal: bool,
     directory: std::path::PathBuf,
@@ -235,6 +237,7 @@ impl Harness {
             scroll,
             delivered,
             moving: false,
+            answered: 0,
             horizontal: false,
             directory,
             lines,
@@ -317,8 +320,18 @@ impl Harness {
     }
 
     /// Let the worker take what was sent and present what it paints: the comparison's best
-    /// case, a worker that keeps up with every frame.
+    /// case, a worker that keeps up with every frame. The worker paints only what it is
+    /// given: scrolling, which a presented frame acknowledges once it includes all of it,
+    /// and other inputs, after which it is waited for until it falls quiet. Given nothing
+    /// new, the frame presents what the mailbox holds, as one at rest does.
     fn settle(&mut self) {
+        let accepted = self.open.accepted.get();
+        let only_scrolling = accepted == self.answered;
+        let painted = |harness: &Self| harness.open.view.borrow().painted_all_sent();
+        if only_scrolling && painted(self) {
+            self.present(Duration::ZERO);
+            return;
+        }
         let started = Instant::now();
         let mut quiet = Instant::now();
         let mut last = (
@@ -330,6 +343,9 @@ impl Harness {
         {
             std::thread::sleep(Duration::from_millis(1));
             self.present(started.elapsed());
+            if only_scrolling && painted(self) {
+                break;
+            }
             let state = (
                 self.open.window.get_position(),
                 self.open.window.get_status(),
@@ -339,6 +355,7 @@ impl Harness {
                 quiet = Instant::now();
             }
         }
+        self.answered = accepted;
     }
 
     /// One presented frame: the native redraw, the window's timers, the worker's frame.

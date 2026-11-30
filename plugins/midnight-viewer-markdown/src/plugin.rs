@@ -9,19 +9,22 @@ use midnight_plugin_sdk::{
 use std::{
     collections::HashMap,
     sync::{
-        Arc, Mutex, MutexGuard,
+        Arc, Mutex, MutexGuard, Weak,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
 
 /// Requests of one plugin instance that may decode/parse/match at once.
-/// Waiting for content reads holds no slot; the SDK bounds pending reads.
+/// Waiting for content reads holds no slot, except that a search holds one
+/// for its whole scan; the SDK bounds pending reads.
 const WORK_SLOTS: usize = 4;
+/// Searches leave one slot to viewports and Open.
+const SEARCH_SLOTS: usize = WORK_SLOTS - 1;
 const MAX_SESSIONS: usize = 16;
 
 pub struct Plugin {
     sessions: Mutex<HashMap<u64, Arc<Session>>>,
-    work: Arc<AtomicUsize>,
+    work: Arc<Budget>,
 }
 pub struct Metadata {
     pub encoding: Encoding,
@@ -43,30 +46,85 @@ pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poison| poison.into_inner())
 }
 
-/// One of the instance's CPU work slots, released on drop.
-pub(crate) struct Permit(Arc<AtomicUsize>);
-impl Permit {
-    pub fn try_acquire(work: &Arc<AtomicUsize>) -> Option<Self> {
-        work.try_update(Ordering::Acquire, Ordering::Relaxed, |n| {
-            (n < WORK_SLOTS).then_some(n + 1)
-        })
-        .ok()?;
-        Some(Self(work.clone()))
+/// Bounds the requests an instance runs at once. A search holds its slot
+/// across reads, and the SDK keeps a superseded request's pending read
+/// continuation, and so that slot, until the host replies; admission therefore
+/// reclaims slots of cancelled requests instead of rejecting new work while
+/// those stale reads drain on slow storage.
+pub(crate) struct Budget {
+    used: AtomicUsize,
+    slots: Mutex<Vec<Weak<Slot>>>,
+}
+struct Slot {
+    budget: Arc<Budget>,
+    context: Context,
+    released: AtomicBool,
+}
+/// One of the instance's work slots, released on drop or reclaimed once its
+/// request is cancelled.
+pub(crate) struct Permit(Arc<Slot>);
+
+impl Budget {
+    fn new() -> Self {
+        Self {
+            used: AtomicUsize::new(0),
+            slots: Mutex::new(Vec::new()),
+        }
+    }
+
+    pub(crate) fn acquire(self: &Arc<Self>, limit: usize, context: &Context) -> Option<Permit> {
+        let take = || {
+            self.used
+                .try_update(Ordering::Acquire, Ordering::Relaxed, |n| {
+                    (n < limit).then_some(n + 1)
+                })
+                .is_ok()
+        };
+        if !take() {
+            // Outside the slot lock: polling cancellation may call the host.
+            let live: Vec<_> = lock(&self.slots).iter().filter_map(Weak::upgrade).collect();
+            for slot in live {
+                if !slot.released.load(Ordering::Acquire) && slot.context.is_cancelled() {
+                    slot.release();
+                }
+            }
+            if !take() {
+                return None;
+            }
+        }
+        let slot = Arc::new(Slot {
+            budget: self.clone(),
+            context: context.clone(),
+            released: AtomicBool::new(false),
+        });
+        let mut slots = lock(&self.slots);
+        slots.retain(|slot| slot.strong_count() != 0);
+        slots.push(Arc::downgrade(&slot));
+        Some(Permit(slot))
     }
 }
+
+impl Slot {
+    fn release(&self) {
+        if !self.released.swap(true, Ordering::AcqRel) {
+            self.budget.used.fetch_sub(1, Ordering::Release);
+        }
+    }
+}
+
 impl Drop for Permit {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::Release);
+        self.0.release();
     }
 }
 
 /// Run a read continuation's CPU phase under a work slot.
 fn with_permit(
-    work: Arc<AtomicUsize>,
+    work: Arc<Budget>,
     done: impl FnOnce(Context, Vec<u8>, bool) + Send + 'static,
 ) -> ReadDone {
     Box::new(move |context, data, eof| {
-        let Some(_permit) = Permit::try_acquire(&work) else {
+        let Some(_permit) = work.acquire(WORK_SLOTS, &context) else {
             let _ = context.fail(abi::QUEUE_FULL, "Viewer work budget exhausted");
             return;
         };
@@ -80,7 +138,7 @@ impl Viewer for Plugin {
     fn create(_: &[u8]) -> Result<Self, abi::Status> {
         Ok(Self {
             sessions: Mutex::new(HashMap::new()),
-            work: Arc::new(AtomicUsize::new(0)),
+            work: Arc::new(Budget::new()),
         })
     }
     fn handle(&self, request: Request, context: Context) {
@@ -102,8 +160,14 @@ impl Viewer for Plugin {
             return;
         }
         // The synchronous part (decoding requests, cache hits) is CPU work too;
-        // the slot is released before any content read is awaited.
-        let Some(permit) = Permit::try_acquire(&self.work) else {
+        // the slot is released before any content read is awaited, except by a
+        // search, which keeps it for its whole scan.
+        let limit = if request.kind() == abi::REQUEST_SEARCH {
+            SEARCH_SLOTS
+        } else {
+            WORK_SLOTS
+        };
+        let Some(permit) = self.work.acquire(limit, &context) else {
             let _ = context.fail(abi::QUEUE_FULL, "Viewer work budget exhausted");
             return;
         };
@@ -220,8 +284,7 @@ impl Viewer for Plugin {
                         return;
                     }
                 };
-                drop(permit);
-                search::start(context, session, query, self.work.clone());
+                search::start(context, session, query, permit);
             }
             _ => {
                 let _ = context.fail(abi::UNSUPPORTED, "Unsupported request");

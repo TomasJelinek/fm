@@ -44,7 +44,7 @@ impl Presenter {
         if self.panes[pane.index()].network_request {
             self.desktop.inform(
                 "Hot Path",
-                "Wait for Network navigation to finish before saving this location.".into(),
+                "Wait for the network location to finish opening before saving it.".into(),
             );
             return false;
         }
@@ -132,8 +132,8 @@ impl Presenter {
         }
         if self.bookmarks().len() + self.foreign_hot_paths().len() >= MAX_BOOKMARKS {
             self.desktop.report(
-                "Bookmark limit reached",
-                format!("Up to {MAX_BOOKMARKS} bookmarks can be saved."),
+                "Hot Path limit reached",
+                format!("Up to {MAX_BOOKMARKS} Hot Paths can be saved."),
             );
             return false;
         }
@@ -159,7 +159,7 @@ impl Presenter {
             slot: slot.or_else(|| (1..=10).find(|slot| !self.slot_taken(*slot))),
         };
         if let Err(error) = bookmark.validate() {
-            self.desktop.report("Cannot save bookmark", error.into());
+            self.desktop.report("Cannot save Hot Path", error.into());
             return false;
         }
         let mut preferences = self.preferences.values.clone();
@@ -252,7 +252,7 @@ impl Presenter {
         };
         bookmark.name = name;
         if let Err(error) = bookmark.validate() {
-            self.desktop.report("Cannot rename bookmark", error.into());
+            self.desktop.report("Cannot rename Hot Path", error.into());
             return false;
         }
         self.update_preferences(preferences, send);
@@ -312,23 +312,31 @@ impl Presenter {
         if !(1..=10).contains(&slot) {
             return false;
         }
-        let path = self.panes[pane.index()].display_path().to_owned();
-        let mut name = self.panes[pane.index()].network.as_ref().map_or_else(
-            || {
-                path.file_name()
-                    .unwrap_or(path.as_os_str())
+        // Named after the folder the panel shows: inside an archive that is the archive
+        // folder, not the native folder the archive was opened from.
+        let mut name = match self.panes[pane.index()].network.as_ref() {
+            Some(network) => network.address.display.clone(),
+            None => {
+                let shown = self
+                    .capture_bookmark_location(pane, String::new())
+                    .map_or_else(
+                        || self.panes[pane.index()].display_path().to_owned(),
+                        |location| PathBuf::from(location.display_text()),
+                    );
+                shown
+                    .file_name()
+                    .unwrap_or(shown.as_os_str())
                     .to_string_lossy()
                     .into_owned()
-            },
-            |network| network.address.display.clone(),
-        );
+            }
+        };
         if name.len() > MAX_BOOKMARK_NAME_BYTES
             || name.trim().is_empty()
             || name.chars().any(char::is_control)
         {
             // A valid native basename can contain controls or expand beyond the
             // Unicode label bound when malformed bytes need replacement glyphs.
-            name = format!("Hot path {}", if slot == 10 { 0 } else { slot });
+            name = format!("Hot Path {}", if slot == 10 { 0 } else { slot });
         }
         self.add_bookmark(pane, name, Some(slot), send)
     }

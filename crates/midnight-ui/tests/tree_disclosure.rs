@@ -2,7 +2,7 @@
 use crate::support::ui;
 
 use i_slint_core::{
-    accessibility::AccessibilityAction,
+    accessibility::{AccessibilityAction, AccessibleStringProperty},
     input::TouchPhase,
     item_tree::ItemRc,
     items::{AccessibleRole, ImageItem},
@@ -211,7 +211,7 @@ fn disclosure_states_and_deep_indent_preserve_row_geometry() {
             (2, false, "Loading folders in Folder 文档", "…"),
             (3, false, "Expand folders in Folder 文档", "+"),
             (4, true, "Collapse folders in Folder 文档", "−"),
-            (6, false, "Retry folders in Folder 文档", ""),
+            (6, false, "Check again for subfolders in Folder 文档", ""),
             (6, true, "Collapse folders in Folder 文档", "−"),
         ] {
             let mut row = rows.row_data(0).unwrap();
@@ -221,6 +221,16 @@ fn disclosure_states_and_deep_indent_preserve_row_geometry() {
             rows.set_row_data(0, row);
             ui.draw();
             let target = button(&ui.window, label);
+            assert_eq!(
+                target.accessible_string_property(AccessibleStringProperty::Expandable),
+                Some("true".into()),
+                "state={state}"
+            );
+            assert_eq!(
+                target.accessible_string_property(AccessibleStringProperty::Expanded),
+                Some(expanded.to_string().into()),
+                "state={state}"
+            );
             if state == 6 && !expanded {
                 assert_retry_svg(&target);
                 let before = retries.borrow().len();

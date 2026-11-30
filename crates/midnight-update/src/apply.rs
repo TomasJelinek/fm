@@ -648,7 +648,7 @@ pub fn prepare_restart(
     }
     let updater_folder = installation.work().join("updater");
     remove_tree(&updater_folder)?;
-    fs::create_dir_all(&updater_folder)?;
+    crate::platform::create_folders(&updater_folder, crate::PRIVATE_FOLDER)?;
     let updater = updater_folder.join(
         current_executable
             .file_name()

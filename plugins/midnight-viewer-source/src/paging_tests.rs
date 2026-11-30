@@ -120,6 +120,7 @@ fn uncached_prefix_replay_still_stops_at_the_exact_32k_horizon() {
 
 fn session(hints: Hints) -> Session {
     Session {
+        generation: 2,
         reader: 1,
         revision: 3,
         length: None,

@@ -14,7 +14,33 @@
 //! confirmed for the Trash; preparation turns a Trash delete that no Trash can take
 //! into a permanent one before it is confirmed (`operation_worker.rs`).
 use super::*;
-use std::{cell::RefCell, sync::mpsc};
+use std::{
+    cell::RefCell,
+    sync::mpsc,
+    time::{Duration, Instant},
+};
+
+/// How often a Delete hands its entry counters to the progress timer at most. The
+/// timer samples at 8 Hz, so 40 Hz keeps every sample current.
+const STATUS_INTERVAL: Duration = Duration::from_millis(25);
+
+/// When a Delete call hands its entry counters to the progress timer: for its first
+/// removed entry, when discovery changed, and otherwise at most every [`STATUS_INTERVAL`].
+#[derive(Default)]
+struct StatusCadence(Option<Instant>);
+impl StatusCadence {
+    fn due(&mut self, now: Instant, changed: bool) -> bool {
+        if !changed
+            && self
+                .0
+                .is_some_and(|last| now.duration_since(last) < STATUS_INTERVAL)
+        {
+            return false;
+        }
+        self.0 = Some(now);
+        true
+    }
+}
 
 /// Decision routing only: the actor indexes it by job, like Rename's conflicts.
 #[derive(Default)]
@@ -216,35 +242,47 @@ pub(super) fn execute(job: Job, outbox: Outbox) -> OperationProgress {
         decider.skipped_inside = false;
         loop {
             // A denial inside the target that root permission may overcome: the provider
-            // stops this target, and the rest of it is deleted with that permission.
+            // stops this target, and the rest of it is deleted with that permission. Not
+            // once an item inside it was skipped: deleting the whole target as root would
+            // delete what the user chose to keep, so the denial is asked about instead.
             let mut denied = None;
             let shared = RefCell::new(&mut progress);
+            let mut cadence = StatusCadence::default();
             let result = target.delete_with_decisions(
                 mode,
                 &job.cancel,
                 &mut |removed| {
                     let mut progress = shared.borrow_mut();
                     progress.processed_entries += 1;
-                    if progress.discovery.state == DiscoveryState::Complete
+                    let changed = progress.discovery.state == DiscoveryState::Complete
                         && progress
                             .discovery
                             .entries()
-                            .is_some_and(|total| progress.processed_entries > total)
-                    {
+                            .is_some_and(|total| progress.processed_entries > total);
+                    if changed {
                         progress.discovery.unavailable(
                             "The source changed after discovery; total progress is unavailable.",
                         );
                     }
+                    // Publish counters to the timer even if the next native call stalls,
+                    // but not once per entry of a huge tree. Only the timer builds and
+                    // sends bounded display snapshots.
+                    if !cadence.due(Instant::now(), changed) {
+                        return;
+                    }
                     progress.current_path = Some(removed.to_owned());
-                    // Publish counters to the timer even if the next native call stalls.
-                    // Only the timer builds and sends bounded display snapshots.
                     let mut status = job.status.lock().unwrap_or_else(|e| e.into_inner());
                     status.processed_entries = progress.processed_entries;
-                    status.discovery = progress.discovery.clone();
+                    if changed {
+                        status.discovery = progress.discovery.clone();
+                    }
                     status.current_path = progress.current_path.clone();
                 },
                 &mut |failure| {
-                    if authorization.applies(&failure.error) && !job.cancel.is_cancelled() {
+                    if authorization.applies(&failure.error)
+                        && !decider.skipped_inside
+                        && !job.cancel.is_cancelled()
+                    {
                         denied = Some(failure.error);
                         return DeleteFailureChoice::Cancel;
                     }
@@ -263,7 +301,11 @@ pub(super) fn execute(job: Job, outbox: Outbox) -> OperationProgress {
             let denied = match denied {
                 Some(denied) if !job.cancel.is_cancelled() => Some(denied),
                 _ => match &result {
-                    Err(error) if authorization.applies(error) && !job.cancel.is_cancelled() => {
+                    Err(error)
+                        if authorization.applies(error)
+                            && !decider.skipped_inside
+                            && !job.cancel.is_cancelled() =>
+                    {
                         Some(error.clone())
                     }
                     _ => None,
@@ -395,4 +437,29 @@ pub(super) fn execute(job: Job, outbox: Outbox) -> OperationProgress {
     }
     progress.message = lines.join("\n");
     progress
+}
+
+#[cfg(test)]
+mod status_cadence_tests {
+    use super::*;
+
+    /// A burst of removed entries publishes once per interval, not once per entry; the
+    /// first entry and a changed discovery publish at once (regression: every entry
+    /// locked the status and cloned its path and discovery).
+    #[test]
+    fn a_burst_of_removed_entries_publishes_once_per_interval() {
+        let mut cadence = StatusCadence::default();
+        let start = Instant::now();
+        assert!(cadence.due(start, false), "the first entry is published");
+        let burst = (0..100_000)
+            .filter(|_| cadence.due(start + Duration::from_millis(1), false))
+            .count();
+        assert_eq!(burst, 0);
+        assert!(
+            cadence.due(start + Duration::from_millis(2), true),
+            "a changed discovery is published at once"
+        );
+        assert!(!cadence.due(start + Duration::from_millis(3), false));
+        assert!(cadence.due(start + Duration::from_millis(2) + STATUS_INTERVAL, false));
+    }
 }

@@ -400,13 +400,13 @@ fn tiny_window_keeps_one_file_row_and_custom_commands_reachable_with_large_fonts
             test.window.get_left_list_visible_height()
         );
         toolbar::reveal(&mut test, "Checksums", AccessibleRole::Button);
-        toolbar::reveal(&mut test, "Custom commands", AccessibleRole::Button);
-        ui::click_root(&test.window, "Custom commands", AccessibleRole::Button);
+        toolbar::reveal(&mut test, "Custom Commands", AccessibleRole::Button);
+        ui::click_root(&test.window, "Custom Commands", AccessibleRole::Button);
         test.draw();
         ui::click_popup(&test.window, "Fixture command", AccessibleRole::Button);
         assert_eq!(executions.borrow().len(), density as usize + 1);
         assert!(!ui::has_popup(&test.window));
-        ui::click_root(&test.window, "Custom commands", AccessibleRole::Button);
+        ui::click_root(&test.window, "Custom Commands", AccessibleRole::Button);
         test.draw();
         test.window.set_active_pane(1);
         test.draw();

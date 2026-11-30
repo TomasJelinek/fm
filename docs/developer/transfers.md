@@ -261,8 +261,49 @@ gone too); `confirm` takes the round, which saves each folder at most once. The
 finalizer's and the capture's `take_removal_confirmation` and the two capture traits'
 `try_native_move_deferred` hand one over; their defaults hand none over and
 `try_native_move_deferred` defaults to `try_native_move`. The engine counts a change that
-has a confirmation by the confirmation alone. Linux hands none over; its native Move syncs
+has a confirmation by the confirmation alone. Linux hands one over only for a removed file,
+which the engine runs after that file's stage cleanup instead of before it
+(`PendingRemoval::count_around_stage_cleanup` in `move_worker.rs`); its native Move syncs
 its folders itself, as described above.
+
+### Move flushes on Linux
+
+A Move from another volume (or a Move between two mounts of one filesystem, which also
+copies) flushes the disk three times per moved file: twice on the destination's volume,
+as Copy does, and once on the source's. The flushes, in order:
+
+1. The copy's data (`fsync` of the unnamed stage), before its independent readback.
+2. The destination folder, once the copy has its name (`publish_no_replace`). If this
+   flush fails, the publication is `PublishedDurabilityUnconfirmed`, which never
+   authorizes the source's removal: the job asks Skip, Skip all errors or Cancel, and Skip
+   keeps the source.
+3. The source folder, after the source was taken into its private `.midnight-move-*`
+   stage, checked, unlinked there, and the empty stage removed. This flush is the removal's
+   confirmation (`Removal` in `transfer_finalize.rs`): the finalizer reports the removal
+   `Unlinked` with its durability unconfirmed and hands the confirmation over
+   (`take_removal_confirmation`), and the engine runs it right after the capture's stage
+   cleanup, before the next file. If it fails, the removal is unconfirmed: the job counts it
+   and asks Skip, Skip all errors or Cancel, as before.
+
+The capture (creating the stage and renaming the source into it) and the unlink flush
+nothing. They need no flush of their own: the verified copy and its name were saved on the
+other volume before the capture began, so after a crash at any later point the saved copy
+remains, and so does the source, under its name or in its stage, unless its removal had
+reached the disk; and once the
+source folder's flush has saved the stage's removal, the unlink inside the stage cannot be
+undone, because the stage no longer exists. A stage the cleanup cannot remove (another
+program put a file in it, or a granted peer refused its removal) still holds the unlinked
+name: the cleanup flushes the stage instead, and the confirmation counts that flush with
+the source folder's. A confirmation that runs before its stage cleanup, or one a wrapper
+never hands to the engine, leaves the removal unconfirmed, and the stage cleanup then
+flushes the source folder itself, as it does after a restored source.
+
+The capture's and the unlink's own flushes, which flushed the stage twice and the source
+folder once more for every file (six flushes per moved file), were removed for this reason;
+a [measurement](../verification/2026-11-30-move-flushes.md) gives the gain. Per folder, a Move also flushes the parent of each emptied folder it
+removes (`remove_empty_directory`); per job it flushes nothing more. Restoring a source
+after a failure flushes the stage and the source folder, and then the stage cleanup flushes
+the source folder again, as before.
 
 ## Change-time drift (VIEW-05)
 
@@ -658,7 +699,8 @@ and verified. If that removal fails, or the file changed, the item keeps its sou
 the reason. Where the volume grants no oplock (FAT, some shares) the mapped-writer probe is
 left out, as the held handle refuses new writers; a volume without named streams has none
 to lose. On Linux a source is removed on a local filesystem only: ext2/3/4, XFS, Btrfs,
-F2FS or tmpfs, where renames and unlinks commit or fail where they run and read leases are
+tmpfs, or F2FS mounted without `nobarrier`, `fsync_mode=nobarrier` or `checkpoint=disable`
+(`transfer_native_location.rs` reads the mount's options; [F2FS qualification](../verification/2026-11-30-f2fs-move.md)), where renames and unlinks commit or fail where they run and read leases are
 granted (network and FUSE mounts are left out); elsewhere the item fails alone and keeps
 its source, with a reason that suggests Copy. There is never permission weakening or a
 silent fallback.
@@ -685,7 +727,7 @@ contains the selection is never changed, so a write-protected one still stops th
 Move at preparation ([security](../../SECURITY.md)), before anything is copied for the
 item: a permission error that names it ("Permission denied: it cannot be moved out of
 its folder, …"; a read-only mount says so instead) and, like every other transfer
-error, offers Retry, Skip and Skip all of this error type. Skip leaves the item
+error, offers Retry, Skip and Skip all errors of this kind. Skip leaves the item
 in its folder, and a job left with nothing to do ends at once, Failed, with the item's
 error and its skip (`Preparation::is_last_root`). Nothing was copied for it, so there is
 no verified copy to account for. Windows needs nothing here: a folder's read-only
@@ -709,7 +751,7 @@ Optional contracts default to Unsupported:
 | `TransferMoveCapture::restore` | Restore the exact held original without replacing a new original-name winner, using cancellation-independent cleanup. |
 | `take_stage_cleanup` | Transfer exact directory-only authority; remove the empty stage after source owners close. Never recursively delete children. |
 | `TransferMoveCapture::remove_empty_directory` | Revalidate source identity/parent binding and remove only the held ordinary directory after completed children. The kernel must enforce emptiness; this never deletes children. |
-| `take_removal_confirmation` (finalizer; capture for an emptied directory) | After a removal reported `DeletePending`, hand over its `TransferDurabilityConfirmation` once; the engine runs it after dropping every source, capture and finalizer of the entry and counts the removal by its result ([Move durability on Windows](#move-durability-on-windows)). Holds no handle on the removed entry. |
+| `take_removal_confirmation` (finalizer; capture for an emptied directory) | After a removal, hand over its `TransferDurabilityConfirmation` once; the engine runs it after dropping every source, capture and finalizer of the entry (a `DeletePending` removal's before the stage cleanup, an `Unlinked` one's after it) and counts the removal by its result ([Move durability on Windows](#move-durability-on-windows), [Move flushes on Linux](#move-flushes-on-linux)). Holds no handle on the removed entry. |
 | `try_native_move_deferred` (both capture traits) | `try_native_move`, leaving saving the folders a committed rename changed to the returned confirmation, which the engine runs with the job's other pending ones in one round. The default is `try_native_move` with none. |
 
 Only completely successful Published/Replaced copies yield `VerifiedFileProof`.
@@ -994,7 +1036,7 @@ them (a destination that refuses FILE_WRITE_ATTRIBUTES or `futimens`, a file ser
 refuses the call), keeps the copy as it is. The job counts it in
 `CopyProgress::metadata_not_preserved`, adds a note naming it (Copy details) and asks before
 its next step with a `CopyFailure` of `CopyErrorStage::PreservingMetadata`, without
-Retry: **Continue** (`CopyChoice::Skip`) goes on, **Skip all this warning type**
+Retry: **Continue** (`CopyChoice::Skip`) goes on, **Skip all warnings of this kind**
 (`SkipAllErrors`, scoped to the stage alone) goes on without asking again in the job, and
 Cancel job stops. Warnings are never errors: such a job ends Completed, shown as
 "Completed with warnings", with a line that counts them. A cancelled job raises none.
@@ -1634,8 +1676,9 @@ across volumes, `TransferLinkPlan::note`); and "… keeps its relative target �
 leads outside the copied (moved) items; at the destination it points somewhere else or
 nowhere" for a link kept as a link whose relative text, resolved name by name from its
 folder, climbs above the selected item that holds it (for a selected link, above the
-folder it is in; `TransferLinkRepresentation::relative_text_leaves`). Only the text decides,
-never what exists.
+folder it is in; `TransferLinkRepresentation::relative_text_leaves`), and for a Windows
+relative text that starts at a drive's root (`\x`) or names a drive (`C:x`). Only the text
+decides, never what exists.
 
 An item that disappears from the source while a job copies or moves it, or before the job
 reaches it, is reported as "removed from the source while copying" ("…while moving")

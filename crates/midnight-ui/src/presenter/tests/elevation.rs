@@ -459,6 +459,38 @@ fn available_authorization_keeps_the_offer_and_the_concise_denial() {
     assert!(p.notice_can_authorize());
 }
 
+/// A denied folder reached through a link names the link's target before the user
+/// consents, keeps the offer, and ignores a target for another destination.
+#[test]
+fn a_denied_link_names_the_folder_that_authorization_covers() {
+    let (mut p, navigation, path) = denied_notice();
+    let target = path.with_file_name("elsewhere");
+    p.apply(Event::DirectoryElevationTarget {
+        pane: PaneId::Left,
+        navigation,
+        path: path.with_file_name("other"),
+        target: target.clone(),
+    });
+    offer(&mut p, navigation, &path);
+    assert_eq!(
+        p.desktop.notice.clone().unwrap().1,
+        "Access to this folder was denied."
+    );
+    p.apply(Event::DirectoryElevationTarget {
+        pane: PaneId::Left,
+        navigation,
+        path: path.clone(),
+        target: target.clone(),
+    });
+    let body = p.desktop.notice.clone().unwrap().1;
+    assert!(
+        body.contains(&format!("This folder is a link to {}", target.display())),
+        "{body}"
+    );
+    assert!(body.contains("files are not opened"), "{body}");
+    assert!(p.notice_can_authorize(), "the offer stays");
+}
+
 #[test]
 fn unavailable_authorization_states_why_in_the_notice_without_an_offer() {
     let (mut p, navigation, path) = denied_notice();
@@ -786,12 +818,22 @@ fn entering_a_subfolder_of_an_authorized_folder_shows_its_rows_without_a_dialog(
         "{}",
         notice.text
     );
-    assert!(notice.text.contains("Subfolders"), "{}", notice.text);
     assert!(
-        notice.details.contains("cannot be opened"),
+        notice
+            .text
+            .contains("Folders inside it open without asking again"),
         "{}",
-        notice.details
+        notice.text
     );
+    // The details say what the authorization covers and until when, never "for a while".
+    let covered = if cfg!(target_os = "linux") {
+        "the viewers and thumbnails read its files through it"
+    } else {
+        "cannot be opened"
+    };
+    assert!(notice.details.contains(covered), "{}", notice.details);
+    assert!(notice.details.contains("5 minutes"), "{}", notice.details);
+    assert!(!notice.text.contains("for a while"), "{}", notice.text);
     assert!(!p.refresh_if_changed(PaneId::Left, entered, &|_| {
         panic!("a subfolder listed with authorization is re-read automatically")
     }));

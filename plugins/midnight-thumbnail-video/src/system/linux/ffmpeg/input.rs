@@ -28,6 +28,8 @@ struct Bridge<'s> {
     /// The first failed source read. A demuxer may turn it into an end of file, so it is kept
     /// here and reported instead of whatever FFmpeg makes of it.
     error: Option<io::Error>,
+    /// Source bytes read so far, for the playback decode budget.
+    read_bytes: u64,
 }
 
 unsafe extern "C" fn read(opaque: *mut c_void, buffer: *mut u8, length: c_int) -> c_int {
@@ -46,7 +48,10 @@ unsafe extern "C" fn read(opaque: *mut c_void, buffer: *mut u8, length: c_int) -
         }
         match bridge.source.read(buffer) {
             Ok(0) => AVERROR_EOF,
-            Ok(count) => count as c_int,
+            Ok(count) => {
+                bridge.read_bytes += count as u64;
+                count as c_int
+            }
             Err(error) => {
                 bridge.error = Some(error);
                 -5
@@ -133,6 +138,7 @@ impl<'s> Input<'s> {
             source,
             length,
             error: None,
+            read_bytes: 0,
         });
         // SAFETY: each allocation is owned exactly once: by `input` once it exists (its Drop
         // releases the context, the AVIO buffer and context), before that by the error paths.
@@ -383,6 +389,11 @@ impl<'s> Input<'s> {
             ));
         }
         Ok(rotation)
+    }
+
+    /// Source bytes the demuxer has read so far.
+    pub(super) fn read_bytes(&self) -> u64 {
+        self.bridge.read_bytes
     }
 
     /// The next packet into `packet`: 0, AVERROR_EOF or another negative error.

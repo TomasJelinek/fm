@@ -29,7 +29,7 @@ import { Palette } from "std-widgets.slint";
 import { ScrollStrip } from "scroll-strip.slint";
 import { UserMenuBody } from "command-menu.slint";
 import { MainMenuBody } from "main-menu.slint";
-import { Theme } from "theme.slint";
+import { Theme, ThemeLineProbe } from "theme.slint";
 import { AppBranding } from "app-branding.slint";
 export { AppBranding }
 import { Tip, CompactPicker, TooltipPlacement } from "controls.slint";
@@ -361,7 +361,9 @@ export component MainWindow inherits Window {
         + Theme.control-height + 2 * Theme.toolbar-height + Theme.path-height
         + Theme.column-height + Theme.row-height + Theme.status-height + 12px
         + (Theme.touch ? Theme.control-height : 0px)
-        + (root.left-filter-label != "" || root.right-filter-label != "" ? Theme.hint-font + 8px : 0px);
+        // A panel's filter line, as FilePane sizes it.
+        + (root.left-filter-label != "" || root.right-filter-label != ""
+            ? max(Theme.hint-font + 8px, ceil(Theme.text-line * (Theme.hint-font / Theme.font-size) / 1px) * 1px + 4px) : 0px);
     out property <length> effective-minimum-height: 200px;
     out property <bool> compact-window: root.width < 640px || root.height < 360px
         || root.height < root.fixed-layout-height;
@@ -638,6 +640,8 @@ export component MainWindow inherits Window {
     out property <length> command-path-text-left: full-cwd.absolute-position.x;
     out property <length> command-bar-top: command-bar.absolute-position.y;
     out property <length> command-bar-height: command-bar.height;
+    out property <length> command-bar-left: command-bar.absolute-position.x;
+    out property <length> command-bar-border-width: command-bar.border-width;
     out property <length> command-input-left: command-slot.absolute-position.x;
     out property <length> command-input-width: command-slot.width;
     out property <length> command-input-top: command-slot.absolute-position.y;
@@ -860,6 +864,7 @@ export component MainWindow inherits Window {
     }
     changed message-generation => { if root.message-generation != 0 { root.drag-invalidate-targets(); root.open-notice-window(); } }
     changed command-text => { root.command-edited(root.command-text != ""); }
+    ThemeLineProbe {}
     shortcuts := FocusScope {
       min-width: 0px; min-height: 0px;
       preferred-width: 0px; preferred-height: 0px;
@@ -1166,8 +1171,13 @@ export component MainWindow inherits Window {
         }
         command-bar := Rectangle {
             height: root.compact-window ? min(32px, Theme.command-height) : Theme.command-height;
+            // The field sits on the window background, so it rests with `input-border`
+            // (3:1 against that background in every theme) and shows the keyboard with a
+            // 2 px active frame, drawn over its controls below. Geometry never changes,
+            // so no text moves when the focus does.
             background: Theme.secondary-surface; border-radius: 4px;
-            border-width: 1px; border-color: command-input.has-focus ? Theme.active-frame : Theme.frame;
+            border-width: command-input.has-focus ? 2px : 1px;
+            border-color: command-input.has-focus ? Theme.active-frame : Theme.input-border;
             HorizontalLayout {
                 padding-top: 0px; padding-bottom: 0px;
                 padding-left: Theme.touch ? 6px : 4px; padding-right: Theme.touch ? 6px : 4px;
@@ -1315,6 +1325,13 @@ export component MainWindow inherits Window {
                         root.focus-command();
                     }
                 }
+            }
+            // The shell, history and Run controls fill the row and paint their own
+            // frames over the bar's; the focus frame stays whole around all of them.
+            command-focus-frame := Rectangle {
+                visible: command-input.has-focus;
+                border-radius: command-bar.border-radius;
+                border-width: command-bar.border-width; border-color: command-bar.border-color;
             }
         }
         function-bar := FunctionBar {

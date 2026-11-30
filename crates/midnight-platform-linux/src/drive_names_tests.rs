@@ -154,6 +154,12 @@ fn control_characters_and_bytes_that_are_not_utf8_show_escaped() {
         ]),
         ["a\\tb", "raw\\xFF", "raw\\xFE", "line\\nbreak"]
     );
+    // A backslash in a name is escaped too: a name spelled like an escape stays apart
+    // from the byte it spells.
+    assert_eq!(
+        shown(&[(b"/mnt/raw\\xFF", None), (b"/mnt/raw\xff", None)]),
+        ["raw\\\\xFF", "raw\\xFF"]
+    );
 }
 
 #[test]

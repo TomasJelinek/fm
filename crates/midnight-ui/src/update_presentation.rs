@@ -4,7 +4,7 @@
 //! replaces the action callbacks (`check-now`, `download`, `restart`, `skip`) and the
 //! dialog hooks with its own after `install`.
 use crate::{MainWindow, Presenter, UpdateState};
-use midnight_core::Command;
+use midnight_core::{Command, NumberLocale};
 use slint::{ComponentHandle, SharedString};
 use std::{cell::RefCell, rc::Rc};
 
@@ -67,10 +67,30 @@ pub struct UpdateView {
 thread_local! {
     static PAGE_URL: RefCell<String> = const { RefCell::new(String::new()) };
     static OPENINGS: RefCell<u64> = const { RefCell::new(0) };
+    /// The number format the panels last used, for the download's sizes.
+    static NUMBER_LOCALE: RefCell<NumberLocale> = RefCell::new(NumberLocale::default());
+}
+
+/// Formats the download's sizes as the panels do; called whenever the panels refresh.
+pub(crate) fn remember_number_locale(locale: &NumberLocale) {
+    NUMBER_LOCALE.with(|current| {
+        if *current.borrow() != *locale {
+            current.borrow_mut().clone_from(locale);
+        }
+    });
 }
 
 fn mebibytes(bytes: u64) -> String {
-    format!("{:.1} MiB", bytes as f64 / (1024.0 * 1024.0))
+    let tenths = (u128::from(bytes) * 10 + (1 << 19)) >> 20;
+    NUMBER_LOCALE.with(|locale| {
+        let locale = locale.borrow();
+        format!(
+            "{}{}{} MiB",
+            locale.format_u64((tenths / 10) as u64),
+            locale.decimal_separator,
+            tenths % 10
+        )
+    })
 }
 
 fn local_time(seconds: u64) -> String {
@@ -80,6 +100,18 @@ fn local_time(seconds: u64) -> String {
         .and_then(|seconds| chrono::Local.timestamp_opt(seconds, 0).single())
         .map(|time| time.format("%Y-%m-%d %H:%M").to_string())
         .unwrap_or_default()
+}
+
+/// The local calendar date of an RFC 3339 release timestamp; the timestamp's own date
+/// when it does not parse.
+fn local_date(timestamp: &str) -> String {
+    chrono::DateTime::parse_from_rfc3339(timestamp)
+        .map(|time| {
+            time.with_timezone(&chrono::Local)
+                .format("%Y-%m-%d")
+                .to_string()
+        })
+        .unwrap_or_else(|_| timestamp.get(..10).unwrap_or_default().to_owned())
 }
 
 /// Mirrors `view` into the button and the dialog.
@@ -92,7 +124,7 @@ pub fn show_update(window: &MainWindow, view: &UpdateView) {
     state.set_notes_cut(view.notes_cut);
     state.set_preview(view.preview);
     state.set_skipped(view.skipped);
-    state.set_published(view.published.get(..10).unwrap_or_default().into());
+    state.set_published(local_date(&view.published).into());
     state.set_last_checked(view.last_checked.map(local_time).unwrap_or_default().into());
     state.set_message(view.message.as_str().into());
     state.set_blocked(view.blocked.as_str().into());
@@ -214,5 +246,27 @@ pub(crate) fn install(
                 close_update_dialog(&main);
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Download sizes use the panels' decimal and group separators.
+    #[test]
+    fn download_sizes_follow_the_number_locale() {
+        remember_number_locale(&NumberLocale::default());
+        assert_eq!(mebibytes(1536 * 1024), "1.5 MiB");
+        assert_eq!(mebibytes(0), "0.0 MiB");
+        remember_number_locale(&NumberLocale {
+            decimal_separator: ",".into(),
+            group_separator: "\u{a0}".into(),
+            grouping: vec![3],
+            repeat_last_group: true,
+        });
+        assert_eq!(mebibytes(1536 * 1024), "1,5 MiB");
+        assert_eq!(mebibytes(2_000 * 1024 * 1024), "2\u{a0}000,0 MiB");
+        remember_number_locale(&NumberLocale::default());
     }
 }

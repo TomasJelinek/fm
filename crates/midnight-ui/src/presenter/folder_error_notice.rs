@@ -68,15 +68,7 @@ impl Presenter {
         self.desktop.report("Cannot open folder", reason);
         crate::error_presentation::append_path(&mut self.desktop.notice_path, path);
         self.desktop.notice_copy = Some(crate::error_presentation::describe(error));
-        self.desktop.notice_details = format!(
-            "Operation: {}\nError kind: {:?}",
-            error.operation, error.kind
-        );
-        let continuation = crate::error_presentation::folder_details(&error.message, &error.path);
-        if !continuation.is_empty() {
-            self.desktop.notice_details.push('\n');
-            self.desktop.notice_details.push_str(&continuation);
-        }
+        self.desktop.notice_details = folder_notice_details(error);
         let p = &self.panes[pane.index()];
         self.desktop.notice_navigation =
             Some((pane, navigation, p.error_revision, path.to_owned()));
@@ -185,5 +177,57 @@ impl Presenter {
             );
             crate::error_presentation::append_path(&mut self.desktop.notice_path, &path);
         }
+    }
+}
+
+/// The notice's diagnostic lines: those the provider's message carries, with the
+/// operation and the error kind added only when that message does not already name them.
+fn folder_notice_details(error: &FsError) -> String {
+    let carried = crate::error_presentation::folder_details(&error.message, &error.path);
+    let names = |prefix: &str| carried.lines().any(|line| line.starts_with(prefix));
+    let mut lines = Vec::new();
+    if !names("Operation: ") {
+        lines.push(format!("Operation: {}", error.operation));
+    }
+    if !names("Error kind: ") {
+        lines.push(format!("Error kind: {:?}", error.kind));
+    }
+    if !carried.is_empty() {
+        lines.push(carried);
+    }
+    lines.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn details_name_the_operation_and_kind_once() {
+        let path = PathBuf::from("/denied");
+        let native = FsError {
+            operation: "read_directory",
+            message: format!(
+                "read_directory: Permission denied (os error 13) ({})\nNative path: {:?}\nError kind: PermissionDenied",
+                path.display(),
+                path
+            ),
+            path: path.clone(),
+            kind: std::io::ErrorKind::PermissionDenied,
+        };
+        assert_eq!(
+            folder_notice_details(&native),
+            "Operation: read_directory\nError kind: PermissionDenied"
+        );
+        let plain = FsError {
+            operation: "list",
+            message: "The provider refused it.".into(),
+            path,
+            kind: std::io::ErrorKind::PermissionDenied,
+        };
+        assert_eq!(
+            folder_notice_details(&plain),
+            "Operation: list\nError kind: PermissionDenied"
+        );
     }
 }

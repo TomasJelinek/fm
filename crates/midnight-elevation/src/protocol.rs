@@ -2,9 +2,12 @@
 //! text. The first request names the folder the user authorized; while the helper's replies
 //! say that the session continues, later requests name that folder or a folder inside it.
 //!
-//! A session is of one kind, set by its first request: a listing session (`List`) only lists,
-//! and a change session (`Change`, Linux only) only renames and deletes items in folders that
-//! it covers (`Rename`, `Delete`).
+//! A session is of one kind, set by its first request: a listing session (`List`) lists and,
+//! on Linux, opens files it covers for reading (`Open`); a change session (`Change`, Linux
+//! only) only renames and deletes items in folders that it covers (`Rename`, `Delete`).
+//!
+//! A successful `Open` reply is followed by one byte that carries the opened, read-only
+//! descriptor (`SCM_RIGHTS`); the helper never reads the file itself.
 use std::{
     io::{self, Cursor, Read, Write},
     time::Duration,
@@ -45,6 +48,9 @@ pub(crate) enum Request {
     },
     /// In `folder`, delete the item `name` permanently, a folder with everything in it.
     Delete { folder: Vec<u8>, name: Vec<u8> },
+    /// Open this regular file (native code units of an absolute path) for reading and hand
+    /// the requester its descriptor (a listing session only, Linux).
+    Open(Vec<u8>),
 }
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct WireEntry {
@@ -184,6 +190,10 @@ pub(crate) fn write_request(out: &mut impl Write, request: &Request) -> io::Resu
             bytes(&mut data, folder, MAX_PATH)?;
             bytes(&mut data, name, MAX_NAME)?;
         }
+        Request::Open(path) => {
+            data.push(5);
+            bytes(&mut data, path, MAX_PATH)?;
+        }
     }
     frame(out, &data)
 }
@@ -202,6 +212,7 @@ pub(crate) fn read_request(input: &mut impl Read) -> io::Result<Request> {
             folder: read_bytes(&mut data, MAX_PATH)?,
             name: read_bytes(&mut data, MAX_NAME)?,
         },
+        5 => Request::Open(read_bytes(&mut data, MAX_PATH)?),
         _ => return Err(invalid("Unknown elevated listing request")),
     };
     done(&data)?;
@@ -346,6 +357,7 @@ mod tests {
                 folder: b"root".to_vec(),
                 name: b"child".to_vec(),
             },
+            Request::Open(b"root/child/file".to_vec()),
             Request::Close,
         ];
         let mut wire = Vec::new();
@@ -408,7 +420,7 @@ mod tests {
         // A change request without its names, and a name longer than names may be.
         let long_name = [&[4u8, 1, 0, 0, 0, b'/', 0x01, 0x10, 0, 0][..], &[0; 4097]].concat();
         for payload in [
-            &[5u8][..],
+            &[6u8][..],
             &[1, 0],
             &[0, 0xff, 0xff, 0xff, 0x7f],
             &[3, 1, 0, 0, 0, b'/'],

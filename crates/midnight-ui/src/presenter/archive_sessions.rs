@@ -38,16 +38,23 @@ impl Presenter {
     /// The session that the next archive that `pane` opens from a native file replaces:
     /// the one the user just closed for it (`replace_next`), else the one its tab holds,
     /// or else the one it let go of last, unless the other panel, a tab or a viewer holds
-    /// it too. Asking consumes the session let go of and the closed one.
-    pub(super) fn replaceable_session(&mut self, pane: PaneId) -> Option<u64> {
-        let released = self.archive_sessions.released[pane.index()].take();
-        if let Some(closed) = self.archive_sessions.closed.take() {
+    /// it too. Asking changes nothing: a navigation the queue accepted consumes them
+    /// (`replacement_sent`), and a refused one leaves them for the next attempt.
+    pub(super) fn replaceable_session(&self, pane: PaneId) -> Option<u64> {
+        if let Some(closed) = self.archive_sessions.closed {
             return Some(closed);
         }
         self.panes[pane.index()]
             .archive_native_session()
-            .or(released)
+            .or(self.archive_sessions.released[pane.index()])
             .filter(|session| !self.archive_session_shared(pane, *session))
+    }
+
+    /// `pane` sent the navigation that opens a new archive session: the session it let go
+    /// of and the one the user closed are answered.
+    pub(super) fn replacement_sent(&mut self, pane: PaneId) {
+        self.archive_sessions.released[pane.index()] = None;
+        self.archive_sessions.closed = None;
     }
 
     /// The sessions that open viewers hold, one entry per viewer and session.

@@ -2018,7 +2018,18 @@ fn a_new_font_with_the_same_line_height_paints_every_strip_again() {
     worker.position_context(&output);
     worker.reflow(&output);
     let after = strips(&paint(&mut worker, &output));
-    assert_eq!(rows(&worker), rows_before, "the new font moved the rows");
+    // Row tops are sums of f32 line heights; another font's metrics may round them by a
+    // ten-thousandth of a pixel, which moves nothing on screen.
+    let moved = |rows: Vec<(usize, f32)>| -> Vec<(usize, i64)> {
+        rows.into_iter()
+            .map(|(byte, top)| (byte, (f64::from(top) * 1000.0).round() as i64))
+            .collect()
+    };
+    assert_eq!(
+        moved(rows(&worker)),
+        moved(rows_before),
+        "the new font moved the rows"
+    );
     assert!(!before.is_empty(), "no strips");
     assert_eq!(
         after.iter().map(|(top, _)| *top).collect::<Vec<_>>(),

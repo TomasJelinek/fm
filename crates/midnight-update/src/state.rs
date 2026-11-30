@@ -43,7 +43,7 @@ impl StateStore {
 
     pub fn save(&self, state: &CheckState) {
         if let Some(folder) = self.path.parent()
-            && fs::create_dir_all(folder).is_ok()
+            && crate::platform::create_folders(folder, crate::PRIVATE_FOLDER).is_ok()
         {
             let _ = write_json(&self.path, state);
         }

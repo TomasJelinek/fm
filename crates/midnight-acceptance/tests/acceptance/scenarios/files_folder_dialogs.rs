@@ -20,13 +20,7 @@ pub fn folder_dialogs(context: &mut Context) -> Result<(), String> {
     let original = "Výkres.rev.2";
     let renamed = "Návrh.2026";
     for (key, title, field, action, name) in [
-        (
-            Key::F7,
-            "Create directory",
-            "Directory name",
-            "Create",
-            original,
-        ),
+        (Key::F7, "Create folder", "Folder name", "Create", original),
         (Key::F2, "Rename folder", "New name", "Rename", renamed),
     ] {
         for (width, height, size) in [(1024, 720, "desktop"), (420, 320, "compact")] {

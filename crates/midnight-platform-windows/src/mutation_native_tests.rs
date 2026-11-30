@@ -641,3 +641,27 @@ fn zero_extended_file_id_is_unavailable_even_when_the_smb_query_succeeds() {
     assert_eq!(identity.volume, 57);
     assert_eq!(identity.id, information.FileId.Identifier);
 }
+
+/// An exact-name probe (a case-only rename in a huge folder) says which check stopped;
+/// the metadata snapshot and deletion keep their own messages.
+#[test]
+fn an_exact_name_probe_names_its_own_budget_and_cancellation() {
+    let wide = Limits::wide(1, 1);
+    let snapshot = Limits {
+        snapshot: true,
+        ..wide
+    };
+    assert!(listing_over_budget(true).contains("exactly this name"));
+    assert_eq!(
+        listing_over_budget(false),
+        "metadata directory snapshot exceeds its resource budget"
+    );
+    for limits in [wide, snapshot] {
+        assert!(listing_cancelled(limits, true).contains("exactly this name"));
+    }
+    assert_eq!(
+        listing_cancelled(snapshot, false),
+        "metadata listing cancelled"
+    );
+    assert_eq!(listing_cancelled(wide, false), "deletion cancelled");
+}

@@ -38,7 +38,7 @@ export component UserCommandForm inherits VerticalLayout {
         Text { row: 0; col: 0; text: "Execution"; color: Theme.text; font-size: Theme.font-size; vertical-alignment: center; }
         HintedComboBox { model: ["Run directly", "Run in terminal", "Separator"]; current-index <=> UserCommandSettingsView.draft.kind;
             row: root.narrow ? 1 : 0; col: root.narrow ? 0 : 1; min-width: 0px; horizontal-stretch: 1;
-            accessible-label: "Custom Command type"; hint: "Run a program with separate arguments, write a terminal script, or add a non-executable separator.";
+            accessible-label: "Custom Command execution"; hint: "Run a program with separate arguments, write a terminal script, or add a non-executable separator.";
             selected(value) => { root.edited(); } }
         // On the type picker's centre beside it.
         if UserCommandSettingsView.draft.kind != 2 : VerticalLayout {
@@ -121,7 +121,8 @@ export component UserCommandForm inherits VerticalLayout {
             alignment: start;
             HintedActionButton { text: "Required captured values";
                 fallback-icon: root.show-variables ? FallbackIcons.chevron-down : FallbackIcons.chevron-right;
-                accessible-label: "Required terminal values"; compact: true;
+                accessible-label: "Required captured values"; compact: true;
+                accessible-expandable: true; accessible-expanded: root.show-variables;
                 hint: "Review which captured values the script requires. Inserting a value declares it automatically.";
                 clicked => { root.show-variables = !root.show-variables; } }
         }
@@ -156,7 +157,7 @@ export component UserCommandForm inherits VerticalLayout {
     }
     if UserCommandSettingsView.draft.kind != 2 : VerticalLayout {
         spacing: 6px; alignment: start;
-    Text { text: "Initial directory"; color: Theme.text; font-size: Theme.font-size; }
+    Text { text: "Working folder"; color: Theme.text; font-size: Theme.font-size; }
     GridLayout {
         spacing: 6px;
         HintedLineEdit { text <=> UserCommandSettingsView.draft.working-directory; accessible-label: "Working folder";
@@ -166,12 +167,14 @@ export component UserCommandForm inherits VerticalLayout {
         HorizontalLayout {
             row: root.narrow ? 1 : 0; col: root.narrow ? 0 : 1;
             spacing: 6px; alignment: start; cross-axis-alignment: center;
-            working-directory-browse := ActionButton { text: "Browse…"; accessible-label: "Browse working directory"; compact: true;
-                height: self.min-height; vertical-padding: root.narrow ? 3px : 5px;
+            working-directory-browse := ActionButton { text: "Browse…"; accessible-label: "Browse working folder"; compact: true;
+                // One control height in the narrow form (the control height holds the
+                // caption's line), so that it fits a small window's scrolled page.
+                height: self.min-height; vertical-padding: root.narrow ? 0px : 5px;
                 enabled: !UserCommandSettingsView.busy; clicked => { UserCommandSettingsView.browse(1); } }
             CompactPicker {
                 label: root.narrow ? "" : "Variables";
-                accessible-name: "Working directory variables";
+                accessible-name: "Working folder variables";
                 model: ["Active folder", "Other folder"];
                 context: UserCommandSettingsView.token;
                 width: root.narrow ? max(32px, Theme.control-height) : self.compact-width;
@@ -179,7 +182,7 @@ export component UserCommandForm inherits VerticalLayout {
                 height: working-directory-browse.min-height; horizontal-stretch: 0;
                 popup-width: 160px; fit-popup-to-content: true; fill-available-height: true; show-row-icons: false;
                 enabled: !UserCommandSettingsView.busy;
-                hint: "Replace the initial directory with the captured active or other folder.";
+                hint: "Replace the working folder with the captured active or other folder.";
                 selected(index) => { if UserCommandSettingsView.insert-variable(UserCommandSettingsView.token, UserCommandSettingsView.draft, 0, index) { root.edited(); } }
             }
         }
@@ -193,6 +196,7 @@ export component UserCommandForm inherits VerticalLayout {
         HintedActionButton { text: "Toolbar appearance";
             fallback-icon: root.show-appearance ? FallbackIcons.chevron-down : FallbackIcons.chevron-right;
             accessible-label: "Toolbar appearance"; compact: true;
+            accessible-expandable: true; accessible-expanded: root.show-appearance;
             hint: "Optional toolbar label and icon. Leave the label empty for an icon-only button.";
             clicked => { root.show-appearance = !root.show-appearance; } }
     }

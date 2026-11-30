@@ -1098,17 +1098,22 @@ fn recovery_of(owner: &Owned, state: &api::RenameState) -> Option<RecoveryBatch>
 
 /// Generic wrong-variant cleanup can disclose a prepared handle before a Rename
 /// adapter exists. Its complete private owner is retained if close is unconfirmed.
-pub(crate) fn close_unexpected(provider: &NativeProvider, handle: u64) {
+/// Returns whether the handle was closed; `false` when its owner is retained.
+pub(crate) fn close_unexpected(provider: &NativeProvider, handle: u64) -> bool {
     if handle == 0 {
-        return;
+        return true;
     }
     let resource = Resource::new(provider, Path::new(""));
     lock(&resource.owned().resources).handles.push(Handle {
         value: handle,
         closed: false,
     });
-    let _ = core::RenameResource::finish(&resource);
+    let closed = matches!(
+        core::RenameResource::finish(&resource),
+        core::RenameFinish::Closed
+    );
     drop(resource);
+    closed
 }
 
 #[cfg(test)]

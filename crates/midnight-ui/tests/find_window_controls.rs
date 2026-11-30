@@ -108,7 +108,7 @@ fn filename_history_button_is_a_square_beside_the_field_and_opens_its_list() {
             560,
             &format!("find-mask-history-empty-{name}"),
         );
-        let button = item(&native, AccessibleRole::Button, "Filename mask history");
+        let button = item(&native, AccessibleRole::Button, "Recent file name masks");
         assert!(!enabled(&button), "{name}: enabled without a history");
     }
     window.set_mask_history(slint::ModelRc::new(VecModel::from(vec![
@@ -120,7 +120,7 @@ fn filename_history_button_is_a_square_beside_the_field_and_opens_its_list() {
         modeless::draw(&native, 780, 560, &format!("find-mask-history-{name}"));
     }
     let field = item(&native, AccessibleRole::TextInput, "File name masks");
-    let button = item(&native, AccessibleRole::Button, "Filename mask history");
+    let button = item(&native, AccessibleRole::Button, "Recent file name masks");
     assert!(enabled(&button));
     let (field_size, size) = (field.geometry().size, button.geometry().size);
     assert!(
@@ -135,13 +135,13 @@ fn filename_history_button_is_a_square_beside_the_field_and_opens_its_list() {
         (field_at.y - at.y).abs() <= 0.5 && at.x > field_at.x + field_size.width,
         "not beside the field: {at:?} {size:?}, field {field_at:?} {field_size:?}"
     );
-    modeless::click_item(&native, &button, "Filename mask history");
+    modeless::click_item(&native, &button, "Recent file name masks");
     modeless::draw(&native, 780, 560, "find-mask-history-open-dark");
     popup_item(&native, AccessibleRole::Button, "*.txt");
     key(&native, Key::Escape.into());
     window.set_running(true);
     modeless::layout(&native, 780, 560);
-    let button = item(&native, AccessibleRole::Button, "Filename mask history");
+    let button = item(&native, AccessibleRole::Button, "Recent file name masks");
     assert!(!enabled(&button), "enabled while a search runs");
     window.hide().unwrap();
 }

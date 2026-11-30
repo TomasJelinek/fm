@@ -301,3 +301,39 @@ fn listings_carry_the_reasons_and_encryption_of_protocol_four_nodes() {
     assert!(nodes[1].unreadable_reason().contains("Implode"));
     assert!(nodes[2].access.contains_encrypted && nodes[2].needs_password());
 }
+
+/// An unlock or a listing that waits for the channel while another exchange of the mount
+/// holds it (a long Copy) ends as soon as it is cancelled, and sends nothing: an already
+/// cancelled request must not reach the shared worker, whose cancel grace could stop it.
+#[test]
+fn a_cancelled_request_waiting_for_the_channel_ends_without_sending() {
+    let fixture = Fixture::new(Protocol::V4, Vec::new());
+    for listing in [false, true] {
+        let cancel = Cancellation::default();
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            let held = fixture.mount.channel.lock().unwrap();
+            scope.spawn(|| {
+                let result = if listing {
+                    fixture.mount.list(1, &cancel).map(drop)
+                } else {
+                    fixture.mount.unlock(&password(), &cancel).map(drop)
+                };
+                done.send(result).unwrap();
+            });
+            std::thread::sleep(CHANNEL_WAIT_POLL * 5);
+            cancel.cancel();
+            let result = finished.recv_timeout(Duration::from_secs(10));
+            drop(held);
+            let error = result
+                .expect("the cancelled request still waits for the channel")
+                .unwrap_err();
+            assert_eq!(error.kind, io::ErrorKind::Interrupted, "{listing}: {error}");
+        });
+    }
+    assert!(fixture.sent().is_empty(), "{:?}", fixture.sent());
+    assert!(
+        !fixture.stopped(),
+        "a cancelled waiting request stopped the worker"
+    );
+}

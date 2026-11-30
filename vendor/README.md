@@ -232,9 +232,9 @@ source, Slint's FemtoVG renderer crate.
   platform. The local manifest marker keeps the crate in license inventories and release
   notices; it is the only manifest change.
 
-**What changed.** Both source changes are in `wgpu.rs`, marked "Midnight Explorer patch",
-with the dated modification notice in the file header that GPL-3.0 section 5 asks for. The
-first is a present-mode hook; the second follows below.
+**What changed.** Two source changes are in `wgpu.rs` and one in `itemrenderer.rs`, each
+marked "Midnight Explorer patch", with the dated modification notice in the file header
+that GPL-3.0 section 5 asks for. The first is a present-mode hook; the others follow below.
 - Upstream configures every window surface with `AutoVsync` (FIFO). The patch adds
   `set_present_mode_selector`, a process-wide function that chooses a surface's present
   mode from the modes the surface offers.
@@ -259,3 +259,12 @@ event, and Windows sends a new viewer window two of them with its unchanged size
 reconfigured the DX12 swap chain and blocked the UI thread for 30–45 ms. A lost or outdated
 surface is still reconfigured when its next frame begins, as upstream does
 ([viewer startup](../docs/verification/2026-11-26-viewer-startup.md)).
+
+**Third change (30 November 2026).** `itemrenderer.rs` draws a clip with rounded corners
+(`clip: true` with a `border-radius`) by rendering its children into a layer texture and
+filling the rounded shape with it. Upstream blits that texture at the item's position as it
+is; at a fractional device position (GNOME fractional scaling, centred layouts) the texture
+is resampled, so every text and icon inside it is blurred (seen in the installation notice
+and error notices). `visit_clip` now aligns the layer's origin to the device pixel grid with
+the adapter's own `pixel_align_origin`, as upstream already does for opacity layers in
+`render_and_blend_layer`; the shape moves with it by less than half a pixel.

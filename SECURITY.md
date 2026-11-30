@@ -414,7 +414,11 @@ any other item are never changed. On Windows a folder's read-only
 attribute does not stop entries from leaving it, so nothing is changed there. A
 prepared Move source is rechecked by identity, size and modified time before each
 attempt; its permissions and change time may differ, because the user may fix them
-to retry.
+to retry. Rename takes a selected folder through a private staging folder beside it,
+so it moves the folder into another folder too: a selected folder the user owns that
+lacks owner write gets it the same way, through a descriptor opened beneath its folder
+without following links, for that Rename only, and its own mode back when the Rename
+returns; a failure to set it back is reported with the folder's new name.
 
 The Windows Shell recycle API remains path-based inside its native call; a
 concurrent namespace substitution there cannot be excluded. Linux private staging
@@ -474,9 +478,12 @@ inspected as possibly holding the item; neither is described as unneeded.
   re-reads it only on Refresh, through the session while it lasts, otherwise with
   ordinary rights, which while still denied offers the retry again (another receipt,
   another explicit action); a denied re-read never moves the panel to another
-  folder. The helper loads no plugins, changes no
-  ACLs, stores no passwords, and grants no file mutation or content-read authority
-  to the host. Native operation capture/revalidation remains unelevated. It runs
+  folder. Background presence probes of the folders that such a listing shows use the
+  pane's live session too, and never prompt. The helper loads no plugins, changes no
+  ACLs, stores no passwords, and grants no file mutation authority to the host; on Linux
+  it grants read-only content access to files inside the authorized folder for the host's
+  viewers and thumbnails ([content reads](#authorized-content-reads)). Native operation
+  capture/revalidation otherwise remains unelevated. It runs
   only from an installation that standard users cannot change; see
   [the directory authorization helper](#directory-authorization-helper).
   Explicit navigation into a symbolic
@@ -511,7 +518,7 @@ inspected as possibly holding the item; neither is described as unneeded.
   execute bits are classified using at most four bytes from a nonblocking regular
   descriptor, with identity/revision checks before and after reading: ELF programs
   run directly; shebang scripts and `.sh` files run in an ordinary-user terminal.
-  A fixed wrapper invokes the script's raw path as one positional argument, never
+  A fixed wrapper invokes the script's raw path, received as data, never
   filename-derived shell source, then opens the configured interactive shell.
   Legacy executable `.sh` files without a shebang use the normal POSIX command
   fallback. Unknown document types retain associations even if a mount supplies
@@ -552,6 +559,29 @@ inspected as possibly holding the item; neither is described as unneeded.
   `/bin/sudo`, never from `PATH`) as an argument vector in that folder, and sudo asks
   for the password in that terminal; without sudo nothing starts.
   No terminal is started by selection, navigation, icons or path insertion.
+- Linux terminals (a shell, a submitted command, an executable script, a Custom Command
+  run in a terminal or its Console window) receive only the terminal's fixed options,
+  sudo's path for a root shell and `/bin/sh` with two paths of ASCII letters, digits,
+  `/`, `.`, `_` and `-`, because some terminals rewrite their command's arguments
+  (Ptyxis expands `$NAME` and `${NAME}` in each). The first is a constant wrapper script, never composed
+  from user data; the second is a request file holding the shell's path, the submitted
+  command, the script's path or the program and its arguments, every byte as an octal
+  escape that the wrapper decodes with `printf` into variables, never into source. Only
+  a submitted command is then evaluated, as before. Both files are in
+  `$XDG_RUNTIME_DIR/midnight-explorer/terminal`, whose two folders are created mode 0700,
+  opened without following links and refused when not owned by the account or open to
+  others; the runtime folder must be the account's and not writable by others. The
+  wrapper (mode 0600, its name carrying a hash of its content) is rewritten through a
+  new file and a rename only when missing or different, so a running shell keeps reading
+  the copy it opened. Each request is created new (exclusive, mode 0600) for one launch;
+  the wrapper deletes it as soon as it has read it, a shell or Custom Command launch
+  whose terminal fails to start deletes it at once, and each launch deletes requests
+  older than 30 minutes (any other terminal that never started, or sudo's password
+  prompt abandoned). A root shell's wrapper
+  reads the account's request as root; it trusts that account, as running sudo from the
+  account's own shell does. Without a usable runtime folder (unset, or a path with other
+  characters) the wrapper and its data are passed as arguments, which a rewriting
+  terminal can change.
   Native Properties is also an explicit host-UI action. Unsupported native
   properties fall back to read-only metadata rather than opening/executing files.
   On Linux that summary reads the entry itself without following a final link
@@ -760,8 +790,12 @@ more privileged identity: Administrator through UAC (`ShellExecuteExW` with the
 `/usr/bin/pkexec --disable-internal-agent` and the desktop polkit agent. The host
 therefore takes the helper only from beside its installed executable, and only from a
 location that no other account can change; the plugin trust policy does not decide this.
-Which accounts may change it depends on whether the executable records the helper's
-digest:
+An AppImage ships no helper: its files are on a temporary FUSE mount that root does not
+own. When the AppImage runtime's `APPIMAGE` and `APPDIR` are set and the executable lies
+inside `APPDIR`, the retry is refused before any file is checked, with a reason that
+points to the .deb, .rpm or `/opt` installation; the variables can only cause this
+refusal, never make a location trusted. Which accounts may change the helper depends on
+whether the executable records the helper's digest:
 
 - **With the digest** (the SHA-256 of `midnight-elevated-listing` that `build.rs` records
   in `midnight-explorer` when `MIDNIGHT_ELEVATED_LISTING` names the helper of the same
@@ -817,8 +851,14 @@ is a root-owned executable. Only when they pass does the Cannot open folder mess
 that the operating system will ask and offer **Retry with authorization**. Otherwise
 (no helper beside the executable, as in per-user deployments without it, an altered
 helper, a refused location, no trusted pkexec) the message offers no retry and states
-why, with the refused file and reason in its details. Whether a polkit agent runs is
-known only when pkexec is asked. The retry itself runs every check again.
+why, with the refused file and reason in its details. On Linux a helper or folder that is
+refused only because its group or other users may write to it (typically created under a
+umask of 0002) names the command that removes that permission (`chmod go-w '<folder>'`,
+with `sudo` for a root-owned one); that answer is not remembered, so the retry is offered
+as soon as the user has run it. Whether a polkit agent runs is known only when pkexec is
+asked. The retry itself runs every check again. The updater and the profile copy create
+their folders with explicit modes (0755 for installed folders, 0700 for private work
+folders) whatever the umask.
 
 <a id="residual-risk-of-per-user-installations"></a>
 **Residual risk of per-user installations.** With the digest, code already running as
@@ -854,7 +894,9 @@ verifies its original parent PID/UID, `/proc` creation time and `PKEXEC_UID`. Th
 only rejects a stale or foreign helper and authenticates nothing.
 
 The helper lists directories from enumeration metadata through the handle it opened,
-without opening any entry and without reading any file; Windows classifies links from
+without opening any entry and without reading any file (on Linux a listing session also
+opens files for the host on request, see [content reads](#authorized-content-reads), but
+never reads them itself); Windows classifies links from
 their own attributes and reparse tags, and Linux follows a symbolic link only with `stat`
 to classify a directory link. Frames are bounded (64 MiB, 250,000 entries, 256 KiB
 names, 16 KiB errors) per reply, and truncation is an error. Both ends wait on I/O
@@ -902,11 +944,16 @@ for a bounded time, not one listing ([session record](docs/verification/2026-11-
   authorized folder* and for which it offers that folder's own retry. Links whose target
   stays inside the root lead to subfolders, as navigation does.
 - **What the user consents to.** Listing names and metadata of the retried folder and of
-  the folders below it on its volume, from this pane, for at most 30 minutes. Not reading,
-  opening, copying or changing any file (viewers, copies and folder sizes still run with
-  the user's own rights and stay denied), not other folders, not other panes' sessions.
-  The host still lists every folder with its own rights first and uses the session only
-  for a denied one, so readable folders keep their ordinary watch and actions. The prompt
+  the folders below it on its volume, from this pane, for at most 30 minutes, as a `sudo`
+  session in a terminal would: entering subfolders, Refresh and the subfolder marks
+  (folder presence probes) of the rows it shows. On Linux also reading the content of
+  regular files below it, read-only, for the host's viewers and thumbnails, from either
+  pane while the session lives ([content reads](#authorized-content-reads)). Not copying
+  or changing any file (copies, Properties, checksums and folder sizes still run with the
+  user's own rights and stay denied; so do viewers and thumbnails on Windows), not other
+  folders. The host still lists and reads every folder and file with its own rights first
+  and uses the session only for a denied one, so readable folders keep their ordinary
+  watch and actions. The prompt
   itself names the helper, not the folder; the folder is the one whose **Cannot open
   folder** message offered the retry.
 - **Residual risks.** Code that already runs as the user can drive a live session through
@@ -923,6 +970,66 @@ for a bounded time, not one listing ([session record](docs/verification/2026-11-
   compares names exactly; a typed spelling in another letter case is outside by name and
   asks with ordinary rights and then for its own consent.
 
+<a id="authorized-content-reads"></a>
+**Content reads (Linux).** After its first listing a listing session also serves `Open`
+requests (`crates/midnight-elevation/src/helper.rs` `Session::open_file`,
+`crates/midnight-elevation/src/linux_listing.rs` `open_file_in`;
+`crates/midnight-explorer/src/elevated_content_linux.rs`):
+
+- **When.** Only after the host's own capture of a file failed and the kernel's access
+  check says that this process may not read it (`midnight_elevation::read_denied`; a
+  missing file, an I/O error or a refused admission stands), and only when a live listing
+  session of either pane covers the file by name (`ElevatedReads::covers`); nothing
+  prompts. Folder presence probes likewise use the session only after a permission denial.
+  A change session, a session's first request and a helper that does not know the
+  requesting account (`PKEXEC_UID`) never open a file.
+- **The consent names the folder, not a link's target.** The session's folder is opened
+  following links, as navigation does, so a folder the user names may be a link (to `/root`
+  or `/proc/1/root`, say) whose target the consent would then cover. A session whose
+  folder's resolved location differs from the path the host requested opens no file
+  (listings keep working); before the user consents, the **Cannot open folder** notice
+  names the target when this process can resolve the link (`Event::DirectoryElevationTarget`).
+- **Containment.** The requester checks the name, the helper checks it again
+  (`within_by_name`, the root itself excluded), opens the file's folder (following links
+  as navigation does) and compares that folder's location (`/proc/self/fd` path and
+  `mnt_id`) with the root's, exactly as for listings. It opens the file itself by its plain
+  name relative to that folder as a path only and without following a link
+  (`O_PATH | O_NOFOLLOW`, which never opens a FIFO or device and reads nothing): links and
+  anything but a regular file are refused.
+- **Files the requesting account could have planted are refused.** The folder belongs to
+  that account; its group or other users may add entries (mode `022`, a sticky folder
+  included), or its access ACL grants write to that account or to any group; or the file
+  has more than one name and another owner than its folder (a hard link made elsewhere).
+  Otherwise a user who can move or (with `fs.protected_hardlinks=0`) hard-link a file into
+  a folder of the authorized tree could read any file as root.
+- **Hand-over.** Only then is that very descriptor reopened read-only (`O_RDONLY`, with
+  `O_NOATIME` so that reading leaves the file's access time alone, through
+  `/proc/self/fd`) and its device and inode checked again. The reply is followed by one
+  byte that carries the descriptor (`SCM_RIGHTS`) over the same identity-bound socket; the
+  helper then closes its copy and never reads the file. The requester accepts exactly one
+  descriptor (anything else is closed and the session ends), with `MSG_CMSG_CLOEXEC`, and
+  only a regular file open read-only (`F_GETFL`). A cancelled viewer or thumbnail cancels
+  its request (`Cancellation::observing`), so a stalled path walk ends the session after
+  the cancellation grace instead of holding it for the whole request deadline.
+- **No privilege for plugins, nothing kept.** The host reads the descriptor itself and
+  serves the content through the ordinary bounded reader of a provider source
+  (`CapturedFile::from_source`, as archive members are served): plugins and thumbnail
+  workers get bytes, never the descriptor, a path or root permission. Each read validates
+  the file's identity, length and modification time before and after it. The source is not
+  persistable (`ContentSource::persistable`): its thumbnails are neither looked up in nor
+  written to the persistent thumbnail cache, so no derived pixels outlive the session.
+  Copy, Properties, checksums, folder sizes, comparisons and editors do not use it.
+- **Residual risks.** A read-only descriptor opened by root lets this process read that
+  one file; it cannot write it, and reopening it through `/proc` is checked against the
+  user's own rights. Code that already runs as the user can drive a live session to read
+  any eligible file below the authorized folder until the session ends (as it could drive
+  its listings); such code could equally ask for its own consent. The planting checks look
+  at the file's own folder only: a folder of the tree that the requesting account may
+  change can still receive a whole folder that root owns from a place where that account
+  could rename it (both places must let it), whose files are then read. Group membership is
+  not looked up, so any group-writable folder is refused. Windows sessions do not open
+  files.
+
 <a id="changes-with-root-permission"></a>
 ### Changes with root permission (Linux)
 
@@ -935,11 +1042,16 @@ instead of a listing session (`crates/midnight-engine/src/elevated_changes.rs`,
   a permission error (not for a missing item, an existing name or a refusal of the
   authorized folder's boundary), and only where the availability checks above pass.
   The system's polkit prompt is the question; dismissing it ends the attempt, and the
-  failure says that root permission was not given. A job asks at most once per folder:
-  the session serves its later denials in that folder and the folders inside it, and
-  after a prompt that was dismissed or failed the job does not ask again. A Delete to
-  the **Trash** never asks: root cannot put the item into the user's Trash, so the
-  failure points to Shift+Delete instead. Windows has no change sessions.
+  failure says that root permission was not given. The session serves the job's later
+  denials in that folder and the folders inside it while it lives; a denial after it
+  expired (5 minutes idle, 30 minutes in all) asks again. After a prompt that was
+  dismissed or failed the job does not ask again. Once the user skipped a failure inside
+  a Delete target, a later denial inside that target does not ask either: it is offered
+  Retry, Skip and Cancel as usual, because deleting the rest of the target as root would
+  delete what the user chose to keep (`skipped_inside` in
+  `crates/midnight-engine/src/operation_delete.rs`). A Delete to the **Trash** never asks:
+  root cannot put the item into the user's Trash, so the failure points to Shift+Delete
+  instead. Windows has no change sessions.
 - **What the user consents to.** Renaming or deleting, as root, the items that this job
   was confirmed for in the folder whose change was denied and the folders below it on
   its mount, for at most the session's lifetime (5 minutes idle, 30 minutes in all, and
@@ -959,8 +1071,9 @@ instead of a listing session (`crates/midnight-engine/src/elevated_changes.rs`,
   special file with `unlinkat`; a folder by opening it without following links
   (`O_NOFOLLOW`), checking that it is still the folder it examined (device and inode),
   removing its entries depth first through those descriptors and then the folder
-  (`AT_REMOVEDIR`). It never follows a link, stops at a folder of another filesystem (a
-  mount point, which it neither enters nor removes) and at 512 nested levels, and keeps
+  (`AT_REMOVEDIR`). It never follows a link, stops at a mount point (a folder of another
+  filesystem, or of another mount of the same one such as a bind mount, told apart by its
+  mount ID; it neither enters nor removes it) and at 512 nested levels, and keeps
   everything it had not removed when it stops, fails or is cancelled.
 - **Residual risks.** The engine names items by path: it does not hand the helper the
   identity the job confirmed, so an item that someone replaced at that path between the
@@ -1161,7 +1274,17 @@ it is removed again and Copy fails. Creation requires a protected parent:
 owned by the user or root, and either sticky or not writable by other users. Group
 write is accepted only for the user's private group: the effective group, named
 after the user in `/etc/group`, with no other member and no other `/etc/passwd`
-account using it as its primary group, and only while the folder has no POSIX
+account using it as its primary group. An account that `/etc/passwd` does not list (a
+directory-service account: Entra ID, LDAP, SSSD) is looked up through the system's
+account database (NSS, as `id` does): its group is private when it is the account's
+primary group, named after the account, with no other member there or in `/etc/group`,
+and no `/etc/passwd` account uses it as its primary group or has the account's name
+(which would make that account a member wherever the name is listed). Other
+directory-service accounts that share the group as their primary group cannot be listed
+and are not seen. This applies to Copy, Move,
+Rename and the stored Custom Command icon artwork; the HTML viewer's AppArmor profile
+installer keeps the local-files rule. The
+group write is accepted only while the folder has no POSIX
 access ACL (with one, the group permission bits are the ACL mask, which can let
 named users or groups write). Shared-group, ACL-shared or world-writable parents
 without sticky protection are refused. A selected mount point may be a Copy root;
@@ -1271,7 +1394,12 @@ keeps it; a repeated capture reuses it, and otherwise the job's cleanup removes 
 or reports its path (see
 [bounded ordinary Move](docs/developer/transfers.md#bounded-ordinary-move)).
 Cleanup never recursively deletes unexpected entries. Structured outcomes
-distinguish removal from residuals and durability uncertainty. Linux uses no-replace
+distinguish removal from residuals and durability uncertainty. A Linux source is touched
+only after its verified copy's data and folder were flushed on the destination's volume;
+its capture and unlink are not flushed, and one flush of its folder after the empty stage
+is removed confirms the removal. After a crash the saved copy remains, and so does the
+source, under its name or in its stage, unless its removal had reached the disk
+([Move flushes on Linux](docs/developer/transfers.md#move-flushes-on-linux)). Linux uses no-replace
 temporary staging and live-validated directory-relative unlink for owned,
 single-link regular files on qualified local ext filesystems with protected
 parents. A read lease is retained from preflight through final content validation
@@ -1306,8 +1434,9 @@ checked once more, and the file removed is the one copied and verified; a failed
 keeps the source. A Windows source with named alternate data streams, which Copy does not
 copy, is never removed; a read-only file or folder is removed as Delete removes one (the attribute is
 ignored, never cleared), and a file with several names (hard links) loses only the moved
-name. On Linux a source is removed only on a local filesystem (ext2/3/4, XFS, Btrfs, F2FS,
-tmpfs) and only when the user owns it, because the read lease that keeps writers out
+name. On Linux a source is removed only on a local filesystem (ext2/3/4, XFS, Btrfs, tmpfs,
+or F2FS while it is mounted without `nobarrier`, `fsync_mode=nobarrier` or
+`checkpoint=disable`, options that make flushes no-ops) and only when the user owns it, because the read lease that keeps writers out
 until the removal needs ownership; other items fail alone and keep their sources. Links
 move as links ([link rules](#links-in-copy-and-move)); mount crossings and generic provider
 Move remain
@@ -1858,7 +1987,7 @@ classifications.
   Folders, other files and other accounts are never changed, and no administrator rights
   are used. A shared installation (a folder below a drive root that other accounts can
   change) is left as it is and reported as before; after "Secure this folder" the next
-  helper launch adds the grant, and "Move to my profile..." gives the copy the grant at
+  helper launch adds the grant, and "Move to my profile…" gives the copy the grant at
   its first launch (both keep a grant the files already have). When the entry cannot be
   added, for example to an administrator's installation that does not grant
   AppContainers, the helper fails as before, and its message "could not load its

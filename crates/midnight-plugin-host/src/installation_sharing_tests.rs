@@ -142,6 +142,57 @@ mod unix {
         assert!(copy_installation(&folder, &base.path().join("refused"), false).is_err());
         assert!(!base.path().join("refused").exists());
     }
+
+    /// The folders that a copy to the profile creates above it (such as
+    /// `~/.local/share/midnight-explorer`) get mode 0755 explicitly, not what the umask
+    /// leaves: a group-writable one would make the copy an installation that other accounts
+    /// can change.
+    #[test]
+    fn folders_created_above_a_profile_copy_are_not_group_writable() {
+        let base = base();
+        let folder = base.path().join("app");
+        install(&folder);
+        let parent = base.path().join("share").join("midnight-explorer");
+        let copied = copy_installation(&folder, &parent.join("app"), false).unwrap();
+        assert_eq!(mode(&base.path().join("share")), 0o755);
+        assert_eq!(mode(&parent), 0o755);
+        assert!(copied.sharing.is_private(), "{:?}", copied.sharing);
+    }
+
+    /// Read-only source folders (unpacked read-only, or on a read-only mount) are copied:
+    /// their copies stay the owner's to fill, replace and remove, and keep their read and
+    /// execute bits.
+    #[test]
+    fn read_only_source_folders_are_copied_and_replaceable() {
+        let base = base();
+        let folder = base.path().join("app");
+        install(&folder);
+        let read_only = [folder.join("viewers/basic/notices"), folder.clone()];
+        for path in &read_only {
+            fs::set_permissions(path, fs::Permissions::from_mode(0o555)).unwrap();
+        }
+        let destination = base.path().join("copy");
+        let copied = copy_installation(&folder, &destination, false);
+        let replaced = copy_installation(&folder, &destination, true);
+        for path in &read_only {
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let copied = copied.unwrap();
+        assert!(replaced.is_ok(), "{replaced:?}");
+        assert_eq!(copied.files, 5);
+        assert_eq!(mode(&copied.folder), 0o755);
+        assert_eq!(mode(&copied.folder.join("viewers/basic/notices")), 0o755);
+        assert!(copied.sharing.is_private(), "{:?}", copied.sharing);
+        let siblings: Vec<_> = fs::read_dir(base.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(
+            siblings.len(),
+            2,
+            "no staging or previous copy remains: {siblings:?}"
+        );
+    }
 }
 
 /// Securing changes only objects at their real location inside the installation: symbolic

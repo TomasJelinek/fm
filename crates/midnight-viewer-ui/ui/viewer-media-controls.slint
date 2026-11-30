@@ -229,8 +229,10 @@ export component MediaControls inherits Rectangle {
                 width: max(32px, root.control-height);
                 control-height: root.control-height; minimum-control-height: root.control-height;
                 text: root.state.muted ? "Unmute" : "Mute";
-                // While the video opens, whether it has sound is not known yet.
-                tip: !root.state.audio && root.state.can-play-pause ? "This video has no sound"
+                // While the video opens, whether it has sound is not known yet. Without an
+                // audio track, with one the viewer cannot play or without an output device
+                // there is no sound to control; the status line names the latter two.
+                tip: !root.state.audio && root.state.can-play-pause ? "No sound to control for this video"
                     : root.state.muted ? "Unmute (M)" : "Mute (M)";
                 enabled: root.state.audio;
                 clicked => { root.mute(root.state.session); }

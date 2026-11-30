@@ -172,7 +172,7 @@ fn new_separator(app: &mut App, name: &str) -> Result<(), String> {
         options::value(app, AccessibleRole::TextInput, "Command name").as_deref()
             == Some("New command")
     });
-    options::choose(app, "Custom Command type", "Separator")?;
+    options::choose(app, "Custom Command execution", "Separator")?;
     options::fill(app, "Command name", name)?;
     save_draft(app)
 }
@@ -451,7 +451,7 @@ fn list_and_toolbar(
         options::value(app, AccessibleRole::TextInput, "Command name").as_deref()
             == Some("New command")
     });
-    options::choose(app, "Custom Command type", "Run in terminal")?;
+    options::choose(app, "Custom Command execution", "Run in terminal")?;
     options::fill(app, "Command name", TERMINAL)?;
     options::fill(app, "Custom Command script", TERMINAL_SCRIPT)?;
     options::fill(app, "Working folder", &setup.out.to_string_lossy())?;

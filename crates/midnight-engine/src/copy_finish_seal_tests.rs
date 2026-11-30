@@ -238,7 +238,9 @@ impl Fixture {
             TransferMoveCaptureOutcome::Captured { .. }
         ));
         job.move_work = Some(MoveWork {
-            captures: vec![Arc::new(capture)],
+            captures: [Arc::new(capture) as Arc<dyn TransferMoveCapture>]
+                .into_iter()
+                .collect(),
             link_captures: HashMap::new(),
             links: CopyLinkPolicy::Reject,
             metadata_policy: TransferMetadataPolicy::ContentOnly,

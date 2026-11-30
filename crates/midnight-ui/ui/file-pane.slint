@@ -594,7 +594,10 @@ export component FilePane inherits Rectangle {
             }
         }
         if !root.minimal && root.filter-label != "" : Rectangle {
-            height: Theme.hint-font + 8px; background: Theme.secondary-surface;
+            // A line of the hint font, measured (Theme.text-line scaled to the hint font)
+            // where the font's line is taller than the font size and 4 px.
+            height: max(Theme.hint-font + 8px, ceil(Theme.text-line * (Theme.hint-font / Theme.font-size) / 1px) * 1px + 4px);
+            background: Theme.secondary-surface;
             accessible-role: button; accessible-label: root.filter-label;
             accessible-action-default => { root.activate(); root.filter(); }
             NativeActionImage {
@@ -858,7 +861,9 @@ export component FilePane inherits Rectangle {
             if root.loading && root.loading-feedback : Rectangle {
                 x: 8px; y: max(0px, parent.height - self.height - 8px);
                 width: max(0px, parent.width - 16px);
-                height: max(30px, Theme.font-size + 18px);
+                // Its line of text, the progress bar and their padding and gap: a font
+                // whose line is taller than 1.2 em (Adwaita Sans) needs the measured line.
+                height: max(30px, Theme.font-size + 18px, Theme.text-line + 16px);
                 background: Theme.secondary-surface;
                 border-color: Theme.frame; border-width: 1px; border-radius: 3px;
                 VerticalLayout {

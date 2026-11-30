@@ -117,7 +117,12 @@ fn readable(theme: &Theme<'_>, name: &str) {
         ),
         (theme.get_selected_edge(), theme.get_inactive_cursor(), 3.0),
         (theme.get_active_frame(), theme.get_active_header(), 3.0),
+        // The focused command line's border is seen against the window.
+        (theme.get_active_frame(), theme.get_window_background(), 3.0),
         (theme.get_frame(), theme.get_surface(), 3.0),
+        // The frame bounds lists and fields drawn on the pane background (the Options
+        // lists, the shortcut capture box) and outlines the panes themselves.
+        (theme.get_frame(), theme.get_pane_background(), 3.0),
     ] {
         assert!(
             contrast(foreground, background) >= minimum,
@@ -209,6 +214,8 @@ fn all_themes_are_selectable_and_keep_text_readable() {
         "Warm Ash",
         "Pewter",
         "Plum Smoke",
+        "Night Signal",
+        "Malachite",
     ];
     assert_eq!(choices.len(), PreferenceTheme::ALL.len());
     let mut choices: Vec<_> = PreferenceTheme::ALL.into_iter().zip(choices).collect();
@@ -405,7 +412,7 @@ fn marked_rows_keep_each_theme_hue_and_distinct_cursor_outline() {
         0xe9dbc1, 0x243b49, 0x3a313b, 0x181818, 0xeeeeee, 0x293946, 0x283d38, 0x352f42, 0x643337,
         0xf5aac2, 0x8dcdbc, 0x563b72, 0xdca771, 0x4d2d40, 0xcedace, 0xa5b8cd, 0x33271f, 0xbfb0a1,
         0x19344e, 0x25473d, 0x714345, 0xaca4d6, 0xf4c5d8, 0x252525, 0x383838, 0x514a45, 0x393f42,
-        0x343436,
+        0x343436, 0x1f3a40, 0x4d3140,
     ];
     assert_eq!(
         selected_rgb.len(),
@@ -509,4 +516,147 @@ fn text_selection_reads_shows_calmly_and_dims_while_inactive_in_every_palette() 
     }
     test.window.hide().unwrap();
     assert!(findings.is_empty(), "{findings:#?}");
+}
+
+fn rgb(color: Color) -> (u8, u8, u8) {
+    (color.red(), color.green(), color.blue())
+}
+
+fn pixel_rgb(test: &ui::TestUi, x: f32, y: f32) -> (u8, u8, u8) {
+    let pixel = test.pixel(x, y);
+    (pixel.r, pixel.g, pixel.b)
+}
+
+/// A text field drawn on the window background (the command line) rests with
+/// `input-border`, which reaches 3:1 against the window and against the field's own fill
+/// in every palette, and is `frame` wherever `frame` already does. With the keyboard
+/// the frame is 2 px of `active-frame`, whole across the row's controls, and no text
+/// moves (docs/theme-provenance.md#field-borders).
+#[test]
+fn window_fields_rest_with_a_visible_border_and_show_focus_two_pixels_wide() {
+    let mut test = ui::TestUi::new();
+    let mut findings = Vec::new();
+    for scheme in 0..PreferenceTheme::ALL.len() as i32 {
+        test.window.invoke_apply_preferences(scheme, 0);
+        let theme = test.window.global::<Theme>();
+        let border = theme.get_input_border();
+        let frame = theme.get_frame();
+        let fills = [
+            ("window", theme.get_window_background()),
+            ("field", theme.get_secondary_surface()),
+        ];
+        for (label, background) in fills {
+            let ratio = contrast(border, background);
+            if ratio < 3.0 {
+                findings.push(format!(
+                    "palette {scheme}: input border {border:?} on the {label} {background:?} is {ratio:.2}:1"
+                ));
+            }
+        }
+        if fills
+            .iter()
+            .all(|&(_, background)| contrast(frame, background) >= 3.0)
+            && border != frame
+        {
+            findings.push(format!(
+                "palette {scheme}: frame {frame:?} already reaches 3:1, yet the input border is {border:?}"
+            ));
+        }
+    }
+    assert!(findings.is_empty(), "{findings:#?}");
+
+    // Blue, and Field Survey, whose active frame stands out from the window less than
+    // its input border does: the focus shows by its width there.
+    for scheme in [0, 33] {
+        test.window.invoke_apply_preferences(scheme, 0);
+        test.window.invoke_focus_files();
+        test.draw();
+        assert!(!test.window.get_command_focused());
+        let theme = test.window.global::<Theme>();
+        let (border, active, fill) = (
+            rgb(theme.get_input_border()),
+            rgb(theme.get_active_frame()),
+            rgb(theme.get_secondary_surface()),
+        );
+        let left = test.window.get_command_bar_left();
+        let top = test.window.get_command_bar_top();
+        let height = test.window.get_command_bar_height();
+        let middle = (top + height / 2.0).floor();
+        // Inside the editor, clear of the prompt and of any glyph.
+        let editor_x =
+            test.window.get_command_input_left() + test.window.get_command_input_width() - 4.0;
+        let run = ui::root_item(&test.window, "Run", AccessibleRole::Button);
+        let run_x =
+            run.map_to_native_window(run.geometry().origin).x + run.geometry().width() / 2.0;
+        let geometry = |test: &ui::TestUi| {
+            (
+                test.window.get_command_input_left(),
+                test.window.get_command_input_top(),
+                test.window.get_command_input_width(),
+                test.window.get_command_input_height(),
+                test.window.get_command_path_text_left(),
+                test.window.get_command_path_top(),
+            )
+        };
+        let resting = geometry(&test);
+        assert_eq!(
+            test.window.get_command_bar_border_width(),
+            1.0,
+            "palette {scheme}"
+        );
+        for (x, y) in [
+            (left, middle),
+            (editor_x, top),
+            (editor_x, top + height - 1.0),
+        ] {
+            assert_eq!(
+                pixel_rgb(&test, x, y),
+                border,
+                "palette {scheme}: rest at {x},{y}"
+            );
+        }
+        for (x, y) in [(left + 1.0, middle), (editor_x, top + 1.0)] {
+            assert_eq!(
+                pixel_rgb(&test, x, y),
+                fill,
+                "palette {scheme}: inside at {x},{y}"
+            );
+        }
+
+        test.window.invoke_focus_command();
+        test.draw();
+        assert!(test.window.get_command_focused());
+        assert_eq!(
+            test.window.get_command_bar_border_width(),
+            2.0,
+            "palette {scheme}"
+        );
+        for (x, y) in [
+            (left, middle),
+            (left + 1.0, middle),
+            (editor_x, top),
+            (editor_x, top + 1.0),
+            (editor_x, top + height - 2.0),
+            // Over the Run button, which paints its own frame on the bar's.
+            (run_x, top),
+            (run_x, top + 1.0),
+        ] {
+            assert_eq!(
+                pixel_rgb(&test, x, y),
+                active,
+                "palette {scheme}: focus at {x},{y}"
+            );
+        }
+        assert_eq!(
+            pixel_rgb(&test, left + 2.0, middle),
+            fill,
+            "palette {scheme}"
+        );
+        assert_eq!(
+            geometry(&test),
+            resting,
+            "palette {scheme}: focus moved the text"
+        );
+    }
+    test.window.hide().unwrap();
 }

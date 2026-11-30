@@ -1,7 +1,7 @@
 //! Presentation of virtual devices/shares; none of these rows authorizes file operations.
 use super::*;
 
-const NETWORK_QUEUE_BUSY: &str = "Network navigation queue is busy. Try again.";
+const NETWORK_QUEUE_BUSY: &str = "The network location is still opening. Try again.";
 
 pub(crate) struct NetworkSignInPrompt {
     pane: PaneId,

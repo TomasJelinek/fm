@@ -127,6 +127,27 @@ hosted runner, and the published MSIs it upgrades are checked against their sign
 SHA256SUMS with scripts/release-signing.py
 ([MSI installation test](release-build.md#msi-installation-test)).
 
+**Linux package tooling (30 November 2026):** the `.deb`, `.rpm` and AppImage
+([Linux packages](release-build.md#linux-packages-deb-rpm-appimage)) are made by
+`scripts/package-linux.py` from the release tar.gz. It writes the `.deb` itself (Python's
+standard library: ar, tar and xz), runs the distribution's `rpmbuild` (RPM,
+GPL-2.0-or-later) for the `.rpm` and `mksquashfs` (squashfs-tools, GPL-2.0-or-later) for
+the AppImage's image; these tools are used unmodified and nothing of them is shipped.
+The AppImage begins with the unmodified AppImage type 2 runtime (MIT), pinned by release
+and SHA-256, which statically links musl, libfuse (LGPL-2.1), squashfuse, Zstandard,
+zlib and mimalloc; it is shipped, so its notices go into every AppImage and the release
+publishes its corresponding source (the runtime's commit, libfuse 3.15.0 and squashfuse
+0.5.2, pinned by SHA-256) beside it, as LGPL-2.1 section 6 requires for a statically
+linked library. No fee, subscription or registration is involved. Alternatives
+considered on that date: **appimagetool** 1.9.1 (MIT) would download the same runtime
+and run its own bundled mksquashfs, adding a second downloaded executable without
+changing the result; **linuxdeploy** (MIT) would also copy the system libraries that the
+application links into the image, which this AppImage deliberately does not do (it
+needs the same desktop libraries as the archive, and bundling NSS, GLib or the X11 and
+Wayland stack would make the image depend on the build host's versions); **fpm** (MIT)
+would add Ruby and its gems to the build; and **dpkg-deb** (GPL-2.0-or-later) would need
+fakeroot to give the files root ownership, which the script's own writer sets directly.
+
 **Native runtimes:** Windows/system graphics libraries remain governed by their
 vendors; their use does not make the operating system open source. Linux libraries
 retain their distribution's licenses. Rust bindings do not relicense native

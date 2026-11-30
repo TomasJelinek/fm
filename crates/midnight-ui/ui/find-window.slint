@@ -105,7 +105,10 @@ export component FindWindow inherits ToolWindow {
     // Otherwise a short window with large text shows the status in the query area, on
     // its last line below the scrolled form, where it stays in view.
     private property <bool> query-status: !root.inline-status && !root.show-details && root.progress != "";
-    private property <length> query-status-height: root.query-status ? max(18px, Theme.small-font + 4px) + 3px : 0px;
+    // One line of the status in its small font (a large font's line, such as Adwaita
+    // Sans's, is taller than the font size and 4 px), as under the results.
+    private property <length> status-line-height: max(18px, Theme.small-font + 4px, status-probe.preferred-height);
+    private property <length> query-status-height: root.query-status ? root.status-line-height + 3px : 0px;
     in-out property <int> selected-row: -1;
     in-out property <bool> show-details;
     private property <bool> show-advanced;
@@ -253,8 +256,8 @@ export component FindWindow inherits ToolWindow {
                                 enabled: !root.running; accessible-name: "File name masks";
                                 min-width: root.compact-query ? Theme.font-size * 4 : 0px;
                                 horizontal-stretch: 1; height: root.query-height;
-                                hint: mode.current-index == 2 ? "Typed metadata predicate, never a script. Example: kind = file and size >= 1MiB. Unknown metadata does not match comparisons."
-                                    : mode.current-index == 1 ? "Bounded regular expression over the native filename."
+                                hint: mode.current-index == 2 ? "Conditions on file details, not a script. Example: kind = file and size >= 1MiB. A file without the compared detail does not match."
+                                    : mode.current-index == 1 ? "A regular expression matched against each file and folder name; a match anywhere in the name is enough."
                                     : "* any text, ? one character, ; separates masks, | exclusions. Example: *.rs;*.toml|target*. *.* includes extensionless names. Down opens recent masks.";
                                 edited(text) => { root.filename-mask-edited = true; }
                                 chosen(index) => {
@@ -266,10 +269,10 @@ export component FindWindow inherits ToolWindow {
                             // The field's list button: a drawn chevron, which every font
                             // shows, square at the query's height.
                             FieldButton {
-                                text: "Filename mask history"; fallback-icon: FallbackIcons.chevron-down;
-                                accessible-label: "Filename mask history";
+                                text: "Recent file name masks"; fallback-icon: FallbackIcons.chevron-down;
+                                accessible-label: "Recent file name masks";
                                 width: root.query-height; height: root.query-height;
-                                hint: "Choose a previously used filename mask (Down in the filename field).";
+                                hint: "Choose a recently used mask (Down in the File name masks field).";
                                 enabled: !root.running && root.mask-history.length > 0;
                                 clicked => { masks.open-list(); }
                             }
@@ -394,8 +397,8 @@ export component FindWindow inherits ToolWindow {
                                 min-width: 0px; min-height: Theme.control-height; horizontal-stretch: 1;
                                 accessible-label: "Text to find";
                                 hint: content-regex.checked
-                                    ? "Regular expression, matched within each line on a backend worker. Example: TODO|FIXME, or ^fn \\w+. An invalid pattern is explained in the details."
-                                    : "Literal text, read incrementally on a backend worker.";
+                                    ? "Regular expression, matched within each line of each file. Example: TODO|FIXME, or ^fn \\w+. An invalid pattern is explained in the details."
+                                    : "Text to find inside the files, exactly as typed.";
                                 accepted => { root.submit(); }
                             }
                         }
@@ -416,7 +419,7 @@ export component FindWindow inherits ToolWindow {
                                 row: root.narrow ? 2 : 1; col: 0; colspan: root.narrow ? 1 : 2;
                                 text: "Regular expression";
                                 enabled: !root.running && content-enabled.checked;
-                                hint: "Treat the containing text as a bounded regular expression, matched within each line (lines longer than 1 MiB are matched in overlapping windows). Match case and Whole words still apply.";
+                                hint: "Treat the containing text as a regular expression, matched within each line (lines longer than 1 MiB are matched in overlapping windows). Match case and Whole words still apply.";
                             }
                         }
                     }
@@ -538,12 +541,12 @@ export component FindWindow inherits ToolWindow {
             }
             if root.current-directory != "" && root.inline-status: PathText {
                 text: root.current-directory; foreground: Theme.secondary-text;
-                font-size: Theme.small-font; height: max(18px, Theme.small-font + 4px);
+                font-size: Theme.small-font; height: root.status-line-height;
             }
             if root.progress != "" && root.inline-status: FindStatusLine {
                 // As tall as its line of text at the font (a large font's line is taller
                 // than the font size and 4 px).
-                height: max(18px, Theme.small-font + 4px, status-probe.preferred-height);
+                height: root.status-line-height;
                 text: root.progress; count: root.found-count; error: root.attention; font-size: Theme.small-font;
                 details => { root.show-details = true; }
             }

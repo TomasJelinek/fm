@@ -85,6 +85,9 @@ pub(super) struct State {
     viewport: Vec<EntryId>,
     values: HashMap<EntryId, FolderPresence>,
     order: VecDeque<EntryId>,
+    /// Rows whose hint was carried over from an earlier listing of the same folder: shown
+    /// until a probe answers again, so a refresh never blanks a status that did not change.
+    stale: HashSet<EntryId>,
     pending: Option<(Arc<FolderPresenceRequest>, bool)>,
 }
 impl State {
@@ -95,6 +98,62 @@ impl State {
         let old = std::mem::take(self);
         self.revision = old.revision;
         old
+    }
+    /// Keep the hints of folders that `entries` still lists under the same identity and
+    /// path, and mark those that must be probed again (`stale`); drop the others. Cancels a
+    /// pending probe, which described the old rows.
+    fn rebase(
+        &mut self,
+        old_entries: &[Entry],
+        old_index: &DirectoryIndex,
+        entries: &[Entry],
+        index: &DirectoryIndex,
+        retired: &mut Vec<DeferredDrop>,
+    ) {
+        let folder = |entries: &'_ [Entry], index: &DirectoryIndex, id: &EntryId| {
+            index
+                .by_id
+                .get(id)
+                .and_then(|row| entries.get(*row))
+                .filter(|entry| {
+                    matches!(entry.kind, EntryKind::Directory | EntryKind::DirectoryLink)
+                })
+                .map(|entry| {
+                    (
+                        entry.kind,
+                        entry.path.clone(),
+                        entry.metadata.modified,
+                        entry.metadata.unix_mode,
+                        entry.metadata.native_attributes,
+                    )
+                })
+        };
+        let mut gone = Vec::new();
+        for (id, value) in &self.values {
+            let old = folder(old_entries, old_index, id);
+            let new = folder(entries, index, id);
+            match (old, new) {
+                (Some(old), Some(new)) if old.0 == new.0 && old.1 == new.1 => {
+                    if old != new
+                        || new.0 == EntryKind::DirectoryLink
+                        || matches!(value, FolderPresence::Unavailable(_))
+                    {
+                        self.stale.insert(*id);
+                    }
+                }
+                _ => gone.push(*id),
+            }
+        }
+        for id in gone {
+            self.stale.remove(&id);
+            retired.push(Box::new(self.values.remove(&id)));
+        }
+        self.order.retain(|id| self.values.contains_key(id));
+        if let Some((request, _)) = self.pending.take() {
+            request.cancel.cancel();
+            retired.push(Box::new(request));
+        }
+        self.viewport.clear();
     }
     fn same_root(&self, pane: &Pane) -> bool {
         self.root.as_ref().is_some_and(|root| {
@@ -116,13 +175,14 @@ impl State {
 }
 impl Pane {
     /// Called when a background re-read commits `entries` in place of the
-    /// shown rows (`row_continuity`). Hints of folders that kept their
-    /// identity, modification time, permissions and attributes describe the
-    /// new root; a pending probe of the old root is cancelled, and new or
-    /// changed folders are probed. A directory link's listing metadata
-    /// describes the link rather than its target, and an unavailable folder
-    /// may have become readable without a visible change, so their hints are
-    /// probed again too.
+    /// shown rows (`row_continuity`). Every folder that is still listed under the
+    /// same identity and path keeps its hint, so its badge neither disappears nor
+    /// flashes back: the hint stays shown until a probe answers again. A pending probe
+    /// of the old root is cancelled. Folders whose identity, modification time,
+    /// permissions or attributes changed, directory links (whose listing metadata
+    /// describes the link rather than its target) and unavailable folders (which may
+    /// have become readable without a visible change) are probed again (`stale`); new
+    /// folders are probed as usual.
     pub(super) fn carry_folder_presence(
         &mut self,
         navigation: NavigationId,
@@ -145,44 +205,8 @@ impl Pane {
                 index: index.clone(),
             },
         );
-        let unchanged = |id: &EntryId, value: &FolderPresence| {
-            if matches!(value, FolderPresence::Unavailable(_)) {
-                return false;
-            }
-            let find = |entries: &[Entry], index: &DirectoryIndex| {
-                index
-                    .by_id
-                    .get(id)
-                    .and_then(|row| entries.get(*row))
-                    .filter(|entry| entry.kind == EntryKind::Directory)
-                    .map(|entry| {
-                        (
-                            entry.path.clone(),
-                            entry.metadata.modified,
-                            entry.metadata.unix_mode,
-                            entry.metadata.native_attributes,
-                        )
-                    })
-            };
-            let old = find(&before.entries, &before.index);
-            old.is_some() && old == find(entries, index)
-        };
-        let state = &mut self.folder_presence;
-        let stale: Vec<_> = state
-            .values
-            .iter()
-            .filter(|(id, value)| !unchanged(id, value))
-            .map(|(id, _)| *id)
-            .collect();
-        for id in stale {
-            retired.push(Box::new(state.values.remove(&id)));
-        }
-        state.order.retain(|id| state.values.contains_key(id));
-        if let Some((request, _)) = state.pending.take() {
-            request.cancel.cancel();
-            retired.push(Box::new(request));
-        }
-        state.viewport.clear();
+        self.folder_presence
+            .rebase(&before.entries, &before.index, entries, index, retired);
         retired.push(Box::new(before));
     }
 
@@ -305,6 +329,18 @@ impl Pane {
         }
     }
 }
+/// Whether two listings show the same folder: some row of `old` and of `new` share their
+/// parent folder. Listings of one folder always do; an empty listing carries nothing.
+fn same_folder(old: &[Entry], new: &[Entry]) -> bool {
+    let parent = |entries: &[Entry]| {
+        entries
+            .iter()
+            .find(|entry| entry.virtual_node.is_none())
+            .and_then(|entry| entry.path.parent().map(Path::to_path_buf))
+    };
+    parent(old).is_some_and(|old| parent(new).is_some_and(|new| old == new))
+}
+
 impl Presenter {
     pub(super) fn clear_folder_presence(&mut self, pane: PaneId) {
         self.retired
@@ -333,7 +369,51 @@ impl Presenter {
                 continue;
             }
             if !p.folder_presence.same_root(p) {
-                self.retired.push(Box::new(p.folder_presence.retire()));
+                let mut old = p.folder_presence.retire();
+                // A new listing of the same folder (a refresh that replaced the rows)
+                // keeps the hints of folders it lists at the same path, shown until they
+                // are probed again: a refresh must not blank badges that did not change.
+                if let Some(root) = old
+                    .root
+                    .take()
+                    .filter(|root| root.pane == side && same_folder(&root.entries, &p.entries))
+                {
+                    for (id, value) in std::mem::take(&mut old.values) {
+                        let carried = root
+                            .entries
+                            .get(root.index.by_id.get(&id).copied().unwrap_or(usize::MAX))
+                            .and_then(|entry| p.index.by_path.get(&entry.path))
+                            .copied()
+                            .filter(|new| {
+                                p.index
+                                    .by_id
+                                    .get(new)
+                                    .and_then(|row| p.entries.get(*row))
+                                    .is_some_and(|entry| {
+                                        matches!(
+                                            entry.kind,
+                                            EntryKind::Directory | EntryKind::DirectoryLink
+                                        )
+                                    })
+                            });
+                        match carried {
+                            Some(new) => {
+                                p.folder_presence.order.push_back(new);
+                                p.folder_presence.stale.insert(new);
+                                if let Some(previous) = p.folder_presence.values.insert(new, value)
+                                {
+                                    self.retired.push(Box::new(previous));
+                                }
+                            }
+                            None => self.retired.push(Box::new(value)),
+                        }
+                    }
+                    p.folder_presence
+                        .order
+                        .retain(|id| p.folder_presence.values.contains_key(id));
+                    self.retired.push(Box::new(root));
+                }
+                self.retired.push(Box::new(old));
                 p.folder_presence.root = Some(TreeRootSnapshot {
                     pane: side,
                     navigation: NavigationId(p.generation),
@@ -366,7 +446,10 @@ impl Presenter {
                     .folder_presence
                     .viewport
                     .iter()
-                    .filter(|id| !p.folder_presence.values.contains_key(id))
+                    .filter(|id| {
+                        !p.folder_presence.values.contains_key(id)
+                            || p.folder_presence.stale.contains(id)
+                    })
                     .copied()
                     .collect();
                 if !unknown.is_empty()
@@ -425,11 +508,13 @@ impl Presenter {
                         let Some(old) = p.folder_presence.order.pop_front() else {
                             break;
                         };
+                        p.folder_presence.stale.remove(&old);
                         self.retired
                             .push(Box::new(p.folder_presence.values.remove(&old)));
                     }
                     p.folder_presence.order.push_back(*id);
                 }
+                p.folder_presence.stale.remove(id);
                 if let Some(previous) = p.folder_presence.values.insert(*id, value.clone()) {
                     self.retired.push(Box::new(previous));
                 }

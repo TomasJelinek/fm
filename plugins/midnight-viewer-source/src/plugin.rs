@@ -28,6 +28,9 @@ pub struct Metadata {
     pub ready: bool,
 }
 pub struct Session {
+    /// The envelope generation of the Open that created this session; other
+    /// generations of the same session ID are stale.
+    pub generation: u64,
     pub reader: u64,
     pub revision: u64,
     pub length: Option<u64>,
@@ -119,9 +122,16 @@ impl Viewer for Plugin {
     }
     fn handle(&self, request: Request, context: Context) {
         if request.kind() == abi::REQUEST_CLOSE {
-            if let Some(session) = lock(&self.sessions).remove(&context.session()) {
+            let mut sessions = lock(&self.sessions);
+            // A stale generation's Close must not close the live session.
+            if sessions
+                .get(&context.session())
+                .is_some_and(|session| session.generation == context.generation())
+                && let Some(session) = sessions.remove(&context.session())
+            {
                 session.closed.store(true, Ordering::Release);
             }
+            drop(sessions);
             let _ = context.complete();
             return;
         }
@@ -159,6 +169,7 @@ impl Viewer for Plugin {
                 return;
             }
             let session = Arc::new(Session {
+                generation: context.generation(),
                 reader: open.reader,
                 revision: open.revision,
                 length: open.length,
@@ -218,6 +229,10 @@ impl Viewer for Plugin {
             let _ = context.fail(abi::UNKNOWN_HANDLE, "Viewer session is closed");
             return;
         };
+        if session.generation != context.generation() {
+            let _ = context.fail(abi::UNKNOWN_HANDLE, "Viewer session generation is stale");
+            return;
+        }
         if !lock(&session.metadata).ready {
             let _ = context.fail(abi::INVALID, "Viewer is not opened yet");
             return;

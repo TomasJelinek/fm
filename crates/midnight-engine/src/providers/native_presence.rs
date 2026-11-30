@@ -6,14 +6,28 @@ use std::path::Path;
 impl NativeProvider {
     /// `link`: `directory` is a directory link, which a denied Windows compatibility
     /// junction probes through its target (`browse_listing`).
+    #[cfg(test)]
     pub(crate) fn has_subfolders(
         &self,
         directory: &Path,
         link: bool,
         cancel: &Cancellation,
     ) -> Result<bool, ProviderError> {
-        check_cancel(cancel)?;
-        native_location(directory)?;
+        self.probe_subfolders(directory, link, cancel)
+            .map_err(|(error, _)| error)
+    }
+
+    /// [`Self::has_subfolders`], whose failure also says whether this process's listing was
+    /// denied for lack of permission (the only failure an authorization may answer).
+    pub(crate) fn probe_subfolders(
+        &self,
+        directory: &Path,
+        link: bool,
+        cancel: &Cancellation,
+    ) -> Result<bool, (ProviderError, bool)> {
+        let plain = |error| (error, false);
+        check_cancel(cancel).map_err(plain)?;
+        native_location(directory).map_err(plain)?;
         let mut present = false;
         let mut failure = None;
         let result = crate::providers::browse_listing::read_browse_directory(
@@ -45,15 +59,18 @@ impl NativeProvider {
                 !present
             },
         );
-        check_cancel(cancel)?;
+        check_cancel(cancel).map_err(plain)?;
         if let Some(error) = failure {
-            return Err(error);
+            return Err(plain(error));
         }
         result.map_err(|error| {
-            ProviderError::Failed(format!(
-                "{error}\nNative path: {:?}\nError kind: {:?}",
-                error.path, error.kind,
-            ))
+            (
+                ProviderError::Failed(format!(
+                    "{error}\nNative path: {:?}\nError kind: {:?}",
+                    error.path, error.kind,
+                )),
+                error.kind == std::io::ErrorKind::PermissionDenied,
+            )
         })?;
         Ok(present)
     }

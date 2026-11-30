@@ -579,7 +579,7 @@ fn footer_disables_parent_targets_but_allows_a_real_selection() {
         AccessibleRole::Button,
     );
     assert_eq!(metadata.get(), 0);
-    ui::root_item(&test.window, "F7 Create dir", AccessibleRole::Button);
+    ui::root_item(&test.window, "F7 Create folder", AccessibleRole::Button);
     test.window.set_function_modifiers(1);
     test.draw();
     ui::root_item(

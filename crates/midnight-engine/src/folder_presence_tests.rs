@@ -23,6 +23,8 @@ struct Files {
     /// The I/O gate whose state each probe records as exclusive or shared.
     gate: Mutex<Option<Arc<Gate>>>,
     exclusive: Mutex<Vec<(PathBuf, bool)>>,
+    /// Folders that are gone: their listing fails with `NotFound`, not a denial.
+    missing: Mutex<Vec<PathBuf>>,
 }
 fn isolated() -> Admissions {
     Admissions::new(Arc::new(Gate::new(1)), Arc::new(Gate::new(1)))
@@ -57,8 +59,14 @@ impl DirectoryService for Files {
                 .unwrap()
                 .push((path.into(), exclusive));
         }
+        // An unlisted folder is denied; a `missing` one has gone (not a denial).
         let rows = self.rows.get(path).ok_or_else(|| {
-            FsError::from_io("probe", path, std::io::ErrorKind::PermissionDenied.into())
+            let kind = if self.missing.lock().unwrap().iter().any(|gone| gone == path) {
+                std::io::ErrorKind::NotFound
+            } else {
+                std::io::ErrorKind::PermissionDenied
+            };
+            FsError::from_io("probe", path, kind.into())
         })?;
         for entry in rows {
             if cancel.is_cancelled() {
@@ -191,6 +199,7 @@ fn flat_presence_checks_only_requested_folders_and_stops_at_first_subfolder() {
         &Arc::new(Semaphore::new(1)),
         &crate::ReportArena::testing(),
         &mut isolated(),
+        &Authorizations::default(),
     )
     .unwrap();
     assert_eq!(
@@ -240,7 +249,8 @@ fn foreign_snapshot_navigation_side_files_and_oversized_requests_do_no_io() {
                 &NativeProvider::new(files.clone()),
                 &Arc::new(Semaphore::new(1)),
                 &crate::ReportArena::testing(),
-                &mut isolated()
+                &mut isolated(),
+                &Authorizations::default(),
             )
             .is_none()
         );
@@ -260,6 +270,7 @@ fn native_mixed_directory_and_link_presence_retains_every_requested_hint() {
         &Arc::new(Semaphore::new(1)),
         &crate::ReportArena::testing(),
         &mut isolated(),
+        &Authorizations::default(),
     )
     .expect("one native directory link must not discard the whole visible batch");
     assert_eq!(
@@ -302,6 +313,7 @@ fn native_empty_and_denied_links_preserve_their_ordinary_sibling_hint() {
             &Arc::new(Semaphore::new(1)),
             &crate::ReportArena::testing(),
             &mut isolated(),
+            &Authorizations::default(),
         )
     };
     let result = probe().expect("link availability is an individual hint result");
@@ -341,6 +353,7 @@ fn unavailable_directory_is_never_reported_empty_and_cancelled_requests_do_no_io
         &Arc::new(Semaphore::new(1)),
         &crate::ReportArena::testing(),
         &mut isolated(),
+        &Authorizations::default(),
     )
     .unwrap();
     assert!(
@@ -356,7 +369,8 @@ fn unavailable_directory_is_never_reported_empty_and_cancelled_requests_do_no_io
             &NativeProvider::new(files.clone()),
             &Arc::new(Semaphore::new(1)),
             &crate::ReportArena::testing(),
-            &mut isolated()
+            &mut isolated(),
+            &Authorizations::default(),
         )
         .is_none()
     );
@@ -452,6 +466,7 @@ fn archive_presence_uses_captured_member_identity_without_native_fallback() {
         &Arc::new(Semaphore::new(1)),
         &crate::ReportArena::testing(),
         &mut isolated(),
+        &Authorizations::default(),
     )
     .unwrap();
     assert_eq!(result, [(EntryId(2), FolderPresence::HasFolders)]);
@@ -472,6 +487,7 @@ fn archive_presence_keeps_directory_links_and_files_out_of_probe_batches() {
                 &Arc::new(Semaphore::new(1)),
                 &crate::ReportArena::testing(),
                 &mut isolated(),
+                &Authorizations::default(),
             )
             .is_none(),
             "archive presence retains the ordinary-directory-only contract: {kind:?}"
@@ -495,6 +511,7 @@ fn probe_with(
         &Arc::new(Semaphore::new(1)),
         &crate::ReportArena::testing(),
         admissions,
+        &Authorizations::default(),
     )
 }
 
@@ -674,6 +691,7 @@ fn denied_compatibility_junction_hint_is_its_targets_and_a_denied_target_stays_u
         &Arc::new(Semaphore::new(1)),
         &crate::ReportArena::testing(),
         &mut isolated(),
+        &Authorizations::default(),
     )
     .unwrap();
     assert_eq!(result[0], (EntryId(1), FolderPresence::HasFolders));

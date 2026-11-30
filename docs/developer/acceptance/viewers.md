@@ -135,7 +135,7 @@ Settled since then:
   the window; it passed all 6 checks in the Linux run `20261121-144246`.
 - With Find open, a short window pushed the viewer's footer outside it (320×200 with
   touch spacing, 560×200 with 32 px fonts). Since 21 November the rows above the
-  text give way to the Find bar there, and the Find bar's Close find button (or Aa in
+  text give way to the Find bar there, and the Find bar's Close Find button (or Aa in
   Text mode) brings them back
   (`ui_polish::rows_above_the_text_give_way_to_find_in_short_windows_and_come_back`).
 - Selection colours: since aac18026 every palette has its own selected-text colour, which

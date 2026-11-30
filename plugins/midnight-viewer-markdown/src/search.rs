@@ -5,6 +5,10 @@
 //! the last proven boundary. Search keeps that boundary privately: its scan
 //! never changes the viewport's checkpoints. Without a proven boundary within
 //! the replay distance it matches decoded source text, as the viewport shows.
+//!
+//! Backward search scans windows forward from a viewport checkpoint before the
+//! anchor, nearest first, and stops at the first window that proves its last
+//! match is the nearest one; without such a checkpoint it scans from the BOM.
 use crate::{
     decode::{self, Decoded},
     fence::{self, OpenBlock},
@@ -18,7 +22,7 @@ use midnight_plugin_sdk::{
 };
 use std::{
     collections::VecDeque,
-    sync::{Arc, atomic::AtomicUsize},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -26,10 +30,15 @@ use std::{
 const STEP_BYTES: u64 = 65536;
 /// Displayed scalars between cancellation polls; each poll may call the host.
 const POLL_SCALARS: usize = 4096;
+/// A backward window starts at the latest checkpoint at least this far before
+/// its end, so that one window costs about one read.
+const BACKWARD_SPAN: u64 = 48 * 1024;
 
 struct Scan {
     session: Arc<Session>,
-    work: Arc<AtomicUsize>,
+    /// The work slot this search holds from its start to its end, so a long
+    /// search never fails because other requests briefly use every slot.
+    _permit: Permit,
     request: messages::Search,
     /// Source offset of the next displayed text to match.
     offset: u64,
@@ -48,6 +57,18 @@ struct Scan {
     last: Option<messages::SearchMatch>,
     progress: Instant,
     scalars: usize,
+    /// A backward window: it scans from `window` until `offset` reaches
+    /// `limit`. Forward searches leave both unused.
+    window: u64,
+    limit: u64,
+    /// Folded values fed since the window start, and their count when the
+    /// latest match ended: a match of fewer values after the start may have
+    /// begun before it.
+    fed: usize,
+    last_fed: usize,
+    /// Source end of the query-length-th value after the window start; a
+    /// match that crosses the start ends at or before it.
+    proven: Option<u64>,
 }
 
 enum Outcome {
@@ -56,12 +77,7 @@ enum Outcome {
     Finished,
 }
 
-pub fn start(
-    context: Context,
-    session: Arc<Session>,
-    request: messages::Search,
-    work: Arc<AtomicUsize>,
-) {
+pub fn start(context: Context, session: Arc<Session>, request: messages::Search, permit: Permit) {
     let query: Vec<char> = request
         .query
         .chars()
@@ -88,25 +104,77 @@ pub fn start(
     } else {
         (request.source_anchor.max(bom), None)
     };
-    step(
-        context,
-        Scan {
-            session,
-            work,
-            request,
-            offset,
-            boundary,
-            separate: None,
-            open_block: None,
-            query,
-            prefix,
-            matched: 0,
-            positions: VecDeque::new(),
-            last: None,
-            progress: Instant::now(),
-            scalars: 0,
-        },
-    );
+    let limit = request.source_anchor.max(bom);
+    let scan = Scan {
+        session,
+        _permit: permit,
+        request,
+        offset,
+        boundary,
+        separate: None,
+        open_block: None,
+        query,
+        prefix,
+        matched: 0,
+        positions: VecDeque::new(),
+        last: None,
+        progress: Instant::now(),
+        scalars: 0,
+        window: u64::MAX,
+        limit,
+        fed: 0,
+        last_fed: 0,
+        proven: None,
+    };
+    if scan.request.backwards {
+        begin_window(context, scan);
+    } else {
+        step(context, scan);
+    }
+}
+
+/// Start the next backward window, ending at `scan.limit`, at the latest
+/// checkpoint at least [`BACKWARD_SPAN`] before it and before the previous
+/// window, else at the BOM.
+fn begin_window(context: Context, mut scan: Scan) {
+    let bom = lock(&scan.session.metadata).bom;
+    let start = {
+        let hints = lock(&scan.session.hints);
+        let upper = scan
+            .limit
+            .saturating_sub(BACKWARD_SPAN)
+            .min(scan.window.saturating_sub(1));
+        if hints.plain || upper <= bom {
+            bom
+        } else {
+            hints.checkpoints.latest(bom..=upper).unwrap_or(bom)
+        }
+    };
+    scan.window = start;
+    scan.offset = start;
+    scan.boundary = Some(start);
+    scan.separate = None;
+    scan.open_block = None;
+    scan.matched = 0;
+    scan.positions.clear();
+    scan.last = None;
+    scan.fed = 0;
+    scan.last_fed = 0;
+    scan.proven = None;
+    step(context, scan);
+}
+
+/// End a backward window: its latest match is the nearest one unless it may
+/// have begun before the window, which the next, earlier window decides.
+fn end_window(context: Context, mut scan: Scan) {
+    let bom = lock(&scan.session.metadata).bom;
+    if scan.window <= bom || (scan.last.is_some() && scan.last_fed >= scan.query.len()) {
+        finish(context, scan.last);
+        return;
+    }
+    // No match ends after `proven`; matches ending earlier may cross the start.
+    scan.limit = scan.proven.unwrap_or(scan.limit).min(scan.limit);
+    continue_scan_with(context, scan, begin_window);
 }
 
 /// Case folding of one displayed scalar without allocating.
@@ -143,8 +211,8 @@ fn step(context: Context, mut scan: Scan) {
     if context.is_cancelled() {
         return;
     }
-    if scan.request.backwards && scan.offset >= scan.request.source_anchor {
-        finish(context, scan.last);
+    if scan.request.backwards && scan.offset >= scan.limit {
+        end_window(context, scan);
         return;
     }
     let (bom, encoding) = {
@@ -173,7 +241,7 @@ fn step(context: Context, mut scan: Scan) {
     });
     let count = STEP_BYTES.min(u64::MAX - read_offset) as u32;
     if count == 0 {
-        finish(context, scan.last);
+        end(context, scan);
         return;
     }
     plugin::read(
@@ -182,11 +250,6 @@ fn step(context: Context, mut scan: Scan) {
         read_offset,
         count,
         Box::new(move |context, data, eof| {
-            // Only decoding/parsing/matching holds a work slot, not the read.
-            let Some(_permit) = Permit::try_acquire(&scan.work) else {
-                let _ = context.fail(abi::QUEUE_FULL, "Viewer work budget exhausted");
-                return;
-            };
             let cancelled = || context.is_cancelled();
             let boundary = start.is_some() || read_offset == bom;
             let location = (read_offset, encoding, boundary);
@@ -221,16 +284,30 @@ fn step(context: Context, mut scan: Scan) {
             match outcome {
                 None => {}
                 Some(Outcome::Found(found)) => finish(context, Some(found)),
-                Some(Outcome::Finished) => finish(context, scan.last),
+                Some(Outcome::Finished) => end(context, scan),
                 Some(Outcome::Continue) => continue_scan(context, scan),
             }
         }),
     );
 }
 
-fn continue_scan(context: Context, mut scan: Scan) {
+/// The scan reached the end of the source.
+fn end(context: Context, scan: Scan) {
+    if scan.request.backwards {
+        end_window(context, scan);
+    } else {
+        finish(context, scan.last);
+    }
+}
+
+fn continue_scan(context: Context, scan: Scan) {
+    continue_scan_with(context, scan, step);
+}
+
+/// Continue with `next`, reporting progress at most four times a second.
+fn continue_scan_with(context: Context, mut scan: Scan, next: fn(Context, Scan)) {
     if scan.progress.elapsed() < Duration::from_millis(250) {
-        step(context, scan);
+        next(context, scan);
         return;
     }
     scan.progress = Instant::now();
@@ -241,7 +318,7 @@ fn continue_scan(context: Context, mut scan: Scan) {
     };
     match Output::progress(&progress) {
         Ok(output) => {
-            if let Err(error) = context.send(output, Box::new(move |context| step(context, scan))) {
+            if let Err(error) = context.send(output, Box::new(move |context| next(context, scan))) {
                 let _ = context.fail(error.status, "Search progress queue full");
             }
         }
@@ -398,6 +475,10 @@ fn feed_text(
 /// latest match ending at or before the anchor.
 fn feed(scan: &mut Scan, ch: char, start: u64, end: u64) -> Option<messages::SearchMatch> {
     for value in Fold::new(ch, scan.request.case_sensitive) {
+        scan.fed += 1;
+        if scan.fed == scan.query.len() {
+            scan.proven = Some(end);
+        }
         scan.positions.push_back((start, end));
         if scan.positions.len() > scan.query.len() {
             scan.positions.pop_front();
@@ -429,6 +510,7 @@ fn feed(scan: &mut Scan, ch: char, start: u64, end: u64) -> Option<messages::Sea
                     return Some(found);
                 }
                 scan.last = Some(found);
+                scan.last_fed = scan.fed;
             }
             scan.matched = scan.prefix[scan.matched - 1];
         }

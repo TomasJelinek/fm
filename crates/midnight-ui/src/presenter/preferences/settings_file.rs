@@ -153,11 +153,11 @@ fn other_system_summary(
             .count()
     };
     let mut kept: Vec<String> = [
-        counted(imported.foreign_hot_paths.len(), "hot path", "hot paths"),
+        counted(imported.foreign_hot_paths.len(), "Hot Path", "Hot Paths"),
         counted(
             kinds(|kind| matches!(kind, ForeignSettingKind::UserCommand { .. })),
-            "custom command",
-            "custom commands",
+            "Custom Command",
+            "Custom Commands",
         ),
         counted(
             kinds(|kind| matches!(kind, ForeignSettingKind::EditorRule { .. })),
@@ -200,7 +200,7 @@ fn other_system_summary(
     // They return with their commands, as the settings codec keeps them.
     if let Some(bindings) = counted(removed_bindings, "key binding", "key bindings") {
         message.push_str(&format!(
-            " Kept inactive with those custom commands: {bindings}."
+            " Kept inactive with those Custom Commands: {bindings}."
         ));
     }
 }
@@ -566,7 +566,7 @@ impl Presenter {
         let mut message = format!("Imported {name}.");
         other_system_summary(&mut message, &imported, skipped_tabs, removed_bindings);
         message.push_str(
-            " OK saves these settings and applies its tabs, hot paths and window placement; \
+            " OK saves these settings and applies its tabs, Hot Paths and window placement; \
              Cancel keeps your current settings.",
         );
         let state = &mut self.preferences.settings_file;

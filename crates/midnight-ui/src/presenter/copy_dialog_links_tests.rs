@@ -307,3 +307,56 @@ fn an_answer_for_another_question_or_draft_changes_nothing() {
     let view = p.copy_draft_links_view().unwrap();
     assert!(!view.copy_files && view.reason.is_empty() && view.warning.is_empty());
 }
+
+/// A link question the queue refused when the Move dialog opened is asked at the next flush,
+/// with the selection's folder; without it the dialog would keep links on a removable
+/// drive and say nothing about a network Move.
+#[test]
+fn a_link_question_the_queue_refused_is_asked_again_with_the_users_choice_kept() {
+    let base = std::env::temp_dir().join("copy-dialog-links");
+    let destination = base.join("usb");
+    let mut p = Presenter::new(base.clone(), base.clone());
+    p.start_copy(
+        FileClipboard {
+            paths: vec![base.join("source").join("a")],
+            intent: FileClipboardIntent::Move,
+        },
+        destination.clone(),
+        &|_| false,
+    );
+    let token = p.copies.draft.as_ref().unwrap().token.clone();
+    p.choose_copy_draft_links(&token, false);
+    let sent = RefCell::new(Vec::new());
+    let record = |command| {
+        sent.borrow_mut().push(command);
+        true
+    };
+    p.inspect_copy_draft_links(None, &record);
+    let sent = sent.into_inner();
+    let [Command::InspectTransferLinks(request)] = sent.as_slice() else {
+        panic!("the refused question is asked again, not {}", sent.len())
+    };
+    assert_eq!(request.destination, destination);
+    assert_eq!(
+        request.source.as_deref(),
+        Some(base.join("source").as_path())
+    );
+    answer(
+        &mut p,
+        request,
+        facts(TransferLinkStorage::Supported, true, None),
+    );
+    let view = p.copy_draft_links_view().unwrap();
+    assert!(!view.copy_files, "the user's choice stays");
+    assert!(
+        !view.reason.is_empty(),
+        "the removable drive's default is explained"
+    );
+    // Asked and answered: the next flush asks nothing.
+    let again = RefCell::new(0);
+    p.inspect_copy_draft_links(None, &|_| {
+        *again.borrow_mut() += 1;
+        true
+    });
+    assert_eq!(again.into_inner(), 0);
+}

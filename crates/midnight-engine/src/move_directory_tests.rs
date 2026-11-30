@@ -51,7 +51,7 @@ fn prepare(paths: &[PathBuf], destination: &Path, cancel: Cancellation) -> (work
 
 fn drive(job: &mut worker::Job) {
     for _ in 0..10000 {
-        match job.step() {
+        match admitted_step(job) {
             worker::Step::Continue => {}
             worker::Step::Done => return,
             worker::Step::Failure(failure) => decide_failure(job, &failure),

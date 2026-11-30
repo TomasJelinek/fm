@@ -9,13 +9,17 @@ export component ColorPicker inherits Rectangle {
     in property <color> initial;
     private property <bool> stacked-footer: root.width < use-color.min-width + cancel-color.min-width + 24px;
     // The footer stays fixed. When the popup is too short for one whole swatch row
-    // beside it, the spacing tightens and the divider goes first; the palette keeps
-    // the height that remains, up to one swatch row.
+    // beside it, the spacing tightens and the divider goes first, then the gaps narrow
+    // to 2 px where 4 px ones still leave no whole row; the palette keeps the height
+    // that remains, up to one swatch row.
     private property <length> regular-footer: root.stacked-footer
         ? use-color.min-height + cancel-color.min-height + 8px
         : max(use-color.min-height, cancel-color.min-height);
     private property <bool> tight: root.height < root.regular-footer + 1px + 2 * 8px + Theme.control-height;
-    private property <length> gap: root.tight ? 4px : 8px;
+    private property <bool> snug: root.height < (root.stacked-footer
+        ? use-color.min-height + cancel-color.min-height + 4px
+        : max(use-color.min-height, cancel-color.min-height)) + 4px + Theme.control-height;
+    private property <length> gap: root.snug ? 2px : root.tight ? 4px : 8px;
     private property <length> footer-height: root.stacked-footer
         ? use-color.min-height + cancel-color.min-height + root.gap
         : max(use-color.min-height, cancel-color.min-height);

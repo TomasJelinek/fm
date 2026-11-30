@@ -92,7 +92,12 @@ impl Images {
 impl State {
     /// Decode a new image within the shared budget, or record that one was skipped.
     fn decode(&mut self, data: &[u8]) -> Option<Arc<Vec<u8>>> {
-        let pixels = crate::embedded_raster(data, MAX_EMBEDDED_BYTES).ok();
+        // Decode within what the shared budget has left, so an image that cannot fit is
+        // refused by its declared size before its pixels are decoded.
+        let remaining = MAX_EMBEDDED_BYTES.saturating_sub(self.pixel_bytes);
+        let pixels = (remaining > 0)
+            .then(|| crate::embedded_raster(data, remaining).ok())
+            .flatten();
         let png = pixels.and_then(|pixels| {
             let bytes = u64::from(pixels.width()) * u64::from(pixels.height()) * 4;
             if self.pixel_bytes.saturating_add(bytes) > MAX_EMBEDDED_BYTES {

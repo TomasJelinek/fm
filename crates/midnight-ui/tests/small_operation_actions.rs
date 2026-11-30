@@ -222,7 +222,7 @@ fn long_operation_confirmations_scroll_and_keep_cancel_visible() {
     for (kind, title, has_name) in [
         (1, "Move to Trash", false),
         (2, "Permanently delete", false),
-        (3, "Create directory", true),
+        (3, "Create folder", true),
     ] {
         test.form().set_kind(kind);
         test.form().set_title_text(title.into());

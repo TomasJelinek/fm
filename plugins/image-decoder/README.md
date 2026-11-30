@@ -47,6 +47,9 @@ GIF and WebP go through this library's raster path with every raster limit (3276
 pixels per edge, ICC to sRGB, orientation, but 128 MiB per image), then reach resvg as a
 PNG that this library encoded, so resvg's own decoders never see document bytes.
 Identical data is decoded once; all distinct embedded images share 128 MiB of pixels.
+Each image is decoded within what that budget has left, so one that cannot fit is
+left out by its declared size before its pixels are decoded, and none is decoded once
+the budget is spent.
 
 Content that is not drawn is skipped, never refused, and named in the note that
 `decode_with_note` returns ("Not shown: linked images, scripts."):
@@ -75,7 +78,8 @@ The bounds are protection against hostile input, generous for real files:
 | XML nodes (elements, text runs, comments) | 262,144 | parser |
 | Nesting of elements and references | 64 levels | before conversion |
 | Converted tree after expanding references, estimated as 1 KiB per element plus 4 bytes per byte of attributes and text (so at most 262,144 elements or 64 MiB of data) | 256 MiB | before conversion |
-| Style-rule checks (rules × elements) | 2^27 | before conversion |
+| Style-rule checks (rules × elements) | 2^27 | before conversion, and while matching |
+| Style parsing (declarations × bytes of their style sheet or `style` attribute), since usvg's CSS parser counts each declaration's position from the start of its text | 2^32 | before parsing styles |
 | Original size | 32768 px per edge, 256 MiB | after conversion |
 | Memory while drawing (tree, embedded images, canvas, buffers) | 448 MiB | before rendering |
 | Weighted pixel operations at the drawing size | 2^33 | before rendering |

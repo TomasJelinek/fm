@@ -845,6 +845,16 @@ pub enum Event {
         path: PathBuf,
         availability: crate::ElevationAvailability,
     },
+    /// The denied folder `path` of a navigation whose retry can ask for permission is reached
+    /// through a link: authorizing it authorizes `target`, where the link leads. Its notice
+    /// says so before the user consents; such an authorization lists but opens no files.
+    /// Follows the navigation's [`Event::DirectoryElevationAvailable`].
+    DirectoryElevationTarget {
+        pane: PaneId,
+        navigation: NavigationId,
+        path: PathBuf,
+        target: PathBuf,
+    },
     /// The listing dispatched as `navigation` was denied with this process's rights and read
     /// its folder through the pane's live authorization of an enclosing folder
     /// ([`crate::ElevatedListingSession`]), without another prompt. Its rows, like an

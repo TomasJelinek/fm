@@ -263,7 +263,7 @@ fn apply(
     let mut residue = None;
     if let Some(name) = name.filter(|name| *name != item.name) {
         name_available(item, name, cancel)?;
-        residue = rename(item, name, cancel, result)?;
+        residue = rename_selected(item, name, cancel, result)?;
         current_name = name;
     }
     // Staging left behind by the completed rename never stops the remaining fields;
@@ -388,6 +388,38 @@ fn time_kept(requested: SystemTime, stored: Option<SystemTime>) -> bool {
             .unwrap_or_else(|earlier| earlier.duration())
             <= PRECISION
     })
+}
+
+/// `rename`, as Rename does it: the staging moves a folder into another folder, which
+/// changes its `..` entry and so needs write permission on the folder itself. A folder
+/// the current user owns that lacks it gets it for the rename (`unprotect_selected_folder`)
+/// and its own mode back, wherever it then is, before the remaining fields are applied.
+/// A failure to set the mode back is the outcome's error (the folder keeps owner write).
+fn rename_selected(
+    item: &Prepared,
+    name: &OsStr,
+    cancel: &Cancellation,
+    result: &mut MetadataOutcome,
+) -> Result<Option<MutationResidue>, FsError> {
+    let selected = item.unprotect_selected_folder();
+    let renamed = rename(item, name, cancel, result);
+    let Selected::Unprotected(directory, mode) = &selected else {
+        return renamed;
+    };
+    match (
+        renamed,
+        tree::set_mode_back(directory, *mode, &result.current_path),
+    ) {
+        (renamed, Ok(())) => renamed,
+        (Err(failure), Err(issue)) => Err(tree::with_failure(failure, issue)),
+        // Renamed, but the folder keeps owner write: say so rather than hide it.
+        (Ok(residue), Err(mut issue)) => {
+            if let Some(residue) = residue {
+                issue.message.push_str(&format!("; {residue}"));
+            }
+            Err(issue)
+        }
+    }
 }
 
 /// Renames through private staging. Once published the rename has completed: a

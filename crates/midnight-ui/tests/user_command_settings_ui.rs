@@ -273,7 +273,7 @@ fn required_value_labels_follow_the_selected_shell_and_toggle_the_declared_captu
     view.set_draft(form.clone());
     view.invoke_draft_edited(view.get_token(), form);
     h.ui.draw();
-    h.action("Required terminal values");
+    h.action("Required captured values");
     let labels = [
         "Active folder",
         "Other folder",
@@ -364,17 +364,17 @@ fn working_folder_variables_stay_beside_browse_and_replace_the_field_in_a_small_
             h.settle();
             let browse = ui::popup_item(
                 &h.ui.window,
-                "Browse working directory",
+                "Browse working folder",
                 AccessibleRole::Button,
             );
             let variables = ui::popup_item(
                 &h.ui.window,
-                "Working directory variables",
+                "Working folder variables",
                 AccessibleRole::Combobox,
             );
             popup_scroll::click(
                 &mut h.ui,
-                "Working directory variables",
+                "Working folder variables",
                 AccessibleRole::Combobox,
             );
             bitmap::snapshot(

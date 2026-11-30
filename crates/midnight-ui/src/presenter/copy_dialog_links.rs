@@ -110,17 +110,26 @@ impl Presenter {
         else {
             return;
         };
-        if self
-            .copies
-            .links
-            .as_ref()
-            .is_some_and(|links| links.token == draft.token)
-        {
-            return;
-        }
+        // The draft's question is asked once; one the queue refused (or never sent, when
+        // the user chose before it could be) is asked again at the next flush, keeping
+        // the user's choice and the selection's folder.
+        let earlier = match self.copies.links.take() {
+            Some(links) if links.token == draft.token => {
+                if links.pending.is_some() || links.facts.is_some() {
+                    self.copies.links = Some(links);
+                    return;
+                }
+                Some(links)
+            }
+            other => {
+                self.copies.links = other;
+                None
+            }
+        };
         let token = draft.token.clone();
         let destination = draft.destination.clone();
         self.retire_copy_draft_links();
+        let source = source.or_else(|| earlier.as_ref().and_then(|links| links.source.clone()));
         let request = self.desktop.request();
         let cancel = Cancellation::default();
         let sent = send(Command::InspectTransferLinks(TransferLinksRequest {
@@ -129,15 +138,18 @@ impl Presenter {
             source: source.clone(),
             cancel: cancel.clone(),
         }));
+        let (chosen, warned, held) = earlier
+            .map(|links| (links.chosen, links.warned, links.held))
+            .unwrap_or_default();
         self.copies.links = Some(DraftLinks {
             token,
             destination,
             source,
             facts: None,
             pending: sent.then_some((request, cancel)),
-            chosen: None,
-            warned: None,
-            held: None,
+            chosen,
+            warned,
+            held,
         });
     }
 

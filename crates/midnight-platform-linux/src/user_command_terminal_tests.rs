@@ -34,26 +34,47 @@ fn custom_posix_terminal_transports_raw_environment_without_evaluating_filename_
         shell: ShellFlavor::Posix,
         mode: TerminalMode::Standard,
     };
-    let mut command = prepare_user_terminal_with(
-        &helper,
-        &request,
-        &environment,
-        &midnight_core::Cancellation::default(),
-    )
-    .unwrap();
-    let mut child = command.spawn().unwrap();
-    probe::wait(&mut child);
-    let report = probe::report(&output);
-    assert_eq!(report.cwd, cwd.as_os_str().as_bytes());
-    assert!(report.arguments.is_empty());
+    let base = super::terminal_request_tests::base();
+    let staging = terminal_request::TerminalStaging::open(base.path()).unwrap();
+    // Staged in the private folder (the terminal gets only plain paths), then inline.
+    for staging in [Some(&staging), None] {
+        let launch = prepare_user_terminal_with(
+            &helper,
+            &request,
+            &environment,
+            &midnight_core::Cancellation::default(),
+        )
+        .unwrap();
+        let mut child = launch.spawn_with(staging).unwrap();
+        probe::wait(&mut child);
+        let report = probe::report(&output);
+        fs::remove_file(&output).unwrap();
+        assert_eq!(report.cwd, cwd.as_os_str().as_bytes());
+        assert!(report.arguments.is_empty());
+        assert_eq!(
+            report
+                .environment
+                .iter()
+                .find(|(key, _)| key == b"ME_FILE_PATH")
+                .unwrap()
+                .1,
+            value.as_bytes()
+        );
+    }
+    // The wrapper deleted its request.
     assert_eq!(
-        report
-            .environment
-            .iter()
-            .find(|(key, _)| key == b"ME_FILE_PATH")
+        fs::read_dir(base.path().join("midnight-explorer/terminal"))
             .unwrap()
-            .1,
-        value.as_bytes()
+            .filter(|entry| {
+                entry
+                    .as_ref()
+                    .unwrap()
+                    .file_name()
+                    .as_bytes()
+                    .starts_with(b"request-")
+            })
+            .count(),
+        0
     );
     assert!(!cwd.join("sentinel").exists());
 }

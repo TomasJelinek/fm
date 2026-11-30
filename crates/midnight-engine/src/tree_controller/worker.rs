@@ -222,7 +222,7 @@ impl Worker {
                 .apply(completion, &generation.cancel)
                 .and_then(|changed| {
                     if changed {
-                        session.publication().map(Some)
+                        session.publish().map(Some)
                     } else {
                         Ok(None)
                     }
@@ -332,13 +332,12 @@ impl Worker {
             {
                 let result = session
                     .seed_selection(selection_revision, &selected)
-                    .and_then(|()| session.publication());
+                    .and_then(|()| session.publish());
                 match result {
                     Ok(publication) => self.emit(TreeEvent::Published(publication)),
-                    Err(error) => self.emit(TreeEvent::Unavailable {
-                        root,
-                        error: crate::tree_diagnostics::diagnostic(&self.reports, &error),
-                    }),
+                    // Unavailable ends the session (tree-controller.md): the UI then
+                    // leaves this tree, and its later observations are ignored.
+                    Err(error) => self.fail_session(error),
                 }
             } else {
                 self.pending = Some(Pending {
@@ -504,7 +503,7 @@ impl Worker {
                         if *action == midnight_core::TreeBranchAction::Collapse {
                             session.update_projection(cancel)?;
                             session
-                                .publication()
+                                .publish()
                                 .map(|publication| Some(TreeEvent::Published(publication)))
                         } else {
                             Ok(None)
@@ -667,7 +666,7 @@ impl Worker {
                     self.reports.clone(),
                 )?;
                 session.seed_selection(pending.revision, &pending.selected)?;
-                let publication = session.publication()?;
+                let publication = session.publish()?;
                 Ok((session, publication))
             });
         match result {
@@ -704,7 +703,7 @@ impl Worker {
                     // completion still installs and publishes the listing.
                     if let Ok(publication) = session
                         .update_projection(&generation.cancel)
-                        .and_then(|()| session.publication())
+                        .and_then(|()| session.publish())
                     {
                         self.emit(TreeEvent::Published(publication));
                     }
@@ -866,6 +865,8 @@ impl Worker {
         if !self.sizes.enabled() {
             return;
         }
+        // Reads the current publication without sending it: a recursive batch's
+        // publication that `pump` deferred stays due for `flush_notices`.
         if let Some(session) = self.session.as_mut()
             && let Ok(publication) = session.publication()
         {

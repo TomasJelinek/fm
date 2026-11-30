@@ -65,6 +65,8 @@ struct Calls {
     discovered_extra: AtomicUsize,
     /// Failures a target offers for decision before its deletion completes.
     entry_failures: Mutex<std::collections::HashMap<PathBuf, usize>>,
+    /// The kind of each target's first offered failure (else a permission denial).
+    first_failure_kind: Mutex<Option<std::io::ErrorKind>>,
     /// Their folders became writable: a retried entry is then removed.
     writable: std::sync::atomic::AtomicBool,
     /// Failures offered for decision, including those Skip all errors skipped.
@@ -294,12 +296,12 @@ impl PreparedMutation for FakeTarget {
                     break;
                 }
                 self.calls.offered.fetch_add(1, Ordering::AcqRel);
+                let kind = (index == 0)
+                    .then(|| *self.calls.first_failure_kind.lock().unwrap())
+                    .flatten()
+                    .unwrap_or(std::io::ErrorKind::PermissionDenied);
                 match failed(DeleteEntryFailure {
-                    error: FsError::from_io(
-                        "mutate entry",
-                        &entry,
-                        std::io::ErrorKind::PermissionDenied.into(),
-                    ),
+                    error: FsError::from_io("mutate entry", &entry, kind.into()),
                     can_retry: true,
                 }) {
                     DeleteFailureChoice::Retry => {}

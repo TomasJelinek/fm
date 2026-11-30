@@ -596,10 +596,10 @@ fn an_import_reports_what_the_other_system_keeps_and_leaves_out() {
     let message = h.p.preferences.settings_file.message.clone();
     for expected in [
         format!(
-            "Kept inactive because they use {system} paths: 1 hot path, 1 custom command and the editor."
+            "Kept inactive because they use {system} paths: 1 Hot Path, 1 Custom Command and the editor."
         ),
         format!("Not opened: 2 tabs at {system} folders."),
-        "Kept inactive with those custom commands: 1 key binding.".into(),
+        "Kept inactive with those Custom Commands: 1 key binding.".into(),
     ] {
         assert!(message.contains(&expected), "{message}");
     }

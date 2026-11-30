@@ -1176,7 +1176,14 @@ async fn reap_children(mut receiver: mpsc::Receiver<TrackedChild>, outbox: Outbo
 
 fn poll_children(mut children: Vec<TrackedChild>) -> (Vec<TrackedChild>, Vec<Event>) {
     let mut completed = Vec::new();
-    children.retain_mut(|child| match child.child.try_wait() {
+    // An unwinding provider call is a wait error, as in the process tracker:
+    // it never proves exit, and it must not end the reaper, which would leave
+    // every later opener without its finished event.
+    let wait = |child: &mut TrackedChild| {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| child.child.try_wait()))
+            .unwrap_or_else(|_| Err(io::Error::other("The desktop opener's wait panicked.")))
+    };
+    children.retain_mut(|child| match wait(child) {
         Ok(Some(status)) => {
             if let Some((request, target)) = child.completion.take() {
                 let result = if status.success() {
@@ -1877,6 +1884,8 @@ mod external_compare_ledger_tests;
 
 impl Drop for Desktop {
     fn drop(&mut self) {
+        // Both icon loads stop their native work now, not when their workers next look.
         self.command_icons.borrow().cancel.cancel();
+        self.file_icons.borrow().cancel.cancel();
     }
 }

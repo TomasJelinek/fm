@@ -3,8 +3,10 @@
 //! and nothing else. Containment is decided twice: by name, before anything is opened, and on
 //! the opened folder's final location, so a link, junction or mount point inside the folder
 //! cannot lead elsewhere. Folders are listed from enumeration metadata through the open
-//! handle; no entry is opened and no file is read. The process has no plugin or shell entry
-//! point.
+//! handle. On Linux a listing session also opens a regular file inside the authorized folder
+//! for reading (`Open`), checked the same way on the opened file's location, and hands its
+//! read-only descriptor to the requester; the helper itself never reads a file. The process
+//! has no plugin or shell entry point.
 //!
 //! A change session (Linux) begins with `Change` instead: it lists nothing, and renames or
 //! deletes only items named by a plain name in a folder that it covers, through that folder's
@@ -47,6 +49,13 @@ pub(crate) struct Session {
     root: Option<Root>,
     /// A change session: it renames and deletes, and lists nothing.
     changes: bool,
+    /// The file that the last `Open` opened, handed to the requester after the reply.
+    #[cfg(target_os = "linux")]
+    opened: Option<std::os::fd::OwnedFd>,
+    /// The account that asked for the authorization (`PKEXEC_UID`), for whom files are
+    /// opened; `None` opens no file.
+    #[cfg(target_os = "linux")]
+    invoker: Option<u32>,
 }
 
 /// A request for a folder that is not the authorized folder or inside it.
@@ -106,6 +115,13 @@ impl Session {
     pub(crate) fn serve(&mut self, request: Request, cancel: &Cancellation) -> Reply {
         let result = match request {
             Request::List(path) if !self.changes => return self.list(&path, cancel),
+            #[cfg(target_os = "linux")]
+            Request::Open(path) if !self.changes && self.established() => {
+                self.open_file(&path).map(|file| {
+                    self.opened = Some(file);
+                    Vec::new()
+                })
+            }
             Request::Change(path) if !self.established() => {
                 self.begin_changes(&path).map(|()| Vec::new())
             }
@@ -155,6 +171,60 @@ impl Session {
             return Err(outside());
         }
         Ok(directory)
+    }
+
+    /// Open the regular file named by `path` for reading, when the listing session covers it:
+    /// by name before anything is opened, then on its opened folder's location (a link inside
+    /// the folder that leads out of it, or a folder on another mount, is outside), and only
+    /// in a session whose folder was not itself reached through a link: the user consented
+    /// to the folder whose name the prompt's notice showed, not to wherever a link leads.
+    #[cfg(target_os = "linux")]
+    fn open_file(&self, path: &[u8]) -> io::Result<std::os::fd::OwnedFd> {
+        let root = self.root.as_ref().ok_or_else(wrong_kind)?;
+        let invoker = self.invoker.ok_or_else(wrong_kind)?;
+        if root.location.path() != root.requested {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!(
+                    "The authorized folder is a link to {}; files are not opened through a \
+                     link's authorization.",
+                    root.location.path().display()
+                ),
+            ));
+        }
+        let path = native::decode_path(path)?;
+        if !path.is_absolute() || path == root.requested || !within_by_name(&root.requested, &path)
+        {
+            return Err(outside());
+        }
+        let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+            return Err(outside());
+        };
+        let directory = native::open_directory(folder)?;
+        if !root.location.contains(&directory.location()?) {
+            return Err(outside());
+        }
+        native::open_file_in(
+            &directory,
+            std::os::unix::ffi::OsStrExt::as_bytes(name),
+            invoker,
+        )
+    }
+
+    /// A session that opens files on behalf of the account `invoker` (`PKEXEC_UID`); a
+    /// session without one opens no file.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn for_invoker(invoker: u32) -> Self {
+        Self {
+            invoker: Some(invoker),
+            ..Self::default()
+        }
+    }
+
+    /// The descriptor of the file that the last request opened, to send after its reply.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn take_opened(&mut self) -> Option<std::os::fd::OwnedFd> {
+        self.opened.take()
     }
 
     /// List the folder named by the native `path`. The first successful listing makes its
@@ -231,6 +301,12 @@ pub(crate) trait Requester: Read + Write {
     /// `deadline` passes, until the returned watch is dropped. Ending the process also ends
     /// a native directory read that is stuck.
     fn watch(&self, deadline: Instant, cancel: &Cancellation) -> io::Result<Self::Watch>;
+    /// Hand the requester an open descriptor after the reply that announced it (Linux).
+    #[cfg(target_os = "linux")]
+    fn send_descriptor(&mut self, descriptor: std::os::fd::BorrowedFd<'_>) -> io::Result<()>;
+    /// The account that asked for the authorization (`PKEXEC_UID`, Linux).
+    #[cfg(target_os = "linux")]
+    fn invoker(&self) -> u32;
 }
 
 /// Serve the session's requests until the requester closes it or disconnects, it stays idle
@@ -243,6 +319,9 @@ pub(crate) fn serve_session(
     limits: &Limits,
 ) -> io::Result<()> {
     let end = started + limits.lifetime;
+    #[cfg(target_os = "linux")]
+    let mut session = Session::for_invoker(requester.invoker());
+    #[cfg(not(target_os = "linux"))]
     let mut session = Session::default();
     let cancel = Cancellation::default();
     let mut wait = first.min(end);
@@ -276,6 +355,11 @@ pub(crate) fn serve_session(
         // Stop watching before the reply is written: afterwards the requester may close.
         drop(watch);
         protocol::write_reply(requester, &reply)?;
+        // An opened file follows its reply; the descriptor is closed here once sent.
+        #[cfg(target_os = "linux")]
+        if let Some(file) = session.take_opened() {
+            requester.send_descriptor(std::os::fd::AsFd::as_fd(&file))?;
+        }
         if !reply.session {
             return Ok(());
         }

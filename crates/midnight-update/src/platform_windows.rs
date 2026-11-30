@@ -6,6 +6,12 @@ pub(crate) fn set_executable(_path: &Path, _executable: bool) -> io::Result<()> 
     Ok(())
 }
 
+/// Creates `path` and every missing folder above it; Windows folders inherit their
+/// permissions, so `mode` (Unix only) is ignored.
+pub(crate) fn create_folders(path: &Path, _mode: u32) -> io::Result<()> {
+    std::fs::create_dir_all(path)
+}
+
 /// Sharing and lock violations that endpoint protection or a closing process cause
 /// for a moment; a rename is tried again for these.
 pub(crate) fn is_transient_rename_error(error: &io::Error) -> bool {

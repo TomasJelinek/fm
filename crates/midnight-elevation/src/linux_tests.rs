@@ -97,11 +97,18 @@ fn helper_outside_a_root_owned_installation_is_refused_with_guidance() {
 #[test]
 fn root_owned_system_executable_is_a_protected_location() {
     // A root-owned executable in a root-only directory chain on a normal (suid) mount.
-    let candidate = ["/usr/bin/env", "/usr/bin/true"]
-        .into_iter()
-        .map(Path::new)
-        .find(|path| fs::symlink_metadata(path).is_ok_and(|value| value.is_file()))
-        .expect("a regular system executable");
+    // Some distributions (Ubuntu with Rust coreutils) install env and true as links.
+    let candidate = [
+        "/usr/bin/env",
+        "/usr/bin/true",
+        "/usr/bin/gnutrue",
+        "/usr/bin/dash",
+        "/usr/bin/bash",
+    ]
+    .into_iter()
+    .map(Path::new)
+    .find(|path| fs::symlink_metadata(path).is_ok_and(|value| value.is_file()))
+    .expect("a regular system executable");
     protected_helper(candidate, None).unwrap();
 }
 
@@ -698,6 +705,10 @@ fn a_failed_first_listing_establishes_no_session() {
 
 fn ignore_violation() {}
 
+/// An account other than the one that runs the tests: the files of the test tree, which
+/// that one owns, are not ones the requesting account could have planted.
+const OTHER_ACCOUNT: u32 = u32::MAX - 1;
+
 /// Both ends of a session in this process: the helper's loop on a thread over a socket pair,
 /// and the requester's connection after the first listing of `root`.
 fn session_over_socket(
@@ -724,6 +735,7 @@ fn session_over_socket(
             .unwrap(),
             parent,
             created,
+            invoker: OTHER_ACCOUNT,
             terminate: ignore_violation,
         };
         helper::serve_session(&mut helper, started, started + limits.request, &limits)
@@ -802,6 +814,234 @@ fn a_session_serves_many_requests_over_one_socket_until_it_is_closed() {
     helper.join().unwrap().unwrap();
 }
 
+/// A listing session opens regular files inside the authorized folder for reading and hands
+/// the requester a read-only descriptor; links that lead out of the folder, folders, missing
+/// files and paths outside it are refused, and the session survives every refusal.
+#[test]
+fn a_session_opens_files_inside_the_authorized_folder_read_only() {
+    use std::io::{Read, Write};
+    let tree = tree();
+    fs::write(tree.root.join("child").join("nested.txt"), b"nested").unwrap();
+    symlink(
+        tree.sibling.join("secret.txt"),
+        tree.root.join("secret-link"),
+    )
+    .unwrap();
+    symlink("file.txt", tree.root.join("file-link")).unwrap();
+    let (connection, helper) =
+        session_over_socket(&tree.root, Duration::from_secs(30), Duration::from_secs(60));
+    let session = crate::session::connected(&tree.root, connection, Duration::from_secs(60));
+    let cancel = Cancellation::default();
+    let content = |path: &Path| {
+        let mut file = session.open_file(path, &cancel).unwrap();
+        let mut text = String::new();
+        file.read_to_string(&mut text).unwrap();
+        assert!(file.write_all(b"x").is_err(), "the descriptor is read-only");
+        text
+    };
+    assert_eq!(content(&tree.root.join("file.txt")), "file");
+    assert_eq!(
+        content(&tree.root.join("child").join("nested.txt")),
+        "nested"
+    );
+    assert_eq!(
+        content(&tree.root.join("inside").join("nested.txt")),
+        "nested"
+    );
+    for outside in [
+        tree.root.join("outside").join("secret.txt"),
+        tree.sibling.join("secret.txt"),
+        tree.root
+            .join("child")
+            .join("..")
+            .join("..")
+            .join("authorized-sibling"),
+    ] {
+        match session.open_file(&outside, &cancel) {
+            Err(SessionListingError::Outside(error)) => {
+                assert!(error.is_outside_authorization(), "{error}");
+            }
+            other => panic!("{}: {other:?}", outside.display()),
+        }
+    }
+    // A link to a file is not followed, even to a file inside the folder.
+    for failed in [
+        tree.root.join("missing.txt"),
+        tree.root.join("child"),
+        tree.root.join("file-link"),
+        tree.root.join("secret-link"),
+    ] {
+        match session.open_file(&failed, &cancel) {
+            Err(SessionListingError::Failed(error)) => {
+                assert_eq!(error.operation, "authorized file read", "{error}");
+            }
+            other => panic!("{}: {other:?}", failed.display()),
+        }
+    }
+    assert!(session.is_live(), "refusals and failures keep the session");
+    assert_eq!(read(&*session, &tree.root).unwrap().len(), 7);
+    drop(session);
+    helper.join().unwrap().unwrap();
+}
+
+/// The helper opens files only for an established listing session: never as a first request
+/// and never in a change session.
+#[test]
+fn the_helper_opens_files_only_in_an_established_listing_session() {
+    let tree = tree();
+    let cancel = Cancellation::default();
+    let file = encode_path(&tree.root.join("file.txt"));
+    let mut first = Session::for_invoker(OTHER_ACCOUNT);
+    let reply = first.serve(Request::Open(file.clone()), &cancel);
+    assert!(!reply.session);
+    assert!(reply.result.is_err());
+    assert!(first.take_opened().is_none());
+    let mut changes = Session::for_invoker(OTHER_ACCOUNT);
+    assert!(
+        changes
+            .serve(Request::Change(encode_path(&tree.root)), &cancel)
+            .session
+    );
+    assert!(
+        changes
+            .serve(Request::Open(file.clone()), &cancel)
+            .result
+            .is_err()
+    );
+    assert!(changes.take_opened().is_none());
+    // A session that does not know the requesting account opens nothing.
+    let mut unknown = Session::default();
+    assert!(unknown.list(&encode_path(&tree.root), &cancel).session);
+    assert!(
+        unknown
+            .serve(Request::Open(file.clone()), &cancel)
+            .result
+            .is_err()
+    );
+    assert!(unknown.take_opened().is_none());
+    let mut listing = Session::for_invoker(OTHER_ACCOUNT);
+    assert!(listing.list(&encode_path(&tree.root), &cancel).session);
+    assert!(listing.serve(Request::Open(file), &cancel).result.is_ok());
+    assert!(listing.take_opened().is_some());
+    let reply = listing.serve(
+        Request::Open(encode_path(&tree.sibling.join("secret.txt"))),
+        &cancel,
+    );
+    assert_eq!(reply.result.unwrap_err().kind, FailureKind::Outside);
+    assert!(listing.take_opened().is_none());
+}
+
+/// The security review's case: a session whose folder was reached through a link (a folder
+/// the user made that points to `/root` or `/proc/1/root`) lists as before, but opens no
+/// file: the consent named the link, not its target.
+#[test]
+fn a_session_authorized_through_a_link_opens_no_file() {
+    let tree = tree();
+    let cancel = Cancellation::default();
+    let linked = tree.root.join("inside");
+    fs::write(tree.root.join("child").join("nested.txt"), b"nested").unwrap();
+    let mut session = Session::for_invoker(OTHER_ACCOUNT);
+    assert!(session.list(&encode_path(&linked), &cancel).session);
+    assert!(
+        session
+            .list(&encode_path(&linked.join("grandchild")), &cancel)
+            .result
+            .is_ok(),
+        "listings keep working"
+    );
+    let reply = session.serve(
+        Request::Open(encode_path(&linked.join("nested.txt"))),
+        &cancel,
+    );
+    let failure = reply.result.unwrap_err();
+    assert_eq!(failure.kind, FailureKind::Denied);
+    assert!(
+        failure.message.contains("is a link to"),
+        "{}",
+        failure.message
+    );
+    assert!(session.take_opened().is_none());
+}
+
+/// Files that the requesting account could have planted are refused: in a folder it owns,
+/// in a folder whose group or other users may add files, and a hard link whose owner differs
+/// from its folder's.
+#[test]
+fn files_the_requesting_account_could_have_planted_are_not_opened() {
+    let tree = tree();
+    let cancel = Cancellation::default();
+    let file = encode_path(&tree.root.join("file.txt"));
+    // SAFETY: a process identity query without arguments or side effects.
+    let me = unsafe { libc::getuid() };
+    let mut own = Session::for_invoker(me);
+    assert!(own.list(&encode_path(&tree.root), &cancel).session);
+    let failure = own
+        .serve(Request::Open(file.clone()), &cancel)
+        .result
+        .unwrap_err();
+    assert_eq!(failure.kind, FailureKind::Denied);
+    assert!(
+        failure.message.contains("belongs to you"),
+        "{}",
+        failure.message
+    );
+    let mut other = Session::for_invoker(OTHER_ACCOUNT);
+    assert!(other.list(&encode_path(&tree.root), &cancel).session);
+    assert!(
+        other
+            .serve(Request::Open(file.clone()), &cancel)
+            .result
+            .is_ok()
+    );
+    assert!(other.take_opened().is_some());
+    for mode in [0o775, 0o757, 0o1777] {
+        fs::set_permissions(&tree.root, fs::Permissions::from_mode(mode)).unwrap();
+        let failure = other
+            .serve(Request::Open(file.clone()), &cancel)
+            .result
+            .unwrap_err();
+        assert!(failure.message.contains("may add files"), "{mode:o}");
+        assert!(other.take_opened().is_none());
+    }
+    fs::set_permissions(&tree.root, fs::Permissions::from_mode(0o755)).unwrap();
+    // The decision itself, for owners that an unprivileged test cannot create.
+    assert_eq!(listing::planted_file(0, 0o40755, false, 0, 1, 1000), None);
+    assert_eq!(listing::planted_file(0, 0o40755, false, 0, 2, 1000), None);
+    assert!(listing::planted_file(0, 0o40755, false, 7, 2, 1000).is_some());
+    assert!(listing::planted_file(0, 0o40755, true, 0, 1, 1000).is_some());
+    assert!(listing::planted_file(1000, 0o40700, false, 0, 1, 1000).is_some());
+    assert!(listing::planted_file(0, 0o41733, false, 0, 1, 1000).is_some());
+    // ACL entries: a write grant to the requesting account or to any group counts.
+    let acl = |entries: &[(u16, u16, u32)]| {
+        let mut value = 2u32.to_le_bytes().to_vec();
+        for (tag, permissions, id) in entries {
+            value.extend_from_slice(&tag.to_le_bytes());
+            value.extend_from_slice(&permissions.to_le_bytes());
+            value.extend_from_slice(&id.to_le_bytes());
+        }
+        value
+    };
+    let base = [
+        (0x01, 7, u32::MAX),
+        (0x04, 5, u32::MAX),
+        (0x20, 5, u32::MAX),
+    ];
+    assert!(!listing::acl_entries_let_write(&acl(&base), 1000));
+    assert!(!listing::acl_entries_let_write(
+        &acl(&[base[0], (0x02, 7, 1001), base[2]]),
+        1000
+    ));
+    assert!(listing::acl_entries_let_write(
+        &acl(&[base[0], (0x02, 6, 1000), base[2]]),
+        1000
+    ));
+    assert!(listing::acl_entries_let_write(
+        &acl(&[base[0], (0x08, 2, 50), base[2]]),
+        1000
+    ));
+    assert!(listing::acl_entries_let_write(&[1, 0, 0], 1000));
+}
+
 #[test]
 fn a_session_ends_when_idle_too_old_or_disconnected() {
     let tree = tree();
@@ -854,6 +1094,7 @@ fn a_session_ends_when_idle_too_old_or_disconnected() {
             channel: Channel::new(helper_end, Cancellation::default(), started + TIMEOUT).unwrap(),
             parent,
             created,
+            invoker: OTHER_ACCOUNT,
             terminate: ignore_violation,
         };
         helper::serve_session(&mut helper, started, started + TIMEOUT, &Limits::SESSION)
@@ -932,6 +1173,7 @@ fn a_change_session_renames_and_deletes_over_one_channel() {
             .unwrap(),
             parent,
             created,
+            invoker: OTHER_ACCOUNT,
             terminate: ignore_violation,
         };
         helper::serve_session(&mut helper, started, started + limits.request, &limits)
@@ -991,4 +1233,30 @@ fn a_change_session_renames_and_deletes_over_one_channel() {
 
     drop(session);
     helper.join().unwrap().unwrap();
+}
+
+/// Only a denial for lack of permission is worth asking an authorization about: a missing
+/// file or a readable one is not.
+#[test]
+fn only_a_permission_denial_counts_as_denied() {
+    let base = tempfile::tempdir().unwrap();
+    let readable = base.path().join("readable");
+    fs::write(&readable, b"x").unwrap();
+    assert!(!read_denied(&readable));
+    assert!(!read_denied(&base.path().join("missing")));
+    // SAFETY: a process identity query without arguments or side effects.
+    if unsafe { libc::geteuid() } == 0 {
+        eprintln!("SKIP: root reads every file");
+        return;
+    }
+    let private = base.path().join("private");
+    fs::write(&private, b"x").unwrap();
+    fs::set_permissions(&private, fs::Permissions::from_mode(0o000)).unwrap();
+    assert!(read_denied(&private));
+    let closed = base.path().join("closed");
+    fs::create_dir(&closed).unwrap();
+    fs::write(closed.join("inside"), b"x").unwrap();
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
+    assert!(read_denied(&closed.join("inside")));
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o700)).unwrap();
 }

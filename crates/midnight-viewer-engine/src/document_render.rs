@@ -18,6 +18,10 @@ use std::{
 
 const MAX_EDGE: u32 = 4096;
 const MAX_PIXELS: u64 = 4_194_304;
+/// The pixels every band tile starts with: transparent. A band copies them with one
+/// `memcpy` per tile; `Vec::resize` wrote its 256 KiB one byte at a time in development
+/// builds, 90 % of a fast drag's rendering there (`a_fast_drag_publishes_the_cameras_it_passes`).
+static TRANSPARENT_TILE: [u8; TILE_BYTES] = [0; TILE_BYTES];
 
 /// Page slices the provider was asked to render in this process: a measurement counter
 /// (`pdf_scroll_probe_tests`), never a limit.
@@ -173,7 +177,7 @@ pub(crate) fn render_band(
         let mut rgba = Vec::new();
         rgba.try_reserve_exact(TILE_BYTES)
             .map_err(|_| "Document tile allocation failed.")?;
-        rgba.resize(TILE_BYTES, 0);
+        rgba.extend_from_slice(&TRANSPARENT_TILE);
         tiles.push(rgba);
     }
     let mut touched = vec![false; tiles.len()];

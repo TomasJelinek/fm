@@ -217,6 +217,11 @@ normally triggers earlier. The existing general listing limit remains 50,000
 entries/32 MiB payload; folder requests may lower their retained-row limit.
 Failed/cancelled attempts issue no partial references. Presence probes use the
 same ledger for the entries they inspect, retain no row and issue no reference.
+The native and archive adapters hand a folder-only listing or probe only its
+folders (the archive adapter after validating and caching the folder's whole
+member listing itself), so the ledger is not charged for files: an archive folder
+of hundreds of thousands of files and no subfolders probes as empty, not as
+resource-limited.
 Provider-side node limits still apply; their tables are reclaimed together with
 the issued references (above).
 

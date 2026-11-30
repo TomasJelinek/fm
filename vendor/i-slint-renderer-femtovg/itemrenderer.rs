@@ -1,5 +1,8 @@
 // Copyright © SixtyFPS GmbH <info@slint.dev>
 // SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
+// Modified by the Midnight Explorer project on 2026-11-30: a rounded clip's layer is blitted
+// on the device pixel grid, so text inside it stays sharp at fractional positions (the
+// "Midnight Explorer patch" comment in `visit_clip`; vendor/README.md).
 
 // cSpell: ignore blitting
 use std::cell::RefCell;
@@ -593,9 +596,14 @@ impl<'a, R: femtovg::Renderer + TextureImporter> ItemRenderer for GLItemRenderer
                 );
 
                 self.canvas.borrow_mut().save_with(|canvas| {
-                    // The layer_path can be bigger than the layer image (e.g. when the children occupy
-                    // a smaller region than the clip), so clip to avoid the image paint extending past
-                    // the image bounds.
+                    // Midnight Explorer patch: blit the layer on the device pixel grid, as
+                    // `render_and_blend_layer` does. A rounded clip at a fractional position
+                    // (fractional scale factors, centred layouts) otherwise resamples the
+                    // texture and blurs every text and icon inside it.
+                    let aligned = Self::pixel_align_origin(canvas, layer_origin);
+                    // The layer_path can be bigger than the layer image (e.g. when the
+                    // children occupy a smaller region than the clip), so clip to avoid the
+                    // image paint extending past the image bounds.
                     canvas.intersect_scissor(
                         layer_origin.x,
                         layer_origin.y,
@@ -603,6 +611,9 @@ impl<'a, R: femtovg::Renderer + TextureImporter> ItemRenderer for GLItemRenderer
                         layer_image_height,
                     );
                     canvas.fill_path(&layer_path, &layer_image_paint);
+                    if aligned {
+                        canvas.restore();
+                    }
                 });
             }
 

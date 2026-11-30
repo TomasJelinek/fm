@@ -566,9 +566,10 @@ pub fn decode_preferences(bytes: &[u8]) -> io::Result<UserPreferences> {
     decode_preferences_impl(bytes, true).map(|decoded| decoded.preferences)
 }
 
-/// Decode bounded settings for the serialized acceptance worker. That worker
-/// must compile changed comparator rules before publishing or acknowledging them.
-/// All structural/raw validation and existing unrelated validation still run here.
+/// Decode bounded settings without compiling comparator rules, for a caller that compiles
+/// changed rules itself before publishing or acknowledging them (today the comparator
+/// persistence tests' serialized settings worker). All structural/raw validation and
+/// existing unrelated validation still run here.
 pub fn decode_preferences_for_acceptance(bytes: &[u8]) -> io::Result<UserPreferences> {
     decode_preferences_impl(bytes, false).map(|decoded| decoded.preferences)
 }

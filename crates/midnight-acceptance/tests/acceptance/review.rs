@@ -637,22 +637,22 @@ fn main_states(app: &mut App, context: &mut Context, sweep: &Sweep) {
         );
     }
     // A compact window moves the Custom Commands toolbar into a popup behind its
-    // "Custom commands" button (wider windows show the toolbar in every capture).
+    // "Custom Commands" button (wider windows show the toolbar in every capture).
     isolated(
         app,
         context,
         &prefix,
-        "Custom commands",
+        "Custom Commands",
         Box::new(|app: &mut App, context: &mut Context| {
             let Some(button) =
-                super::options_support::find_any(app, AccessibleRole::Button, "Custom commands")
+                super::options_support::find_any(app, AccessibleRole::Button, "Custom Commands")
             else {
                 return Ok(());
             };
             // At the minimum size the toolbar clips the button away (no scroll view).
             if inspect::visible_rect(&button).is_none() {
                 context.note(format!(
-                    "SKIP: {}: the \"Custom commands\" button is clipped away at this size",
+                    "SKIP: {}: the \"Custom Commands\" button is clipped away at this size",
                     sweep.prefix
                 ));
                 return Ok(());

@@ -7,6 +7,39 @@ pub(crate) fn set_executable(path: &Path, executable: bool) -> io::Result<()> {
     fs::set_permissions(path, fs::Permissions::from_mode(mode))
 }
 
+/// Creates `path` and every missing folder above it with `mode`, whatever the process's
+/// umask: a umask such as 0002 would otherwise leave an installation folder writable by
+/// its group, and the application then refuses its own plugins and Retry with
+/// authorization. Folders that already exist keep their permissions.
+pub(crate) fn create_folders(path: &Path, mode: u32) -> io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    let mut missing = Vec::new();
+    let mut current = Some(path);
+    while let Some(folder) = current {
+        match fs::symlink_metadata(folder) {
+            Ok(_) => break,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => missing.push(folder),
+            Err(error) => return Err(error),
+        }
+        current = folder.parent();
+    }
+    for folder in missing.into_iter().rev() {
+        match fs::DirBuilder::new().mode(mode).create(folder) {
+            Ok(()) => fs::set_permissions(folder, fs::Permissions::from_mode(mode))?,
+            // Another process created it in between; it keeps the permissions it chose.
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    }
+    if !fs::metadata(path)?.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!("{} is not a folder", path.display()),
+        ));
+    }
+    Ok(())
+}
+
 /// A busy file system or a process still holding a file: tried again for a moment.
 pub(crate) fn is_transient_rename_error(error: &io::Error) -> bool {
     error.kind() == io::ErrorKind::ResourceBusy || error.kind() == io::ErrorKind::PermissionDenied

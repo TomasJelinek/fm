@@ -23,8 +23,12 @@ export component NetworkSignInDialog inherits Rectangle {
     callback move-dialog(length, length);
     private property <bool> compact: root.height < 260px;
     private property <length> field-height: root.compact ? max(26px, Theme.control-height) : max(32px, Theme.control-height);
-    private property <length> focused-y: password.has-focus ? password.y
-        : domain.has-focus ? domain.y : username.y;
+    // The focused field with its label, which scrolling keeps in view together. A compact
+    // dialog names its fields by placeholders instead, so that they keep fitting.
+    private property <length> focused-y: password.has-focus ? password-group.y
+        : domain.has-focus ? domain-group.y : username-group.y;
+    private property <length> focused-height: password.has-focus ? password-group.height
+        : domain.has-focus ? domain-group.height : username-group.height;
     public function begin() {
         if root.input-enabled { username.focus-value(); }
     }
@@ -42,7 +46,7 @@ export component NetworkSignInDialog inherits Rectangle {
     }
     changed focused-y => {
         body.viewport-y = min(0px, max(-root.focused-y,
-            min(body.viewport-y, body.visible-height - root.focused-y - root.field-height)));
+            min(body.viewport-y, body.visible-height - root.focused-y - root.focused-height)));
     }
     background: Theme.surface; border-radius: 8px;
     border-width: 1px; border-color: Theme.active-frame;
@@ -72,26 +76,40 @@ export component NetworkSignInDialog inherits Rectangle {
                         color: Theme.text; font-size: Theme.font-size; overflow: elide;
                         accessible-role: text;
                     }
+                    username-group := VerticalLayout {
+                        spacing: 2px;
+                        if !root.compact : Text { text: "Username"; color: Theme.secondary-text; font-size: Theme.small-font; accessible-role: none; }
+                        username := ThemedLineEdit {
+                            enabled: root.input-enabled; clear-button: true; accessible-label: "Username";
+                            placeholder-text: root.compact ? "Username" : "";
+                            min-width: 0px; control-height: root.field-height;
+                            accepted => { password.focus-value(); }
+                        }
+                    }
+                    password-group := VerticalLayout {
+                        spacing: 2px;
+                        if !root.compact : Text { text: "Password"; color: Theme.secondary-text; font-size: Theme.small-font; accessible-role: none; }
+                        password := ThemedLineEdit {
+                            enabled: root.input-enabled; clear-button: true; accessible-label: "Password";
+                            placeholder-text: root.compact ? "Password" : "";
+                            accessible-description: NetworkSignIn.error;
+                            input-type: InputType.password; protected-value: true;
+                            min-width: 0px; control-height: root.field-height;
+                            accepted => { root.submit-fields(); }
+                        }
+                    }
+                    domain-group := VerticalLayout {
+                        spacing: 2px;
+                        if !root.compact : Text { text: "Domain (optional)"; color: Theme.secondary-text; font-size: Theme.small-font; accessible-role: none; }
+                        domain := ThemedLineEdit {
+                            enabled: root.input-enabled; clear-button: true; accessible-label: "Domain (optional)";
+                            placeholder-text: root.compact ? "Domain (optional)" : "";
+                            min-width: 0px; control-height: root.field-height;
+                            accepted => { root.submit-fields(); }
+                        }
+                    }
+                    // Under the fields, as in Archive password: the fields keep their place.
                     if NetworkSignIn.error != "": ErrorNotice { text: NetworkSignIn.error; }
-                    username := ThemedLineEdit {
-                        enabled: root.input-enabled; clear-button: true; accessible-label: "Username";
-                        placeholder-text: "Username";
-                        min-width: 0px; control-height: root.field-height;
-                        accepted => { password.focus-value(); }
-                    }
-                    password := ThemedLineEdit {
-                        enabled: root.input-enabled; clear-button: true; accessible-label: "Password";
-                        placeholder-text: "Password";
-                        input-type: InputType.password; protected-value: true;
-                        min-width: 0px; control-height: root.field-height;
-                        accepted => { root.submit-fields(); }
-                    }
-                    domain := ThemedLineEdit {
-                        enabled: root.input-enabled; clear-button: true; accessible-label: "Domain (optional)";
-                        placeholder-text: "Domain (optional)";
-                        min-width: 0px; control-height: root.field-height;
-                        accepted => { root.submit-fields(); }
-                    }
                 }
             }
             DialogFooter {

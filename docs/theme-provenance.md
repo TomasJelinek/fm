@@ -45,6 +45,8 @@ this is not a claim about a global popularity ranking.
 | Warm Ash | `43` / `warm-ash` | Original palette. Warm charcoal with chalk lettering and a darker cursor. |
 | Pewter | `44` / `pewter` | Original palette. Cool mid-grey with an ink-dark cursor and a silver edge. |
 | Plum Smoke | `45` / `plum-smoke` | Original palette. Violet-tinted charcoal with a lilac cursor edge and neutral graphite file marks. |
+| Night Signal | `46` / `night-signal` | Original palette. Blue-black panes with a crimson focus frame, header and cursor, coral folder names and aqua marked files. |
+| Malachite | `47` / `malachite` | Original palette. Deep malachite-green panes with a jade focus frame, an emerald header and cursor, jade folder names and rose marked files. |
 
 Options groups the catalog by appearance and sorts the names within each group.
 The initial choices are Dark for a dark desktop and Light for a light
@@ -128,6 +130,122 @@ to the Slate variants; stored base colors and custom rules are unchanged. See th
 Measured contrast, rendered filename checks and build evidence are recorded in
 [the Slate verification report](verification/2026-11-11-slate-themes.md).
 
+## Night Signal and Malachite, 30 November 2026
+
+Two original dark palettes with a red and a green accent. They include no third-party
+theme code, artwork, font or copied palette, and their names are ordinary words, not
+product names. No dependency, feature selection or license notice changes. IDs 0–45
+and their saved names keep their meanings.
+
+- **Night Signal** (`46`): blue-black panes (`#12151c`, a cool hue) lit by a crimson
+  signal: the focus frame and cursor edge `#ff5964`, the active header `#4c1a26`, the
+  cursor row `#5a1c2a` and the coral accent `#ff6f76`. Folder names are pale coral;
+  marked files are aqua on a dark teal row, so marks and cursor differ in hue as well as
+  shape.
+- **Malachite** (`47`): deep green panes the colour of the stone's dark bands
+  (`#1c3920`, CIELAB lightness 21, chroma 21, hue 145°) on a darker green window
+  `#122114`, between the near-black dark palettes and Banker’s Lamp's bright emerald.
+  A jade focus frame and cursor edge `#4fdf97`, an emerald active header `#015230` and
+  cursor row `#005d37`, and the jade accent `#73e7ad`. Folder names are pale jade;
+  marked files are rose on a mauve row `#4d3140`.
+
+Body text stays below 15:1 on the pane (14.32:1 and 10.92:1), the contrast at which
+viewer syntax colors move to 7:1, so syntax colors keep the theme's hue at 5:1.
+
+| Pair | Night Signal | Malachite |
+| --- | --- | --- |
+| `text` on `pane-background` | `#e0e4eb` on `#12151c`, 14.32:1 | `#e8f0ea` on `#1c3920`, 10.92:1 (14.43:1 on the window) |
+| `secondary-text` / `muted-text` on `pane-background` | 11.31:1 / 8.28:1 | 8.85:1 / 7.03:1 |
+| `accent` on `pane-background` | `#ff6f76`, 6.77:1 | `#73e7ad`, 8.31:1 |
+| `directory-text` on `pane-background` | `#ffc4bd`, 12.07:1 | `#a0edc3`, 9.30:1 |
+| `text` on `cursor-background` | `#5a1c2a`, 10.08:1 | `#005d37`, 6.90:1 |
+| `selected-text` on `selected-background` | `#aef0ef` on `#1f3a40`, 9.50:1 | `#fdd5e6` on `#4d3140`, 8.66:1 |
+| `cursor-edge` on `cursor-background` | 4.20:1 | 4.71:1 |
+| `selected-edge` on `selected-background` | `#7fe0dc`, 7.83:1 | `#e991b2`, 5.01:1 |
+| `active-frame` on `window-background` / `active-header` | 6.35:1 / 4.63:1 | 9.84:1 / 5.48:1 |
+| `frame` (= `input-border`) on `window-background` / `secondary-surface` | `#6f7787`, 4.32:1 / 3.94:1 | `#6e9b79`, 5.29:1 / 4.54:1 |
+| `error-text` on `error-background` | `#ffb3a6` on `#3a1518`, 9.42:1 | `#ffc0b8` on `#472424`, 8.72:1 |
+| Lowest row text (every row color on every row fill) | 7.03:1 | 5.59:1 |
+| Lowest control text (on window, pane, surfaces, headers, hover) | 4.90:1 (`accent` on `hover`) | 4.97:1 (`muted-text` on `hover`) |
+
+How they differ from the nearest existing palettes (CIELAB distance ΔE of the pane
+color and of the accent; lightness, chroma and hue in CIELAB LCh):
+
+- Night Signal is nearest to Rosé Pine (pane ΔE 5.5, accent ΔE 44.9): Rosé Pine's accent
+  `#ebbcba` is a pale, low-chroma rose (lightness 80, chroma 18), Night Signal's
+  `#ff6f76` a saturated crimson-coral (lightness 65, chroma 60), and its focus frame,
+  header and cursor are crimson where Rosé Pine's are rose and violet. Red Lacquer, the
+  other red palette, has oxblood panes (`#46171c`, pane ΔE 27.6) with an apricot accent
+  `#ffbc83` and gold focus; Night Signal's panes are a cool blue-black and its focus is
+  red.
+- Malachite's panes are a clearly green mid-dark tone, not near-black. ΔE of its colors
+  against the nearest palettes:
+
+  | Palette | Window | Pane | Accent | Frame | Marked row | Cursor row |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | Carbon Green | 10.3 | 20.9 | 41.9 | 14.4 | 36.4 | 18.6 |
+  | Slate Teal | 14.9 | 25.7 | 21.5 | 31.3 | 25.4 | 28.3 |
+  | Banker’s Lamp | 8.9 | 15.3 | 34.0 | 9.6 | 22.2 | 34.6 |
+  | Night Signal | 15.9 | 29.0 | 103.4 | 34.0 | 23.9 | 65.8 |
+
+  Carbon Green has olive-black panes `#171b16` (lightness 9, chroma 4) with a lime accent
+  `#a5e65a` (hue 125°) and olive marked rows; Slate Teal neutral blue-grey charcoal
+  `#1f2228` with a teal accent `#67d7c4` (hue 181°); Banker’s Lamp much lighter,
+  bluer emerald panes `#08543b` (lightness 31, hue 163°) with a gold focus frame, a
+  brass cursor and navy marked rows. Malachite's jade focus, emerald header and rose
+  marked rows on its own green base match none of them.
+
+## Field borders
+
+A text field drawn straight on the window background, rather than on a dialog surface
+or a pane, is told from that background by its border alone: its fill
+(`secondary-surface` or `surface`) differs from `window-background` by only 1.2–1.4:1
+in the light palettes. Such a field rests with its own token:
+
+| Token | Use |
+| --- | --- |
+| `input-border` | Resting border of a text field on `window-background`: the main window's command line, and the command output window's Command line and Find in output fields (`ThemedLineEdit` with `rest-border`). |
+
+Rules, checked for every palette by
+`window_fields_rest_with_a_visible_border_and_show_focus_two_pixels_wide`
+(`crates/midnight-ui/tests/themes.rs`):
+
+- `input-border` reaches 3:1 against `window-background` and against the field's fill
+  (`secondary-surface`), the
+  [non-text contrast](https://www.w3.org/WAI/WCAG22/Understanding/non-text-contrast.html)
+  of a component's boundary.
+- It is `frame` wherever `frame` already reaches 3:1 against both. Otherwise it is the
+  colour closest to `frame` on the sRGB line from `frame` toward the palette's `text`
+  that reaches 3:1 against both, so it keeps the theme's hue. Moving `frame` itself
+  instead would make Field Survey's resting frame stronger than its active one.
+- With the keyboard the field's border is 2 px of `active-frame` instead of 1 px, so
+  focus shows by its width as well as its colour. `active-frame` itself reaches 3:1
+  against `window-background` in every palette (Field Survey's focus sienna is `#72370a`,
+  3.01:1; `#85400c` was 2.50:1). Where the window is a mid tone, the focused and resting
+  borders are both darker than it and cannot also differ from each other by 3:1, so the
+  width is what tells them apart there. The field's
+  geometry does not change, so no text moves. On the command line that frame is drawn
+  over the shell, history and Run controls, which otherwise paint their own frames on
+  the bar's edges.
+
+Fields on a dialog surface or a pane keep `frame`, which every palette checks at 3:1
+against `surface` and `pane-background`. Forty-two of the 48 palettes keep `frame` as
+their `input-border`; six move it:
+
+| Theme | `frame` / on window / on fill | `input-border` / on window / on fill | Window / fill |
+| --- | --- | --- | --- |
+| Faience | `#357568` / 2.88:1 / 3.44:1 | `#337166` / 3.03:1 / 3.63:1 | 1.20:1 |
+| Field Survey | `#5e6750` / 1.93:1 / 2.73:1 | `#424a3a` / 3.00:1 / 4.25:1 | 1.41:1 |
+| Iris | `#685f7a` / 2.23:1 / 2.90:1 | `#544c66` / 3.01:1 / 3.90:1 | 1.30:1 |
+| Last Train | `#8d5926` / 2.41:1 / 3.19:1 | `#774d24` / 3.01:1 / 3.98:1 | 1.32:1 |
+| Letterhead | `#776e68` / 2.10:1 / 2.91:1 | `#5f5654` / 3.00:1 / 4.17:1 | 1.39:1 |
+| Titanium | `#54636f` / 2.35:1 / 2.95:1 | `#45535f` / 3.01:1 / 3.76:1 | 1.25:1 |
+
+The closest of the palettes that keep `frame` are Canary Copy (3.00:1 against the
+window) and Rosé Pine Dawn (3.01:1). The path bar and the panel search field lie on the
+pane's `secondary-surface` strip with a `surface` fill, against which `frame` reaches
+3:1, and keep `frame`.
+
 ## Text selection
 
 Every palette defines a calm fill for selected text, an explicit color for the text
@@ -189,7 +307,9 @@ if a fill would leave it below 4.5:1, so no selected text is ever unreadable.
 | Last Train | `#bb8e55` / `#2f231d` | 5.16:1 | 1.90:1 | `#ddaf5d` / `#2f231d` | 7.52:1 | 1.30:1 |
 | Letterhead | `#b89baa` / `#2c242c` | 5.95:1 | 1.90:1 | `#d3c0cb` / `#2c242c` | 8.72:1 | 1.29:1 |
 | Light | `#a5d0ff` / `#202020` | 10.14:1 | 1.61:1 | `#e5ebf1` / `#202020` | 13.57:1 | 1.20:1 |
+| Malachite | `#2c6a4b` / `#ffffff` | 6.42:1 | 1.98:1 | `#374b3e` / `#e8f0ea` | 8.08:1 | 1.35:1 |
 | Mastering Room | `#5e6e50` / `#edebe1` | 4.60:1 | 1.89:1 | `#56513a` / `#edebe1` | 6.67:1 | 1.30:1 |
+| Night Signal | `#7a2a36` / `#ffffff` | 9.49:1 | 1.92:1 | `#3a2c33` / `#e0e4eb` | 10.37:1 | 1.38:1 |
 | Nord | `#465a70` / `#eceff4` | 6.16:1 | 1.92:1 | `#484d54` / `#eceff4` | 7.39:1 | 1.60:1 |
 | Norton Commander | `#00737d` / `#ffffff` | 5.60:1 | 2.37:1 | `#0a4a8a` / `#ffffff` | 8.90:1 | 1.49:1 |
 | One Dark | `#36546e` / `#edf1f7` | 6.99:1 | 1.77:1 | `#3d464d` / `#edf1f7` | 8.49:1 | 1.45:1 |

@@ -21,6 +21,27 @@ use std::{
 
 /// The operation of listing failures.
 const OPERATION: &str = "authorized directory listing";
+/// The operation of file opening failures.
+#[cfg(target_os = "linux")]
+const READ: &str = "authorized file read";
+
+/// The helper's descriptor as a file, only when it is a regular file open for reading only.
+#[cfg(target_os = "linux")]
+fn read_only_file(descriptor: std::os::fd::OwnedFd) -> io::Result<std::fs::File> {
+    use std::os::fd::AsRawFd;
+    // SAFETY: a query of an owned, open descriptor's status flags.
+    let flags = unsafe { libc::fcntl(descriptor.as_raw_fd(), libc::F_GETFL) };
+    if flags < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let file = std::fs::File::from(descriptor);
+    if flags & libc::O_ACCMODE != libc::O_RDONLY || !file.metadata()?.is_file() {
+        return Err(protocol::invalid(
+            "The authorization helper returned an unexpected file",
+        ));
+    }
+    Ok(file)
+}
 /// How much earlier than the helper this side considers an idle or old session ended.
 const MARGIN: Duration = Duration::from_secs(15);
 
@@ -311,14 +332,18 @@ impl ElevatedListingSession for AuthorizedSession {
         &self.root
     }
 
-    /// Never waits: a session that is listing right now is live.
+    /// Never waits: a session that is listing right now is live. It only reads the clock
+    /// and never closes the channel itself (closing waits up to the helper's close grace):
+    /// callers ask this under their own locks, and an expired channel is closed by the
+    /// session's next request or when the session is dropped.
     fn is_live(&self) -> bool {
         let state = match self.state.try_lock() {
             Ok(state) => state,
             Err(TryLockError::Poisoned(error)) => error.into_inner(),
             Err(TryLockError::WouldBlock) => return true,
         };
-        self.expire(state).connection.is_some()
+        let now = Instant::now();
+        state.connection.is_some() && now < self.expires && now < state.idle_until
     }
 
     fn read_directory(
@@ -362,6 +387,59 @@ impl ElevatedListingSession for AuthorizedSession {
                 ))
             }
             Err(failure) => Err(failed(failure_error(failure))),
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn open_file(
+        &self,
+        path: &Path,
+        cancel: &Cancellation,
+    ) -> Result<std::fs::File, SessionListingError> {
+        let failed = |error| SessionListingError::Failed(FsError::from_io(READ, path, error));
+        if cancel.is_cancelled() {
+            return Err(failed(cancelled()));
+        }
+        if path == self.root || !helper::within_by_name(&self.root, path) {
+            return Err(SessionListingError::Outside(
+                FsError::outside_authorization(path, &self.root, ""),
+            ));
+        }
+        let mut state = self.state();
+        let Some(connection) = state.connection.as_mut() else {
+            return Err(SessionListingError::Ended);
+        };
+        let request = Request::Open(native::encode_path(path));
+        let Ok(reply) = connection.exchange(&request, cancel) else {
+            state.connection = None;
+            return Err(SessionListingError::Ended);
+        };
+        let descriptor = match &reply.result {
+            // The descriptor follows the reply; a channel that loses it is out of step.
+            Ok(_) => match connection.receive_descriptor() {
+                Ok(descriptor) => Some(descriptor),
+                Err(_) => {
+                    state.connection = None;
+                    return Err(SessionListingError::Ended);
+                }
+            },
+            Err(_) => None,
+        };
+        if reply.session {
+            state.idle_until = Instant::now() + self.idle;
+        } else {
+            state.connection = None;
+        }
+        drop(state);
+        match (reply.result, descriptor) {
+            (Ok(_), Some(descriptor)) => read_only_file(descriptor).map_err(failed),
+            (Err(failure), _) if failure.kind == FailureKind::Outside => {
+                Err(SessionListingError::Outside(
+                    FsError::outside_authorization(path, &self.root, &failure.message),
+                ))
+            }
+            (Err(failure), _) => Err(failed(failure_error(failure))),
+            (Ok(_), None) => Err(SessionListingError::Ended),
         }
     }
 }

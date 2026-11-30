@@ -334,7 +334,11 @@ mod tests {
         let rows = catalog(&executable).unwrap();
         let html: Vec<_> = rows
             .iter()
-            .filter(|row| row.location.file_name().is_some_and(|name| name == "html"))
+            .filter(|row| {
+                row.location
+                    .file_name()
+                    .is_some_and(|name| name == "midnight-viewer-html")
+            })
             .collect();
         assert_eq!(
             html.len(),

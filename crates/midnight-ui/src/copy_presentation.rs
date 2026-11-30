@@ -342,7 +342,7 @@ fn describe(item: &MutationItem, locale: &NumberLocale) -> String {
         EntryKind::File => "File",
         EntryKind::Directory => "Folder",
         EntryKind::DirectoryLink | EntryKind::Symlink => "Link",
-        EntryKind::Other => "Special item",
+        EntryKind::Other => "Special file",
     };
     let precise = item
         .metadata
@@ -459,7 +459,7 @@ mod tests {
             (EntryKind::File, "File"),
             (EntryKind::Directory, "Folder"),
             (EntryKind::Symlink, "Link"),
-            (EntryKind::Other, "Special item"),
+            (EntryKind::Other, "Special file"),
         ] {
             let mut item = MutationItem {
                 path: "資料/source".into(),

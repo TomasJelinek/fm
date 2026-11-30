@@ -472,6 +472,13 @@ impl Cache {
         key.validate(source)?;
         result
     }
+    /// A frame for `key` that is kept nowhere: neither on disk nor in this cache's memory.
+    /// For sources whose derived data must not outlive their read (`Source::persistable`).
+    pub(crate) fn transient_frame(key: &Key, mut frame: Frame) -> io::Result<Arc<Frame>> {
+        key.validate_frame(&frame)?;
+        frame.id = 0;
+        Ok(Arc::new(frame))
+    }
     /// [`Self::put`] without its source checks: the caller validates the key's source
     /// before and after, outside the lock it holds this cache with.
     pub(crate) fn store_frame(&mut self, key: &Key, frame: Frame) -> io::Result<Arc<Frame>> {

@@ -521,9 +521,21 @@ pub(super) fn reply(doc: &Document, reply: api::ResourceReply) {
     let Ok(mut stream) = stream.lock() else {
         return;
     };
+    // A capability the stream cannot keep, to return to the host's broker.
+    let mut stray = None;
     match reply {
         api::ResourceReply::Resolved { resource, .. } if stream.resource.is_none() => {
             stream.resource = Some(resource);
+        }
+        // Even a Resolved reply to a Read transfers a genuine lease. The stream keeps the
+        // one it holds, so return the new one, unless it repeats an ID owned elsewhere.
+        api::ResourceReply::Resolved { resource, .. } => {
+            if stream.resource.as_ref().map(|owned| owned.id) != Some(resource.id)
+                && resource.id != doc.source.id
+            {
+                stray = Some(resource.id);
+            }
+            stream.failed = true;
         }
         api::ResourceReply::Data {
             resource,
@@ -544,6 +556,9 @@ pub(super) fn reply(doc: &Document, reply: api::ResourceReply) {
     let response = if failed { stream.admitted.take() } else { None };
     drop(stream);
     drop(response);
+    if let Some(resource) = stray {
+        doc.emit(api::EventKind::ResourceRelease { resource });
+    }
     doc.admit_waiting();
     if let Some(callback) = callback {
         if failed {

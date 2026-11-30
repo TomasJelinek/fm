@@ -23,11 +23,10 @@ fn folders() -> Folders {
 }
 
 impl Folders {
-    fn environment(&self, path: Option<&Path>) -> Environment {
+    fn environment(&self) -> Environment {
         Environment {
             data_home: Some(self.data_home.clone()),
             data_dirs: vec![self.system.clone()],
-            path: path.map(|path| path.as_os_str().to_owned()),
             disabled: false,
         }
     }
@@ -53,7 +52,7 @@ impl Folders {
 fn a_first_start_registers_the_executable_and_a_second_finds_it() {
     let folders = folders();
     let executable = folders.executable("midnight-explorer");
-    let environment = folders.environment(None);
+    let environment = folders.environment();
     assert_eq!(
         register(&environment, &executable).unwrap(),
         Registration::Written(folders.entry())
@@ -83,15 +82,15 @@ fn a_first_start_registers_the_executable_and_a_second_finds_it() {
     assert_eq!(leftovers.len(), 1, "{leftovers:?}");
 }
 
-/// An entry that starts another existing copy, by path or by name on `PATH`, is kept;
-/// one whose executable is gone, or whose name `PATH` does not hold (a launcher the
-/// desktop hides), is replaced by this executable's.
+/// An entry that starts another existing copy by its absolute path is kept; one whose
+/// executable is gone, or that names it without a folder (the desktop session's `PATH`
+/// may not hold it, even when this process's does), is replaced by this executable's.
 #[test]
 fn an_entry_is_replaced_only_when_it_starts_nothing() {
     let folders = folders();
     let executable = folders.executable("midnight-explorer");
     let other = folders.executable("other-copy");
-    let environment = folders.environment(None);
+    let environment = folders.environment();
     let entry = |exec: &str, try_exec: &str| {
         fs::create_dir_all(folders.entry().parent().unwrap()).unwrap();
         fs::write(
@@ -109,17 +108,13 @@ fn an_entry_is_replaced_only_when_it_starts_nothing() {
     entry(&format!("\"{other}\""), other);
     assert_eq!(
         register(&environment, &executable).unwrap(),
-        Registration::Written(folders.entry()),
+        Registration::Written(folders.icon()),
         "only the icon was missing"
     );
     assert!(fs::read_to_string(folders.entry()).unwrap().contains(other));
 
-    // The README's entry: a name the session's PATH holds is kept, else replaced.
+    // The earlier README's entry names the program without a folder: it is replaced.
     entry("midnight-explorer", "midnight-explorer");
-    assert_eq!(
-        register(&folders.environment(Some(&folders.bin)), &executable).unwrap(),
-        Registration::Present
-    );
     assert_eq!(
         register(&environment, &executable).unwrap(),
         Registration::Written(folders.entry())
@@ -149,7 +144,7 @@ fn an_entry_is_replaced_only_when_it_starts_nothing() {
 fn unrelated_files_system_entries_and_the_opt_out_are_left_alone() {
     let folders = folders();
     let executable = folders.executable("midnight-explorer");
-    let environment = folders.environment(None);
+    let environment = folders.environment();
     fs::create_dir_all(folders.entry().parent().unwrap()).unwrap();
     fs::write(
         folders.entry(),
@@ -198,12 +193,12 @@ fn unrelated_files_system_entries_and_the_opt_out_are_left_alone() {
 fn the_icon_is_rewritten_when_it_differs() {
     let folders = folders();
     let executable = folders.executable("midnight-explorer");
-    let environment = folders.environment(None);
+    let environment = folders.environment();
     register(&environment, &executable).unwrap();
     fs::write(folders.icon(), b"old").unwrap();
     assert_eq!(
         register(&environment, &executable).unwrap(),
-        Registration::Written(folders.entry())
+        Registration::Written(folders.icon())
     );
     assert_eq!(fs::read(folders.icon()).unwrap(), ICON);
     let target = folders.bin.join("elsewhere.png");
@@ -234,4 +229,38 @@ fn exec_quoting_round_trips() {
     assert!(entry_text(Path::new("/opt/a=b/midnight-explorer")).is_none());
     assert!(entry_text(Path::new("/opt/a\nb/midnight-explorer")).is_none());
     assert!(entry_text(Path::new("relative/midnight-explorer")).is_none());
+}
+
+/// A copy inside a running AppImage's mount registers the AppImage file, which outlives
+/// the mount; anything short of the runtime's two variables keeps the executable.
+#[test]
+fn an_appimage_registers_the_image_file_not_its_mount() {
+    let folders = folders();
+    let image = folders.executable("Midnight_Explorer-x86_64.AppImage");
+    let mount = folders.bin.join(".mount_Midnig1a2b3c");
+    let inside = mount.join("opt/midnight-explorer/midnight-explorer");
+    let os = |path: &Path| Some(path.as_os_str().to_owned());
+    assert_eq!(
+        appimage_launcher(&inside, os(&image), os(&mount)),
+        Some(image.clone())
+    );
+    let environment = folders.environment();
+    register(&environment, &image).unwrap();
+    let text = fs::read_to_string(folders.entry()).unwrap();
+    assert_eq!(
+        unescape(value(&text, "TryExec").unwrap()),
+        image.to_str().unwrap()
+    );
+
+    // Not below APPDIR, a variable missing or relative, or no image file there.
+    let outside = folders.executable("midnight-explorer");
+    assert_eq!(appimage_launcher(&outside, os(&image), os(&mount)), None);
+    assert_eq!(appimage_launcher(&inside, None, os(&mount)), None);
+    assert_eq!(appimage_launcher(&inside, os(&image), None), None);
+    assert_eq!(
+        appimage_launcher(&inside, Some("relative.AppImage".into()), os(&mount)),
+        None
+    );
+    let missing = folders.bin.join("gone.AppImage");
+    assert_eq!(appimage_launcher(&inside, os(&missing), os(&mount)), None);
 }

@@ -338,6 +338,9 @@ impl Presenter {
             }
             return false;
         }
+        if opens_session {
+            self.replacement_sent(pane);
+        }
         self.retire_network_sign_in(pane);
         self.clear_tree(pane, Some(navigation));
         let p = &mut self.panes[pane.index()];
@@ -798,7 +801,7 @@ impl Presenter {
             }
             self.desktop.report(
                 "Archive member",
-                "Use F3 to view this member or F5 to copy it to a native folder. External launch inside an archive is unavailable.".into(),
+                "A file inside an archive cannot be opened with another application. Press F3 to view it, or F5 to copy it to a folder outside the archive.".into(),
             );
             return false;
         }

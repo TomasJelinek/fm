@@ -178,6 +178,7 @@ impl OpenWindow {
             // Acceptance fences UI delivery immediately. Queue-full wakes are handled
             // by the session's latest slot, without entering/replaying ordinary input.
             if let Ok(revision) = self.session.restore_palette(&document) {
+                self.count_accepted();
                 self.appearance.colors.set(next);
                 self.appearance.revision.set(revision);
             }

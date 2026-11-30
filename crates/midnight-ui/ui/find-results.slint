@@ -101,7 +101,10 @@ component Columns inherits HorizontalLayout {
         width: root.column-width(index);
         if !root.header && index != 2: Text {
             x: 0px; y: 0px; width: parent.width; height: parent.height;
-            text: [root.entry.name, root.entry.extension, root.entry.path, root.entry.size, root.entry.modified][index];
+            // A choice, not an array literal indexed: each cell of each row would build
+            // the five-string array again whenever its text is read.
+            text: index == 0 ? root.entry.name : index == 1 ? root.entry.extension
+                : index == 3 ? root.entry.size : root.entry.modified;
             color: root.selected ? Theme.selected-text
                 : index == 0 ? (root.entry.directory ? Theme.directory-text : Theme.text) : Theme.secondary-text;
             font-size: Theme.font-size;

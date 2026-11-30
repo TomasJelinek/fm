@@ -85,6 +85,12 @@ pub trait Source: Send + Sync {
     fn changed_since_capture(&self) -> bool {
         false
     }
+    /// Whether frames decoded from this source may enter the persistent cache. A source
+    /// read through an authorization that ends says no: its frames are kept in memory only,
+    /// for the request that decoded them, and never looked up on disk either.
+    fn persistable(&self) -> bool {
+        true
+    }
 }
 
 impl Source for CapturedFile {

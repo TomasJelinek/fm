@@ -148,7 +148,7 @@ export component CommandOutputWindow inherits ToolWindow {
                     Text { text: "Command"; color: Theme.secondary-text; font-size: Theme.small-font; vertical-alignment: center; horizontal-stretch: 0; }
                     ThemedLineEdit {
                         text: root.command-line; read-only: true; font-size: Theme.small-font;
-                        accessible-label: "Command line";
+                        rest-border: Theme.input-border; accessible-label: "Command line";
                     }
                 }
                 Row {
@@ -177,7 +177,7 @@ export component CommandOutputWindow inherits ToolWindow {
                     spacing: 6px;
                     find-field := ThemedLineEdit {
                         placeholder-text: "Find in output"; clear-button: true;
-                        accessible-label: "Find in output";
+                        rest-border: Theme.input-border; accessible-label: "Find in output";
                         accepted(text) => { root.find(text, false); }
                         key-pressed(event) => {
                             if event.text == Key.Escape { root.close-find(); return accept; }
@@ -265,7 +265,8 @@ export component CommandOutputWindow inherits ToolWindow {
                 }
             }
             HorizontalLayout {
-                spacing: 6px;
+                // Glyph-only buttons sit closer, leaving the note its room.
+                spacing: root.narrow ? Theme.gap : 6px;
                 HintedActionButton {
                     text: root.stopping ? "Stopping…" : "Stop"; compact: true; glyph-only: root.narrow;
                     fallback-icon: FallbackIcons.close; destructive: true;

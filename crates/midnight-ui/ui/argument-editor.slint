@@ -174,8 +174,10 @@ export component ArgumentEditor inherits VerticalLayout {
         enabled: root.enabled && (root.adding || root.selected >= 0);
         accessible-label: root.adding ? root.label-prefix + " new argument"
             : root.label-prefix + " argument " + (root.selected + 1);
-        placeholder-text: root.adding ? "Type a new argument…"
-            : root.selected >= 0 ? "Empty string" : "Select an argument";
+        // Short enough to show whole at 320×200 with a 32 px font: a placeholder cannot
+        // elide, and the field's own size follows it, so it cannot follow the field's.
+        placeholder-text: root.adding ? "New argument…"
+            : root.selected >= 0 ? "Empty string" : "None selected";
         hint: root.adding ? "Typing adds one argument. Enter on a blank value adds an empty string; Escape cancels."
             : "Edit one literal argument. Spaces stay inside it; quotes are literal characters.";
         min-width: 0px; horizontal-stretch: 1;

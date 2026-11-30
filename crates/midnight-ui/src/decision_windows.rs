@@ -292,7 +292,7 @@ fn open(
             window.set_skip_hint(
                 "Keep the copy without these times or attributes and continue this job.".into(),
             );
-            window.set_skip_all_text("Skip all this warning type".into());
+            window.set_skip_all_text("Skip all warnings of this kind".into());
             window.set_skip_all_hint(
                 "Continue without asking when later items' times or attributes cannot be \
                  preserved in this job. The job details still name each one."

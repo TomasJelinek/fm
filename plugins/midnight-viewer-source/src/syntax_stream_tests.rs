@@ -155,3 +155,170 @@ fn generic_giant_identifier_and_line_comment_do_not_buffer_the_line() {
         }
     }
 }
+
+/// Source preparation lexes one line per turn and retries a turn that consumed nothing
+/// only once (`preparation::consume`), so a line that ends in a line break must always
+/// make progress, whatever ambiguous construct it ends inside.
+#[test]
+fn every_lexer_consumes_a_non_final_chunk_that_ends_a_line() {
+    use Language::*;
+    let languages = [
+        Rust,
+        C,
+        Cpp,
+        JavaScript,
+        TypeScript,
+        Python,
+        Shell,
+        Batch,
+        Json,
+        Toml,
+        Java,
+        CSharp,
+        Go,
+        Swift,
+        Kotlin,
+        Ruby,
+        Sql,
+        Yaml,
+        Xml,
+        Lua,
+        Usda,
+        Css,
+        Makefile,
+        Csv,
+        CsvSemicolon,
+        Tsv,
+    ];
+    let pieces = [
+        "/",
+        "*",
+        "/*",
+        "*/",
+        "\"",
+        "'",
+        "'''",
+        "\"\"\"",
+        "`",
+        "\\",
+        "#",
+        "--",
+        "--[[",
+        "]]",
+        "[[",
+        "[=[",
+        "]=]",
+        "<",
+        "<!--",
+        "-->",
+        "<![CDATA[",
+        "]]>",
+        "<?",
+        "?>",
+        "</",
+        ">",
+        ":",
+        "::",
+        "- ",
+        "? ",
+        "|",
+        ">-",
+        "$",
+        "$(",
+        "${",
+        ")",
+        "}",
+        "{",
+        "(",
+        "define x",
+        "endef",
+        "rem",
+        "@",
+        "@$",
+        "R\"(",
+        "R\"x(",
+        ")x\"",
+        "r#\"",
+        "\"#",
+        "u8R\"",
+        "a",
+        "1",
+        "0x",
+        "1e",
+        ".",
+        ",",
+        ";",
+        "\t",
+        " ",
+        "\r",
+        "é",
+        "=",
+        "==",
+        "@\"",
+        "%",
+        "&",
+        "@@",
+        "{{",
+        "}}",
+        "!",
+        "#!",
+        "'''a",
+        "\"\"\"a",
+        "x:",
+        "  ",
+        "- a",
+        "key: |",
+        "  b",
+    ];
+    let mut seed = 0x1234_5678_9abc_def0u64;
+    let mut next = || {
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (seed >> 33) as usize
+    };
+    for _ in 0..3000 {
+        let mut text = String::new();
+        for _ in 0..(next() % 40) {
+            let piece = pieces[next() % pieces.len()];
+            text.push_str(piece);
+            if next() % 4 == 0 {
+                text.push(if next() % 3 == 0 { '\r' } else { '\n' });
+                if text.ends_with('\r') {
+                    text.push('\n');
+                }
+            }
+        }
+        for language in languages {
+            let mut state = State::default();
+            let mut styles = Styles::new(0..text.len(), false);
+            let mut at = 0;
+            let mut guard = 0;
+            while at < text.len() {
+                guard += 1;
+                assert!(guard < 100_000);
+                let end = text[at..].find('\n').map_or(text.len(), |n| at + n + 1);
+                let final_chunk = end == text.len();
+                styles.origin(at);
+                let consumed = stream(
+                    &text[at..end],
+                    language,
+                    &mut state,
+                    &mut styles,
+                    final_chunk,
+                    || false,
+                )
+                .expect("bounded");
+                if consumed == 0 {
+                    assert!(
+                        end == text.len(),
+                        "{language:?} stalled on {:?} in {text:?}",
+                        &text[at..end]
+                    );
+                    break;
+                }
+                at += consumed;
+            }
+        }
+    }
+}

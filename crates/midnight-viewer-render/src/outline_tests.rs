@@ -6,9 +6,13 @@ use crate::{
 fn culling_far_lines_and_glyphs_never_changes_raster_pixels() {
     // Stacked marks reach far above their line box, the long line and wide
     // ligature far beside their origins. Culling must still keep all their ink.
+    // A long line stops at the first glyph far past the right edge: the long
+    // right-to-left and mixed lines check that each run's glyphs come left to right.
     let text = format!(
-        "top line\n{}\nfiller\na{} base\nfiller\n{} \u{fdfd} wide 👩\u{200d}💻\n{}",
+        "top line\n{}\n{}\n{}\nfiller\na{} base\nfiller\n{} \u{fdfd} wide 👩\u{200d}💻\n{}",
         "abcdefgh ".repeat(300),
+        "עברית العربية ".repeat(160),
+        "mixed עברית 12 ".repeat(140),
         "\u{301}".repeat(24),
         "e\u{302}\u{303}".repeat(8),
         "tail line\n".repeat(8)

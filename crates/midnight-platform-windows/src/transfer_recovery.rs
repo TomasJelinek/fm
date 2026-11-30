@@ -782,7 +782,18 @@ fn create_named_directory_in(
     ))
 }
 
+/// The process token's user SID, read once: it cannot change while the process runs, and
+/// every staged file of a transfer needs it.
 fn current_user() -> io::Result<Vec<u64>> {
+    static USER: std::sync::OnceLock<Vec<u64>> = std::sync::OnceLock::new();
+    if let Some(user) = USER.get() {
+        return Ok(user.clone());
+    }
+    let user = query_current_user()?;
+    Ok(USER.get_or_init(|| user).clone())
+}
+
+fn query_current_user() -> io::Result<Vec<u64>> {
     use std::os::windows::io::{FromRawHandle, OwnedHandle};
     let mut token = ptr::null_mut();
     // SAFETY: current process pseudo-handle is valid and token is writable.

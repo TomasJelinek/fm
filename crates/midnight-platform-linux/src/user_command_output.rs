@@ -114,6 +114,7 @@ pub(crate) fn console_command(
         arguments,
         directory,
     )
+    .map(crate::desktop::TerminalLaunch::command)
 }
 
 pub(crate) fn console_command_with(
@@ -122,19 +123,19 @@ pub(crate) fn console_command_with(
     executable: &Path,
     arguments: &[OsString],
     directory: &Path,
-) -> io::Result<Command> {
-    let mut command = crate::desktop::terminal_host_command(terminal);
-    // Positional native arguments after the terminal's own execute option: the terminal
-    // starts the launcher with them as its argv, and the launcher starts the program.
-    command
-        .arg(&launcher.executable)
-        .args(launcher.arguments(executable, arguments))
-        .current_dir(directory)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    crate::user_commands::validate_os_arguments(&command)?;
-    Ok(command)
+) -> io::Result<crate::desktop::TerminalLaunch> {
+    // The terminal's fixed wrapper replaces itself with the launcher and these literal
+    // arguments, which reach it as data (see `TerminalLaunch`), and the launcher starts
+    // the program.
+    let launch = crate::desktop::TerminalLaunch::run(
+        terminal,
+        std::iter::once(launcher.executable.clone().into_os_string())
+            .chain(launcher.arguments(executable, arguments))
+            .collect(),
+        directory,
+    );
+    crate::user_commands::validate_os_arguments(&launch.inline_command())?;
+    Ok(launch)
 }
 
 /// The Console window launcher (`midnight-explorer --run-and-wait <program> [argument…]`): runs the

@@ -158,7 +158,7 @@ export component SharedToolbar inherits Rectangle {
             if root.show-custom-commands : NavigationButton {
                 width: root.tool-width; height: root.control-height; context: root.context-key; press-context: root.press-context; press-cancelled: root.press-cancelled;
                 native-icon: root.action-icons.run; icon: FallbackIcons.run;
-                hint: "Custom commands"; clicked => { root.custom-commands(); }
+                hint: "Custom Commands"; clicked => { root.custom-commands(); }
             }
             Rectangle {
                 width: root.tool-width + root.arrow-width; height: root.control-height;

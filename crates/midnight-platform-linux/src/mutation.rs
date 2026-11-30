@@ -372,28 +372,28 @@ impl PreparedMutation for Prepared {
                 residue: None,
             });
         }
-        let staged = Staged::create(self)?;
-        staged.capture(self, cancel)?;
-        let destination = self.parent_path.join(new_name);
-        let result = check_cancel(cancel, &self.item.path).and_then(|()| {
-            self.identity
-                .verify(&staged.directory, OsStr::new(STAGED_NAME), &self.item.path)?;
-            renameat_with(
-                &*staged.directory,
-                STAGED_NAME,
-                &*self.parent,
-                new_name,
-                RenameFlags::NOREPLACE,
-            )
-            .map_err(|e| native_error(&destination, e))
-        });
-        match result {
-            // Published: the rename completed even if its staging stays behind.
-            Ok(()) => Ok(RenameCompletion {
-                destination,
-                residue: staged.cleanup().err(),
-            }),
-            Err(failure) => Err(staged.restore(self, failure)),
+        // The staging moves a folder into another folder, which changes its `..` entry
+        // and so needs write permission on the folder itself, as Delete's does; a
+        // rename in place (`mv`) does not. The folder gets its own mode back wherever
+        // it ends up.
+        let selected = self.unprotect_selected_folder();
+        let renamed = self.rename_staged(new_name, cancel);
+        let Selected::Unprotected(directory, mode) = &selected else {
+            return renamed;
+        };
+        let restored = tree::set_mode_back(directory, *mode, &self.item.path);
+        match (renamed, restored) {
+            (renamed, Ok(())) => renamed,
+            (Err(failure), Err(issue)) => Err(tree::with_failure(failure, issue)),
+            // Renamed, but the folder keeps owner write: say so rather than hide it.
+            (Ok(done), Err(issue)) => Err(tree::with_failure(
+                error(
+                    &done.destination,
+                    ErrorKind::Other,
+                    &format!("renamed to {}", done.destination.display()),
+                ),
+                issue,
+            )),
         }
     }
 
@@ -427,7 +427,40 @@ impl PreparedMutation for Prepared {
     }
 }
 
-/// What a deletion did to the permissions of the selected item to move it.
+impl Prepared {
+    /// Renames the item through private staging (see the module documentation).
+    fn rename_staged(
+        &self,
+        new_name: &OsStr,
+        cancel: &Cancellation,
+    ) -> Result<RenameCompletion, FsError> {
+        let staged = Staged::create(self)?;
+        staged.capture(self, cancel)?;
+        let destination = self.parent_path.join(new_name);
+        let result = check_cancel(cancel, &self.item.path).and_then(|()| {
+            self.identity
+                .verify(&staged.directory, OsStr::new(STAGED_NAME), &self.item.path)?;
+            renameat_with(
+                &*staged.directory,
+                STAGED_NAME,
+                &*self.parent,
+                new_name,
+                RenameFlags::NOREPLACE,
+            )
+            .map_err(|e| native_error(&destination, e))
+        });
+        match result {
+            // Published: the rename completed even if its staging stays behind.
+            Ok(()) => Ok(RenameCompletion {
+                destination,
+                residue: staged.cleanup().err(),
+            }),
+            Err(failure) => Err(staged.restore(self, failure)),
+        }
+    }
+}
+
+/// What a deletion or rename did to the permissions of the selected item to move it.
 enum Selected {
     /// Nothing: it is not a folder the current user owns that lacks owner write or
     /// search permission.

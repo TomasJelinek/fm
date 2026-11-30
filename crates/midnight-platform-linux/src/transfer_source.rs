@@ -169,12 +169,22 @@ impl Source {
             cancel,
         )?
         .with_revisions(self.revisions);
-        // A folder the transfer enters holds its descriptors until it is done there.
-        if source.entry.item.kind == EntryKind::Directory && source.leaf.is_none() {
-            source._level = Some(descriptor_budget::levels().enter(&source.entry.item.path)?);
-        }
+        source.enter_level()?;
         source.make_readable(cancel)?;
         Ok(source)
+    }
+    /// A folder below the selected item, which the transfer enters (a Copy child, or a
+    /// Move child of the moved tree), holds its descriptors until the transfer is done
+    /// there: one of the process's levels (`descriptor_budget`). A link kept as a link
+    /// and any other entry hold none.
+    pub(super) fn enter_level(&mut self) -> Result<(), FsError> {
+        if self._level.is_none()
+            && self.entry.item.kind == EntryKind::Directory
+            && self.leaf.is_none()
+        {
+            self._level = Some(descriptor_budget::levels().enter(&self.entry.item.path)?);
+        }
+        Ok(())
     }
     fn open_with(
         parent: Arc<File>,

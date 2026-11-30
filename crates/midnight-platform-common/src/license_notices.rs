@@ -169,14 +169,29 @@ pub fn read_notice(
         } else {
             content.into_owned()
         };
+        let mut piece = String::new();
         if !notice.text.is_empty() {
-            notice.text.push_str("\n\n");
+            piece.push_str("\n\n");
         }
         let relative = path.strip_prefix(&folder).unwrap_or(&path);
-        notice
-            .text
-            .push_str(&format!("──── {} ────\n\n", relative.display()));
-        notice.text.push_str(content.trim_end());
+        piece.push_str(&format!("──── {} ────\n\n", relative.display()));
+        let heading = piece.len();
+        piece.push_str(content.trim_end());
+        // The read cap counts file bytes, not text: replacement characters for
+        // malformed UTF-8 and the headings can take more, so cut at the bound.
+        let room = MAX_NOTICE_TEXT - notice.text.len();
+        if piece.len() > room {
+            notice.truncated = true;
+            if heading >= room {
+                break;
+            }
+            let mut cut = room;
+            while !piece.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            piece.truncate(cut);
+        }
+        notice.text.push_str(&piece);
     }
     let manifest = if packaged {
         index.authors(&request.name, &request.version)

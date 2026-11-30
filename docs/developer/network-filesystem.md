@@ -81,7 +81,12 @@ the captured device/share; Up and Back retain the discovery context after a nati
 share opens. A failed native handoff keeps the Network view and error, without
 recovering to an unrelated native directory. Known absolute native share paths
 remain usable even when the discovery plugin is missing. Device captions receive
-locale sort keys on the backend before partial/final publication. Quick search and
+locale sort keys on the backend before partial/final publication. Each partial
+publication copies, sorts and indexes every row, so they are spaced geometrically
+(`partial_due` in `crates/midnight-engine/src/network_neighborhood.rs`): the first row
+at once, then when the rows doubled (at least 128 more), or after 100 ms when they grew
+by a quarter (at least one more); all partial publications together cost a few times the
+final one. Quick search and
 persistent panel filters match captions and identify Network rows by entry ID,
 because these rows have no native path.
 

@@ -788,10 +788,7 @@ fn successful_external_workflow(width: usize, height: usize, font: u16, density:
         executable.to_string_lossy()
     );
 
-    harness.click(
-        "Browse comparator working directory",
-        AccessibleRole::Button,
-    );
+    harness.click("Browse comparator working folder", AccessibleRole::Button);
     let (request, input) = harness.latest_picker();
     assert_eq!(input.kind, PathPickerKind::Directory);
     harness.event(Event::PathPicked {

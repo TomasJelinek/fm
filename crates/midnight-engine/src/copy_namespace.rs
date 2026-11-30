@@ -2453,8 +2453,12 @@ impl TransferNamespaceChange for Transaction {
                     (record.facts.clone(), record.revision)
                 };
                 // Index construction/updates and disposal of temporary metadata run
-                // outside the shared registry mutex. InFlight prevents any grant
-                // from observing this record until the checked commit below.
+                // outside the shared registry mutex. No other job's change runs while
+                // this job holds the turn, but a grant (`verdict`) does not wait for
+                // InFlight: it compares these facts before or after the incremental
+                // update, which replaces them under the overlay lock; either covers what
+                // this turn changed, as its reservations announced that first. A failed
+                // update is latched opaque (below) before the turn ends.
                 let replacement = if incremental {
                     previous.update(pins)?;
                     None

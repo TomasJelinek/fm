@@ -68,6 +68,9 @@ fn verbatim_paths_lose_their_prefix_only_where_the_plain_spelling_is_the_same_it
         r"\\?\C:\data\COM1.log",
         r"\\?\C:\data\lpt²",
         r"\\?\C:\data\CONOUT$",
+        r"\\?\C:\data\con .txt",
+        r"\\?\C:\data\nul:stream",
+        r"\\?\C:\data\Aux  .log",
         r"\\?\UNC\server\share\aux",
     ] {
         assert_eq!(spelled(kept), None, "{kept}");

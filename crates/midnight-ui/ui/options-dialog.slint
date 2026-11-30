@@ -492,7 +492,7 @@ export component OptionsBody inherits Rectangle {
                         "Manual: 25", "Manual: 26", "Manual: 27", "Manual: 28", "Manual: 29",
                         "Manual: 30", "Manual: 31", "Manual: 32"];
                     current-index: root.disk-io-concurrency-index;
-                    hint: "Maximum simultaneous disk operations, including folder-size calculations. Automatic allows up to 4. Parallel I/O requires a confirmed local SSD; HDD, network and unknown storage may use fewer workers or run serially. OK saves; Cancel discards changes.";
+                    hint: "How many disk operations, folder-size calculations included, may run at once. Automatic allows up to 4. Only a drive known to be a local SSD runs several at once; hard disks, network locations and unknown drives may run fewer or one at a time. OK saves; Cancel discards changes.";
                     selected(index) => { root.disk-io-concurrency-changed(index == 0, index); }
                 }
                 OptionsRule { }

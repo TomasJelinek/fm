@@ -150,9 +150,18 @@ denied.`
 with authorization** and accept the UAC prompt (Windows) or the polkit password prompt
 (Linux). The [elevated listing helper](glossary.md#elevated-listing-helper) lists that
 folder and, while the panel stays inside it, its subfolders without asking again for up
-to 30 minutes (5 minutes after the last listing); it opens no file and changes nothing.
-Files in the folder still cannot be opened, viewed or copied: only the listing is
-authorized.
+to 30 minutes (5 minutes after the last use); it changes nothing. On Linux the viewers
+and thumbnails also read the folder's files through it, read-only (the helper opens
+each file and Midnight Explorer reads it; the plugins get only the content). Copying,
+Properties, checksums and folder sizes still use your own rights, so files in the folder
+cannot be copied (on Windows not viewed either)
+([content reads](../SECURITY.md#authorized-content-reads)).
+
+**When the message adds** `This folder is a link to …: Retry with authorization
+authorizes that folder. Its folders are listed, but its files are not opened with the
+authorization.`: the folder you opened is a link (or lies below one) whose target your
+account can resolve, and the authorization would cover the place it leads to. Retrying
+lists that folder, but its files are not read with the authorization.
 
 **When the message says** `Access to this folder was denied. This folder is outside the
 authorized folder …: it is reached through a link or mount point that leads elsewhere.`:
@@ -168,7 +177,7 @@ authorization** asks for that folder on its own.
 | --- | --- |
 | `its authorization helper (midnight-elevated-listing.exe) is missing. Reinstall Midnight Explorer to restore it.` (on Linux the name has no `.exe`) | Reinstall, or extract the complete release again. A private installation that `build.bat` deployed has no helper; install a build as [Build and run](user-guide.md#build-and-run) describes. |
 | `its authorization helper (midnight-elevated-listing.exe) is not the one this version shipped with. Reinstall Midnight Explorer to restore it.` | Reinstall; something replaced the helper. |
-| `other accounts on this computer can change its installation folder. Install Midnight Explorer where only you and administrators can change it.` | Move the installation into your profile (**Move to my profile…**, see [Shared installation notice](#shared-installation-notice)), or use the MSI. On Linux the text ends `only you and root`. |
+| `other accounts on this computer can change its installation folder. Install Midnight Explorer where only you and administrators can change it.` | Move the installation into your profile (**Move to my profile…**, see [Shared installation notice](#shared-installation-notice)), or use the MSI. On Linux the text ends `only you and root`; when a folder is refused only because its group or other users may write to it (a folder created under a umask of `0002`), it continues `To fix it now, run chmod go-w '<folder>' in a terminal and try again.`: run that command (with `sudo` when the message says so) and retry, without restarting. |
 | `Midnight Explorer must be installed where only administrators can change it, such as C:\Program Files (the installer's For all users choice does this).` | A build without the helper's digest (a development build) needs such a folder. On Linux: `only root can change it, such as /opt/midnight-explorer installed with sudo`. |
 
 On Linux the message can instead say `Opening it needs root permission, which this
@@ -201,10 +210,21 @@ entering each of its subfolders that your account may not read showed **Cannot o
 folder** and asked for authorization again.
 
 **Fix:** use a later version. One consent covers the folder and its subfolders while the
-panel stays inside it, for up to 30 minutes (5 minutes after the last listing), see
+panel stays inside it, for up to 30 minutes (5 minutes after the last use), see
 [Build and run](user-guide.md#build-and-run). When a subfolder asks again within that
 time, the panel left the authorized folder in between, the authorization expired, or the
 subfolder is a link or mount point that leads elsewhere (the message then says so).
+
+### Folders inside an authorized folder show a red mark, or its files do not open
+
+**Symptom (0.6.6 and earlier):** after **Retry with authorization** listed a folder, its
+subfolders showed the red "cannot be read" mark although entering them worked, and on
+Linux its files could not be viewed.
+
+**Fix:** use 0.6.7 or later. While the authorization lasts, the subfolder marks are checked
+through it, and on Linux the viewers and thumbnails read its files through it (the
+plugins get the content, never root permission). Copying, Properties, checksums and folder
+sizes still use your own rights.
 
 ### Delete or F8 asks to delete permanently instead of moving to the Trash
 

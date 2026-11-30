@@ -257,6 +257,31 @@ fn reads_are_capped_before_they_start() {
 }
 
 #[test]
+fn malformed_utf8_never_takes_the_text_past_its_bound() {
+    // Each byte that is not UTF-8 shows as U+FFFD, three bytes of text: the 64 KiB read
+    // caps alone let three such files make about 576 KiB of text.
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("licenses/binary-1.0.0");
+    for name in ["LICENSE-A", "LICENSE-B", "LICENSE-C"] {
+        let path = folder.join(name);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(&path, vec![0xff; 64 * 1024]).unwrap();
+    }
+    let notice = read_notice(
+        &package(root.path()),
+        &AuthorIndex::default(),
+        &request("binary", "1.0.0", None),
+    );
+    assert!(notice.truncated);
+    assert!(
+        notice.text.len() <= MAX_NOTICE_TEXT,
+        "{} bytes",
+        notice.text.len()
+    );
+    assert!(notice.text.starts_with("──── LICENSE-A ────\n\n\u{fffd}"));
+}
+
+#[test]
 fn an_unreadable_or_malformed_inventory_records_no_authors() {
     assert!(AuthorIndex::parse(b"not json").0.is_empty());
     assert!(

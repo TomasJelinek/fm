@@ -221,4 +221,65 @@ mod tests {
             assert_eq!(LEVELS.held(), 0, "{policy:?}: every level is released");
         }
     }
+
+    /// A Move from another drive works inside every folder of the moved tree as Copy
+    /// does (`next_move_child_or_failure`, one child at a time), so the folders below
+    /// the selected one count against the same levels. Before they did, a deep tree took
+    /// descriptors without bound and ran into the process's open-file limit.
+    #[test]
+    fn a_deep_moved_tree_takes_the_same_levels_as_copy() {
+        static LEVELS: Levels = Levels::new(40);
+        let _levels = scoped(&LEVELS);
+        let root = tempfile::tempdir().unwrap();
+        let tree = root.path().join("deep");
+        let mut bottom = tree.clone();
+        for _ in 0..60 {
+            bottom.push("d");
+        }
+        std::fs::create_dir_all(&bottom).unwrap();
+        let cancel = Cancellation::default();
+        for policy in [CopyLinkPolicy::Reject, CopyLinkPolicy::Preserve] {
+            let prepared = crate::LinuxFileSystem::new(None)
+                .prepare_move_source_with_policy(
+                    &tree,
+                    policy,
+                    TransferRevisionPolicy::AcceptChangeTimeOnly,
+                    &cancel,
+                )
+                .unwrap();
+            let midnight_core::PreparedTransferMoveEntry::Ordinary(prepared) = prepared else {
+                panic!("{policy:?}: a folder is an ordinary Move entry");
+            };
+            let mut frames = vec![prepared];
+            let refused = loop {
+                match frames
+                    .last_mut()
+                    .unwrap()
+                    .source
+                    .next_move_child_or_failure(policy, &cancel)
+                {
+                    Ok(Some(Ok(midnight_core::PreparedTransferMoveEntry::Ordinary(child)))) => {
+                        frames.push(child)
+                    }
+                    Ok(Some(Ok(_))) => panic!("{policy:?}: no links in the tree"),
+                    Ok(Some(Err(failure))) => break failure.error,
+                    Ok(None) => panic!("{policy:?}: the tree ended before the levels did"),
+                    Err(error) => panic!("{policy:?}: the folder's own failure: {error:?}"),
+                }
+            };
+            // The selected folder is not a level: 40 folders below it are.
+            assert_eq!(frames.len(), 41, "{policy:?}");
+            assert_eq!(LEVELS.held(), 40, "{policy:?}");
+            assert_eq!(refused.kind, io::ErrorKind::Unsupported, "{policy:?}");
+            assert!(
+                refused
+                    .message
+                    .contains("40 folders open inside one another"),
+                "{}",
+                refused.message
+            );
+            drop(frames);
+            assert_eq!(LEVELS.held(), 0, "{policy:?}: every level is released");
+        }
+    }
 }

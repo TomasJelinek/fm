@@ -1621,7 +1621,7 @@ fn source_toolbar_controls_stay_inside_small_windows_and_take_clicks() {
             let case = format!("{case} with Find open");
             let covered = !shown(&window, "Source line numbers");
             assert_eq!(
-                shown(&window, "Close find"),
+                shown(&window, "Close Find"),
                 covered,
                 "Close is offered exactly while the row is hidden at {case}"
             );
@@ -1635,7 +1635,7 @@ fn source_toolbar_controls_stay_inside_small_windows_and_take_clicks() {
             }
             let mut labels: Vec<_> = FIND_BAR.into_iter().chain(SOURCE_FOOTER).collect();
             labels.extend(if covered {
-                &["Close find"][..]
+                &["Close Find"][..]
             } else {
                 &SOURCE_TYPOGRAPHY[..]
             });
@@ -1643,7 +1643,7 @@ fn source_toolbar_controls_stay_inside_small_windows_and_take_clicks() {
             if covered {
                 click_control(
                     &window,
-                    control(&window, "Close find", window_width, window_height),
+                    control(&window, "Close Find", window_width, window_height),
                 );
                 draw(
                     &native,
@@ -1775,7 +1775,7 @@ fn rows_above_the_text_give_way_to_find_in_short_windows_and_come_back() {
                 "Viewer font size",
             ],
             &["Find", "Word wrap", "Viewer mode"],
-            "Close find",
+            "Close Find",
         ),
         (
             "text",
@@ -1792,7 +1792,7 @@ fn rows_above_the_text_give_way_to_find_in_short_windows_and_come_back() {
                 "Zoom HTML in",
             ],
             &["Find", "Viewer mode"],
-            "Close find",
+            "Close Find",
         ),
     ];
     for (index, (mode, row, footer, back)) in modes.into_iter().enumerate() {
@@ -1825,13 +1825,13 @@ fn rows_above_the_text_give_way_to_find_in_short_windows_and_come_back() {
                 &format!("{mode}-short-find"),
             );
             assert!(
-                !shown(&window, row[0]) && shown(&window, "Close find"),
+                !shown(&window, row[0]) && shown(&window, "Close Find"),
                 "the row gives way to Find at {case}"
             );
             let labels: Vec<_> = FIND_BAR
                 .into_iter()
                 .chain(footer.iter().copied())
-                .chain(["Close find"])
+                .chain(["Close Find"])
                 .collect();
             assert_inside_and_apart(&window, &labels, window_width, window_height, &case);
             click_control(&window, control(&window, back, window_width, window_height));

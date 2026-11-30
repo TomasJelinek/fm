@@ -100,7 +100,7 @@ pub(crate) fn apply(
             {
                 let directory =
                     matches!(entry.kind, EntryKind::Directory | EntryKind::DirectoryLink);
-                if !mask.includes(directory) || !matcher.matches(&entry.name) {
+                if !mask.includes(directory) || !matcher.selects(&entry.name) {
                     continue;
                 }
                 if mask.select {

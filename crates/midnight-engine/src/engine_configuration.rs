@@ -105,6 +105,14 @@ impl Engine {
         ServiceSlot::vacant(&mut self.services.elevation, "elevated directories")
     }
 
+    /// The panes' live authorizations (Retry with authorization), for the host's content
+    /// reads: a viewer, thumbnail or Properties read of a file inside an authorized folder
+    /// opens it through the authorization ([`crate::ElevatedReads`]). Plugins never receive
+    /// it; the host reads the file and hands them its content.
+    pub fn elevated_reads(&self) -> crate::ElevatedReads {
+        crate::ElevatedReads::new(self.services.authorized_sessions.clone())
+    }
+
     /// Admit the native archive-content capture authority before constructing it.
     /// Returns an error if it is already configured, without accepting a closure.
     pub fn configure_archive_capture(

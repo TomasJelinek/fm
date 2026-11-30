@@ -201,6 +201,9 @@ pub(super) struct Engine {
     pub preparations: usize,
     pub notices: usize,
     notice_shown: bool,
+    /// The page `paint` checked last: its text, which this reference keeps from being
+    /// freed and its address reused, its anchors' buffer and its source range.
+    checked: Option<(Arc<str>, usize, usize, u64, u64)>,
 }
 
 const FIRST_REQUEST: u64 = 1 << 20;
@@ -243,6 +246,7 @@ impl Engine {
             preparations: 0,
             notices: 0,
             notice_shown: false,
+            checked: None,
         };
         // A frame of the window is 16.7 ms on the worker's highlighting clock (`frame`).
         super::super::syntax::set_clock(Some(std::time::Instant::now()));
@@ -437,8 +441,24 @@ impl Engine {
         // The worker loop prepares strips beyond the window after painting.
         self.worker.prepare_strips();
         self.cost += started.elapsed();
-        // Every page the worker shows holds the file's text at its source range.
-        if let Some(page) = &self.worker.page {
+        // Every page the worker shows holds the file's text at its source range. A page of
+        // long rows holds up to a MiB and an anchor per byte: it is checked when it is
+        // shown, not again on every frame that keeps it.
+        if let Some(page) = &self.worker.page
+            && let shown = (
+                page.anchors.as_ptr() as usize,
+                page.anchors.len(),
+                page.start,
+                page.end,
+            )
+            && !self
+                .checked
+                .as_ref()
+                .is_some_and(|(text, anchors, length, start, end)| {
+                    Arc::ptr_eq(text, &page.text) && (*anchors, *length, *start, *end) == shown
+                })
+        {
+            self.checked = Some((page.text.clone(), shown.0, shown.1, shown.2, shown.3));
             let range = page.start as usize..page.end as usize;
             assert_eq!(&*page.text, &self.source[range.clone()], "page {range:?}");
             assert!(

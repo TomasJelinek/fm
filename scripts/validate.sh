@@ -403,7 +403,10 @@ step_test_install() {
     } > "$run_directory/test-install.env"
     printf 'HOST_TEST_INSTALL_ROOT=%s (mode 700)\n' "$test_root"
 }
-step_script_tests() { python3 -B -m unittest discover -s scripts/tests -v; }
+step_script_tests() {
+    python3 -B -m unittest discover -s scripts/tests -v
+    python3 -B -m unittest discover -s plugins/midnight-viewer-html/tests -p 'test_*.py' -v
+}
 step_decoder_native_tests() { python3 -B -m unittest discover -s plugins/image-decoder/native/tests -v; }
 step_workspace_tests() {
     # CI's gates without its disk-saving artifact retirement; every gate runs.

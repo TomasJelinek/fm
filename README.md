@@ -52,7 +52,7 @@ The terms are defined in the [glossary](docs/glossary.md).
   Neighborhood (the computers and shares of the local network); drive information;
   [Custom Commands](docs/glossary.md#custom-commands), the command line and a terminal
   button.
-- **Options:** four application icons, 30 dark and 16 light themes that follow the
+- **Options:** four application icons, 32 dark and 16 light themes that follow the
   system appearance, density and fonts, filename colors, configurable keyboard
   shortcuts, file-type assignments and settings export and import.
 
@@ -86,10 +86,21 @@ Preview builds are published on the
   extract the complete archive into a folder of your own and keep the `viewers`,
   `filesystems` and `thumbnailers` folders beside the executable. Its `README.txt`
   has the details.
+- **Linux packages** (from 0.6.7; [Linux packages](docs/user-guide.md#linux-packages)):
+  - `midnight-explorer-<version>-x86_64-unknown-linux-gnu.deb` for Ubuntu 24.04+, Mint
+    22+ and Debian 13: `sudo apt install ./midnight-explorer-<version>-x86_64-unknown-linux-gnu.deb`.
+  - `midnight-explorer-<version>-x86_64-unknown-linux-gnu.rpm` for Fedora 44+ and
+    openSUSE: `sudo dnf install ./<file>.rpm` or `sudo zypper install ./<file>.rpm`.
+  - Both install into `/opt/midnight-explorer` with a menu entry, the
+    `midnight-explorer` command and every runtime library they need, and your package
+    manager updates and removes them.
+  - `midnight-explorer-<version>-x86_64-unknown-linux-gnu.AppImage`: one file that runs
+    without installing. Make it executable (`chmod +x`) and start it.
 
 On Windows nothing else is needed: from 0.6.4 on, the application and its plugins
 include the C runtime they use, so the Visual C++ Redistributable is not required. On
-Linux, install the runtime packages that
+Linux, the `.deb` and `.rpm` bring their runtime packages; for the archive and the
+AppImage, install the runtime packages that
 [system requirements](docs/system-requirements.md#runtime-software) list. Each release
 also has `SHA256SUMS` and its signature `SHA256SUMS.minisig` to
 [check a download by hand](docs/troubleshooting.md#check-a-download-by-hand).
@@ -97,7 +108,8 @@ also has `SHA256SUMS` and its signature `SHA256SUMS.minisig` to
 ### Run and check
 
 1. Start `midnight-explorer.exe` (Windows; the installer's Start menu entry does the
-   same) or `./midnight-explorer` in a graphical session (Linux). Releases up to 0.5.0
+   same) or `./midnight-explorer` in a graphical session (Linux; after installing the
+   `.deb` or `.rpm`, the menu entry or the `midnight-explorer` command). Releases up to 0.5.0
    named the executable `me.exe` and `me`.
 2. Check that a window titled `Midnight Explorer 0.6.7 — File Manager` opens with two
    panels listing folders. The application icon at the right end of the top toolbar

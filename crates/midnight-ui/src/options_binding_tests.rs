@@ -787,7 +787,7 @@ fn required_value_boxes_follow_discard_after_a_native_toggle() {
     let mut h = Harness::options(preferences, 9);
     let row = labelled(&h, AccessibleRole::ListItem, "Script");
     h.activate_item(row);
-    h.activate("Required terminal values", AccessibleRole::Button);
+    h.activate("Required captured values", AccessibleRole::Button);
     let active = |h: &Harness| labelled(h, AccessibleRole::Checkbox, "Active folder");
     assert!(!is_checked(&active(&h)));
     h.activate_item(active(&h));

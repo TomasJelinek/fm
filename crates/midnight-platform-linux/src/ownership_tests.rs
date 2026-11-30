@@ -455,3 +455,145 @@ fn a_mode_change_keeps_set_group_id_only_for_a_member_of_the_folders_group() {
     // The caller is a member of its own effective group.
     assert!(caller_in_group(rustix::process::getegid().as_raw()));
 }
+
+/// An account that only a directory service knows (Entra ID, LDAP, SSSD): the account
+/// database decides, but only for the caller's primary group named like the caller with
+/// no other member, and the local files may not give the group to another account.
+#[test]
+fn a_directory_service_account_has_a_private_group_when_the_database_says_so() {
+    fn account(
+        gid: u32,
+        group: Option<(&'static [u8], &'static [&'static [u8]])>,
+    ) -> impl FnOnce() -> Option<DirectoryAccount> {
+        move || {
+            Some(DirectoryAccount {
+                user: b"carol".to_vec(),
+                primary_gid: gid,
+                group: group.map(|(name, members)| {
+                    (
+                        name.to_vec(),
+                        members.iter().map(|member| member.to_vec()).collect(),
+                    )
+                }),
+            })
+        }
+    }
+    // Listed in the local group file only, as on this kind of machine.
+    let group = b"carol:x:5000:carol\n";
+    assert!(private_group_with(
+        PASSWD,
+        group,
+        5000,
+        5000,
+        account(5000, None)
+    ));
+    // Known to the directory service alone.
+    assert!(private_group_with(
+        PASSWD,
+        b"alice:x:1000:\n",
+        5000,
+        5000,
+        account(5000, Some((b"carol", &[b"carol"])))
+    ));
+    // Not the primary group, another name, another member, or no answer: not private.
+    assert!(!private_group_with(
+        PASSWD,
+        group,
+        5000,
+        5000,
+        account(5001, None)
+    ));
+    assert!(!private_group_with(
+        PASSWD,
+        b"staff:x:5000:\n",
+        5000,
+        5000,
+        account(5000, None)
+    ));
+    assert!(!private_group_with(
+        PASSWD,
+        b"carol:x:5000:carol,bob\n",
+        5000,
+        5000,
+        account(5000, None)
+    ));
+    assert!(!private_group_with(
+        PASSWD,
+        b"alice:x:1000:\n",
+        5000,
+        5000,
+        account(5000, Some((b"carol", &[b"bob"])))
+    ));
+    assert!(!private_group_with(PASSWD, group, 5000, 5000, || None));
+    // A local account with that primary group shares it.
+    let shared = b"alice:x:1000:1000::/home/alice:/bin/bash\nbob:x:1001:5000::/:/bin/sh\n";
+    assert!(!private_group_with(
+        shared,
+        group,
+        5000,
+        5000,
+        account(5000, None)
+    ));
+    // An account the local files list is decided by them; the database is not asked.
+    assert!(!private_group_with(
+        PASSWD,
+        b"staff:x:1000:\n",
+        1000,
+        1000,
+        || panic!("asked the directory for a listed account")
+    ));
+}
+
+/// Supplementary groups are given by name (initgroups(3)): a `passwd` account with
+/// another UID but the caller's name is a member wherever that name is listed, so the
+/// caller's group is not private, whether the local files or the database name it.
+#[test]
+fn an_account_sharing_the_callers_name_shares_its_group() {
+    let namesake = b"alice:x:1000:1000::/home/alice:/bin/bash\nalice:x:1003:1003::/:/bin/sh\n";
+    assert!(!private_group_in(
+        namesake,
+        b"alice:x:1000:alice\n",
+        1000,
+        1000
+    ));
+    let namesake = b"alice:x:1000:1000::/home/alice:/bin/bash\ncarol:x:1002:1002::/:/bin/sh\n";
+    let directory = || {
+        Some(DirectoryAccount {
+            user: b"carol".to_vec(),
+            primary_gid: 5000,
+            group: Some((b"carol".to_vec(), vec![b"carol".to_vec()])),
+        })
+    };
+    assert!(!private_group_with(
+        namesake,
+        b"alice:x:1000:\n",
+        5000,
+        5000,
+        directory
+    ));
+    assert!(!private_group_with(
+        namesake,
+        b"carol:x:5000:carol\n",
+        5000,
+        5000,
+        directory
+    ));
+    // Without the namesake both qualify.
+    assert!(private_group_with(
+        PASSWD,
+        b"carol:x:5000:carol\n",
+        5000,
+        5000,
+        directory
+    ));
+}
+
+/// The real account database answers for the account running the tests, as `id` does.
+#[test]
+fn the_account_database_names_the_running_account() {
+    let uid = rustix::process::geteuid().as_raw();
+    let gid = rustix::process::getegid().as_raw();
+    let account = directory_account(uid, gid).expect("the running account");
+    assert!(!account.user.is_empty());
+    assert_eq!(account.primary_gid, gid);
+}

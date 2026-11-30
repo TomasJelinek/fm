@@ -33,6 +33,8 @@ pub struct Process {
     /// When the job was first terminated: every later wait shares the one `TREE_EXIT`
     /// bound from then, so a wait after a kill, repeated by the drop, never waits longer.
     terminated: Option<Instant>,
+    /// Tells the browser's profile that the tree no longer uses it (`Profile`).
+    profile: super::profile::TreeReaped,
 }
 
 impl Process {
@@ -67,6 +69,7 @@ impl Process {
         self.kill()?;
         let deadline = self.terminated.unwrap_or_else(Instant::now) + TREE_EXIT;
         wait_job_empty(&self.job, deadline)?;
+        self.profile.set();
         Ok(code == 0)
     }
 
@@ -166,7 +169,7 @@ pub(super) fn profile_parent() -> io::Result<std::path::PathBuf> {
 
 pub(super) fn spawn(
     executable: &Path,
-    profile: super::profile::Profile,
+    mut profile: super::profile::Profile,
     extensions: super::Extensions,
 ) -> io::Result<Browser> {
     let wide: Vec<u16> = executable.as_os_str().encode_wide().chain([0]).collect();
@@ -294,6 +297,7 @@ pub(super) fn spawn(
         process,
         job,
         terminated: None,
+        profile: profile.retain_until_reaped(),
     };
     // Like the workers: a broker that cannot start ends with the loader's status, and CEF's
     // own processes inherit the broker's error mode. The guard kills the suspended broker.
@@ -381,6 +385,7 @@ mod tests {
             process: broker.0.as_handle().try_clone_to_owned().unwrap(),
             job: job(),
             terminated: None,
+            profile: Default::default(),
         };
         let killed = Instant::now();
         process.kill().unwrap();
@@ -426,6 +431,7 @@ mod tests {
             process: broker.0.as_handle().try_clone_to_owned().unwrap(),
             job,
             terminated: None,
+            profile: Default::default(),
         };
         process.kill().unwrap();
         // Terminated with exit code 1, so `Ok(false)`.

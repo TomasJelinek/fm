@@ -30,6 +30,13 @@ pub(crate) fn finish_after_image_spare<T>(
     crate::startup_recovery::finish(result, || shutdown_runtime(runtime), retry)
 }
 
+/// Whether creating a viewer component also creates a native top-level window that the
+/// desktop lists: a Wayland session (Linux), where winit creates the xdg_toplevel with the
+/// window rather than when it is first shown.
+fn component_creates_toplevel(wayland_display: Option<&std::ffi::OsStr>) -> bool {
+    cfg!(target_os = "linux") && wayland_display.is_some_and(|display| !display.is_empty())
+}
+
 #[cfg(test)]
 mod image_spare_ordering_tests {
     use super::*;
@@ -130,6 +137,10 @@ mod image_spare_ordering_tests {
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the viewer service's content authorities are explicit"
+)]
 pub(crate) fn install(
     window: &MainWindow,
     presenter: Rc<RefCell<Presenter>>,
@@ -137,12 +148,20 @@ pub(crate) fn install(
     execution: &crate::ContentExecution,
     filesystem: std::sync::Arc<midnight_native_filesystem_host::InstalledProvider>,
     resources: std::sync::Arc<dyn midnight_core::TransferService>,
+    elevated: midnight_engine::ElevatedReads,
     retirement: &mut Option<midnight_viewer_engine::ImageSpareRetirement>,
 ) -> (Rc<ViewerWindows>, Rc<ImagePreparation>) {
     let service = midnight_viewer_engine::Service::with_native_capture(
         execution.transient.clone(),
         execution.resident.clone(),
-        crate::native_content::factory_with_resources(filesystem, resources, &execution.transient),
+        crate::native_content::with_elevated_reads(
+            crate::native_content::factory_with_resources(
+                filesystem,
+                resources,
+                &execution.transient,
+            ),
+            elevated,
+        ),
     );
     // The outer run owns this ticket on every later Result/early-return path.
     // Register before the settings response or ViewerWindows can start catalog preparation.
@@ -158,7 +177,12 @@ pub(crate) fn install(
         main.upgrade()
             .is_some_and(|main| main.window().is_visible() && !main.window().is_minimized())
     }));
-    viewers.prepare_spare_window();
+    // Under Wayland, building a viewer component already creates its xdg_toplevel, which
+    // the desktop counts as a second application window (GNOME's dock shows two), so no
+    // spare is built there.
+    if !component_creates_toplevel(std::env::var_os("WAYLAND_DISPLAY").as_deref()) {
+        viewers.prepare_spare_window();
+    }
     // A tab's archive that a viewer still shows is not replaced by the tab's next one.
     let census = Rc::downgrade(&viewers);
     presenter.borrow_mut().set_viewer_archives(Rc::new(move || {
@@ -391,6 +415,19 @@ impl SettingsLoaded {
 #[cfg(test)]
 mod preparation_tests {
     use super::*;
+
+    /// No spare viewer is built in a Wayland session: its component would already be a
+    /// window that the dock counts (two windows for one).
+    #[test]
+    fn a_wayland_session_builds_no_spare_viewer() {
+        use std::ffi::OsStr;
+        assert_eq!(
+            component_creates_toplevel(Some(OsStr::new("wayland-0"))),
+            cfg!(target_os = "linux")
+        );
+        assert!(!component_creates_toplevel(Some(OsStr::new(""))));
+        assert!(!component_creates_toplevel(None));
+    }
     use midnight_core::{Event, FsError, UserPreferences};
     use std::sync::atomic::{AtomicBool, Ordering};
 

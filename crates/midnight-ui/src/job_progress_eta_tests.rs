@@ -144,10 +144,10 @@ fn small_files(bytes: Option<u64>) -> CopyProgress {
 #[test]
 fn many_small_files_without_a_byte_total_estimate_from_the_item_rate() {
     // A link in the tree leaves the byte total unknown; before, the estimate waited
-    // for an item rate that a copy never measured and stayed "Calculating...".
+    // for an item rate that a copy never measured and stayed "Calculating…".
     let mut p = small_files(None);
     let calculating = copy(&p, &grouped());
-    assert!(calculating.determinate, "the window shows Calculating...");
+    assert!(calculating.determinate, "the window shows Calculating…");
     assert!(calculating.eta.is_empty(), "no measured basis yet");
     Arc::make_mut(&mut p.throughput).smoothed_entries_per_second = 500.0;
     assert_eq!(copy(&p, &grouped()).eta, "About 3 min");

@@ -176,13 +176,16 @@ fn shell_spelling(path: &Path) -> Option<PathBuf> {
         .then(|| PathBuf::from(OsString::from_wide(&plain)))
 }
 
-/// A DOS device name, with or without an extension (`NUL`, `com1.txt`).
+/// A DOS device name, with or without an extension or a stream (`NUL`, `com1.txt`,
+/// `nul:x`), and with spaces before either (`con .txt`), which Win32 also ignores.
 fn is_device_name(name: &[u16]) -> bool {
     let stem = name
-        .split(|unit| *unit == u16::from(b'.'))
+        .split(|unit| *unit == u16::from(b'.') || *unit == u16::from(b':'))
         .next()
         .unwrap_or_default();
-    let stem = String::from_utf16_lossy(stem).to_uppercase();
+    let stem = String::from_utf16_lossy(stem)
+        .trim_end_matches(' ')
+        .to_uppercase();
     let numbered = |prefix: &str| {
         stem.strip_prefix(prefix).is_some_and(|number| {
             let mut chars = number.chars();

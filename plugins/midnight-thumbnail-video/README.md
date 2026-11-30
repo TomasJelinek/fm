@@ -61,7 +61,11 @@ key-frame spacing never moves a sample: the bundled profile takes the frame disp
 at the target, the Media Foundation helper the first frame at or after it. When no
 frame at or after a sample target decodes (a header overstating
 a partial download, or sparse keyframes exhausting the 4096-packet budget), the
-latest decoded frame is used instead. Packets larger than one 256 KiB brokered read
+latest decoded frame is used instead. Playback pulls are bounded by their work rather
+than by a small step count, so a seek far into a long group of pictures decodes from its
+key frame: one pull may demux 256 MiB and drop 65,536 frames before the target (as the
+GStreamer graph bounds its pushes) before it fails, with 1,048,576 loop steps as a last
+guard against a demuxer or decoder that makes no progress (`src/decode_budget.rs`). Packets larger than one 256 KiB brokered read
 (uncompressed and FFV1 frames, large VP8/VP9 keyframes) are read in several reads.
 BT.709, unspecified and SD (BT.470BG, SMPTE 170M) primaries are shown without gamut
 mapping. BT.470M/BG transfer tags, which PAL and NTSC-M SD streams carry for the
@@ -159,8 +163,12 @@ Nothing is bundled, and the helpers link neither family: both are loaded at run 
   demuxer, a parser when one exists, the best-ranked decoder, each with one thread.
   Seeking uses the demuxers' push-mode seek: a demuxer turns a time seek into a byte
   seek on the helper's pad, which flushes and restarts the pushes there (this is also
-  how an MP4 whose index follows the media is read). Push sizes shrink while frames
-  flow, so one push completes only a few frames.
+  how an MP4 whose index follows the media is read). Push sizes follow the observed
+  bytes per decoded frame, so one push completes about two frames. Frames before a
+  playback seek target are dropped before they are copied, and decoded output waiting
+  for its consumer is bounded to 64 MiB (always at least one frame): output beyond it
+  is dropped, so highly compressed video (a static screencast) cannot exhaust the
+  helper's memory within one push.
 - Pictures are converted by libswscale or by videoconvert and videoscale with the
   stream's matrix and range; the size bound, rotation (display matrix, or
   `image-orientation` tags), the BT.709-to-sRGB transfer and the HDR/BT.2020 refusal

@@ -379,6 +379,28 @@ fn automatic_hot_path_label_never_caps_or_rewrites_the_operation_path() {
     let path = test_root().join("字".repeat(40_000));
     let mut p = ready(path.clone(), test_root());
     assert!(p.assign_bookmark_slot(PaneId::Left, 10, &|_| true));
-    assert_eq!(p.bookmarks()[0].name, "Hot path 0");
+    assert_eq!(p.bookmarks()[0].name, "Hot Path 0");
     assert_eq!(p.bookmarks()[0].path, path);
+}
+
+/// Ctrl+Shift+digit inside an archive names the Hot Path after the archive folder shown,
+/// not after the native folder the archive was opened from.
+#[test]
+fn an_assigned_hot_path_inside_an_archive_is_named_after_the_archive_folder() {
+    let root = test_root();
+    let mut presenter = Presenter::new(root.join("unrelated"), root.clone());
+    presenter.panes[0].archive = Some(crate::presenter::archives::ArchivePane::unavailable(
+        ArchiveAddress {
+            nested: Vec::new(),
+            format: None,
+            provider: "midnight.fs.archive".into(),
+            container: root.join("source.zip"),
+            source_version: vec![1],
+            components: vec![b"docs".to_vec(), b"src".to_vec()],
+        },
+        root.join("unrelated"),
+    ));
+    assert!(presenter.assign_bookmark_slot(PaneId::Left, 3, &|_| true));
+    assert_eq!(presenter.bookmarks()[0].name, "src");
+    assert_eq!(presenter.bookmarks()[0].slot, Some(3));
 }

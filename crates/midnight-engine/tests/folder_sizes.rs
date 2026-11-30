@@ -17,7 +17,8 @@ use std::{
 use tokio::sync::{Notify, mpsc};
 
 async fn next(events: &mut mpsc::Receiver<Event>) -> Event {
-    tokio::time::timeout(Duration::from_secs(5), events.recv())
+    // A hang guard, not a speed bound: a loaded machine (a full validation) can take seconds.
+    tokio::time::timeout(Duration::from_secs(30), events.recv())
         .await
         .expect("Engine must remain responsive")
         .expect("Engine event stream closed unexpectedly")
@@ -564,7 +565,7 @@ impl StorageService for ControlledTree {
 }
 
 async fn entered(tree: &ControlledTree) {
-    tokio::time::timeout(Duration::from_secs(5), tree.entered.notified())
+    tokio::time::timeout(Duration::from_secs(30), tree.entered.notified())
         .await
         .expect("Recursive size worker must enter controlled directory");
 }

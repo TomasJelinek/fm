@@ -424,18 +424,100 @@ fn an_in_place_reread_keeps_only_hints_it_can_vouch_for() {
         [disclosure(&p, 0), disclosure(&p, 1), disclosure(&p, 2)],
         [5, 6, 5]
     );
-    // Listed the same: a plain folder keeps its hint. An unreadable folder may
-    // have been made readable (permissions or ownership elsewhere) and a link's
-    // metadata describes the link, not its target: both are probed again.
+    // Listed the same: every folder keeps its hint on screen. An unreadable folder
+    // may have been made readable (permissions or ownership elsewhere) and a link's
+    // metadata describes the link, not its target: both are probed again, while
+    // their badges stay.
     let listed = p.panes[0].entries.to_vec();
     reread_in_place(&mut p, listed.clone());
     assert_eq!(
         [disclosure(&p, 0), disclosure(&p, 1), disclosure(&p, 2)],
-        [5, 1, 1]
+        [5, 6, 5]
     );
-    // A chmod changes no modification time; the folder is probed again.
+    p.panes[0].set_tree_viewport((0, 20));
+    let again = request(&mut p);
+    assert_eq!(again.visible, [EntryId(2), EntryId(3)]);
+    p.apply(Event::FolderPresence(result(&again)));
+    assert_eq!(
+        [disclosure(&p, 0), disclosure(&p, 1), disclosure(&p, 2)],
+        [5, 3, 3]
+    );
+    // A chmod changes no modification time; the folder is probed again, and its
+    // hint stays until the probe answers.
     let mut changed = listed;
     changed[0].metadata.unix_mode = Some(0o700);
     reread_in_place(&mut p, changed);
-    assert_eq!(disclosure(&p, 0), 1);
+    assert_eq!(disclosure(&p, 0), 5);
+    p.panes[0].set_tree_viewport((0, 20));
+    let again = request(&mut p);
+    assert_eq!(again.visible, [EntryId(1), EntryId(3)]);
+}
+
+/// The user's report: a folder whose rows include unreadable folders refreshes because a
+/// sibling was removed. The unreadable rows keep their warning through every step of the
+/// refresh, never showing the "not checked yet" state in between.
+#[test]
+fn a_refresh_never_blanks_the_warning_of_an_unchanged_unreadable_folder() {
+    let mut p = ready();
+    let first = request(&mut p);
+    let denied = TreeDiagnostic::new("Permission denied");
+    p.apply(Event::FolderPresence(Box::new(FolderPresenceSnapshot {
+        root: first.root.clone(),
+        revision: first.revision,
+        values: vec![
+            (EntryId(1), FolderPresence::Empty),
+            (EntryId(2), FolderPresence::Unavailable(denied.clone())),
+            (EntryId(3), FolderPresence::Unavailable(denied.clone())),
+        ]
+        .into(),
+    })));
+    let warnings = |p: &Presenter| {
+        p.panes[0]
+            .entries
+            .iter()
+            .filter(|entry| entry.id != EntryId(1) && entry.id != EntryId(4))
+            .map(|entry| p.panes[0].root_presence_disclosure(entry))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(warnings(&p), [6, 6]);
+    // The sibling "empty" is removed: the refresh commits the other rows in place.
+    let committed = p.panes[0].successful_generation.unwrap();
+    let sent = RefCell::new(None);
+    assert!(p.refresh_if_changed(PaneId::Left, committed, &|command| {
+        if let Command::Refresh { navigation, .. } = command {
+            *sent.borrow_mut() = Some(navigation);
+        }
+        true
+    }));
+    assert_eq!(warnings(&p), [6, 6], "while the refresh is pending");
+    p.flush_folder_presence(&|_| true);
+    assert_eq!(warnings(&p), [6, 6], "while the refresh is pending");
+    let navigation = sent.into_inner().expect("a background Refresh");
+    p.apply(Event::ListingChanges {
+        pane: PaneId::Left,
+        navigation,
+        base: p.panes[0].entries.clone(),
+        edits: Arc::from([]),
+    });
+    let listed: Vec<_> = p.panes[0].entries[1..].to_vec();
+    finish(&mut p, PaneId::Left, navigation, listed);
+    assert_eq!(warnings(&p), [6, 6], "after the refresh committed");
+    p.panes[0].set_tree_viewport((0, 20));
+    let again = request(&mut p);
+    assert_eq!(warnings(&p), [6, 6], "while they are probed again");
+    p.apply(Event::FolderPresence(Box::new(FolderPresenceSnapshot {
+        root: again.root.clone(),
+        revision: again.revision,
+        values: again
+            .visible
+            .iter()
+            .map(|id| (*id, FolderPresence::Unavailable(denied.clone())))
+            .collect::<Vec<_>>()
+            .into(),
+    })));
+    assert_eq!(warnings(&p), [6, 6], "after the probe answered");
+    assert_eq!(
+        p.panes[0].root_presence_error(EntryId(2)),
+        "Permission denied"
+    );
 }

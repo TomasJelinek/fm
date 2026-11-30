@@ -22,11 +22,13 @@ export component ThemedLineEdit inherits Rectangle {
     in property <length> control-height: Theme.control-height;
     // Room kept free at the field's end for a control placed inside it (an inline
     // clear): the text, caret and placeholder end before it.
-    in property <length> end-inset;
     // The inline clear: shown, as the stock LineEdit shows it, while the field has the
     // keyboard and text and is enabled, editable and not a password. A click empties
     // the field as an edit (`edited("")`) and keeps the keyboard in it.
     in property <bool> clear-button;
+    // The frame while the field does not have the keyboard: `frame` on a dialog's
+    // surface, `Theme.input-border` for a field placed on the window background.
+    in property <color> rest-border: Theme.frame;
     out property <bool> has-focus: edit.has-focus;
     private property <bool> clear-shown: root.clear-button && root.has-focus && root.enabled
         && !root.read-only && root.text != "" && root.input-type != InputType.password;
@@ -58,7 +60,7 @@ export component ThemedLineEdit inherits Rectangle {
     horizontal-stretch: 1; vertical-stretch: 0;
     background: root.enabled ? Theme.surface : Theme.secondary-surface;
     border-width: root.has-focus && root.enabled ? 2px : 1px;
-    border-color: root.has-focus && root.enabled ? Theme.active-frame : Theme.frame;
+    border-color: root.has-focus && root.enabled ? Theme.active-frame : root.rest-border;
     border-radius: 4px;
     forward-focus: edit;
     accessible-role: text-input;
@@ -94,7 +96,7 @@ export component ThemedLineEdit inherits Rectangle {
         }
         viewport := Rectangle {
             x: 6px; y: 1px;
-            width: max(1px, parent.width - 12px - root.end-inset - root.clear-width);
+            width: max(1px, parent.width - 12px - root.clear-width);
             height: max(1px, parent.height - 2px);
             clip: true;
             changed width => { root.reveal-caret(); }

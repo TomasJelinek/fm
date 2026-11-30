@@ -190,7 +190,8 @@ nothing behind when it is refused.
 
 A release consists of a Windows x64 ZIP and a Linux x86-64 GNU/glibc tar.gz, from 0.6.1
 on a Windows installer (MSI) made from that ZIP ([Windows installer](#windows-installer-msi)),
-plus a `SHA256SUMS` file and, from 0.5.1 on, its signature `SHA256SUMS.minisig`
+from 0.6.7 a `.deb`, an `.rpm` and an AppImage made from the tar.gz
+([Linux packages](#linux-packages-deb-rpm-appimage)), plus a `SHA256SUMS` file and, from 0.5.1 on, its signature `SHA256SUMS.minisig`
 ([Signing the release](#signing-the-release)). Every release so far is a preview: [0.1.0](releases/0.1.0.md), [0.5.0](releases/0.5.0.md),
 [0.5.1](releases/0.5.1.md), [0.5.2](releases/0.5.2.md), [0.5.3](releases/0.5.3.md),
 [0.5.4](releases/0.5.4.md), [0.6.0](releases/0.6.0.md), [0.6.1](releases/0.6.1.md),
@@ -756,6 +757,130 @@ elevated), a second account starting the all-users copy, **Retry with authorizat
 the thumbnailers and HTML viewer that a real release ZIP adds, and a ZIP made by
 `package-release.py` itself.
 
+### Linux packages (.deb, .rpm, AppImage)
+
+`scripts/package-linux.py build` turns the finished Linux tar.gz into three more
+downloads beside it, all with the archive's name and their own suffix:
+
+| File | Installs | For |
+| --- | --- | --- |
+| `midnight-explorer-<version>-x86_64-unknown-linux-gnu.deb` | `/opt/midnight-explorer` with `apt` | Ubuntu 24.04+, Mint 22+, Debian 13 |
+| `midnight-explorer-<version>-x86_64-unknown-linux-gnu.rpm` | `/opt/midnight-explorer` with `dnf` or `zypper` | Fedora 44+, openSUSE Leap 16 / Tumbleweed |
+| `midnight-explorer-<version>-x86_64-unknown-linux-gnu.AppImage` | nothing: one file that runs where it is | any glibc 2.39+ desktop with the runtime libraries |
+| `midnight-explorer-<version>-appimage-runtime-source.tar` | — | the AppImage runtime's corresponding source and notices |
+
+The names keep the project's scheme rather than the distributions' (`name_version_amd64.deb`,
+`name-version-release.x86_64.rpm`), so that one sorted `SHA256SUMS` lists every download of
+a release by the same prefix. The package managers do not read the file name.
+
+It runs with Python 3.11 or later and needs, besides the standard library, `rpmbuild`
+for the `.rpm` (`rpm-build` on Fedora, the `rpm` package on Ubuntu, or a container:
+`--rpmbuild docker:fedora:44` runs it in a throwaway Fedora container with docker) and
+`mksquashfs` 4.6 or later (`squashfs-tools`) for the AppImage. The `.deb` is written by
+the script itself. `desktop-file-validate` and `appstreamcli`, where installed, check the
+desktop entry and the AppStream metadata. For 0.6.7, on Linux at the repository root:
+
+```sh
+python3 -B scripts/package-linux.py build \
+    --archive _build/releases/v0.6.7/midnight-explorer-0.6.7-x86_64-unknown-linux-gnu.tar.gz \
+    --formats deb,rpm,appimage
+python3 -B scripts/test-linux-packages.py \
+    --deb _build/releases/v0.6.7/midnight-explorer-0.6.7-x86_64-unknown-linux-gnu.deb \
+    --rpm _build/releases/v0.6.7/midnight-explorer-0.6.7-x86_64-unknown-linux-gnu.rpm \
+    --appimage _build/releases/v0.6.7/midnight-explorer-0.6.7-x86_64-unknown-linux-gnu.AppImage
+```
+
+`--formats` takes any of `deb`, `rpm` and `appimage` (default all), `--output` another
+folder below `_build`. It refuses an existing package and removes its work folder
+(`linux-packages-<version>.work`) unless `--keep-work` is given.
+
+- **Single source:** every application file comes from the tar.gz. The script extracts it
+  refusing anything but the packager's layout (one root folder named after the archive,
+  folders 0755, regular files 0755 or 0644, portable names, no links), checks
+  `BUILD-INFO.json` (version, target, executable and every file record's size and
+  SHA-256), the executable's [recorded helper digest](#authorization-helper-digest)
+  against the helper, and every module with `package-release.py`'s
+  `validate_runtime_installation`. The version comes from the archive; a pre-release
+  `X.Y.Z-rc.N` becomes `X.Y.Z~rc.N`, which Debian and RPM sort before `X.Y.Z`.
+- **The .deb and .rpm** install the release folder, without `BUILD-INFO.json`, as
+  `/opt/midnight-explorer`, owned by root with folders 0755, executables 0755 and other
+  files 0644, so that **Retry with authorization** accepts the shipped helper there
+  ([SECURITY.md](../SECURITY.md#helper-checks-on-linux): root-owned, not group- or
+  other-writable, no links, not nosuid) and the plugins load from a
+  [private installation](user-guide.md#shared-installations). Beside it: the command
+  link `/usr/bin/midnight-explorer`, the desktop entry
+  `/usr/share/applications/io.github.TomasJelinek.MidnightExplorer.desktop` (the
+  archive's, `Exec=midnight-explorer`), the icon in
+  `/usr/share/icons/hicolor/256x256/apps/`, the AppStream metadata
+  `/usr/share/metainfo/io.github.TomasJelinek.MidnightExplorer.metainfo.xml`
+  (`packaging/linux/`, with the release's version and date added) and
+  `/usr/share/doc/midnight-explorer/` with `copyright` and the archive's
+  `BUILD-INFO.json`. No maintainer scripts: the distributions' own file triggers
+  (desktop-file-utils, the hicolor icon cache) update their caches.
+- **Dependencies:** the runtime packages that `scripts/setup-linux.sh` installs to run
+  the application, as Debian package names (with the pre-`t64` name as an alternative)
+  and as RPM soname capabilities, plus polkit's `pkexec` (`pkexec | policykit-1`;
+  `/usr/bin/pkexec`), `xdg-utils` and, for the RPM, `hicolor-icon-theme`; recommended:
+  the GVfs SMB backends and `wsdd` for Network Neighborhood. A test keeps these lists
+  equal to `setup-linux.sh`'s. The script also reads the `DT_NEEDED` and version needs
+  of every ELF file in the payload: the newest `GLIBC_` version becomes
+  `libc6 (>= X)` and `libc.so.6(GLIBC_X)(64bit)`, and a library outside the payload
+  without a declared package stops packaging, so a new link dependency cannot go
+  unnoticed. The RPM turns off automatic dependencies and provides
+  (`AutoReqProv: no`): the bundled CEF, FFmpeg and plugin libraries are private and
+  must not satisfy other packages' requirements. It also turns off every post-install
+  rewrite (stripping, debug packages, build-id links, shebang mangling), so the files
+  keep the hashes of `BUILD-INFO.json` and CEF's `runtime-files.json`.
+- **AppImage:** an AppDir with the release folder in `opt/midnight-explorer`, `AppRun` a
+  link to the executable, the desktop entry, icon and metadata at the AppDir's root and
+  in `usr/share`, packed with `mksquashfs` (zstd, root-owned, the archive's
+  `BUILD-INFO.json` time for every entry) and prefixed with the pinned AppImage type 2
+  runtime ([third-party](third-party.md#native-libraries-runtimes-and-data-outside-cargo)),
+  which the script downloads into `.tools/appimage/` and checks against its SHA-256
+  at every use. It holds the complete application with its plugins, CEF and FFmpeg, and
+  needs only the same system libraries as the archive. It omits
+  `midnight-elevated-listing` and `install-html-viewer-apparmor.sh`: the runtime mounts
+  the image `nosuid` below a world-writable temporary folder that changes at every start,
+  where neither the authorization helper nor an AppArmor profile for a fixed path can be
+  trusted. The runtime statically links libfuse (LGPL-2.1), so the script also writes
+  `midnight-explorer-<version>-appimage-runtime-source.tar` with the runtime's
+  source, libfuse and squashfuse (pinned SHA-256 values) and their notices
+  (`packaging/linux/appimage-runtime/source.md`); publish it whenever the AppImage is
+  published.
+- **Package marker:** each package puts `package-manager.json`
+  (`{"schema": 1, "manager": "deb" | "rpm" | "appimage", "package": ..., "version": ...}`)
+  beside the executable. The updater then neither updates that copy nor creates its
+  `.update` work folder there, also when root runs it, and the update dialog says how
+  to update it: the new `.deb` with apt, the new `.rpm` with dnf or zypper, or the new
+  AppImage ([Updates](developer/updates.md)). A package's desktop entry is system-wide,
+  so the application's own launcher registration leaves it alone; started from an
+  AppImage, it registers the AppImage file (`$APPIMAGE`) instead of the temporary
+  mount.
+- **Reproducible:** file times are the archive's `BUILD-INFO.json` time (or
+  `SOURCE_DATE_EPOCH`), owners are root and entries are sorted; rpmbuild (build time,
+  host name, file times) and mksquashfs take the same time. Two runs on one archive gave
+  byte-identical `.deb`, `.rpm` (same rpmbuild image), AppImage and source bundle.
+- **Tests:** `scripts/tests/test_package_linux.py` (in the scripts suite, without root)
+  checks the archive checks, the file list, modes and owners, the marker, the ELF scan,
+  the dependency lists against `setup-linux.sh`, the spec, a written `.deb` read back
+  (and with `dpkg-deb --info` and `--contents` where installed), the runtime download
+  check and the source bundle. `scripts/test-linux-packages.py` installs the packages in
+  throwaway containers (docker or podman; default images `ubuntu:24.04` and `fedora:44`):
+  apt or dnf installs the package with its dependencies, the installation must be
+  root-owned with no group- or other-writable object or link, every ELF file must find
+  its libraries (`ldd`), `rpm -V` must pass, `midnight-explorer --smoke-test` runs as an
+  ordinary user, and removing the package must leave nothing. The AppImage is extracted
+  and run with `--appimage-extract-and-run --smoke-test` (no FUSE in a container) on
+  Ubuntu with the declared runtime packages. It never installs anything on the host.
+- **CI:** the `linux-packages` workflow (run by hand with a release tag) downloads that
+  release's Linux archive, checks it against the release's signed `SHA256SUMS`, builds
+  the three packages, runs `scripts/test-linux-packages.py` on the runner and uploads
+  them as the `linux-packages-<version>` artifact with their `SHA256SUMS` lines. The
+  published packages are built on the owner's machine with the archive and signed with
+  it (below); the workflow shows that they install and start on the hosted runner's
+  images, and its `.deb` should have the published checksum (the `.rpm` and the
+  AppImage may differ with another rpmbuild or mksquashfs version).
+
 ### Signing the release
 
 The update check installs only releases whose `SHA256SUMS` is signed with the
@@ -763,7 +888,8 @@ project's release key ([Updates](developer/updates.md#trust)). Sign on the owner
 machine (Python 3.11 or later, standard library only), in PowerShell at the repository
 root, for 0.6.7:
 
-1. Put both archives and the MSI in one folder, `_build/releases/v0.6.7/`.
+1. Put both archives, the MSI and the Linux packages in one folder,
+   `_build/releases/v0.6.7/`.
 2. Set `MIDNIGHT_RELEASE_KEY` to the path of the secret key file
    ([Keys](developer/updates.md#keys)).
 3. Write `SHA256SUMS`:
@@ -772,7 +898,11 @@ root, for 0.6.7:
    python -B scripts/release-signing.py checksums `
        _build/releases/v0.6.7/midnight-explorer-0.6.7-x86_64-pc-windows-msvc.zip `
        _build/releases/v0.6.7/midnight-explorer-0.6.7-x86_64-pc-windows-msvc.msi `
-       _build/releases/v0.6.7/midnight-explorer-0.6.7-x86_64-unknown-linux-gnu.tar.gz
+       _build/releases/v0.6.7/midnight-explorer-0.6.7-x86_64-unknown-linux-gnu.tar.gz `
+       _build/releases/v0.6.7/midnight-explorer-0.6.7-x86_64-unknown-linux-gnu.deb `
+       _build/releases/v0.6.7/midnight-explorer-0.6.7-x86_64-unknown-linux-gnu.rpm `
+       _build/releases/v0.6.7/midnight-explorer-0.6.7-x86_64-unknown-linux-gnu.AppImage `
+       _build/releases/v0.6.7/midnight-explorer-0.6.7-appimage-runtime-source.tar
    ```
 
 4. Sign it. `sign` asks for the key's password, writes `SHA256SUMS.minisig` and
@@ -799,9 +929,16 @@ hexadecimal digits, two spaces and the file name. For 0.6.7 its lines name, in o
 
 | Line | File |
 | --- | --- |
-| 1 | `midnight-explorer-0.6.7-x86_64-pc-windows-msvc.msi` |
-| 2 | `midnight-explorer-0.6.7-x86_64-pc-windows-msvc.zip` |
-| 3 | `midnight-explorer-0.6.7-x86_64-unknown-linux-gnu.tar.gz` |
+| 1 | `midnight-explorer-0.6.7-appimage-runtime-source.tar` |
+| 2 | `midnight-explorer-0.6.7-x86_64-pc-windows-msvc.msi` |
+| 3 | `midnight-explorer-0.6.7-x86_64-pc-windows-msvc.zip` |
+| 4 | `midnight-explorer-0.6.7-x86_64-unknown-linux-gnu.AppImage` |
+| 5 | `midnight-explorer-0.6.7-x86_64-unknown-linux-gnu.deb` |
+| 6 | `midnight-explorer-0.6.7-x86_64-unknown-linux-gnu.rpm` |
+| 7 | `midnight-explorer-0.6.7-x86_64-unknown-linux-gnu.tar.gz` |
+
+The Linux packages' lines are new in 0.6.7; the updater reads only the archive's and
+the MSI's lines.
 
 The application's updater uses its platform's archive line for an extracted
 copy and the MSI's line for an MSI installation; the MSI's line also

@@ -198,11 +198,20 @@ pub(crate) fn retains_start_context(
             })
 }
 
+/// The first of `anchors` at or after text offset `index`. Anchors ascend in text and
+/// source order (`TextPage::validate`) and a page of long rows holds one per character,
+/// up to `MAX_ROWS_BYTES`: they are searched, not walked.
+fn anchor_at_text(
+    anchors: &[midnight_plugin_host::api::viewer::Anchor],
+    index: usize,
+) -> Option<&midnight_plugin_host::api::viewer::Anchor> {
+    anchors.get(anchors.partition_point(|anchor| (anchor.text_offset as usize) < index))
+}
+
 fn complete_line_anchor(page: &crate::page::Page, source: u64, backwards: bool) -> Option<u64> {
-    let at = page
-        .anchors
-        .iter()
-        .find(|anchor| anchor.source_offset >= source)?
+    let anchors = &page.anchors;
+    let at = anchors
+        .get(anchors.partition_point(|anchor| anchor.source_offset < source))?
         .text_offset as usize;
     let boundary = if backwards {
         if at == 0
@@ -228,10 +237,7 @@ fn complete_line_anchor(page: &crate::page::Page, source: u64, backwards: bool) 
             .find(|(_, ch)| logical_break(*ch))
             .map_or(0, |(offset, ch)| offset + ch.len_utf8())
     };
-    page.anchors
-        .iter()
-        .find(|anchor| anchor.text_offset as usize >= boundary)
-        .map(|anchor| anchor.source_offset)
+    anchor_at_text(anchors, boundary).map(|anchor| anchor.source_offset)
 }
 
 pub(crate) struct Continuation {
@@ -350,12 +356,7 @@ impl Continuation {
         // Binary address columns and document list prefixes have no source
         // boundary at visual x=0. Use the next authoritative anchor, including
         // the next row's first byte for a backwards exclusive endpoint.
-        let source = |index| {
-            page.anchors
-                .iter()
-                .find(|a| a.text_offset as usize >= index)
-                .or_else(|| page.anchors.last())
-        };
+        let source = |index| anchor_at_text(&page.anchors, index).or_else(|| page.anchors.last());
         let mut anchor = source(if backwards { line.end } else { line.start })?.source_offset;
         let reference_anchor = source(line.start)?;
         let reference = reference_anchor.source_offset;

@@ -139,7 +139,7 @@ created at this network location: each link is left out, and the job details nam
 and the first Enter holds with "… Select Copy again to keep links anyway, or choose “Copy
 the files links point to”."; after the second Enter the job stops at the first link with
 "Copy/Move needs attention": "No links are created at a network location, so this link is
-left out" (Skip, Skip all this error type, Cancel job, Decide later). The question is the
+left out" (Skip, Skip all errors of this kind, Cancel job, Decide later). The question is the
 documented behavior ([transfers.md](../transfers.md): a link the destination cannot create
 is reported with Skip and Skip all); the warning promises that each link is simply left
 out. A FAT drive takes the same path ("This drive cannot store links (FAT32), so this link
@@ -190,12 +190,12 @@ until it lands.
 
 | ID | Behavior | Scenario | Check | Status |
 | --- | --- | --- | --- | --- |
-| T-E01 | A read-only destination asks Retry/Skip/Skip all this error type/Cancel job; Retry works once it is writable | `files_transfer_errors` | buttons; file copied; no further question | PASS |
-| T-E02 | Skip all this error type: one question for three files | `files_transfer_errors` | skipped 3, nothing written | PASS |
+| T-E01 | A read-only destination asks Retry/Skip/Skip all errors of this kind/Cancel job; Retry works once it is writable | `files_transfer_errors` | buttons; file copied; no further question | PASS |
+| T-E02 | Skip all errors of this kind: one question for three files | `files_transfer_errors` | skipped 3, nothing written | PASS |
 | T-E03 | Cancel job at an error | `files_transfer_errors` | Cancelled, nothing written | PASS |
 | T-E04 | An unreadable file: Retry once it is readable | `files_transfer_errors` | file copied | PASS |
 | T-E05 | An unreadable folder in a tree: Skip and continue | `files_transfer_errors` | rest of the tree copied | PASS |
-| T-E06 | A Move out of a write-protected folder (Linux mode 0555; Windows deny entries) asks once, while it is prepared, with Retry, Skip, Skip all this error type, Cancel job and Decide later, and says why in words; Retry once the folder is writable moves the file | `files_transfer_errors` | buttons; the reason (Linux "Permission denied: it cannot be moved out of its folder, which is write-protected …", Windows "… the permissions of the item and of its folder do not allow removing it. …"); file moved, no further question (finding ACC-ERR-01 otherwise) | PASS, strict (Linux `20261122-165133`, Windows `20261122-171856`): ACC-ERR-01 does not recur; red in `20261122-072703` |
+| T-E06 | A Move out of a write-protected folder (Linux mode 0555; Windows deny entries) asks once, while it is prepared, with Retry, Skip, Skip all errors of this kind, Cancel job and Decide later, and says why in words; Retry once the folder is writable moves the file | `files_transfer_errors` | buttons; the reason (Linux "Permission denied: it cannot be moved out of its folder, which is write-protected …", Windows "… the permissions of the item and of its folder do not allow removing it. …"); file moved, no further question (finding ACC-ERR-01 otherwise) | PASS, strict (Linux `20261122-165133`, Windows `20261122-171856`): ACC-ERR-01 does not recur; red in `20261122-072703` |
 | T-E11 | T-E06 with Skip: the file stays with its bytes, nothing arrives, the job ends Failed (skipped 1, failed 1) with the item's reason and "1 entry or subtree skipped; source data retained." | `files_transfer_errors` | outcome lines; source and destination | PASS (Linux `20261122-165133`, Windows `20261122-171856`); red in `20261122-072703`; both PASS runs predate the W-2 fix. Finding W-2 (wording) fixed: one item now reads "1 entry or subtree" (engine test `one_skipped_item_is_counted_in_the_singular`) |
 | T-E12 | A selected file removed while the dialog is open: the question says "removed from the source while copying" ("… while moving" for F6), without the system's text; Skip ends the job Failed with the skipped line | `files_transfer_errors` | question text, outcome | PASS for Copy and Move (Linux `20261122-165133`, Windows `20261122-171856`); red in `20261122-072703` |
 | T-E07 | The job window shows the error itself, no following dialog | `files_transfer_errors` | window text, no notice | PASS |

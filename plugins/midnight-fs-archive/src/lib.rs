@@ -314,14 +314,15 @@ impl Archive {
     /// frame budget, and whether more children follow. Nodes are built once.
     pub fn page(&self, directory: u64, after: u64) -> Result<(Vec<Node>, bool), Error> {
         let children = self.children_after(directory, after)?;
-        let mut bytes = 32usize;
+        let mut bytes = PAGE_OVERHEAD;
         let mut page = Vec::new();
         for &position in children.iter().take(MAX_BATCH) {
-            bytes = bytes.saturating_add(self.name_bytes(position) + 64);
+            let node = self.node(position);
+            bytes = bytes.saturating_add(encoded_len(&node));
             if bytes > MAX_FRAME {
                 break;
             }
-            page.push(self.node(position));
+            page.push(node);
         }
         // A node's two bounded names always fit one frame, so a page is never empty
         // while children remain.
@@ -572,4 +573,22 @@ pub(crate) fn encryption_name(encryption: Encryption) -> &'static str {
         Encryption::SevenZipAes256 => "7-Zip AES-256",
         Encryption::Unknown => "an unsupported method (such as PKWARE strong encryption)",
     }
+}
+
+/// A listing reply's bytes besides its nodes: the frame header, request, count and flag.
+const PAGE_OVERHEAD: usize = 32;
+
+/// The most bytes `node` takes in a protocol 4 `Entries` reply (`wire.rs` in the
+/// filesystem API): its two names, a compression method's name and the fixed fields at
+/// their largest. A page is cut by this, so its frame never exceeds `MAX_FRAME`.
+fn encoded_len(node: &Node) -> usize {
+    use midnight_filesystem_api::Unreadable;
+    // id, parent, two name lengths, kind, size flag and size, readable, the largest
+    // timestamp (tag, seconds, nanoseconds), encryption, contains-encrypted, reason tag.
+    const FIXED: usize = 8 + 8 + 4 + 4 + 1 + 1 + 8 + 1 + 13 + 1 + 1 + 1;
+    let method = match &node.unreadable {
+        Some(Unreadable::Compression(method)) => 4 + method.len(),
+        _ => 0,
+    };
+    FIXED + node.name.len() + node.display.len() + method
 }

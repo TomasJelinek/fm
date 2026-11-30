@@ -19,28 +19,29 @@ impl MoveWork {
         }
     }
 
-    fn failed_capture_index(&self) -> Option<usize> {
+    /// The identity of the failed file's held capture.
+    fn failed_capture(&self) -> Option<TransferIdentity> {
         if self.phase != Phase::Halted || self.proofs.len() != 1 {
             return None;
         }
         let source = self.proofs[0].source_entry();
-        let index = self.captures.iter().position(|capture| {
-            capture.entry().identity == source.identity
-                && capture.entry().item.path == source.item.path
-        })?;
+        let capture = self.captures.get(&source.identity)?;
+        if capture.entry().item.path != source.item.path {
+            return None;
+        }
         if let Some((path, recovery)) = &self.active
             && (*path != source.item.path || recovery.identity != Some(source.identity))
         {
             return None;
         }
-        Some(index)
+        Some(source.identity)
     }
 
     /// Retry only a pre-deletion failure with the successful proof still retained.
     pub(in super::super) fn can_retry(&self) -> bool {
         self.failed_phase == Some(Phase::Finalize)
             && self.retryable_failure
-            && self.failed_capture_index().is_some()
+            && self.failed_capture().is_some()
             && self.active.is_some()
             && self.finalizer.is_some()
             && self.proofs[0].phase() == FileProofPhase::Complete
@@ -77,13 +78,15 @@ impl MoveWork {
     }
 
     fn prepare_retry(&mut self, job: &mut Job) -> Result<(), FsError> {
-        let index = self.failed_capture_index().ok_or_else(|| {
-            unsupported(
-                &job.progress.destination_directory,
-                "Move source retry authority missing.",
-            )
-        })?;
-        let capture = &self.captures[index];
+        let capture = self
+            .failed_capture()
+            .and_then(|identity| self.captures.get(&identity))
+            .ok_or_else(|| {
+                unsupported(
+                    &job.progress.destination_directory,
+                    "Move source retry authority missing.",
+                )
+            })?;
         let _permit = permit(&job.cancel, &capture.entry().item.path)?;
         // Native finalizers cache actual Removed/Retained outcomes. A fresh one
         // binds the same captured source; it grants no permission to skip rehashing.
@@ -101,7 +104,7 @@ impl MoveWork {
     /// Skipping a failed file may preserve a published destination, but must restore
     /// its captured source before allowing the next file to proceed.
     pub(in super::super) fn can_skip_failure(&self) -> bool {
-        self.failed_capture_index().is_some()
+        self.failed_capture().is_some()
     }
 
     /// Puts the failed file's source back and cleans up after it. `Err` when the source
@@ -113,13 +116,15 @@ impl MoveWork {
         &mut self,
         job: &mut Job,
     ) -> Result<Option<FsError>, FsError> {
-        let index = self.failed_capture_index().ok_or_else(|| {
-            unsupported(
-                &job.progress.destination_directory,
-                "Move failure cannot be skipped safely.",
-            )
-        })?;
-        let capture = self.captures[index].clone();
+        let capture = self
+            .failed_capture()
+            .and_then(|identity| self.captures.get(&identity).cloned())
+            .ok_or_else(|| {
+                unsupported(
+                    &job.progress.destination_directory,
+                    "Move failure cannot be skipped safely.",
+                )
+            })?;
         let source = capture.entry().item.path.clone();
         let identity = capture.entry().identity;
         let staged_directory = self
@@ -139,7 +144,7 @@ impl MoveWork {
             return restored.map(|()| None);
         }
         let cleanup = capture.take_stage_cleanup();
-        self.captures.remove(index);
+        drop(self.captures.remove(&identity));
         drop(capture);
         self.active = None;
         self.record_parents(job, &source);

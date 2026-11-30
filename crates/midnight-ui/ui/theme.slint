@@ -22,6 +22,8 @@ export global Theme {
     out property <color> active-header: palette.active-header;
     out property <color> frame: palette.frame;
     out property <color> active-frame: palette.active-frame;
+    // The resting border of a text field on the window background: 3:1 against it.
+    out property <color> input-border: palette.input-border;
     out property <color> hover: palette.hover;
     out property <color> text: palette.text;
     out property <color> strong-text: palette.strong-text;
@@ -46,8 +48,13 @@ export global Theme {
     out property <color> selection-text: palette.selection-text;
     out property <color> inactive-selection-background: palette.inactive-selection-background;
     out property <color> inactive-selection-text: palette.inactive-selection-text;
+    // The height of one line of text in the application font at `font-size`, in whole
+    // pixels, as the window's ThemeLineProbe measures it. Fonts differ in line height (on
+    // Linux fontconfig substitutes the system default for Segoe UI), so the heights below
+    // also hold one such line; 0 where no probe is placed leaves them as they are.
+    in-out property <length> text-line;
     out property <length> row-height: max(touch ? 40px : 22px, font-size + (touch ? 12px : 8px));
-    out property <length> control-height: max(touch ? 40px : 24px, font-size + (touch ? 14px : 10px));
+    out property <length> control-height: max(touch ? 40px : 24px, font-size + (touch ? 14px : 10px), text-line);
     out property <length> tab-width: min(220px, max(110px, font-size * 8 + tool-width));
     out property <length> tool-width: touch ? 40px : 26px;
     out property <length> toolbar-height: max(touch ? 48px : 34px, control-height + (touch ? 8px : 10px));
@@ -70,4 +77,19 @@ export global Theme {
     // A whole size: an image is resampled to a fractional box, and an SVG is
     // rasterized at the truncated size and then stretched.
     out property <length> picker-location-icon-size: 20px;
+}
+
+component ThemeLineTarget {
+    in-out property <length> line <=> Theme.text-line;
+}
+
+// Measures Theme.text-line: one line of the application font at the theme's font size.
+// Every window places one; it draws nothing and takes no room.
+export component ThemeLineProbe {
+    width: 0px; height: 0px;
+    sample := Text {
+        visible: false; accessible-role: none;
+        text: "Xg"; font-family: Theme.effective-font-family; font-size: Theme.font-size;
+    }
+    ThemeLineTarget { line: ceil(sample.preferred-height / 1px) * 1px; }
 }

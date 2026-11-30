@@ -385,7 +385,7 @@ fn move_reports_removed_sources_separately_from_retained_and_pending_storage() {
     assert!(row.detail.contains("2 source removals accepted by Windows"));
     assert!(
         row.detail
-            .contains("1 source namespace change without a confirmed")
+            .contains("1 source removal not yet confirmed as written to disk")
     );
 }
 
@@ -494,7 +494,7 @@ fn job_rows_and_details_count_one_in_the_singular() {
         "\n1 folder created\n1 byte copied\n1 byte verified (",
         "\n1 additional source/target byte checked\n1 source file removed\n1 temporary source location needs attention",
         "\n1 source removal accepted by Windows",
-        "\n1 source namespace change without a confirmed",
+        "\n1 source removal not yet confirmed as written to disk",
         "\n1 recovery file retained",
     ] {
         assert!(row.detail.contains(line), "{line:?} in {:?}", row.detail);
@@ -640,7 +640,7 @@ fn delete_progress_distinguishes_waiting_scanning_and_control_states() {
     let scanning = update(&mut p, &progress);
     // A Delete counts items; the size it removes is no measure of its work.
     assert_eq!(scanning.progress_label, "Discovering: 5 items");
-    assert_eq!(scanning.activity_label, "Discovering items...");
+    assert_eq!(scanning.activity_label, "Discovering items…");
     assert!(scanning.discovering && !scanning.waiting);
     assert!(!scanning.determinate && scanning.eta.is_empty());
 
@@ -654,8 +654,8 @@ fn delete_progress_distinguishes_waiting_scanning_and_control_states() {
         )
     });
     let pausing = row(&p);
-    assert_eq!(pausing.progress_label, "Pausing...");
-    assert_eq!(pausing.state, "Pausing...", "the Jobs list says so too");
+    assert_eq!(pausing.progress_label, "Pausing…");
+    assert_eq!(pausing.state, "Pausing…", "the Jobs list says so too");
     assert!(pausing.pause_requested && !pausing.paused && !pausing.discovering);
     progress.pause_requested = true;
     progress.paused = true;
@@ -675,8 +675,8 @@ fn delete_progress_distinguishes_waiting_scanning_and_control_states() {
         )
     });
     let resuming = row(&p);
-    assert_eq!(resuming.activity_label, "Resuming...");
-    assert_eq!(resuming.state, "Resuming...");
+    assert_eq!(resuming.activity_label, "Resuming…");
+    assert_eq!(resuming.state, "Resuming…");
     assert!(resuming.paused && !resuming.pause_requested && !resuming.discovering);
 
     p.cancel_operation("41", &|command| {
@@ -684,8 +684,8 @@ fn delete_progress_distinguishes_waiting_scanning_and_control_states() {
     });
     for cancelling in [row(&p), update(&mut p, &progress)] {
         assert_eq!(cancelling.state, "Cancelling");
-        assert_eq!(cancelling.progress_label, "Cancelling...");
-        assert_eq!(cancelling.activity_label, "Cancelling...");
+        assert_eq!(cancelling.progress_label, "Cancelling…");
+        assert_eq!(cancelling.activity_label, "Cancelling…");
         assert!(cancelling.active && !cancelling.cancellable);
         assert!(!cancelling.discovering && !cancelling.waiting && cancelling.eta.is_empty());
         assert!(!cancelling.paused && !cancelling.pause_requested);
@@ -826,11 +826,11 @@ fn queued_and_preparing_jobs_do_not_claim_active_discovery_or_calculation() {
     let preparing = copy(&p, &value);
     assert_eq!(preparing.progress_label, "Preparing");
     assert!(!preparing.discovering);
-    assert_eq!(preparing.activity_label, "Preparing...");
+    assert_eq!(preparing.activity_label, "Preparing…");
     value.discovery.state = DiscoveryState::Scanning;
     let scanning = copy(&p, &value);
     assert!(scanning.discovering && !scanning.waiting);
-    assert_eq!(scanning.activity_label, "Discovering items...");
+    assert_eq!(scanning.activity_label, "Discovering items…");
 }
 
 #[test]
@@ -844,7 +844,7 @@ fn explicit_control_states_override_stale_scanning_in_presenter_rows() {
             CopyOperationState::CancelRequested,
             true,
             true,
-            "Cancelling...",
+            "Cancelling…",
         ),
         (
             CopyOperationState::WaitingForDecision,
@@ -853,7 +853,7 @@ fn explicit_control_states_override_stale_scanning_in_presenter_rows() {
             "Waiting for your decision",
         ),
         (CopyOperationState::Running, true, true, "Paused"),
-        (CopyOperationState::Preparing, false, true, "Pausing..."),
+        (CopyOperationState::Preparing, false, true, "Pausing…"),
         (CopyOperationState::Queued, false, false, "Queued"),
     ] {
         value.state = state;
@@ -875,7 +875,7 @@ fn explicit_control_states_override_stale_scanning_in_presenter_rows() {
     p.copies.progress = vec![Arc::new(value)];
     let row = rows(&p).pop().unwrap();
     assert!(row.discovering);
-    assert_eq!(row.activity_label, "Discovering items...");
+    assert_eq!(row.activity_label, "Discovering items…");
     assert!(row.progress_label.starts_with("Discovering:"));
 }
 
@@ -928,8 +928,8 @@ fn the_jobs_list_names_a_paused_transfer_with_its_phase() {
             true,
             "Paused · verifying SHA-256",
         ),
-        (CopyOperationPhase::Copying, false, true, "Pausing..."),
-        (CopyOperationPhase::Copying, true, false, "Resuming..."),
+        (CopyOperationPhase::Copying, false, true, "Pausing…"),
+        (CopyOperationPhase::Copying, true, false, "Resuming…"),
         (CopyOperationPhase::Copying, false, false, "Copying"),
     ] {
         value.phase = phase;
@@ -964,7 +964,7 @@ fn control_states_and_pause_override_typed_waits_before_discovery() {
             CopyOperationState::CancelRequested,
             true,
             true,
-            "Cancelling...",
+            "Cancelling…",
         ),
         (
             CopyOperationState::WaitingForDecision,
@@ -973,7 +973,7 @@ fn control_states_and_pause_override_typed_waits_before_discovery() {
             "Waiting for your decision",
         ),
         (CopyOperationState::Running, true, true, "Paused"),
-        (CopyOperationState::Preparing, false, true, "Pausing..."),
+        (CopyOperationState::Preparing, false, true, "Pausing…"),
         (CopyOperationState::Queued, true, true, "Paused"),
     ] {
         for reason in [
@@ -1321,7 +1321,7 @@ fn accepted_local_copy_cancel_clears_pause_wait_without_retiring_or_rewriting_pr
         );
         let row = rows(&p).pop().unwrap();
         assert_eq!(row.state, "Cancelling");
-        assert_eq!(row.activity_label, "Cancelling...");
+        assert_eq!(row.activity_label, "Cancelling…");
         assert!(!row.paused && !row.pause_requested && !row.waiting);
         assert_eq!(row.file_progress, 0.75);
         let mut terminal = (*original).clone();

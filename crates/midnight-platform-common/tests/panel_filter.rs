@@ -169,3 +169,25 @@ fn the_backend_check_refuses_a_mask_over_the_matcher_budget_with_a_reason() {
     assert_eq!(validate_selection_mask(&"*".repeat(4096)), Ok(()));
     assert_eq!(validate_selection_mask("文档*.TXT;é?|draft*"), Ok(()));
 }
+
+/// A name that is not valid Unicode stays visible in a panel filter, but Select or
+/// Deselect by mask and Find take it only when its lossy text matches: `*.txt` takes
+/// `report<FF>.txt`, and `*.txt` does not take `photo<FF>.jpg`.
+#[cfg(unix)]
+#[test]
+fn selection_matches_names_that_are_not_unicode_by_their_lossy_text() {
+    use std::os::unix::ffi::OsStrExt;
+    let text = CompiledFilter::new(&masks("*.txt")).unwrap();
+    let report = OsStr::from_bytes(b"report\xff.txt");
+    let photo = OsStr::from_bytes(b"photo\xff.jpg");
+    assert!(
+        text.matches(photo),
+        "a panel filter keeps such names visible"
+    );
+    assert!(text.selects(report));
+    assert!(!text.selects(photo));
+    assert!(text.selects(OsStr::new("plain.txt")));
+    assert!(!text.selects(OsStr::new("plain.jpg")));
+    let everything = CompiledFilter::new(&masks("*")).unwrap();
+    assert!(everything.selects(photo));
+}

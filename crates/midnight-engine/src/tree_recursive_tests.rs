@@ -905,6 +905,32 @@ fn recursive_work_counter_exhaustion_is_terminal_for_the_walk_without_busy_retry
     assert!(fixture.session.take_work().unwrap().is_none());
 }
 
+/// Reading the current publication (a size summary does, without sending it) leaves a
+/// recursive batch's publication due; only a publication that is sent includes it
+/// (regression: the read cleared it and the UI kept a stale projection).
+#[test]
+fn reading_the_publication_keeps_a_due_recursive_publication() {
+    let mut fixture = wide_fixture();
+    expand_recursive(&mut fixture, "z-parent", 1);
+    stage_unpublished(&mut fixture, 1);
+    // Pausing the walk publishes its staged batch; the worker sends it later.
+    fixture.session.next_work = u64::MAX;
+    assert!(fixture.session.take_work().unwrap().is_none());
+    let read = fixture.session.publication().unwrap();
+    let due = fixture
+        .session
+        .take_recursive_publication()
+        .expect("the batch's publication is still due");
+    assert!(Arc::ptr_eq(&due.view, &read.view));
+    assert!(Arc::ptr_eq(&due.view, fixture.session.projection()));
+    fixture.session.recursive_publication = true;
+    fixture.session.publish().unwrap();
+    assert!(
+        fixture.session.take_recursive_publication().is_none(),
+        "a sent publication includes the batch"
+    );
+}
+
 #[test]
 fn depth_capacity_pauses_with_visible_incomplete_status_and_retains_the_session() {
     let mut fixture = fixture();

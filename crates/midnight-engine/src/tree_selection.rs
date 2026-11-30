@@ -110,7 +110,7 @@ fn apply_action(
             if row.selectable
                 && !row.context_only
                 && mask.includes(directory)
-                && matcher.matches(&row.entry.name)
+                && matcher.selects(&row.entry.name)
             {
                 set(bits, index, mask.select);
             }

@@ -568,7 +568,9 @@ jobs:
         run: python -B scripts/run-script-tests.py
       - name: Build script and packaging tests
         if: runner.os == 'Linux'
-        run: python -B -m unittest discover -s scripts/tests -v
+        run: |
+          python -B -m unittest discover -s scripts/tests -v
+          python -B -m unittest discover -s plugins/midnight-viewer-html/tests -p 'test_*.py' -v
       - name: Shared image decoder native helper tests
         run: python -B -m unittest discover -s plugins/image-decoder/native/tests -v
       - name: Deployment, registration and shortcut tests (Windows PowerShell 5.1 and 7)

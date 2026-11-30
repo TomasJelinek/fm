@@ -1,8 +1,17 @@
 //! Live-validated removal of the selected file in its private temporary directory.
 //! Checks detect observed changes; Linux has no content/identity-conditional unlink.
-use super::super::destination::recovery::Revision;
+//!
+//! A removal is saved to disk by one flush of the source folder, after the empty private
+//! stage is removed from it ([`Removal`]): the folder then holds neither the source's
+//! name nor the stage, and the stage that held the unlinked name no longer exists. The
+//! capture and the unlink flush nothing themselves (transfers.md, "Move flushes on
+//! Linux"); the verified copy was saved on its own volume before the capture began.
+use super::super::destination::{recovery::Revision, sync_folder};
 use super::*;
-use midnight_core::{TransferMoveFinalizeOutcome, TransferMoveFinalizer, TransferSourceRemoval};
+use midnight_core::{
+    TransferDurabilityConfirmation, TransferDurabilityRound, TransferMoveFinalizeOutcome,
+    TransferMoveFinalizer, TransferSourceRemoval,
+};
 
 /// Whether a Move may remove the regular file `file` once its copy is verified. A file
 /// with other names (hard links) loses only the moved name, as Delete removes it. A file
@@ -33,7 +42,7 @@ pub(super) fn prepare(
 ) -> Result<Box<dyn TransferMoveFinalizer>, FsError> {
     checked(cancel, &capture.entry.item.path)?;
     let lease = capture.read_lease(cancel)?;
-    let state = capture.state.lock().unwrap_or_else(|e| e.into_inner());
+    let mut state = capture.state.lock().unwrap_or_else(|e| e.into_inner());
     let Some(TransferMoveCaptureOutcome::Captured { source, recovery }) = &state.outcome else {
         return Err(invalid(
             &capture.entry.item.path,
@@ -51,6 +60,7 @@ pub(super) fn prepare(
         .as_ref()
         .ok_or_else(|| invalid(source, "temporary source directory authority missing"))?
         .clone();
+    let stage = Arc::new(StageAfterRemoval::default());
     let finalizer = Finalizer {
         source: source.clone(),
         receipt: recovery.clone(),
@@ -60,9 +70,88 @@ pub(super) fn prepare(
         lease,
         revision: Revision::of(&capture._file, source)?,
         outcome: None,
+        parent: capture.parent.clone(),
+        stage: stage.clone(),
+        confirmation: None,
     };
     finalizer.revalidate(cancel)?;
+    // The capture's stage cleanup reports what became of the stage to this removal.
+    state.removal = Some(stage);
     Ok(Box::new(finalizer))
+}
+
+/// What became of the private stage of a removed source, which the removal's
+/// confirmation ([`Removal`]) needs and the capture's stage cleanup records.
+#[derive(Debug, Default)]
+pub(super) struct StageAfterRemoval(Mutex<StageState>);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum StageState {
+    /// No confirmation was handed over: the stage cleanup flushes the source folder
+    /// after removing the stage, as for a restored source.
+    #[default]
+    Unconfirmed,
+    /// The removal's confirmation was handed over and the stage cleanup has not run.
+    Waiting,
+    /// The stage cleanup removed the empty stage without flushing the source folder,
+    /// which the confirmation flushes next.
+    Removed,
+    /// The stage cleanup could not remove the stage and flushed it instead, as it holds
+    /// the unlinked name: whether that flush succeeded.
+    Kept { saved: bool },
+}
+
+impl StageAfterRemoval {
+    fn get(&self) -> StageState {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    fn set(&self, state: StageState) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = state;
+    }
+    /// Whether the removal's confirmation flushes the source folder after the stage
+    /// cleanup, which then leaves that flush to it.
+    pub(super) fn confirmed_later(&self) -> bool {
+        self.get() == StageState::Waiting
+    }
+    /// The stage cleanup removed the stage without flushing the source folder.
+    pub(super) fn removed(&self) {
+        self.set(StageState::Removed);
+    }
+    /// The stage cleanup kept the stage and flushed it: `saved` is that flush's result.
+    pub(super) fn kept(&self, saved: bool) {
+        self.set(StageState::Kept { saved });
+    }
+}
+
+/// The confirmation of an unlinked source: the source folder's flush after the stage
+/// cleanup, which runs first and removes the empty stage from that folder. The flush then
+/// saves the capture's rename out of the folder and the stage's removal, and with the stage
+/// gone, the unlink inside it; the capture and the unlink were not flushed. If the stage
+/// cleanup kept the stage, it flushed the stage itself; if it has not run, the removal is
+/// unconfirmed and that cleanup flushes the folder itself. Holds the source folder, never
+/// the removed file or the stage.
+struct Removal {
+    parent: destination::Directory,
+    stage: Arc<StageAfterRemoval>,
+}
+
+impl TransferDurabilityConfirmation for Removal {
+    fn confirm(self: Box<Self>, round: &mut TransferDurabilityRound) -> bool {
+        let stage = match self.stage.get() {
+            StageState::Removed => true,
+            StageState::Kept { saved } => saved,
+            // Run before the stage cleanup: that cleanup flushes the folder itself.
+            StageState::Unconfirmed | StageState::Waiting => {
+                self.stage.set(StageState::Unconfirmed);
+                false
+            }
+        };
+        let parent = &self.parent;
+        let saved = round.folder(parent.identity(), || {
+            sync_folder(parent.native_file(), parent.path()).is_ok()
+        });
+        stage && saved
+    }
 }
 
 struct Finalizer {
@@ -74,6 +163,11 @@ struct Finalizer {
     lease: Arc<lease::ReadLease>,
     revision: Revision,
     outcome: Option<TransferMoveFinalizeOutcome>,
+    /// The source folder, which holds the stage.
+    parent: destination::Directory,
+    stage: Arc<StageAfterRemoval>,
+    /// Set by a successful removal until it is handed over.
+    confirmation: Option<Removal>,
 }
 
 impl TransferMoveFinalizer for Finalizer {
@@ -127,12 +221,19 @@ impl TransferMoveFinalizer for Finalizer {
             })
         });
         let outcome = match removal {
-            Ok(()) => TransferMoveFinalizeOutcome::Removed {
-                source: self.source.clone(),
-                recovery: self.receipt.clone(),
-                state: TransferSourceRemoval::Unlinked,
-                durability_confirmed: self.directory.native_file().sync_all().is_ok(),
-            },
+            Ok(()) => {
+                // Saved by the confirmation, after the stage cleanup; not flushed here.
+                self.confirmation = Some(Removal {
+                    parent: self.parent.clone(),
+                    stage: self.stage.clone(),
+                });
+                TransferMoveFinalizeOutcome::Removed {
+                    source: self.source.clone(),
+                    recovery: self.receipt.clone(),
+                    state: TransferSourceRemoval::Unlinked,
+                    durability_confirmed: false,
+                }
+            }
             Err(error) => TransferMoveFinalizeOutcome::Retained {
                 source: self.source.clone(),
                 recovery: self.receipt.clone(),
@@ -141,5 +242,14 @@ impl TransferMoveFinalizer for Finalizer {
         };
         self.outcome = Some(outcome.clone());
         outcome
+    }
+
+    /// The flush of the source folder that saves the removal, which the engine runs after
+    /// the capture's stage cleanup. Without it the removal stays unconfirmed, and the stage
+    /// cleanup flushes the source folder itself.
+    fn take_removal_confirmation(&mut self) -> Option<Box<dyn TransferDurabilityConfirmation>> {
+        let confirmation = self.confirmation.take()?;
+        confirmation.stage.set(StageState::Waiting);
+        Some(Box::new(confirmation))
     }
 }

@@ -60,6 +60,8 @@ export component HotPathsDialog inherits Rectangle {
         root.draft-slot = slot;
     }
     background: Theme.surface; border-radius: 8px; border-color: Theme.active-frame; border-width: 1px;
+    accessible-role: groupbox;
+    accessible-label: "Manage Hot Paths";
     // A hidden measure of the wrapped hint at the width of the regular layout.
     hint-measure := Text {
         visible: false; accessible-role: none;

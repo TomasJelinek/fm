@@ -12,7 +12,7 @@ use std::{
     fs::{self, DirBuilder},
     io::{self, Read, Write},
     os::{
-        fd::{AsRawFd, RawFd},
+        fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd, RawFd},
         unix::{
             ffi::{OsStrExt, OsStringExt},
             fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
@@ -32,7 +32,7 @@ use std::{
 
 #[path = "linux_listing.rs"]
 mod listing;
-pub(crate) use listing::{Directory, Location, list_directory, open_directory};
+pub(crate) use listing::{Directory, Location, list_directory, open_directory, open_file_in};
 #[path = "linux_changes.rs"]
 mod changes;
 pub(crate) use changes::{delete_in, rename_in};
@@ -84,7 +84,18 @@ pub(crate) fn protected_helper(helper: &Path, shipped: Option<&HelperDigest>) ->
                 "is not owned by root"
             }
         } else if value.mode() & 0o022 != 0 {
-            "is writable by its group or by other users"
+            // Typically a folder created under a umask such as 0002: removing the write
+            // permission of its group and other users is the whole fix.
+            let fix = write_protection_command(component, value.uid() == 0);
+            return Err(crate::refusal_with_fix(
+                io::ErrorKind::PermissionDenied,
+                Cause::Location,
+                format!(
+                    "{requirement} {} is writable by its group or by other users.",
+                    component.display()
+                ),
+                fix,
+            ));
         } else {
             continue;
         };
@@ -131,6 +142,17 @@ pub(crate) fn requirement(shipped: bool) -> &'static str {
     } else {
         ROOT_REQUIREMENT
     }
+}
+
+/// The shell command that removes the group's and other users' write permission from
+/// `path`, quoted for a POSIX shell; `sudo` when root owns it.
+pub(crate) fn write_protection_command(path: &Path, root_owned: bool) -> String {
+    let text = path.to_string_lossy();
+    let quoted = format!("'{}'", text.replace('\'', "'\\''"));
+    format!(
+        "{}chmod go-w {quoted}",
+        if root_owned { "sudo " } else { "" }
+    )
 }
 
 fn unprotected(requirement: &str, path: &Path, reason: &str) -> io::Error {
@@ -285,6 +307,22 @@ impl Drop for PrivateSocket {
         }
     }
 }
+/// [`crate::read_denied`]: `faccessat` with the effective identity, without opening anything.
+pub(crate) fn read_denied(path: &Path) -> bool {
+    let Ok(name) = CString::new(path.as_os_str().as_bytes()) else {
+        return false;
+    };
+    // SAFETY: a terminated path; the call opens nothing and writes no memory.
+    if unsafe { libc::faccessat(libc::AT_FDCWD, name.as_ptr(), libc::R_OK, libc::AT_EACCESS) } == 0
+    {
+        return false;
+    }
+    matches!(
+        io::Error::last_os_error().raw_os_error(),
+        Some(libc::EACCES | libc::EPERM)
+    )
+}
+
 /// The system authorization executable.
 pub(crate) const PKEXEC: &str = "/usr/bin/pkexec";
 
@@ -491,6 +529,121 @@ impl Channel {
         )
     }
 }
+/// Room for the control message of one descriptor, and for a few more that a misbehaving
+/// peer might attach (they are closed).
+const CONTROL_WORDS: usize = 8;
+
+impl Channel {
+    /// Send one byte that carries `descriptor` (`SCM_RIGHTS`).
+    fn send_descriptor(&mut self, descriptor: BorrowedFd<'_>) -> io::Result<()> {
+        let byte = [0u8; 1];
+        let mut control = [0u64; CONTROL_WORDS];
+        // SAFETY: CMSG_SPACE is a pure size computation.
+        let space = unsafe { libc::CMSG_SPACE(size_of::<RawFd>() as u32) } as usize;
+        loop {
+            self.check()?;
+            let mut part = libc::iovec {
+                iov_base: byte.as_ptr().cast_mut().cast(),
+                iov_len: 1,
+            };
+            // SAFETY: an all-zero msghdr is a valid empty message.
+            let mut message: libc::msghdr = unsafe { std::mem::zeroed() };
+            message.msg_iov = &mut part;
+            message.msg_iovlen = 1;
+            message.msg_control = control.as_mut_ptr().cast();
+            message.msg_controllen = space as _;
+            // SAFETY: the control buffer is aligned, zeroed and at least `space` bytes long,
+            // so the first header and its data fit; every pointer outlives the call.
+            let sent = unsafe {
+                let header = libc::CMSG_FIRSTHDR(&message);
+                (*header).cmsg_level = libc::SOL_SOCKET;
+                (*header).cmsg_type = libc::SCM_RIGHTS;
+                (*header).cmsg_len = libc::CMSG_LEN(size_of::<RawFd>() as u32) as _;
+                std::ptr::write_unaligned(
+                    libc::CMSG_DATA(header).cast::<RawFd>(),
+                    descriptor.as_raw_fd(),
+                );
+                libc::sendmsg(self.socket.as_raw_fd(), &message, libc::MSG_NOSIGNAL)
+            };
+            if sent == 1 {
+                return Ok(());
+            }
+            let error = io::Error::last_os_error();
+            match error.kind() {
+                io::ErrorKind::WouldBlock => self.wait(libc::POLLOUT)?,
+                io::ErrorKind::Interrupted => {}
+                _ if sent == 0 => return Err(io::ErrorKind::WriteZero.into()),
+                _ => return Err(error),
+            }
+        }
+    }
+
+    /// Receive the byte that carries exactly one descriptor; anything else is an error, and
+    /// every descriptor that arrived with it is closed.
+    fn receive_descriptor(&mut self) -> io::Result<OwnedFd> {
+        let mut byte = [0u8; 1];
+        let mut control = [0u64; CONTROL_WORDS];
+        loop {
+            self.check()?;
+            let mut part = libc::iovec {
+                iov_base: byte.as_mut_ptr().cast(),
+                iov_len: 1,
+            };
+            // SAFETY: an all-zero msghdr is a valid empty message.
+            let mut message: libc::msghdr = unsafe { std::mem::zeroed() };
+            message.msg_iov = &mut part;
+            message.msg_iovlen = 1;
+            message.msg_control = control.as_mut_ptr().cast();
+            message.msg_controllen = size_of_val(&control) as _;
+            // SAFETY: the buffers are valid for the lengths given and outlive the call.
+            let received = unsafe {
+                libc::recvmsg(
+                    self.socket.as_raw_fd(),
+                    &mut message,
+                    libc::MSG_CMSG_CLOEXEC,
+                )
+            };
+            if received < 0 {
+                let error = io::Error::last_os_error();
+                match error.kind() {
+                    io::ErrorKind::WouldBlock => self.wait(libc::POLLIN)?,
+                    io::ErrorKind::Interrupted => {}
+                    _ => return Err(error),
+                }
+                continue;
+            }
+            if received == 0 {
+                return Err(io::ErrorKind::UnexpectedEof.into());
+            }
+            let mut descriptors = Vec::new();
+            // SAFETY: the kernel filled `message`'s control buffer; the CMSG macros walk it
+            // within `msg_controllen`, and each SCM_RIGHTS payload holds whole descriptors,
+            // each of which this process now owns.
+            unsafe {
+                let mut header = libc::CMSG_FIRSTHDR(&message);
+                while !header.is_null() {
+                    if (*header).cmsg_level == libc::SOL_SOCKET
+                        && (*header).cmsg_type == libc::SCM_RIGHTS
+                    {
+                        let data = libc::CMSG_DATA(header);
+                        let length =
+                            (*header).cmsg_len as usize - (data as usize - header as usize);
+                        for index in 0..length / size_of::<RawFd>() {
+                            let raw = std::ptr::read_unaligned(data.cast::<RawFd>().add(index));
+                            descriptors.push(OwnedFd::from_raw_fd(raw));
+                        }
+                    }
+                    header = libc::CMSG_NXTHDR(&message, header);
+                }
+            }
+            if message.msg_flags & libc::MSG_CTRUNC != 0 || byte[0] != 0 || descriptors.len() != 1 {
+                return Err(protocol::invalid("Unexpected descriptor from the helper"));
+            }
+            return Ok(descriptors.remove(0));
+        }
+    }
+}
+
 impl Read for Channel {
     fn read(&mut self, data: &mut [u8]) -> io::Result<usize> {
         loop {
@@ -554,6 +707,12 @@ impl Connection {
             .begin(cancel.clone(), Instant::now() + TIMEOUT, CANCEL_GRACE);
         protocol::write_request(&mut self.channel, request)?;
         protocol::read_reply(&mut self.channel)
+    }
+
+    /// The descriptor that follows a successful `Open` reply, within the same exchange's
+    /// deadline and cancellation grace.
+    pub(crate) fn receive_descriptor(&mut self) -> io::Result<OwnedFd> {
+        self.channel.receive_descriptor()
     }
 }
 
@@ -647,6 +806,8 @@ struct SocketRequester {
     channel: Channel,
     parent: u32,
     created: u64,
+    /// The requesting account (`PKEXEC_UID`), checked against the channel's peer.
+    invoker: u32,
     terminate: fn(),
 }
 impl Read for SocketRequester {
@@ -677,6 +838,12 @@ impl helper::Requester for SocketRequester {
             cancel.clone(),
             self.terminate,
         )
+    }
+    fn send_descriptor(&mut self, descriptor: BorrowedFd<'_>) -> io::Result<()> {
+        self.channel.send_descriptor(descriptor)
+    }
+    fn invoker(&self) -> u32 {
+        self.invoker
     }
 }
 
@@ -722,6 +889,7 @@ pub(crate) fn serve(args: &[OsString]) -> io::Result<()> {
         channel,
         parent,
         created,
+        invoker: uid,
         terminate: exit_helper,
     };
     helper::serve_session(&mut requester, started, deadline, &helper::Limits::SESSION)

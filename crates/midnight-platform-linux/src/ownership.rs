@@ -25,8 +25,12 @@
 //! group, and only on a directory without a POSIX access ACL. With an access ACL the
 //! group mode bits are the ACL mask, which also bounds the named users and groups
 //! the ACL lets write. Shared-group, ACL-shared and world-writable non-sticky parents
-//! remain refused. Accounts outside `/etc/passwd`/`/etc/group` (directory services)
-//! keep the strict rule. Same-UID and root interference remain outside this boundary.
+//! remain refused. An account outside `/etc/passwd` (a directory service) is asked of
+//! the system's account database (NSS): its primary group, named like it, with no
+//! other member there or in `/etc/group` and no `/etc/passwd` account using that group
+//! or that name (`private_group_with`). Other accounts of the directory service that
+//! share the group as their primary group cannot be listed and are not seen.
+//! Same-UID and root interference remain outside this boundary.
 
 use rustix::fs::{
     AtFlags, FileType, Mode, OFlags, Stat, fchmod, fgetxattr_query, fstat, getxattr_query, openat,
@@ -295,7 +299,9 @@ pub(crate) fn caller_private_group(gid: u32) -> bool {
             read_account_file("/etc/passwd"),
             read_account_file("/etc/group"),
         ) {
-            (Some(passwd), Some(group)) => private_group_in(&passwd, &group, uid, gid),
+            (Some(passwd), Some(group)) => {
+                private_group_with(&passwd, &group, uid, gid, || directory_account(uid, gid))
+            }
             _ => false,
         }
     })
@@ -378,11 +384,43 @@ fn read_account_file(path: &str) -> Option<Vec<u8>> {
 
 /// The user-private-group rule over `passwd(5)`/`group(5)` content. Unknown,
 /// ambiguous, malformed or NIS-compatibility entries never qualify a group.
+#[cfg(test)]
 pub(crate) fn private_group_in(passwd: &[u8], group: &[u8], uid: u32, gid: u32) -> bool {
+    private_group_with(passwd, group, uid, gid, || None)
+}
+
+/// The caller's account as the system's account database (NSS: the files, or a
+/// directory service such as LDAP, SSSD or Entra ID) reports it.
+pub(crate) struct DirectoryAccount {
+    pub(crate) user: Vec<u8>,
+    pub(crate) primary_gid: u32,
+    /// The name and listed members of the group, when the database knows it.
+    pub(crate) group: Option<(Vec<u8>, Vec<Vec<u8>>)>,
+}
+
+/// The user-private-group rule: a group is the caller's private group when its name is
+/// the caller's account name, it lists no other member, no other listed account has
+/// it as its primary group and no other `passwd` account has the caller's name (which
+/// would make it a member of every group that lists that name). The local files decide
+/// when they list the caller. An account
+/// that only a directory service knows (not in `passwd`) is asked of `directory` (NSS),
+/// which must report the group as the account's primary group; the local files must
+/// still not give the group to anyone else. Ambiguous, malformed or NIS-compatibility
+/// file entries never qualify a group.
+pub(crate) fn private_group_with(
+    passwd: &[u8],
+    group: &[u8],
+    uid: u32,
+    gid: u32,
+    directory: impl FnOnce() -> Option<DirectoryAccount>,
+) -> bool {
     let Some(passwd) = account_records(passwd, 4) else {
         return false;
     };
     let mut user = None;
+    // Supplementary groups are given by name (initgroups(3)): another account with the
+    // caller's name is a member wherever the caller's name is listed.
+    let mut other_names = Vec::new();
     for fields in &passwd {
         let (Some(entry_uid), Some(entry_gid)) = (number(fields[2]), number(fields[3])) else {
             return false;
@@ -390,31 +428,142 @@ pub(crate) fn private_group_in(passwd: &[u8], group: &[u8], uid: u32, gid: u32) 
         if entry_gid == gid && entry_uid != uid {
             return false;
         }
-        if entry_uid == uid
-            && user
-                .replace(fields[0])
-                .is_some_and(|name| name != fields[0])
+        if entry_uid != uid {
+            other_names.push(fields[0]);
+        } else if user
+            .replace(fields[0])
+            .is_some_and(|name| name != fields[0])
         {
             return false;
         }
     }
-    let Some(user) = user else {
-        return false;
-    };
+    let named_elsewhere = |name: &[u8]| other_names.contains(&name);
     let Some(groups) = account_records(group, 4) else {
         return false;
     };
     let mut matching = groups
         .iter()
         .filter(|fields| number(fields[2]) == Some(gid));
-    let (Some(fields), None) = (matching.next(), matching.next()) else {
+    let listed = match (matching.next(), matching.next()) {
+        (listed, None) => listed,
+        (Some(_), Some(_)) => return false,
+        (None, Some(_)) => unreachable!("an iterator yields nothing after its end"),
+    };
+    if let Some(user) = user {
+        return !named_elsewhere(user)
+            && listed.is_some_and(|fields| {
+                private_members(fields[0], fields[3].split(|byte| *byte == b','), user)
+            });
+    }
+    // Not in the local files: a directory-service account.
+    let Some(account) =
+        directory().filter(|account| account.primary_gid == gid && !named_elsewhere(&account.user))
+    else {
         return false;
     };
-    fields[0] == user
-        && fields[3]
-            .split(|byte| *byte == b',')
-            .filter(|member| !member.is_empty())
-            .all(|member| member == user)
+    match listed {
+        Some(fields) => private_members(
+            fields[0],
+            fields[3].split(|byte| *byte == b','),
+            &account.user,
+        ),
+        None => account.group.as_ref().is_some_and(|(name, members)| {
+            private_members(name, members.iter().map(Vec::as_slice), &account.user)
+        }),
+    }
+}
+
+/// A group named `name` whose listed members are at most `user` itself.
+fn private_members<'a>(
+    name: &[u8],
+    members: impl IntoIterator<Item = &'a [u8]>,
+    user: &[u8],
+) -> bool {
+    name == user
+        && members
+            .into_iter()
+            .all(|member| member.is_empty() || member == user)
+}
+
+/// `uid`'s account and group `gid` through the C library's account database (NSS), as
+/// `id` reports them. `None` when either lookup fails.
+// The C library's reentrant account lookups: buffers owned here, every pointer read
+// before the buffer is reused.
+#[allow(unsafe_code)]
+pub(crate) fn directory_account(uid: u32, gid: u32) -> Option<DirectoryAccount> {
+    use std::ffi::CStr;
+    // Records larger than 1 MiB are not believed.
+    const MAX_BUFFER: usize = 1 << 20;
+    // Pointer-aligned storage: modules place pointer arrays (`gr_mem`) inside it.
+    let mut buffer = vec![0_u64; 512];
+    let (user, primary_gid) = loop {
+        let mut record: libc::passwd = unsafe { std::mem::zeroed() };
+        let mut found: *mut libc::passwd = std::ptr::null_mut();
+        // SAFETY: `record` and `buffer` outlive the call and the reads of `found` below.
+        let status = unsafe {
+            libc::getpwuid_r(
+                uid,
+                &mut record,
+                buffer.as_mut_ptr().cast(),
+                buffer.len() * 8,
+                &mut found,
+            )
+        };
+        if status == libc::ERANGE && buffer.len() * 8 < MAX_BUFFER {
+            buffer.resize(buffer.len() * 2, 0);
+            continue;
+        }
+        if status != 0 || found.is_null() || record.pw_name.is_null() {
+            return None;
+        }
+        // SAFETY: a NUL-terminated name inside `buffer`.
+        let name = unsafe { CStr::from_ptr(record.pw_name) }
+            .to_bytes()
+            .to_vec();
+        break (name, record.pw_gid);
+    };
+    let group = loop {
+        let mut record: libc::group = unsafe { std::mem::zeroed() };
+        let mut found: *mut libc::group = std::ptr::null_mut();
+        // SAFETY: as above.
+        let status = unsafe {
+            libc::getgrgid_r(
+                gid,
+                &mut record,
+                buffer.as_mut_ptr().cast(),
+                buffer.len() * 8,
+                &mut found,
+            )
+        };
+        if status == libc::ERANGE && buffer.len() * 8 < MAX_BUFFER {
+            buffer.resize(buffer.len() * 2, 0);
+            continue;
+        }
+        if status != 0 || found.is_null() || record.gr_name.is_null() {
+            break None;
+        }
+        // SAFETY: NUL-terminated strings and a NULL-terminated array inside `buffer`.
+        let name = unsafe { CStr::from_ptr(record.gr_name) }
+            .to_bytes()
+            .to_vec();
+        let mut members = Vec::new();
+        let mut member = record.gr_mem;
+        // Read without assuming alignment: a module may pack the array as it likes.
+        while !member.is_null() {
+            let entry = unsafe { member.read_unaligned() };
+            if entry.is_null() {
+                break;
+            }
+            members.push(unsafe { CStr::from_ptr(entry) }.to_bytes().to_vec());
+            member = unsafe { member.add(1) };
+        }
+        break Some((name, members));
+    };
+    Some(DirectoryAccount {
+        user,
+        primary_gid,
+        group,
+    })
 }
 
 fn account_records(content: &[u8], fields: usize) -> Option<Vec<Vec<&[u8]>>> {

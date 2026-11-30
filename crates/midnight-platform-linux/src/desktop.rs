@@ -4,22 +4,33 @@ use midnight_core::{
     TerminalMode, TerminalProcess, TerminalRequest, TerminalService,
 };
 use std::{
+    ffi::OsString,
     fs,
     io::{self, Read},
     os::unix::{ffi::OsStrExt, fs::PermissionsExt},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
 };
+use terminal_request::{TerminalPayload, TerminalStaging, WRAPPER};
 
 /// The Debian/Ubuntu alternative is the user's configured terminal (policy requires
 /// xterm-compatible `-e`). A recognized terminal behind it is launched directly (see
 /// `configured_terminal`). Desktop terminals follow; xterm is the last resort.
 const CONFIGURED_TERMINAL: &str = "/usr/bin/x-terminal-emulator";
 /// Terminals whose own options `terminal_host_command` knows, by program name.
-const RECOGNIZED_TERMINALS: &[&str] = &["gnome-terminal", "konsole", "xfce4-terminal", "xterm"];
+const RECOGNIZED_TERMINALS: &[&str] = &[
+    "gnome-terminal",
+    "konsole",
+    "ptyxis",
+    "xfce4-terminal",
+    "xterm",
+];
+/// Each desktop's own terminals, in order: GNOME Terminal, then Ptyxis (GNOME's
+/// default since GNOME 47, which may be the only one installed).
 const DESKTOP_TERMINALS: &[(&str, &str)] = &[
     ("KDE", "/usr/bin/konsole"),
     ("GNOME", "/usr/bin/gnome-terminal"),
+    ("GNOME", "/usr/bin/ptyxis"),
     ("XFCE", "/usr/bin/xfce4-terminal"),
 ];
 const FALLBACK_TERMINAL: &str = "/usr/bin/xterm";
@@ -27,12 +38,9 @@ const FALLBACK_TERMINAL: &str = "/usr/bin/xterm";
 const SUDO_CANDIDATES: [&str; 2] = ["/usr/bin/sudo", "/bin/sudo"];
 const NO_SUDO: &str =
     "sudo is not installed in /usr/bin or /bin, so a root terminal cannot be opened.";
-const INTERACTIVE_WRAPPER: &str = include_str!("terminal_prompt.sh");
-const COMMAND_WRAPPER: &str = concat!(
-    "_me_terminal_shell=$2\neval \"$1\"\nset -- \"$_me_terminal_shell\"\n",
-    include_str!("terminal_prompt.sh"),
-);
-const EXECUTABLE_WRAPPER: &str = concat!("\"$1\"\nshift\n", include_str!("terminal_prompt.sh"),);
+
+#[path = "terminal_request.rs"]
+pub(crate) mod terminal_request;
 
 #[cfg(test)]
 #[path = "user_command_terminal_tests.rs"]
@@ -41,6 +49,10 @@ mod user_command_tests;
 #[cfg(test)]
 #[path = "terminal_shell_tests.rs"]
 mod terminal_shell_tests;
+
+#[cfg(test)]
+#[path = "terminal_request_tests.rs"]
+mod terminal_request_tests;
 
 impl TerminalService for LinuxFileSystem {
     fn shell_flavor(&self) -> ShellFlavor {
@@ -68,7 +80,7 @@ impl TerminalService for LinuxFileSystem {
             FsError::from_io("find system terminal", &request.working_directory, cause)
         })?;
         terminal_command(&executable, request, sudo)
-            .and_then(|mut command| command.spawn())
+            .and_then(TerminalLaunch::spawn)
             .map(|child| Box::new(child) as Box<dyn TerminalProcess>)
             .map_err(|error| FsError::from_io("launch terminal", &request.working_directory, error))
     }
@@ -79,7 +91,7 @@ impl TerminalService for LinuxFileSystem {
         environment: &[(String, std::ffi::OsString)],
         cancel: &midnight_core::Cancellation,
     ) -> Result<Box<dyn TerminalProcess>, FsError> {
-        let mut command = prepare_user_terminal(request, environment, cancel)?;
+        let launch = prepare_user_terminal(request, environment, cancel)?;
         if cancel.is_cancelled() {
             return Err(FsError::from_io(
                 "Custom Command terminal",
@@ -87,7 +99,7 @@ impl TerminalService for LinuxFileSystem {
                 io::ErrorKind::Interrupted.into(),
             ));
         }
-        command
+        launch
             .spawn()
             .map(|child| Box::new(child) as Box<dyn TerminalProcess>)
             .map_err(|cause| {
@@ -96,11 +108,113 @@ impl TerminalService for LinuxFileSystem {
     }
 }
 
+/// A terminal to start: the terminal program with its own options, sudo for a root
+/// shell, the folder, environment changes and what the constant wrapper script runs.
+/// Nothing is written until it is spawned (or its `command` is taken), so preparing
+/// one only validates.
+#[derive(Debug)]
+pub(crate) struct TerminalLaunch {
+    terminal: PathBuf,
+    sudo: Option<PathBuf>,
+    directory: PathBuf,
+    /// Applied in order; `None` removes the variable.
+    environment: Vec<(OsString, Option<OsString>)>,
+    /// Standard streams from and to `/dev/null` instead of the application's.
+    detached: bool,
+    payload: TerminalPayload,
+}
+
+impl TerminalLaunch {
+    /// A terminal that runs `arguments[0]` with the rest as its arguments, in `directory`.
+    pub(crate) fn run(terminal: &Path, arguments: Vec<OsString>, directory: &Path) -> Self {
+        Self {
+            terminal: terminal.to_path_buf(),
+            sudo: None,
+            directory: directory.to_path_buf(),
+            environment: Vec::new(),
+            detached: true,
+            payload: TerminalPayload::Run { arguments },
+        }
+    }
+
+    /// The terminal with its own options, then sudo, before the wrapper.
+    fn host(&self) -> Command {
+        let mut command = terminal_host_command(&self.terminal);
+        if let Some(sudo) = &self.sudo {
+            // Password interaction belongs entirely to sudo inside the external terminal.
+            // No -S flag, password pipe, output capture, or implicit elevation is used.
+            command.arg(sudo).arg("--");
+        }
+        command.current_dir(&self.directory);
+        for (name, value) in &self.environment {
+            match value {
+                Some(value) => command.env(name, value),
+                None => command.env_remove(name),
+            };
+        }
+        if self.detached {
+            command
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+        }
+        command
+    }
+
+    /// The wrapper's source and data as arguments (`/bin/sh -c WRAPPER midnight-terminal
+    /// MODE FIELD...`): the form used when no private runtime folder is available. A
+    /// terminal that rewrites its command's arguments (Ptyxis) corrupts this form.
+    pub(crate) fn inline_command(&self) -> Command {
+        let mut command = self.host();
+        command
+            .args(["/bin/sh", "-c", WRAPPER, "midnight-terminal"])
+            .args(self.payload.fields());
+        command
+    }
+
+    /// `/bin/sh WRAPPER-FILE REQUEST-FILE`: only plain paths reach the terminal. Also
+    /// returns the request file, which the wrapper deletes once read.
+    pub(crate) fn staged_command(
+        &self,
+        staging: &TerminalStaging,
+    ) -> io::Result<(Command, PathBuf)> {
+        let wrapper = staging.wrapper()?;
+        let request = staging.request(self.payload.fields())?;
+        let mut command = self.host();
+        command.arg("/bin/sh").arg(wrapper).arg(&request);
+        Ok((command, request))
+    }
+
+    /// The command to spawn now: staged in the private runtime folder when there is
+    /// one, else inline. A request whose command is never spawned goes stale.
+    pub(crate) fn command(self) -> Command {
+        match TerminalStaging::current().map(|staging| self.staged_command(&staging)) {
+            Some(Ok((command, _))) => command,
+            _ => self.inline_command(),
+        }
+    }
+
+    pub(crate) fn spawn(self) -> io::Result<Child> {
+        self.spawn_with(TerminalStaging::current().as_ref())
+    }
+
+    /// Spawn staged in `staging` when it can be written, else inline; a request whose
+    /// terminal does not start is deleted at once.
+    pub(crate) fn spawn_with(self, staging: Option<&TerminalStaging>) -> io::Result<Child> {
+        if let Some(staging) = staging
+            && let Ok((mut command, request)) = self.staged_command(staging)
+        {
+            return command.spawn().inspect_err(|_| staging.discard(&request));
+        }
+        self.inline_command().spawn()
+    }
+}
+
 pub(crate) fn prepare_user_terminal(
     request: &TerminalRequest,
     environment: &[(String, std::ffi::OsString)],
     cancel: &midnight_core::Cancellation,
-) -> Result<Command, FsError> {
+) -> Result<TerminalLaunch, FsError> {
     let executable = terminal_executable().map_err(|cause| {
         FsError::from_io("find system terminal", &request.working_directory, cause)
     })?;
@@ -111,7 +225,7 @@ fn prepare_user_terminal_with(
     request: &TerminalRequest,
     environment: &[(String, std::ffi::OsString)],
     cancel: &midnight_core::Cancellation,
-) -> Result<Command, FsError> {
+) -> Result<TerminalLaunch, FsError> {
     midnight_core::UserCommandProcess {
         working_directory: request.working_directory.clone(),
         invocation: midnight_core::UserCommandProcessInvocation::Terminal {
@@ -144,17 +258,22 @@ fn prepare_user_terminal_with(
             ),
         ));
     }
-    let mut command = terminal_command(executable, request, None).map_err(|cause| {
+    let mut launch = terminal_command(executable, request, None).map_err(|cause| {
         FsError::from_io("Custom Command terminal", &request.working_directory, cause)
     })?;
     for key in midnight_core::USER_COMMAND_ENVIRONMENT {
-        command.env_remove(key);
+        launch.environment.push((key.into(), None));
     }
-    command.envs(environment.iter().map(|(key, value)| (key, value)));
-    crate::user_commands::validate_os_arguments(&command).map_err(|cause| {
+    launch.environment.extend(
+        environment
+            .iter()
+            .map(|(key, value)| (key.into(), Some(value.clone()))),
+    );
+    // The inline form is the longer one, so it bounds both.
+    crate::user_commands::validate_os_arguments(&launch.inline_command()).map_err(|cause| {
         FsError::from_io("Custom Command terminal", &request.working_directory, cause)
     })?;
-    Ok(command)
+    Ok(launch)
 }
 
 /// The terminal for `request`: `sudo` is the system sudo for an elevated request.
@@ -162,7 +281,7 @@ fn terminal_command(
     executable: &Path,
     request: &TerminalRequest,
     sudo: Option<&Path>,
-) -> io::Result<Command> {
+) -> io::Result<TerminalLaunch> {
     terminal_command_with_shell(
         executable,
         request,
@@ -256,13 +375,14 @@ pub(crate) fn executable_terminal(path: &Path) -> io::Result<Command> {
         path,
         &interactive_shell(std::env::var_os("SHELL").as_deref()),
     )
+    .map(TerminalLaunch::command)
 }
 
 pub(crate) fn executable_terminal_with(
     executable: &Path,
     path: &Path,
     shell: &Path,
-) -> io::Result<Command> {
+) -> io::Result<TerminalLaunch> {
     if [executable, path, shell]
         .into_iter()
         .any(|path| !path.is_absolute() || path.as_os_str().as_bytes().contains(&0))
@@ -278,19 +398,20 @@ pub(crate) fn executable_terminal_with(
             "executable has no parent directory",
         )
     })?;
-    let mut command = terminal_host_command(executable);
-    // The executable path is a positional native argument. The fixed wrapper invokes
-    // it directly, letting the kernel honor its shebang; legacy .sh files retain the
-    // POSIX command fallback. No filename is parsed as command source or shell options.
-    command
-        .args(["/bin/sh", "-c", EXECUTABLE_WRAPPER, "midnight-executable"])
-        .arg(path)
-        .arg(shell)
-        .current_dir(parent)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    Ok(command)
+    // The executable path is data for the fixed wrapper, which invokes it directly,
+    // letting the kernel honor its shebang; legacy .sh files retain the POSIX command
+    // fallback. No filename is parsed as command source or shell options.
+    Ok(TerminalLaunch {
+        terminal: executable.to_path_buf(),
+        sudo: None,
+        directory: parent.to_path_buf(),
+        environment: Vec::new(),
+        detached: true,
+        payload: TerminalPayload::Program {
+            program: path.to_path_buf(),
+            shell: shell.to_path_buf(),
+        },
+    })
 }
 
 fn terminal_command_with_shell(
@@ -298,7 +419,7 @@ fn terminal_command_with_shell(
     request: &TerminalRequest,
     shell: &Path,
     sudo: Option<&Path>,
-) -> io::Result<Command> {
+) -> io::Result<TerminalLaunch> {
     validate_terminal_request(request)?;
     if !executable.is_absolute()
         || !request.working_directory.is_absolute()
@@ -314,29 +435,38 @@ fn terminal_command_with_shell(
             "terminal requires absolute native paths and arguments without NUL",
         ));
     }
-    let mut command = terminal_host_command(executable);
-    if request.mode == TerminalMode::Elevated {
-        // Password interaction belongs entirely to sudo inside the external terminal.
-        // No -S flag, password pipe, output capture, or implicit elevation is used.
-        let sudo = sudo
-            .filter(|sudo| sudo.is_absolute())
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, NO_SUDO))?;
-        command.arg(sudo).arg("--");
-    }
-    if request.command.is_empty() {
-        command.args(["/bin/sh", "-c", INTERACTIVE_WRAPPER, "midnight-terminal"]);
+    let sudo = match request.mode {
+        TerminalMode::Standard => None,
+        TerminalMode::Elevated => Some(
+            sudo.filter(|sudo| sudo.is_absolute())
+                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, NO_SUDO))?
+                .to_path_buf(),
+        ),
+    };
+    let shell = shell.to_path_buf();
+    // The wrapper is not composed from filenames or user source. The submitted command
+    // is data, explicitly evaluated by the wrapper only after submission.
+    let payload = if request.command.is_empty() {
+        TerminalPayload::Shell { shell }
     } else {
-        // The fixed wrapper is not composed from filenames or user source. The submitted
-        // command is one positional argument, explicitly evaluated only after submission.
-        command
-            .args(["/bin/sh", "-c", COMMAND_WRAPPER, "midnight-terminal"])
-            .arg(&request.command);
-    }
-    command.arg(shell);
-    command.current_dir(&request.working_directory);
-    Ok(command)
+        TerminalPayload::Command {
+            command: request.command.clone(),
+            shell,
+        }
+    };
+    Ok(TerminalLaunch {
+        terminal: executable.to_path_buf(),
+        sudo,
+        directory: request.working_directory.clone(),
+        environment: Vec::new(),
+        detached: false,
+        payload,
+    })
 }
 
+/// The terminal program with the options after which its command's arguments follow.
+/// Ptyxis runs as its own instance (`-s`), so the process lasts as long as its window,
+/// as GNOME Terminal's `--wait`, Konsole's `--nofork` and Xfce's `--disable-server` do.
 pub(crate) fn terminal_host_command(executable: &Path) -> Command {
     let mut command = Command::new(executable);
     crate::open_files::with_original_open_file_limit(&mut command);
@@ -346,6 +476,9 @@ pub(crate) fn terminal_host_command(executable: &Path) -> Command {
         }
         Some("konsole") => {
             command.args(["--nofork", "-e"]);
+        }
+        Some("ptyxis") => {
+            command.args(["-s", "--"]);
         }
         Some("xfce4-terminal") => {
             command.args(["--disable-server", "--execute"]);
@@ -552,6 +685,7 @@ mod tests {
             ("/usr/bin/xterm", vec!["-e"]),
             ("/usr/bin/konsole", vec!["--nofork", "-e"]),
             ("/usr/bin/gnome-terminal", vec!["--wait", "--"]),
+            ("/usr/bin/ptyxis", vec!["-s", "--"]),
             (
                 "/usr/bin/xfce4-terminal",
                 vec!["--disable-server", "--execute"],
@@ -571,7 +705,8 @@ mod tests {
                     Path::new("/bin/bash"),
                     Some(Path::new("/usr/bin/sudo")),
                 )
-                .unwrap();
+                .unwrap()
+                .inline_command();
                 let mut expected = prefix.clone();
                 if mode == TerminalMode::Elevated {
                     expected.extend(["/usr/bin/sudo", "--"]);
@@ -579,8 +714,9 @@ mod tests {
                 expected.extend([
                     "/bin/sh",
                     "-c",
-                    INTERACTIVE_WRAPPER,
+                    WRAPPER,
                     "midnight-terminal",
+                    "shell",
                     "/bin/bash",
                 ]);
                 let arguments: Vec<_> = command.get_args().collect();
@@ -696,14 +832,17 @@ mod tests {
             command: text.into(),
             working_directory: directory.clone(),
         };
-        let command = terminal_command(Path::new("/usr/bin/xterm"), &request, None).unwrap();
+        let command = terminal_command(Path::new("/usr/bin/xterm"), &request, None)
+            .unwrap()
+            .inline_command();
         assert_eq!(command.get_current_dir(), Some(directory.as_path()));
         let args: Vec<_> = command.get_args().collect();
         assert_eq!(
             &args[..3],
             &[OsStr::new("-e"), OsStr::new("/bin/sh"), OsStr::new("-c")]
         );
-        assert_eq!(args[5], OsStr::new(text));
+        assert_eq!(args[5], OsStr::new("command"));
+        assert_eq!(args[6], OsStr::new(text));
         assert!(!args[3].to_str().unwrap().contains(text));
         assert!(
             !args[3]
@@ -727,7 +866,8 @@ mod tests {
             &request,
             Some(Path::new("/usr/bin/sudo")),
         )
-        .unwrap();
+        .unwrap()
+        .inline_command();
         let args: Vec<_> = command.get_args().collect();
         assert_eq!(
             &args[..5],
@@ -739,10 +879,11 @@ mod tests {
                 OsStr::new("-c")
             ]
         );
-        assert_eq!(args[5], OsStr::new(COMMAND_WRAPPER));
+        assert_eq!(args[5], OsStr::new(WRAPPER));
         assert_eq!(args[6], OsStr::new("midnight-terminal"));
-        assert_eq!(args[7], OsStr::new(source));
-        assert_eq!(args.len(), 9);
+        assert_eq!(args[7], OsStr::new("command"));
+        assert_eq!(args[8], OsStr::new(source));
+        assert_eq!(args.len(), 10);
         assert_eq!(
             command.get_current_dir(),
             Some(request.working_directory.as_path())
@@ -775,7 +916,9 @@ mod tests {
                 sudo,
             )
         };
-        let command = terminal(Some(Path::new("/bin/sudo"))).unwrap();
+        let command = terminal(Some(Path::new("/bin/sudo")))
+            .unwrap()
+            .inline_command();
         let arguments: Vec<_> = command.get_args().collect();
         assert_eq!(
             arguments,
@@ -785,8 +928,9 @@ mod tests {
                 "--",
                 "/bin/sh",
                 "-c",
-                INTERACTIVE_WRAPPER,
+                WRAPPER,
                 "midnight-terminal",
+                "shell",
                 "/bin/bash",
             ]
             .map(OsStr::new)

@@ -4,8 +4,9 @@
 //! content. Nothing limits archives as such: every archive and every member is searched
 //! until the search ends, and Stop reaches the provider's work (opening, listing and
 //! member reads) through the search's cancellation. The search's node, depth, result,
-//! memory and content budgets apply to members as to native entries. Nested archives
-//! are not opened.
+//! memory and content budgets apply to members as to native entries; an archive's root
+//! folder is one more folder level below the native folder that holds the archive, so
+//! `max_depth` bounds the whole walk. Nested archives are not opened.
 use super::*;
 
 /// An open archive: its provider session and the address of its root folder.
@@ -34,15 +35,23 @@ pub(super) fn eligible(entry: &FindEntry) -> bool {
 /// The provider's root folder ID (`ArchiveLocation::directory`).
 const ROOT: u64 = 1;
 
-/// Searches one archive. False when the whole search must end.
+/// Searches one archive. `levels` is the number of native folder frames the walk holds
+/// (the folder containing the archive is the last); the archive's root folder is the next
+/// level. False when the whole search must end.
 pub(super) fn search(
     archives: &dyn ArchiveSearch,
     container: &mut dyn FindSource,
+    levels: usize,
     filter: &predicate::Predicate,
     content: &mut Option<content::PreparedContent>,
     work: &mut Work<'_>,
     accepted_at: SystemTime,
 ) -> bool {
+    if levels >= work.request.limits.max_depth {
+        // Its root folder would be one level deeper than the walk may go.
+        work.budget(FindBudget::Depth);
+        return true;
+    }
     let archive = container.entry().clone();
     let opened = match archives.open(&archive, work.cancel) {
         None => return true,
@@ -55,7 +64,14 @@ pub(super) fn search(
     work.progress.archives = work.progress.archives.saturating_add(1);
     // The archive must still be the file the walk found.
     let mut keep_going = match container.revalidate(work.cancel) {
-        Ok(()) => walk(&opened, &archive, filter, content, work, accepted_at),
+        Ok(()) => {
+            let searched = Searched {
+                opened: &opened,
+                archive: &archive,
+                levels,
+            };
+            walk(&searched, filter, content, work, accepted_at)
+        }
         Err(error) => {
             work.error(error);
             !work.stopped()
@@ -89,27 +105,25 @@ fn waiting(
     work.reserve(cost).then_some((id, components, shown, cost))
 }
 
+/// The archive being searched, and the native folder frames above it.
+struct Searched<'a> {
+    opened: &'a OpenedArchive,
+    archive: &'a FindEntry,
+    levels: usize,
+}
+
 fn walk(
-    opened: &OpenedArchive,
-    archive: &FindEntry,
+    searched: &Searched<'_>,
     filter: &predicate::Predicate,
     content: &mut Option<content::PreparedContent>,
     work: &mut Work<'_>,
     accepted_at: SystemTime,
 ) -> bool {
-    let Some(root) = waiting(work, ROOT, Vec::new(), archive.path.clone()) else {
+    let Some(root) = waiting(work, ROOT, Vec::new(), searched.archive.path.clone()) else {
         return false;
     };
     let mut folders = vec![root];
-    let keep_going = walk_folders(
-        &mut folders,
-        opened,
-        archive,
-        filter,
-        content,
-        work,
-        accepted_at,
-    );
+    let keep_going = walk_folders(&mut folders, searched, filter, content, work, accepted_at);
     // Folders left waiting by a walk that ended early return their bytes.
     work.retained -= folders.iter().map(|folder| folder.3).sum::<usize>();
     keep_going
@@ -117,13 +131,17 @@ fn walk(
 
 fn walk_folders(
     folders: &mut Vec<Folder>,
-    opened: &OpenedArchive,
-    archive: &FindEntry,
+    searched: &Searched<'_>,
     filter: &predicate::Predicate,
     content: &mut Option<content::PreparedContent>,
     work: &mut Work<'_>,
     accepted_at: SystemTime,
 ) -> bool {
+    let Searched {
+        opened,
+        archive,
+        levels,
+    } = *searched;
     let request = work.request;
     let limits = request.limits;
     let mount = opened.mount.as_ref();
@@ -219,7 +237,9 @@ fn walk_folders(
                 }
             }
             if node.kind == EntryKind::Directory {
-                if components.len() + 1 >= limits.max_depth {
+                // The native frames, the archive's root folder, the folders below it,
+                // and this one.
+                if levels + components.len() + 2 > limits.max_depth {
                     work.budget(FindBudget::Depth);
                 } else {
                     let mut next = components.clone();

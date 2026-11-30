@@ -387,7 +387,7 @@ pub enum Choice {
     CancelJob,
     /// The operation error's "Retry".
     Retry,
-    /// The operation error's "Skip all this error type".
+    /// The operation error's "Skip all errors of this kind".
     SkipAllErrors,
     /// Leave the question open: the job waits ("Needs a decision") until Resolve.
     DecideLater,
@@ -405,7 +405,7 @@ impl Choice {
             Self::CopyAs(_) => "Copy as",
             Self::CancelJob => "Cancel job",
             Self::Retry => "Retry",
-            Self::SkipAllErrors => "Skip all this error type",
+            Self::SkipAllErrors => "Skip all errors of this kind",
             Self::DecideLater => "Decide later",
         }
     }
@@ -1278,7 +1278,7 @@ pub fn header_close_buttons(window: &MinimalSoftwareWindow) -> Vec<String> {
 }
 
 /// The shared question window a failed delete opens (Retry when it applies, Skip,
-/// Skip all this error type, Cancel job, Decide later).
+/// Skip all errors of this kind, Cancel job, Decide later).
 pub fn delete_question(app: &App) -> Option<Rc<MinimalSoftwareWindow>> {
     decision_window(app)
 }

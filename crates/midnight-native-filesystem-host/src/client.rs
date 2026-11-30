@@ -150,7 +150,10 @@ impl NativeProvider {
                     Some(Request::CloseRead { reader })
                 }
                 Response::RenamePrepared(prepared) if prepared.handle != 0 => {
-                    crate::rename::close_unexpected(self, prepared.handle);
+                    // A retained native tail leaves this exchange's cleanup unconfirmed.
+                    if !crate::rename::close_unexpected(self, prepared.handle) {
+                        *unconfirmed = true;
+                    }
                     None
                 }
                 _ => None,
@@ -247,14 +250,8 @@ impl NativeProvider {
             else {
                 return Err(invalid("Missing directory page"));
             };
-            if reply_cursor != cursor && reply_cursor != 0 {
-                drop(Lease::new(
-                    self,
-                    Request::CloseList {
-                        cursor: reply_cursor,
-                    },
-                ));
-            }
+            // A page that names another cursor is refused without closing that cursor:
+            // ListNext creates none, so it can only be another listing's live cursor.
             if reply_cursor != cursor
                 || page != expected_page
                 || entries.len() > midnight_filesystem_plugin_api::MAX_BATCH as usize

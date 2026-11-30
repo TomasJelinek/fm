@@ -1,5 +1,6 @@
 //! Row coverage of the real panels: no offset, view or gesture leaves a blank band.
 use super::*;
+use crate::SamePresentation;
 use i_slint_core::items::AccessibleRole;
 
 /// About the size of `C:\Windows\System32`: folders (with tree expanders) then files.
@@ -358,4 +359,109 @@ fn rows_paint_their_model_state_after_flings() {
     h.window.global::<Theme>().set_scheme(2);
     h.advance(2);
     assert_second_row_paints_its_state(&h, "changed theme");
+}
+
+/// Records the rows a model tells its listeners about.
+#[derive(Default)]
+struct RowChanges {
+    changed: RefCell<Vec<usize>>,
+    structural: Cell<usize>,
+}
+
+impl i_slint_core::model::ModelChangeListener for RowChanges {
+    fn row_changed(self: std::pin::Pin<&Self>, row: usize) {
+        self.changed.borrow_mut().push(row);
+    }
+    fn row_added(self: std::pin::Pin<&Self>, _: usize, _: usize) {
+        self.structural.set(self.structural.get() + 1);
+    }
+    fn row_removed(self: std::pin::Pin<&Self>, _: usize, _: usize) {
+        self.structural.set(self.structural.get() + 1);
+    }
+    fn reset(self: std::pin::Pin<&Self>) {
+        self.structural.set(self.structural.get() + 1);
+    }
+}
+
+/// A refresh tells the panel only about visible rows whose presentation changed: a
+/// told row makes its delegate read the row and lay out its texts again, and rows
+/// without native artwork (none here) never compare equal in Slint. A delegate that
+/// read other data than the refresh published is told again by the next one.
+#[test]
+fn refresh_notifies_only_changed_rows() {
+    let h = layout_harness();
+    let rows = h.window.get_left_rows();
+    let changes = i_slint_core::model::ModelChangeListenerBox::new(RowChanges::default());
+    rows.model_tracker()
+        .attach_peer(changes.as_ref().model_peer());
+    let visible = || {
+        let first = h.window.get_left_visible_row_start().max(0) as usize;
+        let end = h.window.get_left_visible_row_end().max(0) as usize;
+        assert!(end > first + 10, "the list shows rows: {first}..{end}");
+        first..end
+    };
+    let shown = || {
+        visible()
+            .map(|row| rows.row_data(row).unwrap())
+            .collect::<Vec<_>>()
+    };
+    crate::refresh(&h.window, &h.presenter.borrow());
+    h.advance(1);
+    changes.changed.borrow_mut().clear();
+    for _ in 0..3 {
+        crate::refresh(&h.window, &h.presenter.borrow());
+        h.advance(1);
+    }
+    assert!(
+        changes.changed.borrow().is_empty(),
+        "unchanged rows were told: {:?}",
+        changes.changed.borrow()
+    );
+
+    // Moving the cursor changes two rows; the refresh tells exactly those.
+    let before = shown();
+    let target = visible().start + 5;
+    h.presenter
+        .borrow_mut()
+        .select_row(PaneId::Left, target, true, &|_| true);
+    crate::refresh(&h.window, &h.presenter.borrow());
+    let after = shown();
+    let differing: Vec<usize> = visible()
+        .zip(before.iter().zip(&after))
+        .filter(|(_, (before, after))| !before.same_presentation(after))
+        .map(|(row, _)| row)
+        .collect();
+    assert!(!differing.is_empty(), "the cursor and selection moved");
+    let mut told = changes.changed.borrow().clone();
+    told.sort_unstable();
+    told.dedup();
+    assert_eq!(told, differing, "the refresh tells the changed rows only");
+    assert_eq!(changes.structural.get(), 0);
+    h.advance(1);
+
+    // A delegate that reads a row between refreshes holds what it read: a change
+    // that is undone before the next refresh still tells the rows it touched.
+    changes.changed.borrow_mut().clear();
+    let toggle = || {
+        h.presenter
+            .borrow_mut()
+            .select_row(PaneId::Left, target, true, &|_| true);
+    };
+    toggle();
+    let read = shown();
+    toggle();
+    crate::refresh(&h.window, &h.presenter.borrow());
+    let read_differing: Vec<usize> = visible()
+        .zip(read.iter().zip(&after))
+        .filter(|(_, (read, after))| !read.same_presentation(after))
+        .map(|(row, _)| row)
+        .collect();
+    assert!(
+        !read_differing.is_empty(),
+        "the undone toggle changed a row"
+    );
+    let mut told = changes.changed.borrow().clone();
+    told.sort_unstable();
+    told.dedup();
+    assert_eq!(told, read_differing);
 }

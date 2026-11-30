@@ -158,3 +158,52 @@ fn a_damaged_archive_is_refused() {
     );
     assert!(Path::new(&folder.path().join("out")).is_dir());
 }
+
+/// Run by `staged_folders_ignore_a_permissive_umask` in a child of this test binary whose
+/// umask is 0002; does nothing in an ordinary run.
+#[cfg(unix)]
+#[test]
+fn staged_folders_under_umask_0002() {
+    use std::os::unix::fs::PermissionsExt;
+    if std::env::var_os("MIDNIGHT_UPDATE_UMASK_CHILD").is_none() {
+        return;
+    }
+    let tree = release_tree("0.5.1", "me", &[("viewers/v/plugin.so", b"plugin")]);
+    let (folder, result) = staged(&tree, "0.5.1");
+    result.unwrap();
+    let staged = folder.path().join("staged");
+    for path in [
+        staged.clone(),
+        staged.join("viewers"),
+        staged.join("viewers/v"),
+    ] {
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o7777;
+        assert_eq!(mode, 0o755, "{}", path.display());
+    }
+    let file = std::fs::metadata(staged.join("viewers/v/plugin.so")).unwrap();
+    assert_eq!(file.permissions().mode() & 0o7777, 0o644);
+}
+
+/// A umask of 0002 (common on desktops with per-user groups) must not make a staged
+/// release's folders group-writable: the application refuses plugins and Retry with
+/// authorization in an installation that other accounts can change.
+#[cfg(unix)]
+#[test]
+fn staged_folders_ignore_a_permissive_umask() {
+    let binary = std::env::current_exe().unwrap();
+    let output = std::process::Command::new("/bin/sh")
+        .arg("-c")
+        .arg("umask 0002 && exec \"$0\" \"$@\"")
+        .arg(&binary)
+        .args([
+            "--exact",
+            "archive::staged_folders_under_umask_0002",
+            "--test-threads=1",
+        ])
+        .env("MIDNIGHT_UPDATE_UMASK_CHILD", "1")
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{text}");
+    assert!(text.contains("1 passed"), "{text}");
+}

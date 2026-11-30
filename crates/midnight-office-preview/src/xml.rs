@@ -72,7 +72,12 @@ impl<R: Read> Guard<R> {
                 if !prefix_ok {
                     return Err(io::Error::other(OfficeError::Unsupported(DOCUMENT_TYPE)));
                 }
-                if (self.token.starts_with(b"<!--") && self.token.ends_with(b"-->"))
+                // A comment's `-->` must not overlap its `<!--`: quick-xml 0.41 ends a
+                // comment no earlier than `<!---->`, so `<!-->` and `<!--->` stay open
+                // there, and ending them here would feed it the following tokens.
+                if (self.token.len() >= b"<!---->".len()
+                    && self.token.starts_with(b"<!--")
+                    && self.token.ends_with(b"-->"))
                     || (self.token.starts_with(b"<![CDATA[") && self.token.ends_with(b"]]>"))
                 {
                     break;

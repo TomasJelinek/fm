@@ -279,9 +279,12 @@ pub trait TransferMoveFinalizer: Send {
     /// the immutable job policy (full SHA-256 or size and sampled content).
     /// Idempotent actual mutation facts, including failures after removal.
     fn finalize(&mut self, cancel: &Cancellation) -> TransferMoveFinalizeOutcome;
-    /// After `finalize` reported a `TransferSourceRemoval::DeletePending` removal: the
-    /// confirmation that completes it once the source's handles are closed (see
-    /// `TransferDurabilityConfirmation`). Taken once; the default has none.
+    /// After `finalize` reported a removal: the confirmation that completes it (see
+    /// `TransferDurabilityConfirmation`). For a `TransferSourceRemoval::DeletePending`
+    /// removal the engine runs it once the source's handles are closed and before the
+    /// capture's stage cleanup; for an `Unlinked` one (saved by flushing the source
+    /// folder, which then saves the stage's removal too) after that cleanup. Taken once;
+    /// the default has none.
     fn take_removal_confirmation(&mut self) -> Option<Box<dyn TransferDurabilityConfirmation>> {
         None
     }
@@ -298,9 +301,10 @@ pub type DeferredNativeMove = (
 /// completes later: saving the folders it changed to disk and, for a removal by delete
 /// disposition, checking that its name is gone, which Windows does only when the handle
 /// that set the disposition closes. It is run once: a removal's after the engine dropped
-/// every source, capture and finalizer of the removed entry, a deferred rename's together
-/// with the job's other pending ones (before the job removes a folder, and at its end).
-/// The engine counts the change only then.
+/// every source, capture and finalizer of the removed entry (an unlinked file's also after
+/// its stage cleanup), a deferred rename's together with the job's other pending ones
+/// (before the job removes a folder, and at its end). The engine counts the change only
+/// then.
 pub trait TransferDurabilityConfirmation: Send {
     /// True only when the change is saved: for a removal, its name is verifiably gone from
     /// the folder that held it (it is then `Unlinked`) and that folder is saved. False

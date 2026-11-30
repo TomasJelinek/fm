@@ -239,3 +239,27 @@ with LastWriteTime set back) passes after one re-read and none after it, while o
 bytes behind a restored write time, a moved write time and a replacement with equal
 bytes are refused, the last two without a re-read. The image viewer's
 `startup_manifest_tests.rs` repeats the first two through `ProviderIdentity`.
+
+## Reads through an authorization (Linux)
+
+Viewer and thumbnail captures of a file that this process may not read fall back to a
+live **Retry with authorization** session (`native_content::with_elevated_reads` and
+`capture_with_elevated_reads` in `midnight-explorer`). The fallback runs only when the
+native capture failed, the capture is not cancelled, a live listing session of either pane
+covers the path by name (`ElevatedReads::covers`) and the kernel's access check denies
+this process the read (`midnight_elevation::read_denied`); any other failure stands. The
+helper opens the file as root and hands back a read-only descriptor
+([content reads](../../SECURITY.md#authorized-content-reads)), which
+`elevated_content_linux.rs` wraps as a `ContentSource` served through
+`CapturedFile::from_source`, so plugins receive bytes only. Its revision is the
+descriptor's device, inode, length and modification time (a change of the change time
+alone is accepted, as `AcceptChangeTimeOnly` does), and `read_checked` compares it before
+and after each read. A thumbnail capture's borrowed cancellation flag is mirrored into the
+request's `Cancellation::observing`, polled every 20 ms.
+
+`ContentSource::persistable` (default true) is false for such a source.
+`CapturedFile::persistable` reports it, and the thumbnail service then neither looks the
+frame up in nor stores it into the persistent or memory cache (`Cache::transient_frame`):
+the frame serves only the request that decoded it. Copy, Properties, checksums, folder
+sizes, comparisons and editors capture without the fallback. Tests:
+`elevated_content_linux_tests.rs`, `midnight-thumbnail-host/src/service_tests.rs`.

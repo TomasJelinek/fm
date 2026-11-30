@@ -132,7 +132,10 @@ Cancellation is otherwise polled every 256 parser events, every 1,024 decoded
 scalars, every 4,096 searched scalars and between SDK asynchronous reads; each
 poll may call the host. Budgets are per plugin instance, and the host creates
 one instance per viewer: at most four requests decode, parse or match at once
-(a request waiting for a content read holds no work slot; the SDK bounds
+(a request waiting for a content read holds no work slot, except a search,
+which holds one slot from its start to its end so that it never fails between
+reads; at most three searches run at once, leaving one slot to viewports; a
+cancelled request's slot is reclaimed when new work needs it; the SDK bounds
 pending reads), and at most 16 sessions. Each session's page LRU and parsed
 context retain at most 1 MiB each, in addition to one request's 64 KiB read,
 its per-scalar decoded anchors (16 bytes each), parser/event scratch and the
@@ -148,10 +151,15 @@ joined by a line break, also across reads, so a match never joins the end of
 one paragraph to the start of the next. Streaming KMP retains only a
 query-sized window; matches can cross reads. Insensitive search compares
 Unicode lowercase expansions (not locale collation or full case folding).
-Backward search scans from the beginning, retaining only the latest match
-before the anchor; its latency is proportional to the preceding content. It is
-cancellable and has no whole-file size cap. Progress is at most four times a
-second. Close drops plugin state; the host owns closing the content lease.
+Backward search scans windows forward from viewport checkpoints, nearest first:
+each window starts at the latest checkpoint at least 48 KiB before its end and
+ends where the previous one began plus the query's length in displayed scalars,
+and the first window whose latest match before the anchor lies wholly after its
+start ends the search. A repeated "find previous" in a region the viewport has
+visited therefore costs about one read; without a checkpoint before the anchor
+the window starts at the beginning, and latency is proportional to the preceding
+content. Search never adds checkpoints. It is cancellable and has no
+whole-file size cap. Progress is at most four times a second. Close drops plugin state; the host owns closing the content lease.
 Requests and Close of another envelope generation of a session ID are stale:
 they are rejected, and a stale Close leaves the live session open.
 

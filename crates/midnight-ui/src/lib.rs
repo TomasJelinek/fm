@@ -167,6 +167,7 @@ pub use presenter::{DeferredDrop, IconView, Presenter, TabSummary};
 use slint::{ComponentHandle, Model, ModelNotify, ModelRc, ModelTracker, SharedString, VecModel};
 use std::{
     cell::{Cell, RefCell},
+    collections::HashMap,
     rc::Rc,
 };
 
@@ -177,6 +178,12 @@ struct Rows {
     pane: PaneId,
     notify: ModelNotify,
     structure: Cell<RowStructure>,
+    /// The visible rows as a refresh last published them, by row index: a refresh
+    /// notifies only rows whose presentation changed since. A notified row makes its
+    /// delegate read and re-lay out the row, and a row without native artwork never
+    /// compares equal in Slint, so notifying unchanged rows re-shaped every visible
+    /// name on every refresh (`refresh_notifies_only_changed_rows`).
+    shown: RefCell<HashMap<usize, FileRow>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -228,6 +235,7 @@ impl Rows {
             pane,
             notify: ModelNotify::default(),
             structure: Cell::new(structure),
+            shown: RefCell::default(),
         }
     }
 
@@ -251,6 +259,8 @@ impl Rows {
     ) {
         let previous = self.structure.replace(structure);
         if previous != structure {
+            // Indices now name other rows, or delegates are replaced.
+            self.shown.borrow_mut().clear();
             if let Some(edits) = edits.filter(|edits| previous.edited_into(structure, edits)) {
                 // A background re-read changed a few rows: the others keep
                 // their delegates, so the panel does not refill.
@@ -280,7 +290,37 @@ impl Rows {
         let length = structure.length + structure.parent;
         // Rows are virtualized: offscreen delegates obtain fresh row_data
         // when they enter the viewport. Never scan a complete listing here.
-        for row in first.min(length)..end.min(length) {
+        let visible = first.min(length)..end.min(length);
+        let changed: Vec<usize> = match self.presenter.try_borrow() {
+            Ok(state) => {
+                let mut shown = self.shown.borrow_mut();
+                shown.retain(|row, _| visible.contains(row));
+                visible
+                    .filter(|&row| {
+                        let current = self.presentation(&state, row);
+                        if current
+                            .as_ref()
+                            .zip(shown.get(&row))
+                            .is_some_and(|(current, shown)| current.same_presentation(shown))
+                        {
+                            return false;
+                        }
+                        match current {
+                            Some(current) => shown.insert(row, current),
+                            None => shown.remove(&row),
+                        };
+                        true
+                    })
+                    .collect()
+            }
+            // Not comparable now: every visible row reads its data again.
+            Err(_) => {
+                self.shown.borrow_mut().clear();
+                visible.collect()
+            }
+        };
+        // Listeners may read rows and the presenter: no borrow is held here.
+        for row in changed {
             self.notify.row_changed(row);
         }
     }
@@ -293,7 +333,29 @@ impl Model for Rows {
         pane.display_len() + pane.parent_offset()
     }
     fn row_data(&self, index: usize) -> Option<FileRow> {
-        let state = self.presenter.borrow();
+        let row = self.presentation(&self.presenter.borrow(), index);
+        // A delegate that read other data than the last refresh published must be
+        // notified by the next one, whatever that refresh compares against.
+        let mut shown = self.shown.borrow_mut();
+        if shown
+            .get(&index)
+            .is_some_and(|shown| row.as_ref().is_none_or(|row| !row.same_presentation(shown)))
+        {
+            shown.remove(&index);
+        }
+        row
+    }
+    fn model_tracker(&self) -> &dyn ModelTracker {
+        &self.notify
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+impl Rows {
+    /// Row `index` as the panel shows it.
+    fn presentation(&self, state: &Presenter, index: usize) -> Option<FileRow> {
         let pane = &state.panes[self.pane.index()];
         if pane.has_parent() && index == 0 {
             return Some(FileRow {
@@ -440,12 +502,6 @@ impl Model for Rows {
             ),
         })
     }
-    fn model_tracker(&self) -> &dyn ModelTracker {
-        &self.notify
-    }
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
 }
 
 /// A file or folder name, a path, or text that embeds them, as a window shows it: explicit
@@ -538,6 +594,7 @@ pub fn refresh(window: &MainWindow, presenter: &Presenter) {
 }
 
 fn refresh_properties(window: &MainWindow, presenter: &Presenter, reset_rows: bool) {
+    update_presentation::remember_number_locale(&presenter.number_locale);
     // Native tools copy the owner appearance below; publish this revision first.
     if presenter.window_geometry_ready() {
         window.set_app_icon_index(presenter.preferences.values.app_icon.index());
@@ -1665,6 +1722,8 @@ pub fn install_with_owned(
                     w.get_right_view_rows(),
                 )
             };
+            // Detailed view pages by the rows its list shows.
+            p.panes[id.index()].page_rows = rows.max(1) as usize;
             let panel = &p.panes[id.index()];
             if let Some(row) = panel_view_navigation::destination(
                 mode,

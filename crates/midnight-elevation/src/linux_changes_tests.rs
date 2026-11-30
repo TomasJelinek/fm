@@ -133,6 +133,115 @@ fn a_delete_stops_at_its_depth_bound() {
     assert!(deepest.exists());
 }
 
+/// A delete enters a folder only on the mount of the folder above it: another filesystem
+/// or another mount of the same filesystem (a bind mount) is a mount point.
+#[test]
+fn a_delete_enters_only_folders_of_its_own_mount() {
+    let name = c"mounted";
+    let here = Mount { device: 3, id: 40 };
+    enter(name, here, here).unwrap();
+    for found in [Mount { device: 3, id: 41 }, Mount { device: 4, id: 40 }] {
+        let error = enter(name, here, found).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied, "{found:?}");
+        assert!(
+            error.to_string().contains("mounted is a mount point"),
+            "{error}"
+        );
+    }
+    let root = tempfile::tempdir().unwrap();
+    let folder = opened(root.path());
+    fs::create_dir(root.path().join("inner")).unwrap();
+    let inner = open_child_folder(folder.descriptor(), c"inner").unwrap();
+    assert_eq!(
+        Mount::of(inner.as_fd()).unwrap(),
+        Mount::of(folder.descriptor()).unwrap()
+    );
+}
+
+/// Set in the copy of the test process that runs in its own user and mount namespace.
+const BIND_MOUNT_RUN: &str = "MIDNIGHT_ELEVATION_BIND_MOUNT_TEST";
+
+/// Unmounts a bind mount before its folders are removed, so their removal does not
+/// descend into it.
+struct BindMount(std::path::PathBuf);
+
+impl Drop for BindMount {
+    fn drop(&mut self) {
+        let _ = std::process::Command::new("umount").arg(&self.0).status();
+    }
+}
+
+/// A delete does not descend into a bind mount of a folder of the same filesystem inside
+/// the deleted tree. Binding needs a mount namespace, so the test runs itself again under
+/// `unshare -Urm` (an unprivileged user and mount namespace); where that is not allowed it
+/// reports that and passes without checking.
+#[test]
+fn a_delete_does_not_descend_into_a_bind_mount() {
+    let test = concat!(
+        module_path!(),
+        "::a_delete_does_not_descend_into_a_bind_mount"
+    );
+    let test = test.split_once("::").map_or(test, |(_, path)| path);
+    if std::env::var_os(BIND_MOUNT_RUN).is_none() {
+        let available = std::process::Command::new("unshare")
+            .args(["-Urm", "true"])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success());
+        if !available {
+            eprintln!("skipped: no unprivileged mount namespace (unshare -Urm)");
+            return;
+        }
+        let output = std::process::Command::new("unshare")
+            .arg("-Urm")
+            .arg(std::env::current_exe().unwrap())
+            .args(["--exact", test, "--nocapture", "--test-threads=1"])
+            .env(BIND_MOUNT_RUN, "1")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let shown = tempfile::tempdir().unwrap();
+    fs::write(shown.path().join("precious"), b"keep").unwrap();
+    let mounted = root.path().join("tree/inner/mounted");
+    fs::create_dir_all(&mounted).unwrap();
+    fs::write(root.path().join("tree/file"), b"x").unwrap();
+    let bound = std::process::Command::new("mount")
+        .arg("--bind")
+        .arg(shown.path())
+        .arg(&mounted)
+        .status()
+        .is_ok_and(|status| status.success());
+    if !bound {
+        eprintln!("skipped: the namespace cannot bind-mount a folder");
+        return;
+    }
+    let _unmount = BindMount(mounted.clone());
+    let folder = opened(root.path());
+
+    let error = delete_in(&folder, b"tree", &Cancellation::default()).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::PermissionDenied, "{error}");
+    assert!(
+        error.to_string().contains("mounted is a mount point"),
+        "{error}"
+    );
+    assert_eq!(fs::read(shown.path().join("precious")).unwrap(), b"keep");
+    assert_eq!(fs::read(mounted.join("precious")).unwrap(), b"keep");
+
+    let inner = opened(&root.path().join("tree/inner"));
+    let error = delete_in(&inner, b"mounted", &Cancellation::default()).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::PermissionDenied, "{error}");
+    assert_eq!(fs::read(shown.path().join("precious")).unwrap(), b"keep");
+}
+
 /// A change session serves only changes, only inside its folder, and refuses listings;
 /// a listing session refuses changes; neither may change its kind.
 #[test]

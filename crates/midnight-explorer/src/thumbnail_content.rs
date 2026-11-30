@@ -29,6 +29,14 @@ impl Factory {
         }
     }
 
+    /// Thumbnails of files in a folder listed with authorization read them through it.
+    pub(super) fn with_elevated_reads(self, reads: midnight_engine::ElevatedReads) -> Self {
+        Self {
+            native: crate::native_content::capture_with_elevated_reads(self.native, reads),
+            ..self
+        }
+    }
+
     /// Copies bounded metadata only. Every filesystem query is deferred to the capture closure.
     pub(super) fn target(
         &self,

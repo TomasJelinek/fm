@@ -38,12 +38,8 @@ impl NetworkProvider {
             else {
                 return Err(invalid("Missing network listing page"));
             };
-            if received != cursor && received != 0 {
-                drop(Lease::new(
-                    &self.client,
-                    Request::CloseList { cursor: received },
-                ));
-            }
+            // A page that names another cursor is refused without closing that cursor:
+            // ListNext creates none, so it can only be another listing's live cursor.
             if received != cursor
                 || page != expected_page
                 || entries.len() > 128

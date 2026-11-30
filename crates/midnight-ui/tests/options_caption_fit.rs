@@ -145,6 +145,18 @@ fn texts_cut_short(root: &ItemRc) -> Vec<String> {
 
 #[test]
 fn options_captions_stay_whole_at_the_minimum_size_with_large_fonts() {
+    assert_options_captions_whole(&[16, 18, 20, 22, 24]);
+}
+
+/// The largest fonts Options offers (wave 3 of the layout review): headings such as
+/// "Associated extensions", "Editor executable" and a catalog's name, and the pages'
+/// buttons, at 28 and 32 px in both densities.
+#[test]
+fn options_captions_stay_whole_at_the_minimum_size_with_the_largest_fonts() {
+    assert_options_captions_whole(&[28, 32]);
+}
+
+fn assert_options_captions_whole(fonts: &[i32]) {
     // No Presenter: its refresh would apply its own saved theme and fonts again. The
     // pages show their empty states (no custom commands, no matching file types); a
     // filename colour rule is chosen, so that the Colors page shows its editor.
@@ -156,7 +168,7 @@ fn options_captions_stay_whole_at_the_minimum_size_with_large_fonts() {
     colors.set_selected(0);
     let mut findings = Vec::new();
     for (scheme, density) in [(0, 0), (1, 1)] {
-        for font in [16, 18, 20, 22, 24] {
+        for &font in fonts {
             test.window.invoke_apply_fonts("".into(), font, font);
             test.window.invoke_apply_preferences(scheme, density);
             test.resize(320, 200);

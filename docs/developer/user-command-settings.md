@@ -28,7 +28,7 @@ assets are copied.
 
 The page follows Salamander's User Menu: Menu contents uses compact single-line
 rows with +/−/↑/↓ header controls and room for six entries before scrolling.
-The selected item's Command, Arguments and Initial directory fields appear below.
+The selected item's Command, Arguments and Working folder fields appear below.
 Row summaries remain available to accessibility and tooltips. The reference
 layout is `src/lang/lang.rc:247`; field-specific menus and local editing are in `src/dialogs4.cpp:1980–2341` and
 `src/execute.cpp:223/321/407/1965`. No reference assets or source are copied.
@@ -123,7 +123,7 @@ validation or picker error remains visible; genuine picker failures are still
 reported. Program picks retain the original native path, including
 values whose displayed Unicode caption is lossy. Command image picks retain the imported native PNG path.
 Valid completion revalidates the draft, enabling Save without an extra text edit.
-Initial directory is
+Working folder is
 currently a template string: unrepresentable native directory picks are refused,
 and dollar signs in a picked literal are escaped for that template. The Variables
 menu beside Browse offers Active folder and Other folder. Choosing one replaces
@@ -166,7 +166,7 @@ backend's Preview command only, with **zero process spawns**. It neither stages
 nor saves settings. Once accepted, the originating command form displays the
 captured preparation result inline while Options remains open with its draft.
 It does not open the Jobs window. The
-read-only result shows the program, working directory, separate argv elements and
+read-only result shows the program, working folder, separate argv elements and
 per-item expansion, or the literal terminal script and captured environment. Its
 display is bounded: at most four processes and sixteen arguments per program, each
 value shortened to 256 bytes (`user_command_presentation.rs`), with argument and

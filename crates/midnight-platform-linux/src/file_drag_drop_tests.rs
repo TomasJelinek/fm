@@ -42,7 +42,7 @@ const REFUSED_LIST: &str = "The dropped file list is empty, malformed or names n
 /// The Windows target's fixed reports, and the one for an over-budget list.
 const CHANGED: &str = "The drop destination changed.";
 const MISSING: &str = "The drag source did not provide its file list.";
-const TOO_LARGE: &str = "The dropped file list exceeds the 4 MiB limit.";
+const TOO_LARGE: &str = "The dropped file list exceeds the 256 MiB limit.";
 
 /// Elapses only when the input or wake that should end a wait does not.
 const FAILURE_WAIT: Duration = Duration::from_secs(30);
@@ -1324,4 +1324,11 @@ fn idle_wakeups(measured: Duration, mut iteration: impl FnMut(Duration)) -> u32 
             wakeups += 1;
         }
     }
+}
+
+/// The refusal of an oversized dropped list names the bound it enforces.
+#[test]
+fn an_oversized_list_refusal_names_its_bound() {
+    let bound = format!(" {} MiB ", MAX_FILE_CLIPBOARD_BYTES >> 20);
+    assert!(LIST_TOO_LARGE.contains(&bound), "{LIST_TOO_LARGE}");
 }

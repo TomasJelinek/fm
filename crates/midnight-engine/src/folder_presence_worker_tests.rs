@@ -107,3 +107,131 @@ async fn blocked_presence_keeps_only_latest_viewport_and_cancels_obsolete_receip
     .await
     .unwrap();
 }
+
+/// A pane's authorization: lists `denied` (which this process may not read) with one
+/// subfolder, and counts its listings.
+struct Authorized {
+    root: PathBuf,
+    denied: PathBuf,
+    listed: Mutex<Vec<PathBuf>>,
+}
+impl midnight_core::ElevatedListingSession for Authorized {
+    fn root(&self) -> &Path {
+        &self.root
+    }
+    fn is_live(&self) -> bool {
+        true
+    }
+    fn read_directory(
+        &self,
+        path: &Path,
+        _: &Cancellation,
+        emit: &mut dyn FnMut(Entry) -> bool,
+    ) -> Result<(), midnight_core::SessionListingError> {
+        self.listed.lock().unwrap().push(path.into());
+        if path != self.denied {
+            return Err(midnight_core::SessionListingError::Failed(
+                FsError::from_io(
+                    "authorized directory listing",
+                    path,
+                    std::io::ErrorKind::NotFound.into(),
+                ),
+            ));
+        }
+        emit(Entry::new(
+            EntryId(1),
+            path.join("subfolder"),
+            EntryKind::Directory,
+        ));
+        Ok(())
+    }
+}
+
+/// The user's report: after Retry with authorization, the folders of the authorized listing
+/// that this process may not read showed a red "cannot open" mark although entering them
+/// works. Their presence is probed through the pane's session instead; the other pane's
+/// session, or none, leaves the denial.
+#[tokio::test]
+async fn denied_folders_of_an_authorized_listing_are_probed_through_its_session() {
+    let (original, snapshots, files) = fixture();
+    let folder = original.root.entries[0].path.parent().unwrap().to_owned();
+    let denied = folder.join("denied-link");
+    files.missing.lock().unwrap().push(folder.join("offscreen"));
+    for (pane, expected) in [(PaneId::Left, true), (PaneId::Right, false)] {
+        let session = Arc::new(Authorized {
+            root: folder.clone(),
+            denied: denied.clone(),
+            listed: Mutex::default(),
+        });
+        let (sender, mut events) = tokio::sync::mpsc::channel(8);
+        let mut tasks = ResidentTasks::default();
+        let (_owner, resident) =
+            midnight_work_budget::resident::Owner::start("presence-test", 2).unwrap();
+        let controller = Controller::new(
+            &resident,
+            TaskLifetime::testing(files.clone()),
+            crate::ReportArena::testing(),
+            files.clone(),
+            snapshots.clone(),
+            std::array::from_fn(|_| Arc::new(Semaphore::new(1))),
+            Outbox {
+                sender,
+                wakeup: Arc::new(|| {}),
+            },
+            &mut tasks,
+        )
+        .with_authorizations(crate::authorized_sessions::AuthorizedSessions::authorized(
+            pane,
+            session.clone(),
+        ));
+        controller
+            .submit(Arc::new(FolderPresenceRequest {
+                root: original.root.clone(),
+                revision: FolderPresenceRevision(1),
+                visible: vec![EntryId(3), EntryId(5), EntryId(7)],
+                cancel: Cancellation::default(),
+            }))
+            .await;
+        let event = tokio::time::timeout(Duration::from_secs(3), events.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let Event::FolderPresence(snapshot) = event else {
+            panic!("unexpected receipt")
+        };
+        assert_eq!(snapshot.values[0], (EntryId(3), FolderPresence::HasFolders));
+        // A folder that is gone is not asked about: only a denial is.
+        assert!(
+            matches!(
+                snapshot.values[1],
+                (EntryId(5), FolderPresence::Unavailable(_))
+            ),
+            "{:?}",
+            snapshot.values
+        );
+        if expected {
+            assert_eq!(snapshot.values[2], (EntryId(7), FolderPresence::HasFolders));
+            // Only the denied folder goes through the authorization.
+            assert_eq!(
+                *session.listed.lock().unwrap(),
+                std::slice::from_ref(&denied)
+            );
+        } else {
+            assert!(
+                matches!(
+                    snapshot.values[2],
+                    (EntryId(7), FolderPresence::Unavailable(_))
+                ),
+                "{:?}",
+                snapshot.values
+            );
+            assert!(session.listed.lock().unwrap().is_empty());
+        }
+        drop(controller);
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while tasks.join_next().await.is_some() {}
+        })
+        .await
+        .unwrap();
+    }
+}

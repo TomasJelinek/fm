@@ -756,6 +756,11 @@ impl Mount {
         let interrupted = || fail(io::ErrorKind::Interrupted.into());
         let hard_cancelled = || cancel.is_some_and(Hard::ends_now);
         let is_cancelled = || cancelled.is_some_and(|check| check());
+        // Before anything is sent, any cancelled request, a listing's or an unlock's
+        // (`Hard::Request`) included, ends without an exchange: its grace and the worker
+        // stop it may lead to apply only to a request the worker already serves.
+        let cancelled_unsent =
+            || is_cancelled() || cancel.is_some_and(|hard| hard.token().is_cancelled());
         let cooperative = cancelled.filter(|_| self.protocol.cancels_members());
         if is_cancelled() {
             return Err(interrupted());
@@ -767,14 +772,14 @@ impl Mount {
                 Ok(channel) => break channel,
                 Err(std::sync::TryLockError::Poisoned(error)) => break error.into_inner(),
                 Err(std::sync::TryLockError::WouldBlock) => {
-                    if is_cancelled() || hard_cancelled() {
+                    if cancelled_unsent() {
                         return Err(interrupted());
                     }
                     std::thread::sleep(CHANNEL_WAIT_POLL);
                 }
             }
         };
-        if is_cancelled() {
+        if cancelled_unsent() {
             return Err(interrupted());
         }
         let mut canceled_safely = false;

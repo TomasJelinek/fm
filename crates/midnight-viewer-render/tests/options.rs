@@ -82,6 +82,26 @@ fn font_family_color_and_dpi_are_host_configuration() {
 }
 
 #[test]
+fn a_page_of_short_tab_separated_cells_lays_out_with_exact_offsets() {
+    // The engine fills a page up to 120 KiB of layout bytes, a tab counted at four: a
+    // table of one-digit cells holds 30,600 tabs. Every tab maps back to its own byte.
+    let row = format!("{}7\n", "1\t".repeat(255));
+    let text = row.repeat(120);
+    assert!(text.matches('\t').count() > 16_384);
+    let page = TextRenderer::default()
+        .layout_with_options(&text, &TextOptions::default(), &[])
+        .expect("a tab-separated page within the budget lays out");
+    assert_eq!(page.line_count(), 121);
+    let last = text.len() - row.len();
+    let caret = page.caret_geometry(last + 1).unwrap();
+    let after_tab = page.caret_geometry(last + 2).unwrap();
+    assert!(
+        after_tab.x0 > caret.x0,
+        "a tab past the 16,384th keeps its width"
+    );
+}
+
+#[test]
 fn expansion_and_physical_font_size_are_bounded_before_layout() {
     let mut renderer = TextRenderer::default();
     let mut tabs = |count: usize, tab_width: u8| {
@@ -96,12 +116,10 @@ fn expansion_and_physical_font_size_are_bounded_before_layout() {
             )
             .err()
     };
-    // Expansion budget alone: 4,097 tabs of 64 columns exceed 256 KiB of shaped
-    // text, far below the 16,384-replacement cap.
+    // Expansion budget: 4,097 tabs of 64 columns exceed 256 KiB of shaped text.
     assert_eq!(tabs(4097, 64), Some(LayoutError::LimitExceeded));
-    // Replacement cap alone: one-column tabs expand to only 16 KiB.
-    assert_eq!(tabs(16_384, 1), None);
-    assert_eq!(tabs(16_385, 1), Some(LayoutError::LimitExceeded));
+    // The same budget bounds the number of tabs: 24,576 one-column tabs are 24 KiB.
+    assert_eq!(tabs(24_576, 1), None);
     for options in [
         TextOptions {
             size: 512.0,

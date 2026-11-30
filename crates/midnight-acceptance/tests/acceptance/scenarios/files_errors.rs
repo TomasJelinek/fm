@@ -1,5 +1,5 @@
 //! Copy/Move errors and decisions through the real windows: Retry after fixing a
-//! read-only destination or an unreadable source, Skip all this error type, Cancel job,
+//! read-only destination or an unreadable source, Skip all errors of this kind, Cancel job,
 //! Skip of an unreadable folder with the rest copied, a write-protected folder moved as
 //! it is, a Move out of a write-protected folder (its question, Skip, then Retry), a
 //! selected file removed while the dialog is open (said in words, Skip), Decide later and
@@ -240,7 +240,7 @@ fn protected_question(
     let missing: Vec<&str> = [
         "Retry",
         "Skip",
-        "Skip all this error type",
+        "Skip all errors of this kind",
         "Cancel job",
         "Decide later",
     ]
@@ -435,7 +435,7 @@ pub fn transfer_errors(context: &mut Context) -> Result<(), String> {
     let mut app = App::start(config);
     let mut failures = Vec::new();
 
-    // A read-only destination: the error offers Retry, Skip, Skip all this error type
+    // A read-only destination: the error offers Retry, Skip, Skip all errors of this kind
     // and Cancel job; after the folder is made writable, Retry copies the file.
     choose(&mut app, &["one.txt"])?;
     let start = support::start_transfer(
@@ -448,7 +448,12 @@ pub fn transfer_errors(context: &mut Context) -> Result<(), String> {
     )?;
     let window = support::wait_decision(&mut app, "the read-only destination's error");
     let offered = buttons(&window);
-    for wanted in ["Retry", "Skip", "Skip all this error type", "Cancel job"] {
+    for wanted in [
+        "Retry",
+        "Skip",
+        "Skip all errors of this kind",
+        "Cancel job",
+    ] {
         if !offered.iter().any(|label| label == wanted) {
             failures.push(format!(
                 "the read-only destination's error offers no {wanted:?}: {offered:?}"
@@ -492,7 +497,7 @@ pub fn transfer_errors(context: &mut Context) -> Result<(), String> {
     }
     support::dismiss_all(&mut app);
 
-    // Skip all this error type: one question for three files, nothing written.
+    // Skip all errors of this kind: one question for three files, nothing written.
     choose(&mut app, &["a.txt", "b.txt", "c.txt"])?;
     let start = support::start_transfer(
         &mut app,
@@ -505,7 +510,7 @@ pub fn transfer_errors(context: &mut Context) -> Result<(), String> {
     let (done, decisions) = settle(&mut app, start, &[Choice::SkipAllErrors])?;
     if decisions.len() != 1 || done.skipped != 3 || !support::names_on_disk(&ro[1]).is_empty() {
         failures.push(format!(
-            "Skip all this error type: {} question(s), {:?}, skipped {}, failed {}, destination {:?}",
+            "Skip all errors of this kind: {} question(s), {:?}, skipped {}, failed {}, destination {:?}",
             decisions.len(),
             done.state,
             done.skipped,
@@ -517,7 +522,7 @@ pub fn transfer_errors(context: &mut Context) -> Result<(), String> {
         &mut app,
         context,
         &mut failures,
-        "Skip all this error type",
+        "Skip all errors of this kind",
         Some(DENIED),
         "skip-all-errors",
     );

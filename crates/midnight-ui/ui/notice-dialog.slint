@@ -77,6 +77,8 @@ export component NoticeDialog inherits Rectangle {
     changed generation => { root.details-expanded = false; close-button.focus(); }
     background: Theme.surface; border-color: Theme.active-frame;
     border-width: 1px; border-radius: 6px;
+    accessible-role: groupbox;
+    accessible-label: root.title;
     // Hidden measures of the wrapped texts at the widths the regular layout gives
     // them: DialogText wraps 16px inside its scroll view, the hint fills the row.
     body-measure := Text {
@@ -195,6 +197,7 @@ export component NoticeDialog inherits Rectangle {
                             private property <string> caption: root.details-expanded ? "Hide details" : "Details";
                             text: root.glyph-actions ? "" : self.caption;
                             accessible-label: self.caption;
+                            accessible-expandable: true; accessible-expanded: root.details-expanded;
                             fallback-icon: FallbackIcons.properties;
                             hint: (root.glyph-actions ? self.caption + "\n" : "") + "Show or hide diagnostic details.";
                             clicked => { root.details-expanded = !root.details-expanded; }

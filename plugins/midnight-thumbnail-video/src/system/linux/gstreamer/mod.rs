@@ -15,6 +15,7 @@
 mod api;
 mod codec;
 mod pipeline;
+mod queue;
 
 use super::{
     Search,
@@ -503,11 +504,15 @@ impl<'s> Playback<'s> {
                 self.ended = true;
                 return Ok(None);
             };
-            let (nanos, pixels) =
-                frame_of(output, self.video.rotation(), self.video.transfer_709())?;
-            if nanos < self.minimum_nanos {
+            // Frames before the seek target are dropped before rotation and the transfer
+            // table copy them.
+            if let Output::Video { nanos, .. } = &output
+                && *nanos < self.minimum_nanos
+            {
                 continue;
             }
+            let (nanos, pixels) =
+                frame_of(output, self.video.rotation(), self.video.transfer_709())?;
             let presentation_micros = i64::try_from(nanos / 1000).map_err(|_| {
                 io::Error::new(
                     io::ErrorKind::InvalidData,
@@ -546,6 +551,8 @@ impl<'s> Playback<'s> {
         if result.is_err() {
             self.failed = true;
         } else {
+            // The graph drops earlier frames before it copies or queues them.
+            self.video.set_minimum(nanos);
             self.minimum_nanos = nanos;
             self.ended = false;
         }
@@ -696,7 +703,8 @@ pub(super) fn check_abi(gstreamer: &Gstreamer) -> Result<String, String> {
             .collect();
         let mut map = api::MapInfo::empty();
         let mapped = (api.gst_buffer_map)(buffer, &mut map, api::GST_MAP_READ);
-        let size = map.size;
+        // Read before unmapping: GStreamer 1.28 clears `data` (and `flags`) on unmap.
+        let (size, data) = (map.size, map.data);
         if mapped != 0 {
             (api.gst_buffer_unmap)(buffer, &mut map);
         }
@@ -704,8 +712,11 @@ pub(super) fn check_abi(gstreamer: &Gstreamer) -> Result<String, String> {
         if words.iter().any(|word| *word != api::GST_CLOCK_TIME_NONE) {
             return Err(format!("GstBuffer timestamps read {words:x?}"));
         }
-        if mapped == 0 || size != 16 || map.data.is_null() {
-            return Err(format!("GstMapInfo reads size {size}"));
+        if mapped == 0 || size != 16 || data.is_null() {
+            return Err(format!(
+                "GstMapInfo reads size {size}, data {data:?} (mapped: {})",
+                mapped != 0
+            ));
         }
         // GParamSpec.value_type: capsfilter's "caps" holds GstCaps.
         let factory = (api.gst_element_factory_find)(c"capsfilter".as_ptr());

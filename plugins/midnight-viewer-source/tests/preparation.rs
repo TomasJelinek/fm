@@ -958,3 +958,51 @@ fn unrelated_lookahead_tokens_do_not_delay_the_actual_visible_roles() {
         "unrelated pending roles delayed visible pages: {failures:?}"
     );
 }
+
+#[test]
+fn a_cancelled_preparation_waiting_for_its_read_does_not_block_the_next() {
+    let input = format!("/*\n{}*/ return 1;\n", "comment\n".repeat(20000));
+    let mut host = Host::new(input.as_bytes(), entry);
+    open(&mut host, input.len(), "superseded.cpp", MODE_SOURCE);
+    let request = PrepareSource {
+        revision: 3,
+        viewport: viewport(100000, false),
+        max_scan_bytes: 262144,
+    };
+    // The first preparation is cancelled while its content read is pending,
+    // as when the user scrolls on before slow storage answers.
+    let cancelled = host.submit(abi::REQUEST_PREPARE_SOURCE, &request);
+    assert!(host.run_one());
+    host.cancel(cancelled);
+    let next = host.submit(abi::REQUEST_PREPARE_SOURCE, &request);
+    // The new request is handled before the cancelled one's read returns.
+    assert!(host.run_one());
+    let events = host.finish();
+    assert!(
+        events
+            .iter()
+            .all(|e| e.id != next || e.kind != abi::EVENT_FAILED),
+        "{events:?}"
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|e| e.id == cancelled && e.kind == abi::EVENT_SOURCE_PREPARED)
+    );
+    prepared(&events, next);
+    // The superseded preparation's late end leaves the next one's lease alone:
+    // a concurrent Prepare is still refused while one runs.
+    let active = host.submit(abi::REQUEST_PREPARE_SOURCE, &request);
+    let queued = host.submit(abi::REQUEST_PREPARE_SOURCE, &request);
+    let events = host.finish();
+    prepared(&events, active);
+    let failure: Failure = codec::decode(
+        &events
+            .iter()
+            .find(|e| e.id == queued && e.kind == abi::EVENT_FAILED)
+            .unwrap()
+            .payload,
+    )
+    .unwrap();
+    assert_eq!(failure.code, abi::QUEUE_FULL);
+}

@@ -1,6 +1,5 @@
 import { Theme } from "theme.slint";
 import { PathText } from "path-text.slint";
-import { DialogText } from "dialog-text.slint";
 import { ErrorGlyph } from "error-notice.slint";
 import { JobIssue } from "jobs-dialog.slint";
 
@@ -122,18 +121,5 @@ export component JobIssueList inherits VerticalLayout {
         issue: issue;
         expanded: index == root.expanded;
         toggle => { root.toggle(index); }
-    }
-}
-
-// A job's full details (counters, source, destination, diagnostics and every
-// informational note) in a box of their own that scrolls.
-export component JobDetails inherits Rectangle {
-    in property <string> text;
-    background: Theme.secondary-surface; border-color: Theme.frame;
-    border-width: 1px; border-radius: 3px;
-    accessible-role: groupbox; accessible-label: "Details";
-    VerticalLayout {
-        padding: 8px;
-        DialogText { text: root.text; vertical-stretch: 1; min-height: 0px; }
     }
 }

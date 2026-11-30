@@ -2,7 +2,7 @@ use slint::{BackendSelector, wgpu_30::wgpu};
 
 pub(super) fn initialize_identity() -> Result<(), slint::PlatformError> {
     // Wayland resolves the launcher icon through this matching desktop entry.
-    slint::set_xdg_app_id("io.github.TomasJelinek.MidnightExplorer")
+    slint::set_xdg_app_id(midnight_platform::APP_ID)
 }
 
 pub(super) fn configure(selector: BackendSelector, default_renderer: bool) -> BackendSelector {

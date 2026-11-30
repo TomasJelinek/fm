@@ -153,3 +153,103 @@ async fn cancelled_blocked_internal_drop_does_not_publish_a_late_failure() {
     while tasks.join_next().await.is_some() {}
     while resident_tasks.join_next().await.is_some() {}
 }
+
+#[derive(Debug)]
+struct LateFolder;
+impl CapturedDropDirectory for LateFolder {
+    fn release_on_worker(self: Arc<Self>) -> Result<(), FsError> {
+        drop(self);
+        Ok(())
+    }
+    fn stamp(&self) -> TreeViewStamp {
+        TreeViewStamp {
+            pane: PaneId::Right,
+            navigation: NavigationId(5),
+            session: TreeSessionId(1),
+            revision: TreeRevision(1),
+        }
+    }
+    fn row(&self) -> TreeRowId {
+        TreeRowId(1)
+    }
+    fn resolve(&self, _: &Cancellation) -> Result<std::path::PathBuf, FsError> {
+        panic!("a capture for a cancelled drag must never resolve")
+    }
+}
+
+/// A tree folder captured for a drag that was cancelled meanwhile is retired without a
+/// reply: the cancellation already published the drag's terminal outcome (regression:
+/// "The captured drop folder is no longer current." followed it).
+#[tokio::test]
+async fn a_folder_captured_after_cancellation_retires_without_a_failure() {
+    let fixture = Harness::new();
+    let source = Arc::new(CapturedSource {
+        files: fixture.request.files.clone(),
+        dropped: Arc::default(),
+    });
+    let (sender, mut events) = mpsc::channel(128);
+    let mut tasks = JoinSet::new();
+    let mut resident_tasks = ResidentTasks::default();
+    let (_owner, mut controller) = Controller::testing(
+        None,
+        None,
+        fixture.sink.snapshots.clone(),
+        fixture.sink.capacity.clone(),
+        Outbox {
+            sender,
+            wakeup: Arc::new(|| {}),
+        },
+        &mut tasks,
+    );
+    controller
+        .attach(
+            fixture.sink.host.clone(),
+            fixture.sink.targets.clone(),
+            &mut resident_tasks,
+        )
+        .await;
+    controller
+        .prepare_captured(DragId(1), PaneId::Right, NavigationId(5), source)
+        .await;
+    let mut finished = false;
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            match events.recv().await {
+                Some(Event::DragDrop(DragDropEvent::Prepared { id: DragId(1), .. }))
+                    if !finished =>
+                {
+                    controller.cancel(DragId(1)).await;
+                    finished = true;
+                }
+                Some(Event::DragDrop(DragDropEvent::Finished {
+                    id: DragId(1),
+                    outcome: DragFinish::Cancelled,
+                })) => break,
+                _ => {}
+            }
+        }
+    })
+    .await
+    .unwrap();
+    controller
+        .complete_internal(DragId(1), Arc::new(LateFolder))
+        .await;
+    let late = tokio::time::timeout(Duration::from_millis(250), async {
+        loop {
+            if let Some(Event::DragDrop(
+                event @ (DragDropEvent::Failed { .. } | DragDropEvent::DropAccepted { .. }),
+            )) = events.recv().await
+            {
+                break event;
+            }
+        }
+    })
+    .await;
+    assert!(
+        late.is_err(),
+        "a cancelled drag published a stale result: {late:?}"
+    );
+    controller.shutdown();
+    while tasks.join_next().await.is_some() {}
+    while resident_tasks.join_next().await.is_some() {}
+}

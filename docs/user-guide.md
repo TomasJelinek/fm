@@ -96,7 +96,7 @@ streams and a kept link's own times are not copied. The option works for any num
 items. It starts as Options › General › File operations › **Preserve times and
 attributes in Copy and Move** says (on unless you turn it off). A destination that cannot
 store a time or attribute keeps the copy as it is: the job asks once whether to
-**Continue**, **Skip all this warning type** for the rest of the job, or cancel, names
+**Continue**, **Skip all warnings of this kind** for the rest of the job, or cancel, names
 each such item in its details and ends "Completed with warnings". FAT and exFAT drives
 store times more coarsely (FAT: modified time in 2-second steps, the access date only),
 which is not a warning. Where a drive records when folders are read (Windows does so on
@@ -120,7 +120,7 @@ desktop automounting does; this is not yet verified on a live mount. See
 
 Copy/Move pauses for supported Retry/Skip/Cancel decisions on I/O errors, including
 an unavailable destination or a full disk. Retry preserves the verification policy
-captured when the job started; **Skip all this error type** applies only to the same error type and
+captured when the job started; **Skip all errors of this kind** applies only to the same error type and
 phase in that job. Decide later keeps the pending decision available from Jobs. On
 Linux and Windows, a file or folder inside a copied folder that cannot be opened (for
 example one you may not read) pauses on its own: Retry opens it again, and Skip leaves
@@ -160,7 +160,7 @@ not be read or a skipped file leaves part of the work undone, are marked `~`
 (`Bytes: 1.2 GiB of ~3.4 GiB`, `~2 min`) and keep the bar, which holds short of 100%
 if the work turns out larger. Pause/Resume waits for safe backend checkpoints. The
 time estimate averages the measured byte and item rates; once the totals are known,
-Calculating...
+Calculating…
 stands in for it until a first rate is measured, and a paused job keeps it, as in
 `About 3 min (paused)`.
 The window keeps to the progress itself and has no Details button: Copy details, in its
@@ -348,22 +348,26 @@ because the password changed, the dialog asks again.
 On Linux, a **Rename** or a permanent **Delete** (Shift+Delete) that is denied asks for
 root permission through the same helper and polkit: the system's own password prompt
 appears, and once you authenticate the change is made as root. One prompt serves the
-whole job in that folder and the folders inside it. Cancelling the prompt ends the
-attempt, and the job does not ask again; the failure then offers Retry, Skip and Cancel
-as usual. A denied **Delete** to the Trash never asks, since root would delete the item
+job in that folder and the folders inside it; if the authorization expired (5 minutes
+without use, or 30 minutes in all), the prompt appears again. Cancelling the prompt ends
+the attempt, and the job does not ask again; the failure then offers Retry, Skip and Cancel
+as usual. Once you skipped an item inside a folder that a Delete removes, a later denial
+inside that folder does not ask for root permission either, since deleting the rest as root
+would delete what you chose to keep. A denied **Delete** to the Trash never asks, since root would delete the item
 instead of moving it to your Trash: use Shift+Delete. The root helper never follows a
-link, renames without replacing an existing name, and does not delete into a drive
-mounted inside the folder
+link, renames without replacing an existing name, and does not delete into a drive or
+bind mount mounted inside the folder
 ([changes with root permission](../SECURITY.md#changes-with-root-permission)). Windows
 does not offer this.
 
 Folders that you may not read offer **Retry with authorization**: a listing through
 Windows UAC or Linux polkit (`pkexec` and a desktop authentication agent) by
 `midnight-elevated-listing`, the [elevated listing helper](glossary.md#elevated-listing-helper), which the build helpers build beside the host. One
-consent covers the folder you authorized and the folders inside it for a while (see
-below). For a listing the helper lists folders only, never anything outside the folder you
-authorized, loads no plugins, and does not open or read files, change permissions or store
-passwords
+consent covers the folder you authorized and the folders inside it for up to 30 minutes
+(see below). For a listing the helper lists folders and, on Linux, opens their files
+read-only for Midnight Explorer's own reading; it never touches anything outside the folder
+you authorized, loads no plugins, reads no file itself, and does not change files or
+permissions or store passwords
 ([authorization boundary](../SECURITY.md#directory-authorization-helper)). Because it runs
 as Administrator or root, the host uses it only from beside the running `midnight-explorer`,
 and only where no other account can change it:
@@ -405,29 +409,53 @@ Copy-Item -Recurse -Force -LiteralPath _build\release\viewers, _build\release\fi
 
 A folder listed with authorization stays in the panel as it was listed. Your account
 still cannot read it, so the panel's status row says *Listed with authorization; not
-updated automatically. Subfolders and Refresh do not ask again for a while.*: changes in
-the folder are not shown, and nothing lists it again on its own (not a change in the
-folder, **Show hidden files**, a finished job or a drive list change). Sorting keeps the
-listed rows.
+updated automatically. Folders inside it open without asking again while this panel stays
+here.*: changes in the folder are not shown, and nothing lists it again on its own (not a
+change in the folder, **Show hidden files**, a finished job or a drive list change).
+Sorting keeps the listed rows. The status row's details say what the authorization covers
+and until when.
 
-One consent covers the folder and its subfolders. While the panel stays inside the folder
-you authorized, entering a subfolder at any depth that your account may not read, going
-back up to the authorized folder, or **Refresh** (Ctrl+R) lists it through the same
-authorization, without a dialog or prompt; each such listing is shown the same way. A
-folder that your account can read is listed with your own rights as usual. The
+One consent covers the folder and its subfolders, much as a `sudo` session in a terminal
+would. While the panel stays inside the folder you authorized:
+
+- entering a subfolder at any depth that your account may not read, going back up to the
+  authorized folder, or **Refresh** (Ctrl+R) lists it through the same authorization,
+  without a dialog or prompt; each such listing is shown the same way;
+- the subfolder marks of its folders (see [Folder row marks](#folder-row-marks)) are
+  checked through it too, so a folder that the authorization can read shows **+** or no
+  mark, not the red mark of a folder that cannot be read;
+- on Linux, the viewers (F3, the image, text, Markdown, source and PDF viewers and the
+  others) and the thumbnails read its files through it. The viewer plugins never get root
+  permission: Midnight Explorer has the helper open the file read-only, reads it itself
+  and gives the plugin only its content
+  ([content reads](../SECURITY.md#authorized-content-reads)). Thumbnails of such files are
+  kept in memory only, never in the thumbnail cache on disk. Files are not read this way
+  when the authorized folder is itself a link (the **Cannot open folder** message names
+  where it leads before you agree), when the file is a link, or when your account could
+  have put the file there: in a folder that belongs to you or that others may add files
+  to, or a hard link with another owner than its folder.
+
+A folder that your account can read is listed and read with your own rights as usual. The
 authorization ends when the panel leaves the authorized folder (going up above it, another
-drive, a Hot Path, a tab that shows another folder), when the application closes,
-after 5 minutes without a listing, or 30 minutes after you consented, whichever comes
-first. After that, **Refresh** lists the folder with your account's rights; while access
-is still denied, the rows stay and **Cannot open folder** offers **Retry with
-authorization** again, which asks your operating system once more. A link, junction or
-mount point inside the folder that leads somewhere else is not covered: **Cannot open
-folder** says that the folder is outside the authorized folder and offers its own retry.
-The tree view's disclosure and folder sizes do not use the authorization either.
+drive, a Hot Path, a tab that shows another folder), when the application closes, after 5
+minutes without use, or 30 minutes after you consented, whichever comes first. After that,
+**Refresh** lists the folder with your account's rights; while access is still denied, the
+rows stay and **Cannot open folder** offers **Retry with authorization** again, which asks
+your operating system once more. A link, junction or mount point inside the folder that
+leads somewhere else is not covered: **Cannot open folder** says that the folder is outside
+the authorized folder and offers its own retry; a file reached that way is not read. The
+tree view's disclosure does not use the authorization.
 
-Only folder listings are authorized. Actions on the entries (opening, viewing or copying a
-file, folder sizes) run with your account's rights and are still denied. Nothing asks for
-permission unless you choose **Retry with authorization**.
+Copying, moving, Properties, checksums, folder sizes, comparisons and editors still run
+with your account's rights and are denied (on Windows, viewers and thumbnails too). Nothing
+asks for permission unless you choose **Retry with authorization**.
+
+When **Cannot open folder** says that other accounts on this computer can change the
+installation folder, it names the folder and the command that fixes it, for example
+`chmod go-w '/home/you/.local/share/midnight-explorer'`. Run it and try again; no restart
+is needed. Folders created under a umask of `0002` are group-writable; since 0.6.7 the
+updater and **Move to my profile…** create their folders with mode 0755 (0700 for their
+private work folders) whatever the umask.
 
 ### Windows x64
 
@@ -663,13 +691,23 @@ and the [Zypper manual](https://manpages.opensuse.org/Tumbleweed/zypper/zypper.8
 
 For command-line execution, the launcher uses the first installed terminal of this
 list: the Debian/Ubuntu `x-terminal-emulator` alternative (your configured default),
-then the current desktop's Konsole, GNOME Terminal or Xfce Terminal, the other two of
-those, and `xterm` last. When the alternative points to one of these four, also
-through a Debian `.wrapper` script, that terminal is started directly with its own
-options; another configured terminal is started through the alternative with `-e`.
-Ptyxis (Fedora Workstation's default) and GNOME Console are not recognized; install
-one of the listed terminals, for example `sudo dnf install gnome-terminal` or
-`sudo zypper install xterm`.
+then the current desktop's terminals (Konsole on KDE; GNOME Terminal, then Ptyxis on
+GNOME; Xfce Terminal on Xfce), the other desktops' terminals, and `xterm` last. When
+the alternative points to one of these five, also through a Debian `.wrapper` script,
+that terminal is started directly with its own options; another configured terminal
+is started through the alternative with `-e`. Ptyxis, the default terminal of GNOME 47
+and later (Ubuntu 25.10, Fedora Workstation), is started as its own instance
+(`ptyxis -s --`), so like the others it stays the launched process until its window
+closes. GNOME Console is not recognized; install one of the listed terminals, for
+example `sudo dnf install ptyxis` or `sudo zypper install xterm`.
+
+The terminal receives only its own options and two file paths: a fixed helper script
+and a request file with the shell, the submitted command or the program to run. Both
+are kept in a private folder, `$XDG_RUNTIME_DIR/midnight-explorer/terminal`, because
+some terminals rewrite their command's arguments (Ptyxis replaces `$NAME` and `${NAME}` in them). The
+helper deletes the request as soon as it has read it. Without a usable
+`XDG_RUNTIME_DIR` (for example under `su`), the helper and its data are passed as
+arguments instead, which Ptyxis can change.
 
 To install Rust manually, use the [official rustup instructions](https://rust-lang.org/tools/install/),
 then open a new terminal or load rustup's environment with `. "$HOME/.cargo/env"`.
@@ -772,12 +810,17 @@ Midnight Explorer registers itself: at each start (not `--smoke-test` or
 (default `$HOME/.local/share`) exists and starts an existing executable, and that
 `icons/hicolor/256x256/apps/io.github.TomasJelinek.MidnightExplorer.png` there is the
 application's icon (`desktop_entry.rs` in `midnight-platform-linux`). A missing entry,
-or one of Midnight Explorer's whose `TryExec` no longer finds its executable (moved,
-deleted, or a bare name that the session's `PATH` does not hold), is written as the
-script below writes it, naming the running executable by its absolute path. An entry
-that starts an existing copy is kept, so the launcher keeps starting the copy it
-named; a system-wide entry of the same name (in `$XDG_DATA_DIRS`) is left as it is,
-and another program's file or a symbolic link at either name is never replaced.
+or one of Midnight Explorer's whose `TryExec` does not name an existing executable by
+its absolute path (moved, deleted, or a bare name, which the desktop session's `PATH`
+may not hold even when a terminal's does), is written as the script below writes it,
+naming the running executable by its absolute path. An entry that starts an existing
+copy by its path is kept, so the launcher keeps starting the copy it named. When a
+system-wide entry of the same name exists (in `$XDG_DATA_DIRS`, as the `.deb` and `.rpm`
+install it), nothing is written: that entry stays the launcher. Another program's file or
+a symbolic link at the entry's name is never replaced. A copy started from an AppImage
+names the AppImage file (`$APPIMAGE`) in its entry, not the executable inside its
+temporary mount. The icon is always rewritten when it differs (a link there is replaced,
+not followed).
 `MIDNIGHT_DESKTOP_ENTRY=0` turns registration off, for packages that install their
 own entry. The dock shows the icon for windows opened after the entry exists; the
 first start normally writes it before its window opens.
@@ -976,7 +1019,11 @@ current keys. Terms such as [panel](glossary.md#panel), [tab](glossary.md#tab) a
   masks with the panel filter's syntax (`*.txt;*.md`, `?`, `|` before exclusions,
   letter case ignored) and press Enter. The dialog starts with the last mask (`*` at
   first) and its **Include folders** choice, which is saved with the settings. Only
-  shown rows change, and marks on rows that do not match stay. In inline trees the
+  shown rows change, and marks on rows that do not match stay. A name that is not
+  valid Unicode (Linux) is matched by its readable characters, each unreadable byte
+  sequence counting as one character that only `*` or `?` matches: `*.txt` takes such a
+  `.txt` file and other masks do not (Find by name works the
+  same way; the panel filter keeps such names visible). In inline trees the
   subfolders of expanded branches take part too when Include folders is chosen.
   Keypad * inverts files, and folders as well when Include folders is chosen
   (without a keypad, Ctrl+Shift+I or Ctrl+I). The number-row + − * keys type into
@@ -1010,7 +1057,10 @@ current keys. Terms such as [panel](glossary.md#panel), [tab](glossary.md#tab) a
   after restart; explicit `--left`/`--right` arguments override that panel. Such a
   start path is saved with the next change that saves settings (a setting, a tab
   or a panel's folder), not at startup: a start that changes nothing writes no
-  settings, also not at exit. Middle-click also closes a tab, and a double-click
+  settings, also not at exit. A relative `--left`/`--right` path is resolved against the
+  working folder; started in a working folder that was deleted (or cannot be read), the
+  application still starts, with your home folder in its place, and only a relative
+  start path then fails. Middle-click also closes a tab, and a double-click
   on the empty space after the tabs opens a new one. Tabs shrink uniformly before
   revealing scroll arrows.
 - Ctrl+U: swap the complete panels while keeping their operations and active content.
@@ -1068,7 +1118,8 @@ current keys. Terms such as [panel](glossary.md#panel), [tab](glossary.md#tab) a
   longer opens leaves the panel where it was and says why. Click a highlighted path
   prefix to visit its ancestor.
   Right-click the prefix to copy it to the clipboard without navigating.
-- Arrow keys, Page Up/Down, Home/End: move the cursor.
+- Arrow keys, Page Up/Down, Home/End: move the cursor. In Detailed view Page Up/Down
+  move by the rows the panel shows.
 - Space / Insert: toggle selection and advance, clamped at the last row. Space
   also measures the focused folder's size; links inside it are not followed.
 - Ctrl+R, Ctrl+F9 or toolbar Refresh: reload the current directory.
@@ -1146,7 +1197,7 @@ current keys. Terms such as [panel](glossary.md#panel), [tab](glossary.md#tab) a
   the Updates choices (check at startup, include preview releases).
   In **Appearance**, choose a **Dark theme** and a **Light theme**. Midnight Explorer
   uses the matching choice at startup and when your operating system switches appearance.
-  The 30 dark choices default to **Dark** and the 16 light choices to **Light**.
+  The 32 dark choices default to **Dark** and the 16 light choices to **Light**.
   While Options is open, the theme you picked last, dark or light, is previewed in the
   whole application whatever the system appearance. **OK** saves both choices and shows
   the one that matches the system appearance; **Cancel** restores the previous theme.
@@ -1232,7 +1283,7 @@ current keys. Terms such as [panel](glossary.md#panel), [tab](glossary.md#tab) a
   Switching panels or locations invalidates an open context-dependent popup.
 - Custom Commands has a dedicated toolbar above the command editor whenever at
   least one command is configured. At compact window sizes, the shared toolbar's
-  **Custom commands** button opens the same commands in a popup to preserve file
+  **Custom Commands** button opens the same commands in a popup to preserve file
   browsing space. Icons may have optional text, separators group them, and
   overflow scrolls. A command's right-click menu offers **Custom Commands
   settings…**, which opens that page with the command selected.
@@ -1696,6 +1747,29 @@ read still shows its error. These junctions are hidden system entries: they appe
 only while **Show hidden files** (Ctrl+H) is on. Folder sizes measure a selected
 junction through its target and skip junctions inside a measured folder; Find skips
 them; Copy and Move keep or follow them as their **Links** choice says.
+
+### Folder row marks
+
+At the left of a folder row, in a panel that shows a folder's own rows, a small button
+says whether the folder has subfolders and opens them in place as an
+[inline folder tree](glossary.md#inline-folder-tree) (Ctrl+click opens every level):
+
+| Mark | Meaning |
+| --- | --- |
+| **›** | Not checked yet: the panel checks the visible folders in the background. Click to look now. |
+| **+** | The folder has subfolders. Click to show them below it. |
+| (none) | The folder has no subfolders. |
+| **−** | The subfolders are shown; click to hide them. |
+| **…** | The subfolders are being listed. |
+| Circular arrow | The check for subfolders failed, usually because the folder cannot be read. Its tooltip says so; click to check again and, if it can be read now, show its subfolders. A red **!** beside it gives the reason: point at it, or click it for the details. |
+
+A yellow **!** beside a folder's size is not one of these marks: it says that the size is
+incomplete or met problems (see [Folder sizes](#folder-sizes)).
+
+A refresh of the folder (a change in it, or **Refresh**) keeps every row's mark until the
+check of that row gives another answer: marks do not disappear and come back while the
+folder is listed again. Folders inside a folder listed with authorization are checked
+through the authorization.
 
 ### Watching folders and refresh
 
@@ -2300,6 +2374,61 @@ in `%LOCALAPPDATA%\Midnight Explorer`. Running the installed version's MSI again
   the shared-installation notice: only you, or only administrators, can change them.
   As with the ZIP, no Visual C++ runtime is needed from 0.6.4 on.
 
+### Linux packages
+
+From 0.6.7 each release also has three Linux packages with the same files as the
+tar.gz ([building them](release-build.md#linux-packages-deb-rpm-appimage)):
+
+- **`.deb`** (Ubuntu 24.04 and later, Linux Mint 22 and later, Debian 13):
+
+  ```sh
+  sudo apt install ./midnight-explorer-<version>-x86_64-unknown-linux-gnu.deb
+  ```
+
+- **`.rpm`** (Fedora 44 and later, openSUSE Leap 16 and Tumbleweed):
+
+  ```sh
+  sudo dnf install ./midnight-explorer-<version>-x86_64-unknown-linux-gnu.rpm
+  sudo zypper install ./midnight-explorer-<version>-x86_64-unknown-linux-gnu.rpm
+  ```
+
+  Give the file with `./` (or its full path): apt and dnf then install the file and
+  fetch the runtime libraries it needs from the distribution, including polkit's
+  `pkexec` and the HTML viewer's Chromium libraries. zypper asks to confirm the
+  unsigned package. The packages are not signed by a distribution key; check them
+  against `SHA256SUMS` ([check a download by hand](troubleshooting.md#check-a-download-by-hand)).
+
+  Both install Midnight Explorer into `/opt/midnight-explorer`, owned by root, with the
+  command `midnight-explorer`, a **Midnight Explorer** entry in the applications menu
+  and its icon. As in any root-owned installation, **Retry with authorization** works,
+  and no shared-installation notice appears. On Ubuntu 23.10 and later, the HTML
+  viewer's notice offers **Install…** for the AppArmor permission of Chromium's sandbox
+  as for the archive installed in `/opt` (the package does not install it by itself).
+  The package manager updates and removes it: a newer release's package installed the
+  same way replaces it (`sudo apt install ./<newer>.deb`, `sudo dnf upgrade
+  ./<newer>.rpm`), and `sudo apt remove midnight-explorer` or `sudo dnf remove
+  midnight-explorer` removes it, leaving your settings. The update dialog checks for new
+  versions as usual but installs none: it says to install the new version's package.
+- **AppImage** (any x86-64 glibc 2.39+ desktop with the
+  [runtime libraries](system-requirements.md#runtime-software)): one file that runs
+  without installing:
+
+  ```sh
+  chmod +x midnight-explorer-<version>-x86_64-unknown-linux-gnu.AppImage
+  ./midnight-explorer-<version>-x86_64-unknown-linux-gnu.AppImage
+  ```
+
+  It needs FUSE (`fusermount3`, the `fuse3` package; installed on desktop systems);
+  without it, add `--appimage-extract-and-run`. At its first start it adds a menu entry
+  that starts this AppImage file; after moving the file, start it once from its new
+  place. It contains the complete application with all plugins but not
+  `midnight-elevated-listing`: the AppImage runs from a temporary, user-mounted folder
+  where root permission cannot be trusted, so **Retry with authorization** is not
+  offered (the message says the authorization helper is missing; install the `.deb`
+  or `.rpm` for it). On Ubuntu 23.10 and later the HTML viewer cannot start Chromium's
+  sandbox from an AppImage either, since the AppArmor permission names a fixed path.
+  The AppImage does not update itself: download the new one from the release page.
+
 ### Shared installations
 
 A release package runs from any folder you extract it to; no script or installer is
@@ -2365,7 +2494,7 @@ Options › Editors configures F4. Ordered editor rules match the file name with
 wildcard masks or a regular expression; F4 uses the first enabled match, and the
 fallback handles other files. Each rule and the fallback use the system default
 editor or an absolute executable with literal arguments, one per row, in which
-`{file}` must occupy a complete argument; a rule can also set a working directory (by
+`{file}` must occupy a complete argument; a rule can also set a working folder (by
 default the editor's folder). Paths are never expanded through a shell. The platform
 default and launch errors are shown explicitly.
 

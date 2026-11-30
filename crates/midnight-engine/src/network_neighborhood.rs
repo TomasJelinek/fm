@@ -322,10 +322,7 @@ fn run(
             return false;
         }
         entries.push(entry);
-        if entries.len() == 1
-            || entries.len() - sent >= 128
-            || last.elapsed() >= Duration::from_millis(100)
-        {
+        if partial_due(entries.len(), sent, last.elapsed()) {
             sent = entries.len();
             last = Instant::now();
             return publish(&entries, false, None, emit);
@@ -343,6 +340,18 @@ fn run(
         publish(&entries, true, result.err(), emit);
     }
     Ok(())
+}
+
+/// Whether a listing that has `rows` rows, `sent` of them already published, publishes
+/// a partial view now. Each partial publication copies, sorts and indexes every row, so
+/// they are spaced geometrically: the first row at once, then when the rows doubled (at
+/// least 128 more), or after 100 ms when they grew by a quarter (at least one more). All
+/// partial publications together then cost a few times the final one, not O(n²).
+fn partial_due(rows: usize, sent: usize, elapsed: Duration) -> bool {
+    let grown = rows - sent;
+    sent == 0
+        || grown >= sent.max(128)
+        || (elapsed >= Duration::from_millis(100) && grown >= (sent / 4).max(1))
 }
 
 fn finish_activation(

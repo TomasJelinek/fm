@@ -4,7 +4,9 @@ Extract the archive with tar, then run ./midnight-explorer in a graphical deskto
 session. Keep the viewers, filesystems and thumbnailers folders beside
 midnight-explorer. The thumbnailers
 folder includes both image/video helpers and their required runtime and notices.
-Prefer a folder that only you (or root) can change. If other accounts can write
+Prefer a folder that only you (or root) can change; if Retry with authorization says
+that other accounts can change the installation folder, run the chmod go-w command that
+the message names. If other accounts can write
 to the extracted folder (group/other-writable modes, or a Windows drive mounted with
 permissive drvfs modes), the application still works and says so once: "Secure
 this folder" removes the group and other write permissions from the files you own,
@@ -59,12 +61,16 @@ entry, io.github.TomasJelinek.MidnightExplorer.desktop, naming this executable b
 full path, and that the icon theme there has its icon. The dock, the application grid
 and window switchers then show the Midnight Explorer icon (a window that was already
 open when the entry was first written may need the next start). An entry that still
-starts an existing copy is kept, a system-wide entry of that name is left as it is,
+starts an existing copy by its full path is kept (one that names the program without
+a folder is rewritten), a system-wide entry of that name is left as it is,
 and another program's file of that name is never replaced. MIDNIGHT_DESKTOP_ENTRY=0
 turns this off. After moving or deleting the copy that the launcher starts, start
 the copy you keep once.
 
-Optional per-user desktop installation from the extracted folder:
+Optional per-user desktop installation from the extracted folder (umask 022 keeps
+the new folders writable by you only; with a umask of 0002 they would be group-writable,
+and plugins and Retry with authorization are then refused):
+  umask 022
   install -Dm755 midnight-explorer "$HOME/.local/bin/midnight-explorer"
   mkdir -p "$HOME/.local/bin/viewers" "$HOME/.local/bin/filesystems" "$HOME/.local/bin/thumbnailers"
   cp -R viewers/. "$HOME/.local/bin/viewers/"
@@ -94,7 +100,14 @@ Then run /opt/midnight-explorer/midnight-explorer once for the desktop launcher.
 of the script (this moves the sandbox permission to this installation):
   sudo /opt/midnight-explorer/install-html-viewer-apparmor.sh
 
-Settings: $XDG_CONFIG_HOME/midnight-explorer/preferences.json, normally
+Packages: the release also has a .deb (Ubuntu, Mint, Debian), an .rpm (Fedora,
+openSUSE) and an AppImage with these files. The .deb and .rpm install them into
+/opt/midnight-explorer with the runtime packages, the midnight-explorer command and a
+menu entry (sudo apt install ./FILE.deb, sudo dnf install ./FILE.rpm); the package
+manager updates and removes that copy. The AppImage runs without installing but
+offers no Retry with authorization.
+
+Settings:$XDG_CONFIG_HOME/midnight-explorer/preferences.json, normally
 $HOME/.config/midnight-explorer/preferences.json.
 
 Check for updates (toolbar and About) asks GitHub for a newer release, at startup

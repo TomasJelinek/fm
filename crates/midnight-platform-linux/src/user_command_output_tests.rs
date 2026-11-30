@@ -310,8 +310,9 @@ fn console_window_runs_the_launcher_with_the_literal_argv_in_the_terminal() {
         ("/usr/bin/xterm", &["-e"][..]),
         ("/usr/bin/gnome-terminal", &["--wait", "--"][..]),
         ("/usr/bin/konsole", &["--nofork", "-e"][..]),
+        ("/usr/bin/ptyxis", &["-s", "--"][..]),
     ] {
-        let command = console_command_with(
+        let launch = console_command_with(
             Path::new(terminal),
             &launcher,
             program,
@@ -319,8 +320,20 @@ fn console_window_runs_the_launcher_with_the_literal_argv_in_the_terminal() {
             Path::new("/tmp"),
         )
         .unwrap();
+        // The form without a private runtime folder: the wrapper's data as arguments.
+        let command = launch.inline_command();
         assert_eq!(command.get_program(), terminal);
         let mut expected: Vec<OsString> = options.iter().map(OsString::from).collect();
+        expected.extend(
+            [
+                "/bin/sh",
+                "-c",
+                crate::desktop::terminal_request::WRAPPER,
+                "midnight-terminal",
+                "run",
+            ]
+            .map(OsString::from),
+        );
         expected.push("/opt/midnight/me".into());
         expected.push("--run-and-wait".into());
         expected.push("/usr/bin/git".into());

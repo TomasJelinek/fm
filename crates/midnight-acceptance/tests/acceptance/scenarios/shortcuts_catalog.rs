@@ -989,7 +989,7 @@ fn probe_for(id: &str, paths: &Paths) -> Option<Probe> {
             let wanted = match id {
                 "files.rename" => ("Rename", false),
                 "files.create-file" => ("New empty file", false),
-                "files.create-directory" => ("Create directory", false),
+                "files.create-directory" => ("Create folder", false),
                 "files.trash" => ("Move to Trash", false),
                 _ => ("Permanently delete", true),
             };

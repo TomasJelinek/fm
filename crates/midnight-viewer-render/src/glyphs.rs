@@ -479,6 +479,20 @@ impl GlyphPainter {
                         None => coverage == Coverage::Selected,
                     };
                     let brush = if inside { selected_brush } else { run_brush };
+                    // A run's glyphs come in visual order, left to right: once one lies
+                    // twice its reach past the right edge, a later one would have to sit
+                    // a whole reach to its left to be drawn. An unwrapped row of 8000
+                    // characters paints the few hundred in view, not all of them.
+                    if culled
+                        && match precise_bounds {
+                            Some(bounds) => {
+                                f64::from(glyph.x) - 2.0 * f64::from(reach[0]) > bounds[2]
+                            }
+                            None => glyph.x - 2.0 * reach[0] > right,
+                        }
+                    {
+                        break;
+                    }
                     if culled
                         && match precise_bounds {
                             Some(bounds) => {

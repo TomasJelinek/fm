@@ -271,3 +271,44 @@ fn find_footers_show_whole_evenly_spaced_actions_and_move_the_rest_into_more() {
     assert_eq!(chosen.borrow().as_slice(), [expected], "Enter runs {first}");
     window.hide().unwrap();
 }
+
+/// The lines under the results (the progress, and the folder being searched) are as tall
+/// as a line of their small font needs at every font size, measured as the window's
+/// status probe measures it rather than assumed to be the font size and 4 px (wave 3 of
+/// the layout review: fonts such as Adwaita Sans have taller lines).
+#[test]
+fn find_status_lines_hold_a_measured_line_of_their_text() {
+    let windows = Rc::new(RefCell::new(Vec::new()));
+    slint::platform::set_platform(Box::new(modeless::Windows(windows.clone()))).unwrap();
+    let window = FindWindow::new().unwrap();
+    window.set_running(true);
+    window.set_progress("Searching: 1,204 folders, 18 errors".into());
+    window.show().unwrap();
+    let native = windows.borrow()[0].clone();
+    let mut findings = Vec::new();
+    for (density, font) in [(0, 12), (0, 24), (0, 32), (1, 15), (1, 32)] {
+        window.invoke_apply_preferences(
+            PreferenceTheme::Dark.index(),
+            density,
+            "".into(),
+            font,
+            font,
+        );
+        modeless::layout(&native, 780, 560);
+        let root = ItemRc::new_root(WindowInner::from_pub(native.window()).component());
+        let caption = "Searching: 1,204 folders, 18 errors";
+        let Some(text) = text_item(root.clone(), caption) else {
+            findings.push(format!(
+                "density {density}, font {font}: the progress is not shown"
+            ));
+            continue;
+        };
+        let (drawn, needed) = heights(&native, &text);
+        if drawn + 0.5 < needed {
+            findings.push(format!(
+                "density {density}, font {font}: the progress is {drawn}px tall, its line needs {needed}px"
+            ));
+        }
+    }
+    assert!(findings.is_empty(), "{findings:#?}");
+}

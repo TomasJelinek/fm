@@ -188,7 +188,16 @@ pub(crate) struct Index {
     cursor: Option<Cursor>,
     target: Option<Target>,
     ready: bool,
-    active: bool,
+    /// The running preparation. A cancelled one may still wait for its read;
+    /// a new Prepare replaces it instead of failing, as work admission does.
+    active: Option<Active>,
+    /// Identifies each started preparation, so that a replaced one's lease
+    /// cannot end its successor.
+    next_lease: u64,
+}
+struct Active {
+    lease: u64,
+    context: Context,
 }
 // Includes a conservative allowance for every sparse BTreeMap node and the
 // bounded display name, recovery records/raw tail, and the backward suffix's
@@ -217,11 +226,19 @@ impl Index {
 
 struct Lease {
     session: Arc<Session>,
+    id: u64,
     _work: Box<dyn FnOnce() + Send>,
 }
 impl Drop for Lease {
     fn drop(&mut self) {
-        lock(&self.session.preparation).active = false;
+        let mut index = lock(&self.session.preparation);
+        if index
+            .active
+            .as_ref()
+            .is_some_and(|active| active.lease == self.id)
+        {
+            index.active = None;
+        }
     }
 }
 
@@ -287,13 +304,30 @@ pub(crate) fn start(
         return;
     };
     let key = Key::new(session.revision, &request.viewport);
-    let (cursor, target) = {
+    // Outside the index lock: polling cancellation may call the host.
+    let holder = lock(&session.preparation)
+        .active
+        .as_ref()
+        .map(|active| (active.lease, active.context.clone()));
+    let cancelled = holder
+        .filter(|(_, holder)| holder.is_cancelled())
+        .map(|(lease, _)| lease);
+    let (cursor, target, id) = {
         let mut index = lock(&session.preparation);
-        if index.active {
+        if index
+            .active
+            .as_ref()
+            .is_some_and(|active| Some(active.lease) != cancelled)
+        {
             let _ = context.fail(abi::QUEUE_FULL, "Syntax preparation is already active");
             return;
         }
-        index.active = true;
+        let id = index.next_lease;
+        index.next_lease += 1;
+        index.active = Some(Active {
+            lease: id,
+            context: context.clone(),
+        });
         let continuing = index.key == Some(key);
         if !continuing {
             index.target = None;
@@ -309,10 +343,11 @@ pub(crate) fn start(
                     || (initial.offset <= cursor.offset && cursor.offset <= lower)
             })
             .unwrap_or_else(|| Cursor::new(initial));
-        (cursor, target)
+        (cursor, target, id)
     };
     let lease = Lease {
         session: session.clone(),
+        id,
         _work: work,
     };
     let mut scan = Scan {
@@ -653,6 +688,8 @@ fn consume(context: Context, mut scan: Scan, raw: Vec<u8>) {
     let mut at = 0;
     let mut checkpoints = Batch::new();
     let mut extend = false;
+    // The range of the last turn that consumed nothing; it is retried once, extended.
+    let mut stalled = None;
     loop {
         if scan.stopped(&context) {
             return;
@@ -756,6 +793,15 @@ fn consume(context: Context, mut scan: Scan, raw: Vec<u8>) {
                 continue;
             }
             if end < decoded.text.len() {
+                // Every lexer consumes a line that ends in a line break, and its
+                // ambiguous suffix is shorter than the lookahead after the visible
+                // text. A retry of the same range cannot progress, so a lexer that
+                // breaks that contract fails the turn rather than spinning forever.
+                if stalled == Some((at, end)) {
+                    let _ = context.fail(abi::INVALID, "Syntax lexer made no progress");
+                    return;
+                }
+                stalled = Some((at, end));
                 extend = true;
                 continue;
             }

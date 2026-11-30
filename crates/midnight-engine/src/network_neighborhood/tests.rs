@@ -610,3 +610,33 @@ async fn a_published_listing_lets_go_of_the_panes_last_archive() {
         .recv_timeout(Duration::from_secs(5))
         .expect("the archive's session ended");
 }
+
+/// Partial publications of a large listing are spaced geometrically: together they copy
+/// a few times the final row count, not O(n²/128) rows (regression: every 128 rows or
+/// 100 ms published a full copy). A slow listing still shows new rows as they arrive.
+#[test]
+fn partial_listings_are_spaced_geometrically() {
+    const ROWS: usize = 20_000;
+    let publish = |elapsed: Duration| {
+        let (mut sent, mut publications, mut copied) = (0, 0, 0);
+        for rows in 1..=ROWS {
+            if partial_due(rows, sent, elapsed) {
+                sent = rows;
+                publications += 1;
+                copied += rows;
+            }
+        }
+        (publications, copied)
+    };
+    let (publications, copied) = publish(Duration::ZERO);
+    assert!(publications <= 10, "{publications} partial publications");
+    assert!(copied <= 2 * ROWS, "{copied} rows copied");
+    // A provider that lists slowly (every row after 100 ms or more).
+    let (publications, copied) = publish(Duration::from_millis(100));
+    assert!(publications <= 50, "{publications} partial publications");
+    assert!(copied <= 5 * ROWS, "{copied} rows copied");
+    for rows in 1..=4 {
+        assert!(partial_due(rows, rows - 1, Duration::from_millis(100)));
+    }
+    assert!(!partial_due(129, 128, Duration::from_millis(99)));
+}

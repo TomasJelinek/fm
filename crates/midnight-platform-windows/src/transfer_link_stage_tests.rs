@@ -321,6 +321,13 @@ fn relative_targets_resolve_name_by_name_and_never_above_the_drive() {
     assert_eq!(text(r".\y\..\z").as_deref(), Some(r"D:\dest\sub\z"));
     assert_eq!(text("../a/b").as_deref(), Some(r"D:\dest\a\b"));
     assert_eq!(text(r"..\..\..\x"), None);
+    // Rooted text is resolved by Windows from the drive root, and `C:x` or `x:stream` names
+    // a drive or a stream: neither is relative to the folder, so neither becomes a junction
+    // below it.
+    assert_eq!(text(r"\Windows"), None);
+    assert_eq!(text("/Windows"), None);
+    assert_eq!(text("C:x"), None);
+    assert_eq!(text(r"x\y:stream"), None);
     assert_eq!(
         resolve_relative(Path::new(r"\\server\share"), &wide("x")),
         None
@@ -343,4 +350,56 @@ fn a_symbolic_link_is_created_with_its_win32_target() {
     );
     assert_eq!(target(r"..\x", 1).unwrap(), r"..\x");
     assert!(target(r"\Device\x", 0).is_err());
+}
+
+/// A symbolic link the stage created but could not hold is removed through the folder
+/// handle, only while its name still holds a symbolic link of the created kind: a file, a
+/// junction, a link of the other kind and a missing name stay as they are.
+#[test]
+fn an_unheld_link_is_removed_only_while_it_is_the_created_kind_of_symbolic_link() {
+    let (symlink, mount) = (
+        super::super::source_links::SYMLINK,
+        super::super::source_links::MOUNT_POINT,
+    );
+    let (reparse, folder) = (FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_DIRECTORY);
+    assert!(created_symbolic_link(Native::new(reparse, symlink), false));
+    assert!(created_symbolic_link(
+        Native::new(reparse | folder, symlink),
+        true
+    ));
+    assert!(!created_symbolic_link(
+        Native::new(reparse | folder, symlink),
+        false
+    ));
+    assert!(!created_symbolic_link(Native::new(reparse, symlink), true));
+    assert!(!created_symbolic_link(
+        Native::new(reparse | folder, mount),
+        true
+    ));
+    assert!(!created_symbolic_link(Native::new(0x20, symlink), false));
+    assert!(!created_symbolic_link(Native::new(folder, 0), true));
+
+    let temp = build_temp("unheld-link-");
+    let parent = native::open_parent(temp.path()).unwrap();
+    let file = temp.path().join("file");
+    fs::write(&file, b"kept").unwrap();
+    let target = temp.path().join("target");
+    fs::create_dir(&target).unwrap();
+    let junction = temp.path().join("junction");
+    fs::create_dir(&junction).unwrap();
+    create_junction(&junction, &target).unwrap();
+    for (name, directory) in [("file", false), ("junction", true), ("missing", false)] {
+        assert!(remove_unheld_link(&parent, OsStr::new(name), directory).is_err());
+    }
+    assert_eq!(fs::read(&file).unwrap(), b"kept");
+    assert!(fs::symlink_metadata(&junction).unwrap().is_symlink());
+    let link = temp.path().join("link");
+    if std::os::windows::fs::symlink_file(&file, &link).is_ok() {
+        assert!(remove_unheld_link(&parent, OsStr::new("link"), true).is_err());
+        remove_unheld_link(&parent, OsStr::new("link"), false).unwrap();
+        assert!(fs::symlink_metadata(&link).is_err());
+        assert_eq!(fs::read(&file).unwrap(), b"kept");
+    } else {
+        eprintln!("file symbolic links need Developer Mode here; refusals stay covered");
+    }
 }

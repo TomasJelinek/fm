@@ -51,10 +51,10 @@ impl SourceMap {
             if shaped.len() > MAX_TEXT_BYTES {
                 return Err(LayoutError::LimitExceeded);
             }
+            // Each replacement takes at least one shaped byte, so the budget above bounds
+            // them too: a page of short tab-separated cells, which the engine's page budget
+            // admits with a tab counted at four bytes, holds more than 16,384 tabs.
             if changed {
-                if replacements.len() == 16384 {
-                    return Err(LayoutError::LimitExceeded);
-                }
                 replacements.push(Replacement {
                     source: index..index + grapheme.len(),
                     shaped: start..shaped.len(),

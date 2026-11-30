@@ -425,6 +425,9 @@ impl TransferMoveFinalizer for RefusingFinalizer {
         }
         self.inner.finalize(cancel)
     }
+    fn take_removal_confirmation(&mut self) -> Option<Box<dyn TransferDurabilityConfirmation>> {
+        self.inner.take_removal_confirmation()
+    }
 }
 
 /// Runs once, inside the first source capture, before the platform's own capture.

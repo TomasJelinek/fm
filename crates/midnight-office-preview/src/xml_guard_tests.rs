@@ -178,3 +178,38 @@ fn qualified_internal_slashes_are_rejected_without_treating_them_as_delimiters()
         assert_eq!(guard.position, 0);
     }
 }
+
+/// `<!-->` and `<!--->` do not end a comment for quick-xml, which needs `<!---->` at least:
+/// the guard keeps them open too, so the tokens after them never grow the parser's event
+/// buffer past one bounded token.
+#[test]
+fn a_comment_end_overlapping_its_start_cannot_grow_parser_event_buffer() {
+    for opening in ["<!-->", "<!--->"] {
+        for chunk in [1, 3, 8192] {
+            let input = format!("<r>{opening}{}", "x<a>".repeat(TOKEN));
+            let mut parser = Xml::new(Short {
+                input: Cursor::new(input),
+                chunk,
+            });
+            assert!(matches!(parser.next(), Ok(Token::Start(element)) if element.name == "r"));
+            let mut steps = 0;
+            while parser.next().is_ok() {
+                steps += 1;
+                assert!(steps < 16, "the open comment was not refused");
+            }
+            assert_eq!(
+                parser.buffer.capacity(),
+                TOKEN,
+                "parser event storage grew after {opening}"
+            );
+        }
+    }
+    for comment in ["<!---->", "<!-- a -->", "<!--a-->"] {
+        let mut parser = Xml::new(Cursor::new(format!("<r>{comment}<a/></r>")));
+        assert!(matches!(parser.next(), Ok(Token::Start(element)) if element.name == "r"));
+        assert!(
+            matches!(parser.next(), Ok(Token::Start(element)) if element.name == "a"),
+            "{comment}"
+        );
+    }
+}

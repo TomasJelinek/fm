@@ -6,8 +6,19 @@ use std::{cell::RefCell, rc::Rc};
 
 #[test]
 fn network_credentials_are_masked_and_cleared_after_submission() {
+    // Compact, the fields are named by placeholders.
+    sign_in_and_cancel(320, 200);
+}
+
+#[test]
+fn labelled_network_fields_keep_their_tab_order() {
+    // Larger, labels above the fields name them.
+    sign_in_and_cancel(640, 480);
+}
+
+fn sign_in_and_cancel(width: usize, height: usize) {
     let mut ui = ui::TestUi::new();
-    ui.set_size(320, 200);
+    ui.set_size(width, height);
     let dialog = ui.window.global::<NetworkSignIn>();
     let sent = Rc::new(RefCell::new(Vec::new()));
     let record = sent.clone();

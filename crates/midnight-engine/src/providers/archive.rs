@@ -469,6 +469,52 @@ impl CapturedArchive {
         }
         Ok(())
     }
+
+    /// One listing of `directory`, validated and cached as a whole before any row is
+    /// emitted. With `folders_only`, rows other than folders are not emitted.
+    fn list_rows(
+        &self,
+        directory: &NodeToken,
+        cancel: &Cancellation,
+        folders_only: bool,
+        emit: &mut dyn FnMut(ProviderEntry) -> bool,
+    ) -> Result<(), ProviderError> {
+        check(self.mount.as_ref(), cancel)?;
+        let (id, record) = self.record(directory)?;
+        if record.kind != EntryKind::Directory {
+            return Err(ProviderError::Unsupported);
+        }
+        // Probes, tree collapse and re-requests cancel routinely; the host ends a
+        // cancelled listing between pages and keeps the shared mount (archive_shared.rs).
+        let rows = self
+            .mount
+            .list(id, cancel)
+            .map_err(|error| map_error(error, cancel))?;
+        check(self.mount.as_ref(), cancel)?;
+        self.validate_rows(id, &rows, cancel)?;
+        self.cache(&rows)?;
+        for node in &rows {
+            super::registry::check_cancel(cancel)?;
+            if folders_only && !matches!(node.kind, EntryKind::Directory | EntryKind::DirectoryLink)
+            {
+                continue;
+            }
+            if !emit(ProviderEntry {
+                token: token(self.mount.id(), node.id.entry)?,
+                raw_name: node.raw_name.clone(),
+                display_name: node.display_name.clone(),
+                kind: node.kind,
+                metadata: EntryMetadata {
+                    size: node.size,
+                    ..EntryMetadata::default()
+                },
+            }) {
+                return Ok(());
+            }
+        }
+        check(self.mount.as_ref(), cancel)?;
+        self.install(rows)
+    }
 }
 
 impl MountedFilesystem for CapturedArchive {
@@ -513,37 +559,18 @@ impl MountedFilesystem for CapturedArchive {
         cancel: &Cancellation,
         emit: &mut dyn FnMut(ProviderEntry) -> bool,
     ) -> Result<(), ProviderError> {
-        check(self.mount.as_ref(), cancel)?;
-        let (id, record) = self.record(directory)?;
-        if record.kind != EntryKind::Directory {
-            return Err(ProviderError::Unsupported);
-        }
-        // Probes, tree collapse and re-requests cancel routinely; the host ends a
-        // cancelled listing between pages and keeps the shared mount (archive_shared.rs).
-        let rows = self
-            .mount
-            .list(id, cancel)
-            .map_err(|error| map_error(error, cancel))?;
-        check(self.mount.as_ref(), cancel)?;
-        self.validate_rows(id, &rows, cancel)?;
-        self.cache(&rows)?;
-        for node in &rows {
-            super::registry::check_cancel(cancel)?;
-            if !emit(ProviderEntry {
-                token: token(self.mount.id(), node.id.entry)?,
-                raw_name: node.raw_name.clone(),
-                display_name: node.display_name.clone(),
-                kind: node.kind,
-                metadata: EntryMetadata {
-                    size: node.size,
-                    ..EntryMetadata::default()
-                },
-            }) {
-                return Ok(());
-            }
-        }
-        check(self.mount.as_ref(), cancel)?;
-        self.install(rows)
+        self.list_rows(directory, cancel, false, emit)
+    }
+
+    /// Every row is still validated and cached; only folders reach `emit`, so a
+    /// folder of files charges no listing or presence-probe ledger for them.
+    fn list_folders(
+        &self,
+        directory: &NodeToken,
+        cancel: &Cancellation,
+        emit: &mut dyn FnMut(ProviderEntry) -> bool,
+    ) -> Result<(), ProviderError> {
+        self.list_rows(directory, cancel, true, emit)
     }
 
     fn parent(

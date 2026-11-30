@@ -7,7 +7,7 @@
 //! every refresh, repainting unchanged windows. Loaded images compare by pixel
 //! buffer identity, which is cheap and stays exact here.
 use crate::{
-    ActionIcons, BookmarkRow, DetailRow, LocationRow, NavigationChoiceRow, OperationRow,
+    ActionIcons, BookmarkRow, DetailRow, FileRow, LocationRow, NavigationChoiceRow, OperationRow,
     PathPartRow, TabRow,
 };
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
@@ -72,6 +72,7 @@ macro_rules! same_with_images {
     };
 }
 
+same_with_images!(FileRow: icon);
 same_with_images!(NavigationChoiceRow: icon);
 same_with_images!(LocationRow: icon);
 same_with_images!(OperationRow: icon);

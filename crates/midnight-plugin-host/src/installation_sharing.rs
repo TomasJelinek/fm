@@ -251,7 +251,7 @@ pub fn copy_installation(
     let parent = destination
         .parent()
         .ok_or_else(|| failed("The destination has no parent folder".into()))?;
-    fs::create_dir_all(parent)?;
+    create_private_folders(parent)?;
     let canonical_source = source.canonicalize()?;
     let canonical_parent = parent.canonicalize()?;
     let canonical_destination = canonical_parent.join(name);
@@ -298,6 +298,39 @@ pub fn copy_installation(
         files,
         bytes,
     })
+}
+
+/// Create `folder` and the folders above it that are missing, as `fs::create_dir_all` does,
+/// but on Unix with mode 0755 whatever the umask: with a umask such as 0002 the new
+/// `~/.local/share/midnight-explorer` would be writable by the user's group, and the copy
+/// below it would be refused as an installation that other accounts can change.
+fn create_private_folders(folder: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        let mut missing = Vec::new();
+        let mut current = Some(folder);
+        while let Some(path) = current {
+            match fs::symlink_metadata(path) {
+                Ok(_) => break,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => missing.push(path),
+                Err(error) => return Err(error),
+            }
+            current = path.parent();
+        }
+        for path in missing.into_iter().rev() {
+            match fs::DirBuilder::new().mode(0o755).create(path) {
+                Ok(()) => fs::set_permissions(path, fs::Permissions::from_mode(0o755))?,
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        fs::create_dir_all(folder)
+    }
 }
 
 /// Rename the verified staging copy into place, moving an existing destination aside first

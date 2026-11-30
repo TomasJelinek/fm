@@ -135,6 +135,7 @@ const EXT4_MAGIC: u64 = 0xef53;
 const TMPFS_MAGIC: u64 = 0x0102_1994;
 const BTRFS_MAGIC: u64 = 0x9123_683e;
 const XFS_MAGIC: u64 = 0x5846_5342;
+const F2FS_MAGIC: u64 = 0xf2f5_2010;
 /// Directory flags (FS_IOC_GETFLAGS) under which names are not compared byte for byte:
 /// case folding (FS_CASEFOLD_FL, which rustix keeps although IFlags has no named bit)
 /// and encryption (FS_ENCRYPT_FL: without the key, names are encoded).
@@ -143,7 +144,8 @@ const NON_BYTE_LOOKUP_FLAGS: u32 = 0x4000_0000 | 0x0000_0800;
 /// Whether names in a directory of `filesystem` with `flags` compare byte for byte, as
 /// the namespace geometry that lets transfers run side by side requires; anything else
 /// (or an unknown answer) is Unknown, which makes transfers exclude each other.
-/// - ext4 and tmpfs fold case or encrypt per directory (`NON_BYTE_LOOKUP_FLAGS`).
+/// - ext4, F2FS and tmpfs fold case or encrypt per directory (`NON_BYTE_LOOKUP_FLAGS`;
+///   F2FS reports its casefold and encryption flags through the same FS_IOC_GETFLAGS bits).
 /// - Btrfs never folds case; it reports encryption the same way.
 /// - XFS is decided by `qualified_xfs_lookup`, since a whole volume can fold ASCII case.
 /// - Overlayfs stays Unknown: an object's identity changes when a lower file is copied up,
@@ -154,7 +156,7 @@ const NON_BYTE_LOOKUP_FLAGS: u32 = 0x4000_0000 | 0x0000_0800;
 /// Missing ioctl support is Unknown too, even on kernels predating these modes.
 fn qualified_lookup(filesystem: u64, flags: Option<u32>) -> bool {
     match filesystem {
-        EXT4_MAGIC | TMPFS_MAGIC | BTRFS_MAGIC => {
+        EXT4_MAGIC | TMPFS_MAGIC | BTRFS_MAGIC | F2FS_MAGIC => {
             flags.is_some_and(|flags| flags & NON_BYTE_LOOKUP_FLAGS == 0)
         }
         _ => false,
@@ -268,7 +270,7 @@ fn walk_ancestry(
         .f_type as u64;
     let flags = if matches!(
         filesystem,
-        EXT4_MAGIC | TMPFS_MAGIC | BTRFS_MAGIC | XFS_MAGIC
+        EXT4_MAGIC | TMPFS_MAGIC | BTRFS_MAGIC | XFS_MAGIC | F2FS_MAGIC
     ) {
         rustix::fs::ioctl_getflags(file)
             .ok()

@@ -1,7 +1,7 @@
 //! Extracting a verified release archive into a staging folder, and checking the
 //! staged copy against its own `BUILD-INFO.json`.
 use crate::{
-    platform,
+    INSTALLED_FOLDER, platform,
     release::Platform,
     trust::{decode_hex, sha256_file},
 };
@@ -218,7 +218,7 @@ fn write_file(
 ) -> Result<(), StageError> {
     let path = destination.join(relative);
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(disk)?;
+        platform::create_folders(parent, INSTALLED_FOLDER).map_err(disk)?;
     }
     // A name that appears twice is refused rather than overwritten.
     let mut file = OpenOptions::new()
@@ -253,7 +253,10 @@ pub fn extract(
     root: &str,
     destination: &Path,
 ) -> Result<(), StageError> {
-    fs::create_dir(destination).map_err(disk)?;
+    if fs::symlink_metadata(destination).is_ok() {
+        return Err(disk(io::Error::from(io::ErrorKind::AlreadyExists)));
+    }
+    platform::create_folders(destination, INSTALLED_FOLDER).map_err(disk)?;
     let mut budget = Budget {
         entries: 0,
         bytes: 0,
@@ -287,7 +290,8 @@ fn extract_zip(
             continue;
         };
         if entry.is_dir() {
-            fs::create_dir_all(destination.join(&relative)).map_err(disk)?;
+            platform::create_folders(&destination.join(&relative), INSTALLED_FOLDER)
+                .map_err(disk)?;
             continue;
         }
         let executable = entry.unix_mode().is_some_and(|mode| mode & 0o111 != 0);
@@ -320,7 +324,8 @@ fn extract_tar_gz(
             continue;
         };
         if kind.is_dir() {
-            fs::create_dir_all(destination.join(&relative)).map_err(disk)?;
+            platform::create_folders(&destination.join(&relative), INSTALLED_FOLDER)
+                .map_err(disk)?;
             continue;
         }
         let executable = entry.header().mode().is_ok_and(|mode| mode & 0o111 != 0);

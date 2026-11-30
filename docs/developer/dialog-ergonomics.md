@@ -69,7 +69,7 @@ measurement.
   focused Cancel and the header close button retain their cancel behavior. Tab and
   Shift+Tab reach the header close button too, which Enter or Space presses.
   Escape also cancels. An empty named destination remains invalid; opening or
-  focusing a dialog never submits it. Enter with an empty name (Create dir, New file,
+  focusing a dialog never submits it. Enter with an empty name (Create folder, New file,
   Rename, Copy, Move) keeps the dialog open, moves the keyboard to the name field and
   says "Type the <field label> first." under it, as the field's accessible description
   too, until a name is typed. The FocusScopes that only route keys (Escape, a
@@ -152,7 +152,8 @@ measurement.
   Find results, lists and checksum rows keep `PathText` (start, "...", last component).
   The dialog asks for its content's height in the regular layout (padding,
   header, gaps, the summary measured at the regular width, and the actions), between
-  180 and 640 px, so it shows no empty band, and it turns compact only when the window
+  180 px and the larger of 640 px and 16 text lines (`Theme.text-line`, so a font whose
+  line is taller than about 1.2 em still fits), so it shows no empty band, and it turns compact only when the window
   cannot give it that height. The primary button keeps its caption's 12 px padding in
   either layout, and in the compact layout the actions keep 16 px from the right edge,
   clear of the resize grip. Focus starts on the primary action as before; Enter
@@ -293,11 +294,12 @@ measurement.
   focused/selected color derivation and contrast adjustment remain in force.
   Its footer stays fixed and the palette scrolls above it. A short picker keeps
   at least one whole row of sample colors visible: it first narrows its gaps
-  from 8 px to 4 px and drops the divider, and below 240 px it also reduces its
-  padding, spacing and title size. Known limit: at 320 × 200 with touch density
-  and a 32 px font, the title, the two stacked footer rows and one 46 px sample
-  row need 9 px more than the window has, so the palette shows a 37 px viewport
-  and must be scrolled.
+  from 8 px to 4 px and drops the divider, then to 2 px when 4 px gaps still leave no
+  whole row, and below 240 px it also reduces its padding, spacing and title size.
+  Known limit: at 320 × 200 with touch density and a 32 px font (and with desktop
+  density at 32 px for fonts whose line is taller, such as Adwaita Sans), the title,
+  the two stacked footer rows and one sample row need more than the window has, so
+  the palette shows a shorter viewport and must be scrolled.
 - File-valued settings have Browse actions. Choosing a file does not execute it;
   cancellation does not overwrite the draft. Native paths stay lossless through
   the backend and late results cannot overwrite a newer form or another item.
@@ -317,7 +319,7 @@ operations and copy actions (Copy details,
   there is no shell splitting or interpretation.
 - Custom Commands is reworked from Salamander's User Menu implementation:
   command list plus selected command form, executable/command, arguments,
-  initial directory, icon and insertion helpers. Advanced shell options are
+  working folder, icon and insertion helpers. Advanced shell options are
   disclosed separately. Drag reordering and the existing backend validation,
   confirmation and execution boundaries are retained.
 - Attributes, times and case share a readable form, useful icons and compact
@@ -521,6 +523,17 @@ implementations with that behaviour:
   offsets (Make File List inserts variables at the caret) or the theme's selection
   colours, which the stock `LineEdit` does not let a host set (contrast in Light).
 
+**Field borders.** A themed field (`ThemedLineEdit`, and the command line, which is not
+the common edit) rests with a 1 px border and shows the keyboard with a 2 px border in
+the theme's `active-frame`; the field keeps its geometry, so no text moves when the
+focus does. On a dialog surface or a pane the resting border is `frame`. A field drawn
+straight on the window background has no fill that tells it apart, so it rests with
+`input-border`, which reaches 3:1 against the window in every theme: the main window's
+command line, and the command output window's Command line and Find in output
+(`ThemedLineEdit`'s `rest-border`). The command line draws its focus frame over the
+shell, history and Run controls inside it, so the frame stays whole. Rule and values:
+[field borders](../theme-provenance.md#field-borders).
+
 Recent entries open from the line itself (`HistoryList`, Down or Alt+Down), never from
 a picker beside it: Panel filter's expression and Make File List's line template. The
 `common_edits` test scans every `.slint` file of the application, the viewer and the
@@ -619,7 +632,10 @@ pickers, Output, the destination row, the preview and the footer's Cancel end at
 same right edge, as far from the dialog's edge as the column starts from the left
 (16 px, 20 px with touch density); the form's scroll bar lies in that right margin,
 left of the resize edge, instead of taking a column from the fields. Fields and pickers
-share one height (the control height, at least the font size and 12 px). Presets and
+share one height (the control height: at least the font size and 12 px, and never less
+than one measured text line, `Theme.text-line`, which a hidden `ThemeLineProbe` in each
+main and tool window measures from the font in use; fonts such as GNOME's Adwaita Sans
+have lines taller than 1.2 em). Presets and
 Insert variable stand side by side while both captions fit and one above the other
 otherwise; a short dialog scrolls the form and keeps the footer whole. The
 `file_list_layout` tests check this at 8, 12 and 32 px fonts, desktop and touch

@@ -163,6 +163,26 @@ async fn denied_items_of_a_permanent_delete_are_deleted_with_one_authorization()
     assert_eq!(deleted, [folder.join("b")]);
 }
 
+/// Once an item inside a target was skipped, a later denial in it is asked about instead
+/// of deleting the whole target, skipped item included, with root permission.
+#[tokio::test]
+async fn a_denial_after_a_skip_inside_the_target_is_asked_about_not_deleted_as_root() {
+    let (mut h, elevated) = deleting(DeleteMode::Permanent, &["tree"], &[2]);
+    *h.calls.first_failure_kind.lock().unwrap() = Some(std::io::ErrorKind::Other);
+    let (done, asked) = run(&mut h, CopyChoice::Skip).await;
+    assert_eq!(asked.len(), 2, "{asked:?}");
+    assert_eq!(asked[1].error.kind, std::io::ErrorKind::PermissionDenied);
+    assert!(elevated.opened.lock().unwrap().is_empty());
+    assert!(elevated.deleted.lock().unwrap().is_empty());
+    assert_eq!(done.state, OperationState::CompletedWithErrors);
+    assert_eq!((done.completed, done.failed), (0, 2), "{done:?}");
+    assert!(
+        done.message.contains("still contains skipped items"),
+        "{}",
+        done.message
+    );
+}
+
 /// A dismissed prompt is asked about as any other failure, saying so, and the job does
 /// not show the prompt again for its later denials.
 #[tokio::test]

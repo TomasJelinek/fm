@@ -49,6 +49,17 @@ impl CompiledFilter {
             .map_err(String::from)
     }
 
+    /// Whether Select or Deselect by mask, or Find by name, takes `name`. A name that is
+    /// not valid Unicode is matched as its lossy text (each invalid byte sequence becomes
+    /// U+FFFD), so `*.txt` takes `report\u{FFFD}.txt` and other masks do not take it, where
+    /// `matches` keeps every such name visible in a panel filter.
+    pub fn selects(&self, name: &OsStr) -> bool {
+        match name.to_str() {
+            Some(_) => self.matches(name),
+            None => self.matches(OsStr::new(name.to_string_lossy().as_ref())),
+        }
+    }
+
     /// Invalid Unicode names remain visible. Their raw identity is never replaced.
     pub fn matches(&self, name: &OsStr) -> bool {
         let Some(name) = name.to_str() else {

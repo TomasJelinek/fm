@@ -118,7 +118,8 @@ fn run_script_fixture(header: &[u8], shell: &Path, alias: bool) -> (Vec<u8>, Vec
     fs::write(home.join(".bashrc"), "PS1='SELECTED BASH HANDOFF> '\n").unwrap();
     let terminal =
         crate::desktop::executable_terminal_with(Path::new("/usr/bin/xterm"), &path, shell)
-            .unwrap();
+            .unwrap()
+            .inline_command();
     assert_eq!(terminal.get_current_dir(), Some(cwd.as_path()));
     let mut arguments = terminal.get_args();
     assert_eq!(arguments.next(), Some(OsStr::new("-e")));

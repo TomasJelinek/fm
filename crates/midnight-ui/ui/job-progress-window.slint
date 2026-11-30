@@ -110,8 +110,8 @@ export component JobProgressWindow inherits DialogWindow {
                 title: root.job.title; closable: false;
                 enabled: !root.copy-cancel-submitted;
                 detail: root.cancelling-delete || !root.job.active ? ""
-                    : root.job.paused ? (root.job.pause-requested ? "Paused" : "Resuming...")
-                    : root.job.pause-requested ? "Pausing..." : root.job.state;
+                    : root.job.paused ? (root.job.pause-requested ? "Paused" : "Resuming…")
+                    : root.job.pause-requested ? "Pausing…" : root.job.state;
                 compact: root.compact || root.transfer-or-delete; native-icon: root.job.icon;
                 fallback-icon: root.job.kind == 1 ? FallbackIcons.delete : FallbackIcons.copy;
             }
@@ -151,9 +151,9 @@ export component JobProgressWindow inherits DialogWindow {
                         if root.transfer-or-delete && !root.cancelling-delete : Text {
                             text: "Time remaining: " + (root.job.eta != "" ? root.job.eta
                                 : root.job.paused ? "Paused"
-                                : root.job.discovering ? "Discovering items..."
+                                : root.job.discovering ? "Discovering items…"
                                 : root.job.determinate && !root.job.waiting && !root.job.pause-requested
-                                    && root.job.cancellable && !root.job.attention ? "Calculating..." : "Unavailable");
+                                    && root.job.cancellable && !root.job.attention ? "Calculating…" : "Unavailable");
                             color: Theme.text; font-size: Theme.font-size; wrap: word-wrap;
                         }
                         // Files and size of a Copy or Move, items of a Delete, once counted.
@@ -175,7 +175,7 @@ export component JobProgressWindow inherits DialogWindow {
                             progress-label: root.cancelling-delete ? root.job.summary : root.job.progress-label;
                             waiting-label: root.cancelling-delete ? ""
                                 : root.job.activity-label != "" ? root.job.activity-label
-                                : root.job.discovering ? "Discovering items..."
+                                : root.job.discovering ? "Discovering items…"
                                 : root.job.paused ? "Paused" : "Waiting for activity";
                             // Leave room for the folder and filename above a compact footer.
                             height: max(root.compact ? 80px : 130px, Theme.font-size * 7.5);
@@ -225,7 +225,7 @@ export component JobProgressWindow inherits DialogWindow {
                             text: root.job.eta == "" && root.job.activity-label != ""
                                 ? root.job.activity-label
                                 : "Time remaining: " + (root.job.eta != "" ? root.job.eta
-                                    : root.job.paused ? "Paused" : "Calculating...");
+                                    : root.job.paused ? "Paused" : "Calculating…");
                             color: Theme.text; font-size: Theme.font-size; wrap: word-wrap;
                         }
                         if root.job.remaining != "" && !root.transfer-or-delete : Text {
@@ -257,7 +257,7 @@ export component JobProgressWindow inherits DialogWindow {
             }
             if root.awaiting-copy-confirmation || root.copy-cancel-submitted : Text {
                 text: root.awaiting-copy-confirmation
-                    ? "Waiting for a safe checkpoint..." : "Cancellation requested...";
+                    ? "Waiting for a safe checkpoint…" : "Cancellation requested…";
                 color: Theme.secondary-text; font-size: Theme.small-font; wrap: word-wrap;
             }
             if root.close-error != "" : Text {
@@ -269,7 +269,7 @@ export component JobProgressWindow inherits DialogWindow {
                 dismiss-enabled: !root.copy-cancel-submitted;
                 dismiss-fallback-icon: root.cancel-confirmation || root.awaiting-copy-confirmation
                     ? FallbackIcons.done : FallbackIcons.close;
-                dismiss-text: root.copy-cancel-submitted ? "Cancelling..."
+                dismiss-text: root.copy-cancel-submitted ? "Cancelling…"
                     : root.cancel-confirmation || root.awaiting-copy-confirmation ? "Continue"
                     : root.can-request-cancel ? "Cancel operation" : "Close";
                 dismiss-hint: root.cancel-confirmation ? (root.transfer

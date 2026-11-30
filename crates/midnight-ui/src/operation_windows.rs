@@ -263,7 +263,7 @@ fn open(
         Key::Operation(..) => {
             let (label, action) = match main.get_operation_kind() {
                 0 => ("New name", "Rename".into()),
-                3 => ("Directory name", "Create".into()),
+                3 => ("Folder name", "Create".into()),
                 4 => ("File name", main.get_operation_title()),
                 _ => ("", main.get_operation_title()),
             };

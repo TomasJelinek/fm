@@ -169,7 +169,7 @@ pub(crate) fn project(
         if selected.contains_key(&entry.id)
             && let (Some(mask), Some(matcher)) = (&request.mask, &mask)
             && (entry.kind != EntryKind::Directory || mask.folders)
-            && matcher.matches(&entry.name)
+            && matcher.selects(&entry.name)
         {
             mark = mask.select;
         }

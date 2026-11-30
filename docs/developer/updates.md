@@ -28,8 +28,10 @@ and `crates/midnight-ui/ui/update-controls.slint` draws the button and the dialo
   keep a useful strip of actions beside three buttons (touch spacing at 320 px) leaves
   it out; About's Check for updates remains.
 - **Dialog** (Software update, an embedded dialog like About): a headline for the
-  state, the download progress, the failure, the installed and newest version
-  (preview, publication date, skipped), the time of the last check, why this copy or
+  state, the download progress (in MiB, with the panels' digit grouping and decimal
+  separator), the failure,
+  the installed and newest version (preview, publication date in the local time zone,
+  skipped), the time of the last check, why this copy or
   release is not installed automatically, the release notes as plain text (headings,
   emphasis and link targets removed, at most 1,600 characters, "…" when cut) and a note
   on what the check sends. The footer has one primary action for the state: Check now,
@@ -76,8 +78,12 @@ records the last answered check). It shows nothing unless it finds a version the
 a failure leaves the button idle and backs off for 30 minutes, doubling up to a day.
 GitHub's unauthenticated limit (60 requests an hour per address) answers 403 with
 `x-ratelimit-remaining: 0` or 429; the check then waits until `x-ratelimit-reset` or
-`Retry-After` (an hour without either) before asking again at startup. Check now always
-asks and shows the failure.
+`Retry-After` (an hour without either, and never more than a day) before asking again at
+startup. A `retry_after` more than a day ahead, or a `last_check` 20 hours or more ahead
+(the clock was set back since they were saved), does not hold the startup check back. Check now always
+asks and shows the failure; its failure does not count toward the startup backoff
+(`failures` and the backoff stay as they were), except that a rate limit it meets moves
+`retry_after` later, never earlier.
 
 **Skip this version** records the version in `update-state.json`. The startup check
 then stays quiet about exactly that version; Check now still shows it, marked as
@@ -205,7 +211,15 @@ Otherwise the dialog explains why and offers the release page:
   [MSI installations](#msi-installations));
 - a folder that only administrators can change (for example below
   `C:\Program Files` or `/opt`) is left to an administrator: the application never
-  asks for elevation to install an update.
+  asks for elevation to install an update;
+- a copy from the Linux `.deb`, `.rpm` or AppImage has `package-manager.json` beside
+  the executable (`{"schema": 1, "manager": "deb" | "rpm" | "appimage", ...}`,
+  `install::PACKAGE_MARKER`; [Linux packages](../release-build.md#linux-packages-deb-rpm-appimage)).
+  It is checked first: the dialog names the way to update (the new `.deb` with apt, the
+  new `.rpm` with dnf or zypper, the new AppImage), and the copy takes no instance lock
+  and creates no `.update` folder, even when root runs it. An unreadable marker counts
+  as a package manager's. Such a copy has no `BUILD-INFO.json` either (the packages
+  keep the archive's in `/usr/share/doc/midnight-explorer/`).
 
 ## Installing: the swap
 
@@ -297,7 +311,10 @@ version.
 
 The swap keeps its state in `<installation>/.update/`, the hand-off of an MSI
 installation in the private folder ([Transport](#transport)). All JSON files are
-UTF-8, written to a `.tmp` file, synced and renamed into place.
+UTF-8, written to a new file of their own beside the target
+(`<name>.<process ID>-<sequence>.tmp`, created exclusively), synced and renamed into place,
+so two processes saving at once never write into each other's file; a failed write
+removes its file (`install::write_json`).
 
 | File | Written by | Content |
 | --- | --- | --- |

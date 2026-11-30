@@ -13,9 +13,12 @@ struct PlannedSave {
 }
 
 /// A copy that the clipboard worker builds from the rows and writes: a newer copy of the
-/// same window, or closing it, cancels it.
+/// same window, or closing it, cancels it. A new run lets it finish (the user asked for
+/// those rows), but its note describes the run it was taken from, so it is kept only
+/// while `generation` is still the window's.
 pub(crate) struct PendingCopy {
     pub(crate) request: DesktopRequestId,
+    pub(crate) generation: ChecksumGeneration,
     pub(crate) content: Arc<ChecksumCopyText>,
     pub(crate) cancel: Cancellation,
 }
@@ -136,6 +139,7 @@ impl Presenter {
         }) {
             s.copy = Some(PendingCopy {
                 request,
+                generation: s.generation,
                 content,
                 cancel,
             });
@@ -178,17 +182,24 @@ impl Presenter {
             left_out: report.left_out,
         });
         let note = note.filter(|note| !note.left_out.is_empty());
+        // A copy taken before a new run (Calculate or Verify) still writes the clipboard,
+        // but its note would describe rows the window no longer shows.
+        let current = copy.generation == s.generation;
         match result {
             Ok(_) => {
                 // The copy succeeded: an earlier error stays, and the note replaces only
                 // the previous copy's note.
-                s.copy_note = note;
-                s.revision = s.revision.wrapping_add(1);
+                if current {
+                    s.copy_note = note;
+                    s.revision = s.revision.wrapping_add(1);
+                }
                 self.desktop.status = "Copied to clipboard".into();
             }
             Err(error) if error.message == CHECKSUM_COPY_NOTHING => {
-                s.copy_note = note;
-                s.revision = s.revision.wrapping_add(1);
+                if current {
+                    s.copy_note = note;
+                    s.revision = s.revision.wrapping_add(1);
+                }
             }
             Err(error) if error.kind == std::io::ErrorKind::Interrupted => {}
             Err(error) => self.desktop.report(

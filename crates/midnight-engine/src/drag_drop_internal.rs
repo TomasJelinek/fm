@@ -77,35 +77,38 @@ impl Controller {
         target: Arc<dyn CapturedDropDirectory>,
     ) {
         self.retire_backlog().await;
-        let scheduled = {
+        // Whether this drag still waited for its folder and could not use it.
+        let failed = {
             let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            let valid = state.pending_internal.as_ref().is_some_and(|request| {
-                request.id == id
-                    && matches!(&request.destination,
+            let pending = state
+                .pending_internal
+                .as_ref()
+                .is_some_and(|request| request.id == id);
+            let valid = pending
+                && state.pending_internal.as_ref().is_some_and(|request| {
+                    matches!(&request.destination,
                     InternalDropDestination::TreeOccurrence { view, row, .. }
                     if view.stamp == target.stamp() && *row == target.row())
-            });
+                });
             if valid {
                 let request = state
                     .pending_internal
                     .take()
                     .expect("validated pending drop");
                 Self::schedule_internal(&mut state, request, Some(target), self.transfers.clone())
-                    .is_some()
+                    .is_none()
             } else {
-                if state
-                    .pending_internal
-                    .as_ref()
-                    .is_some_and(|request| request.id == id)
-                {
+                if pending {
                     state.clear_source();
                 }
                 state.retired.push(Box::new(target));
-                false
+                // A drag that no longer waits was cancelled, which already published
+                // its terminal reply, or replaced by a newer gesture: retire silently.
+                pending
             }
         };
         self.wake_prepare();
-        if !scheduled {
+        if failed {
             self.failed(
                 Some(id),
                 error(

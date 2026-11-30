@@ -18,7 +18,7 @@ later edits apply to new sessions. Design records: the
 1. Open **Options → Comparators**. Add a rule and set **Enable this rule**.
    Disabled rules stay saved and are skipped during matching. Move a rule up or
    down to change priority; the list also supports **Alt+Up / Alt+Down**.
-2. Choose **Wildcards** or **Regular expression**, then enter the pattern and
+2. Choose **Wildcards** or **Regex** (a regular expression), then enter the pattern and
    optional case-sensitive setting. Wildcards support `*` and `?`, `;` between
    masks and `|` before exclusions. A regular expression is searched in each
    basename; use `^` and `$` for anchors. **Both basenames must match the same
@@ -50,7 +50,7 @@ Only whole arguments equal to `{left}` or `{right}` are replaced by file paths;
 `--left={left}` stays literal. Arguments are not shell-split or appended
 automatically. Quotes, spaces and empty rows are literal argument values.
 **Argument help** previews arguments without running the program. An optional
-absolute **Working directory** overrides the default executable parent directory.
+absolute **Working folder** overrides the default executable parent directory.
 The external program receives the original mutable files and may edit or delete
 them. A failed explicit external launch is reported instead of silently choosing
 a built-in comparator; an unknown launch outcome must be resolved before retrying.

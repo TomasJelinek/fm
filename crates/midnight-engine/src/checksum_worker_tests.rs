@@ -61,6 +61,8 @@ struct Provider {
     fail: bool,
     declared: Option<u64>,
     barrier: Option<Arc<ReadBarrier>>,
+    /// Runs as each read begins, with the number of reads before it.
+    on_read: Option<Arc<dyn Fn(usize) + Send + Sync>>,
 }
 impl Provider {
     fn new(data: &[u8]) -> Self {
@@ -73,6 +75,7 @@ impl Provider {
             fail: false,
             declared: None,
             barrier: None,
+            on_read: None,
         }
     }
 }
@@ -156,7 +159,10 @@ impl TransferSource for Source {
                 released = barrier.wake.wait(released).unwrap();
             }
         }
-        self.provider.reads.calls.fetch_add(1, Ordering::SeqCst);
+        let call = self.provider.reads.calls.fetch_add(1, Ordering::SeqCst);
+        if let Some(on_read) = &self.provider.on_read {
+            on_read(call);
+        }
         if holds_exclusive_io() {
             self.provider.reads.exclusive.fetch_add(1, Ordering::SeqCst);
         }
@@ -647,6 +653,60 @@ fn only_confirmed_local_ssd_reads_share_the_disk_gate_and_a_directory_is_classif
         // Unknown, rotational and network storage is never read beside other I/O.
         assert_eq!(exclusive, if ssd { 0 } else { reads }, "ssd: {ssd}");
     }
+}
+
+/// A run keeps its disk permit from one call to the next only while nothing waits for
+/// the gate: a request that queues while the run reads is admitted before the run's
+/// next call, as when each call queued on its own.
+#[test]
+fn a_waiting_disk_request_goes_before_the_runs_next_call() {
+    let admitted = Arc::new(AtomicBool::new(false));
+    let waiter = Arc::new(std::sync::Mutex::new(None));
+    // Three bytes per read: two reads of data, then the end.
+    let mut provider = Provider::new(b"abcdef");
+    provider.on_read = Some(Arc::new({
+        let (admitted, waiter) = (admitted.clone(), waiter.clone());
+        move |call| {
+            if call > 0 {
+                assert!(
+                    admitted.load(Ordering::SeqCst),
+                    "read {call} came before the request that waited"
+                );
+                return;
+            }
+            assert!(holds_exclusive_io());
+            let queued = Arc::new(AtomicBool::new(false));
+            let probes = AtomicUsize::new(0);
+            *waiter.lock().unwrap() = Some(std::thread::spawn({
+                let (admitted, queued) = (admitted.clone(), queued.clone());
+                move || {
+                    // The gate probes once before it queues a request, then only while
+                    // the request waits in the queue.
+                    let permit = midnight_work_budget::shared_io().acquire(
+                        midnight_work_budget::Admission::Shared,
+                        || {
+                            if probes.fetch_add(1, Ordering::SeqCst) > 0 {
+                                queued.store(true, Ordering::SeqCst);
+                            }
+                            false
+                        },
+                    );
+                    assert!(permit.is_some());
+                    admitted.store(true, Ordering::SeqCst);
+                }
+            }));
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !queued.load(Ordering::SeqCst) {
+                assert!(Instant::now() < deadline, "the request never queued");
+                std::thread::yield_now();
+            }
+        }
+    }));
+    let result = run(request(), &provider, &Cancellation::default());
+    assert_eq!(result.summary.completion, ChecksumCompletion::Completed);
+    assert_eq!(provider.reads.calls.load(Ordering::SeqCst), 3);
+    let waiter = waiter.lock().unwrap().take().expect("the waiting request");
+    waiter.join().unwrap();
 }
 
 #[test]
@@ -1614,6 +1674,86 @@ fn stop_at_first_rows(root: fn() -> Vec<Node>, recursive: bool, files: usize) {
 fn cancelling_stops_the_walk_between_files() {
     stop_at_first_rows(wide, false, WIDE_FILES);
     stop_at_first_rows(deep, true, LEVELS + 1);
+}
+
+/// `a.txt` and a folder `B` with `b.txt`.
+fn selected_pair() -> Vec<Node> {
+    let mut folder = node("B", EntryKind::Directory, 2);
+    folder.children.push(node("b.txt", EntryKind::File, 3));
+    vec![node("a.txt", EntryKind::File, 1), folder]
+}
+/// [`selected_pair`] whose folder `B` can also be opened as a target of its own.
+struct TargetedTree(Tree);
+impl TransferService for TargetedTree {
+    fn prepare_transfer_source(
+        &self,
+        path: &Path,
+        cancel: &Cancellation,
+    ) -> Result<Box<dyn TransferSource>, FsError> {
+        let mut source = self.0.prepare_transfer_source(path, cancel)?;
+        if path.file_name() == Some("B".as_ref()) {
+            let folder = selected_pair().pop().expect("the folder");
+            source = Box::new(TreeFolder {
+                entry: TransferEntry {
+                    item: MutationItem {
+                        path: path.to_owned(),
+                        kind: EntryKind::Directory,
+                        metadata: EntryMetadata::default(),
+                    },
+                    identity: TransferIdentity {
+                        device: 1,
+                        object: [folder.object; 16],
+                    },
+                },
+                children: folder.children.into(),
+                describes: true,
+                unreadable: false,
+                opens: self.0.opens.clone(),
+            });
+        }
+        Ok(source)
+    }
+    fn prepare_transfer_destination(
+        &self,
+        path: &Path,
+        cancel: &Cancellation,
+    ) -> Result<Arc<dyn TransferDirectory>, FsError> {
+        self.0.prepare_transfer_destination(path, cancel)
+    }
+}
+
+/// Without Include subfolders, a selected folder that another selected folder lists
+/// (a tree selection of `A` and `A/B`) is still read as its own target (regression: the
+/// listing of `A` marked `B` as met and the run then skipped it without a row).
+#[test]
+fn a_selected_subfolder_of_another_target_is_read_without_include_subfolders() {
+    let mut request = request();
+    request.recursive = false;
+    let folder = request.targets[0].path.clone();
+    request.targets.push(folder.join("B").into());
+    let run = calculate(
+        request,
+        &TargetedTree(Tree {
+            root: selected_pair,
+            describes: true,
+            opens: Arc::default(),
+        }),
+        &UNCLASSIFIED,
+        &Cancellation::default(),
+        ChecksumRetention::new(()),
+        |_| true,
+    );
+    assert_eq!(run.summary.completion, ChecksumCompletion::Completed);
+    assert_eq!(
+        below_root(&run),
+        [
+            (PathBuf::from("a.txt"), ChecksumRowState::Calculated),
+            (
+                ["B", "b.txt"].iter().collect(),
+                ChecksumRowState::Calculated
+            ),
+        ]
+    );
 }
 
 /// A timing, not a check (run it explicitly in a release build): checksums of one large
