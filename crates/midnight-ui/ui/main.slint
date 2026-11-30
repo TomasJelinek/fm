@@ -78,6 +78,7 @@ import { PanelHold } from "panel-hold.slint";
 import { FindFeedPanel, FeedRow, FeedView, FeedPresentation } from "find-feed.slint";
 export { FeedRow, FeedView, FeedPresentation }
 import { DragBadge } from "drag-feedback.slint";
+import { Toast } from "toast.slint";
 import { SharedToolbar } from "shared-toolbar.slint";
 import { NavigationFocus } from "navigation-controls.slint";
 import { OmissionText } from "path-text.slint";
@@ -624,6 +625,9 @@ export component MainWindow inherits Window {
     callback diagnostic-notice-closed(int);
     callback copy-panel-error(int, string);
     in property <int> message-generation;
+    // A short confirmation that fades out by itself (`Toast`); a new generation shows it.
+    in property <string> toast-text;
+    in property <int> toast-generation;
     in-out property <string> command-text <=> command-input.text;
     in property <string> archive-command-directory;
     out property <string> command-directory: root.active-pane == 0
@@ -1623,6 +1627,13 @@ export component MainWindow inherits Window {
         x: root.right-pane-left; y: root.right-pane-top; width: root.right-pane-width; height: root.right-pane-height;
         hold: root.right-mutation-hold; job: root.mutation-job-text; dialog-blocked: root.dialog-input-blocked;
         released <=> root.right-hold-released; ended => { root.release-held-keys(); }
+    }
+    // Above the panels and below the dialogs, centred over the status line.
+    Toast {
+        message: root.toast-text; generation: root.toast-generation;
+        width: min(max(0px, root.width - 32px), self.preferred-width);
+        x: (root.width - self.width) / 2;
+        y: max(0px, root.height - self.height - max(56px, Theme.control-height * 2));
     }
     operation-overlay := EmbeddedOperation { x: 0px; y: 0px; width: root.width; height: root.height; }
     file-list-overlay := EmbeddedFileList { x: 0px; y: 0px; width: root.width; height: root.height; }

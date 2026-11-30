@@ -404,3 +404,48 @@ fn an_assigned_hot_path_inside_an_archive_is_named_after_the_archive_folder() {
     assert_eq!(presenter.bookmarks()[0].name, "src");
     assert_eq!(presenter.bookmarks()[0].slot, Some(3));
 }
+
+/// Adding a Hot Path changes nothing visible, so a short message confirms it: the folder
+/// that was added, or that it was already saved. Each confirmation has a new generation,
+/// so the same message shows again; a refused add shows none.
+#[test]
+fn adding_a_hot_path_is_confirmed_by_a_short_message() {
+    let root = test_root();
+    let mut presenter = Presenter::new(root.clone(), root.clone());
+    assert_eq!(
+        presenter.desktop.toast_generation, 0,
+        "nothing shown at start"
+    );
+    assert!(presenter.add_bookmark(PaneId::Left, "Projects".into(), None, &|_| true));
+    let label = presenter.bookmarks()[0].display_text();
+    assert_eq!(
+        presenter.desktop.toast,
+        format!("Added to Hot Paths: {label}")
+    );
+    let first = presenter.desktop.toast_generation;
+    assert_ne!(first, 0);
+    assert!(
+        presenter.desktop.notice.is_none(),
+        "no notice takes the keyboard"
+    );
+
+    assert!(presenter.add_bookmark(PaneId::Left, "Projects".into(), None, &|_| true));
+    assert_eq!(presenter.bookmarks().len(), 1);
+    assert_eq!(
+        presenter.desktop.toast,
+        format!("Already in Hot Paths: {label}")
+    );
+    let second = presenter.desktop.toast_generation;
+    assert_ne!(second, first);
+    assert!(presenter.add_bookmark(PaneId::Left, "Projects".into(), None, &|_| true));
+    assert_ne!(
+        presenter.desktop.toast_generation, second,
+        "the same text shows again"
+    );
+
+    // A Network location that is still opening is refused with a notice, not confirmed.
+    let shown = presenter.desktop.toast_generation;
+    presenter.panes[1].network_request = true;
+    assert!(!presenter.add_bookmark(PaneId::Right, "Projects".into(), None, &|_| true));
+    assert_eq!(presenter.desktop.toast_generation, shown);
+}

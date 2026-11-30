@@ -1080,7 +1080,9 @@ current keys. Terms such as [panel](glossary.md#panel), [tab](glossary.md#tab) a
   that digit in a focused panel opens it. Editors and filename search keep normal
   digit input. Ctrl+number and Shift+number are aliases; Ctrl+Alt+number and
   Alt+Shift+number open the path in the other panel. Ctrl+Shift+Plus or
-  Ctrl+Shift+= adds the current folder, and Ctrl+Shift+0 assigns it number 0. The
+  Ctrl+Shift+= adds the current folder, and Ctrl+Shift+0 assigns it number 0. Adding
+  one shows "Added to Hot Paths" (or "Already in Hot Paths") with the path for two
+  seconds above the status line; the message takes no focus, so you can go on typing. The
   manager keeps a clicked path selected while its number is edited. Saved paths also
   appear in the full drive dropdown, without extra buttons on the drive toolbar.
   See [archive formats](archive-formats.md) and the

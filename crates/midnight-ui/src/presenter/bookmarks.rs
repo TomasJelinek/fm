@@ -110,6 +110,7 @@ impl Presenter {
             .find(|bookmark| bookmark.matches_location(&path, archive.as_ref(), network.as_ref()))
         {
             let id = existing.id;
+            let already = format!("Already in Hot Paths: {}", existing.display_text());
             // Re-adding a freshly opened revision refreshes the locator while
             // keeping its identity, name and existing shortcut.
             if existing.archive != archive || existing.network != network {
@@ -124,6 +125,7 @@ impl Presenter {
                 }
                 self.update_preferences(preferences, send);
             }
+            self.desktop.confirm(already);
             return if slot.is_some() {
                 self.set_bookmark_slot(id, slot, send)
             } else {
@@ -180,9 +182,11 @@ impl Presenter {
                 }
             }
         }
+        let label = bookmark.display_text();
         preferences.bookmarks.push(bookmark);
         self.preferences.bookmark_generation = id.0;
         self.update_preferences(preferences, send);
+        self.desktop.confirm(format!("Added to Hot Paths: {label}"));
         true
     }
 

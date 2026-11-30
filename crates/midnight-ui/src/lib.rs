@@ -1077,6 +1077,10 @@ fn refresh_properties(window: &MainWindow, presenter: &Presenter, reset_rows: bo
         window.set_message_error(presenter.desktop.notice_error);
         window.set_message_generation(presenter.desktop.notice_generation);
     }
+    if window.get_toast_generation() != presenter.desktop.toast_generation {
+        window.set_toast_text(shown_text(&presenter.desktop.toast));
+        window.set_toast_generation(presenter.desktop.toast_generation);
+    }
     window.invoke_refresh_information_windows();
     window.invoke_refresh_jobs_window(false);
     window.invoke_refresh_decision_windows();

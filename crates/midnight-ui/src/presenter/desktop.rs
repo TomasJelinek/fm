@@ -63,6 +63,10 @@ pub(crate) struct DesktopState {
     /// The latest failure of background work nobody asked for just now (a startup
     /// request): shown on the status line, never as a notice (`report_background`).
     pub(crate) background: Option<String>,
+    /// A short confirmation the window shows and fades out by itself (`toast.slint`);
+    /// each new one has a new generation, so the same text shows again.
+    pub(crate) toast: String,
+    pub(crate) toast_generation: i32,
     pub(crate) notice: Option<(String, String)>,
     pub(crate) notice_error: bool,
     pub(crate) notice_path: String,
@@ -117,6 +121,13 @@ impl DesktopState {
         self.notice_error = true;
         self.notice_generation = self.notice_generation.wrapping_add(1);
         self.notice = Some((title.into(), body));
+    }
+    /// Confirm a gesture that changed nothing visible, such as adding a Hot Path: a
+    /// message that floats above the panels for two seconds and takes no focus.
+    pub(crate) fn confirm(&mut self, text: String) {
+        self.toast = text;
+        // Zero means none yet, so the window ignores it.
+        self.toast_generation = self.toast_generation.wrapping_add(1).max(1);
     }
     pub(crate) fn inform(&mut self, title: &str, body: String) {
         self.report(title, body);
