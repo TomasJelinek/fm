@@ -321,3 +321,48 @@ async fn either_source_refresh_answers_a_completed_result_with_an_explanation() 
     .unwrap();
     assert!(events.recv().await.is_none());
 }
+
+/// A panel change that comes before the comparison task takes the request (here, in
+/// the same engine loop turn as the request) still owes the UI an answer, and only one.
+#[tokio::test(start_paused = true)]
+async fn a_request_invalidated_before_it_starts_is_answered_once() {
+    let capture = request(vec![entry(1, "left", Some(1), 1)], vec![]);
+    let (sender, mut events) = tokio::sync::mpsc::channel(4);
+    let mut tasks = JoinSet::new();
+    let controller = Controller::new(
+        sources(&capture),
+        Outbox {
+            sender,
+            wakeup: Arc::new(|| {}),
+        },
+        &mut tasks,
+    );
+    controller.compare((*capture).clone());
+    controller.invalidate(PaneId::Right);
+    let event = tokio::time::timeout(Duration::from_secs(4), events.recv())
+        .await
+        .expect("the invalidated request is answered")
+        .unwrap();
+    let Event::DirectoriesCompared {
+        id: CompareId(1),
+        result: Err(error),
+    } = event
+    else {
+        panic!("expected the invalidated request's explanation");
+    };
+    assert!(error.message.contains("Compare again"), "{error:?}");
+    // Later panel changes do not answer the same request again.
+    controller.invalidate(PaneId::Left);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    controller.invalidate(PaneId::Right);
+    assert!(
+        tokio::time::timeout(Duration::from_secs(4), events.recv())
+            .await
+            .is_err()
+    );
+    drop(controller);
+    while let Some(result) = tasks.join_next().await {
+        result.unwrap();
+    }
+    assert!(events.recv().await.is_none());
+}

@@ -19,6 +19,8 @@ struct Mount {
     blocked: Mutex<bool>,
     unblocked: Condvar,
     entered: tokio::sync::Notify,
+    /// When set, only the listing of this folder is held (and entered).
+    held_folder: Mutex<Option<u64>>,
 }
 impl Mount {
     fn block(&self) {
@@ -49,6 +51,14 @@ impl ArchiveMount for Mount {
         };
         if cancel.is_cancelled() {
             return Err(interrupted());
+        }
+        if self
+            .held_folder
+            .lock()
+            .unwrap()
+            .is_some_and(|held| held != id)
+        {
+            return Ok(self.rows.get(&id).cloned().unwrap_or_default());
         }
         self.entered.notify_one();
         // The deadline only elapses when a failing test never releases the listing.
@@ -776,6 +786,109 @@ async fn sorting_does_not_cancel_active_capture_but_explicit_cancel_does() {
     );
     assert_eq!(cancelled.errors, 0, "cancellation is not a read error");
     assert_eq!(mount.reads.load(Ordering::Relaxed), 0);
+    controller.shutdown().await;
+}
+/// The fixture's folder 2 (file 5, folder 6), published as the left pane's listing.
+fn folder_two_listing(
+    snapshots: &Snapshots,
+    mount: Arc<dyn ArchiveMount>,
+    navigation: u64,
+) -> TreeRootSnapshot {
+    let entries = vec![
+        Entry::from_archive(node(5, 2, EntryKind::File, Some(7))),
+        Entry::from_archive(node(6, 2, EntryKind::Directory, None)),
+    ];
+    let listing = ArchiveListing {
+        location: ArchiveLocation {
+            mount: Some(mount),
+            address: ArchiveAddress {
+                nested: Vec::new(),
+                provider: "test.archive".into(),
+                format: Some(ArchiveFormat::Zip),
+                container: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../_build/test.zip"),
+                source_version: vec![1],
+                components: vec![b"duplicate".to_vec()],
+            },
+            directory: 2,
+            trail: vec![(1, "test.zip".into()), (2, "duplicate".into())],
+        },
+        index: Arc::new(DirectoryIndex::from_entries(&entries)),
+        entries: entries.into(),
+    };
+    let result = TreeRootSnapshot {
+        pane: PaneId::Left,
+        navigation: NavigationId(navigation),
+        entries: listing.entries.clone(),
+        index: listing.index.clone(),
+    };
+    let mut snapshots = snapshots.lock().unwrap();
+    snapshots[0].archive = Some((result.navigation, result.entries.clone()));
+    snapshots[0].archive_navigation = Some(result.navigation);
+    snapshots[0].remember_archive_tree_root(PaneId::Left, result.navigation, &listing);
+    result
+}
+/// A finished subfolder size stays exact while its parent is sized and after that
+/// sizing is cancelled inside the subfolder. Before, the parent's scan replaced it
+/// with a provisional zero and left it unfinished.
+#[tokio::test]
+async fn sizing_a_parent_keeps_the_exact_size_of_a_finished_subfolder() {
+    let (_owner, controller, snapshots, mut events) = setup();
+    let mount = fixture();
+    // No listing of the first scan is held or leaves an `entered` permit behind.
+    *mount.held_folder.lock().unwrap() = Some(u64::MAX);
+    let six = VirtualEntryId {
+        mount: 23,
+        entry: 6,
+    };
+    let inside = folder_two_listing(&snapshots, mount.clone(), 1);
+    controller
+        .submit(Command::Compute {
+            root: inside,
+            scan: FolderSizeScanId(1),
+            selection: Some(Arc::new(HashSet::from([EntryId(6)]))),
+        })
+        .await;
+    let first = finished(&controller, &mut events, 1).await;
+    let exact = snapshot(&first).get(six).unwrap().clone();
+    assert!(exact.finished && exact.errors == 0 && exact.bytes == 11);
+    // Up to the archive root: size folder 2, and cancel while folder 6 is listed.
+    let ready = root(&snapshots, mount.clone(), 2, false);
+    *mount.held_folder.lock().unwrap() = Some(6);
+    mount.block();
+    controller
+        .submit(Command::Compute {
+            root: ready,
+            scan: FolderSizeScanId(2),
+            selection: Some(Arc::new(HashSet::from([EntryId(2)]))),
+        })
+        .await;
+    mount.entered().await;
+    controller
+        .submit(Command::Cancel {
+            pane: PaneId::Left,
+            scan: FolderSizeScanId(2),
+        })
+        .await;
+    mount.release();
+    let second = finished(&controller, &mut events, 2).await;
+    let last = second
+        .iter()
+        .rev()
+        .find_map(|event| match event {
+            Event::Snapshot { sizes, .. } => Some(sizes.clone()),
+            _ => None,
+        })
+        .expect("the cancelled scan publishes its sizes");
+    assert!(
+        !last
+            .get(VirtualEntryId {
+                mount: 23,
+                entry: 2
+            })
+            .unwrap()
+            .finished
+    );
+    assert_eq!(last.get(six), Some(&exact));
     controller.shutdown().await;
 }
 #[tokio::test]

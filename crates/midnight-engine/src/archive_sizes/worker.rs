@@ -414,7 +414,14 @@ impl Worker {
             &mut |id, size| {
                 // One size per folder met, however many folders the archive holds.
                 let cache = self.store.get(&mount, self.active_mount);
-                cache.insert(id, size);
+                // A subfolder sized before keeps its exact size while a parent's scan
+                // passes through it: the mount is unchanged while it validates, and
+                // any change clears the cache (`invalidate`). Before, the parent's
+                // provisional zero replaced it, and a cancel left it unfinished.
+                let exact = |size: &midnight_core::FolderSize| size.finished && size.errors == 0;
+                if size.finished || !cache.values.get(&id).is_some_and(exact) {
+                    cache.insert(id, size);
+                }
                 if throttle.due(Instant::now()) {
                     self.observe();
                     return self.snapshot(&mount, pane, Some(request.scan), navigation, cancel);

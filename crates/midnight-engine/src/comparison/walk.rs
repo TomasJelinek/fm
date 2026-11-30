@@ -38,8 +38,10 @@ pub(super) enum Child {
         directory: bool,
         metadata: EntryMetadata,
     },
-    /// A link or a mount boundary: matched by name, never followed.
-    Link(OsString),
+    /// A link or a mount boundary: matched by name, never followed. `directory` for a
+    /// folder link or a mounted volume, which is grouped and ignored as a folder, as
+    /// the panels' own folder links are (`compute`).
+    Link { name: OsString, directory: bool },
     /// A device, pipe or socket: matched by name, never read.
     Special(OsString),
     /// The child could not be described; its folder cannot be proven equal.
@@ -389,9 +391,14 @@ impl<'a> Walk<'a> {
         let mut groups = HashMap::<(bool, Name), [Vec<usize>; 2]>::new();
         for (side, children) in lists.iter().enumerate() {
             for (index, child) in children.iter().enumerate() {
+                // A folder link opposite a folder is one pair of another kind, not
+                // two one-sided names, and Ignore folders leaves it out.
                 let directory = matches!(
                     child,
                     Child::Entry {
+                        directory: true,
+                        ..
+                    } | Child::Link {
                         directory: true,
                         ..
                     }
@@ -571,7 +578,7 @@ impl<'a> Walk<'a> {
                     self.send(candidate, pool)?;
                 }
             }
-            (Child::Link(_), Child::Link(_)) | (Child::Special(_), Child::Special(_)) => {
+            (Child::Link { .. }, Child::Link { .. }) | (Child::Special(_), Child::Special(_)) => {
                 self.counts.skipped += 1;
             }
             // A link opposite a file, or another kind mismatch.
@@ -807,7 +814,7 @@ fn is_folder(child: &Child) -> bool {
 
 fn child_name(child: &Child) -> &OsStr {
     match child {
-        Child::Entry { name, .. } | Child::Link(name) | Child::Special(name) => name,
+        Child::Entry { name, .. } | Child::Link { name, .. } | Child::Special(name) => name,
         Child::Failed(error) => error.path.file_name().unwrap_or_else(|| OsStr::new("")),
     }
 }
@@ -840,7 +847,15 @@ impl Lister for FindLister<'_> {
                     let name = path.file_name().unwrap_or_default().to_owned();
                     match reason {
                         FindSkipReason::Special => Child::Special(name),
-                        FindSkipReason::Link | FindSkipReason::MountBoundary => Child::Link(name),
+                        // The search service does not say what a link points to.
+                        FindSkipReason::Link => Child::Link {
+                            name,
+                            directory: false,
+                        },
+                        FindSkipReason::MountBoundary => Child::Link {
+                            name,
+                            directory: true,
+                        },
                     }
                 }
                 FindChild::Failed(error) => Child::Failed(error),
@@ -877,7 +892,10 @@ impl Lister for TransferLister<'_> {
             let child =
                 if entry.identity.device != device && entry.item.kind == EntryKind::Directory {
                     // Another volume mounted here: not followed.
-                    Child::Link(entry.item.path.file_name().unwrap_or_default().to_owned())
+                    Child::Link {
+                        name: entry.item.path.file_name().unwrap_or_default().to_owned(),
+                        directory: true,
+                    }
                 } else {
                     describe(&entry.item.path, entry.item.kind, &entry.item.metadata)
                 };
@@ -903,7 +921,10 @@ fn describe(path: &Path, kind: EntryKind, metadata: &EntryMetadata) -> Child {
                 ..EntryMetadata::default()
             },
         },
-        EntryKind::DirectoryLink | EntryKind::Symlink => Child::Link(name),
+        EntryKind::DirectoryLink | EntryKind::Symlink => Child::Link {
+            name,
+            directory: kind == EntryKind::DirectoryLink,
+        },
         _ => Child::Special(name),
     }
 }

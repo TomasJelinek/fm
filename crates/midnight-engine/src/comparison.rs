@@ -13,6 +13,8 @@ mod walk;
 struct Intent {
     id: CompareId,
     serial: u64,
+    /// The request `id` while the UI waits for its answer; kept when a panel change
+    /// invalidates it, so that it is answered even if its run has not begun.
     request: Option<Arc<CompareRequest>>,
     /// A panel was navigated or re-read under the request `id`: it is answered with
     /// an explanation instead of a result.
@@ -87,7 +89,9 @@ impl Controller {
     pub(crate) fn invalidate(&self, _pane: PaneId) {
         self.input.send_modify(|intent| {
             intent.serial = intent.serial.wrapping_add(1);
-            intent.invalidated |= intent.request.take().is_some();
+            // Before, the request was taken here: one invalidated before the run took
+            // it was never answered, and the UI waited for it for ever.
+            intent.invalidated |= intent.request.is_some();
         });
     }
 }
@@ -133,16 +137,23 @@ async fn run(
     mut input: watch::Receiver<Intent>,
 ) {
     let mut pending = false;
+    // The newest request answered or no longer awaited: later panel changes, which
+    // keep an invalidated request in the intent, do not answer it again.
+    let mut ended = None;
     loop {
         if !pending && input.changed().await.is_err() {
             return;
         }
         pending = false;
         let intent = input.borrow_and_update().clone();
-        let Some(request) = intent.request else {
+        let Some(request) = intent.request.clone() else {
             continue;
         };
-        let valid = source_matches(&snapshots, &request);
+        if ended.is_some_and(|ended| request.id <= ended) {
+            continue;
+        }
+        ended = Some(request.id);
+        let valid = !intent.invalidated && source_matches(&snapshots, &request);
         let result = if valid {
             let token = Cancellation::default();
             let _stop = CancelOnDrop(token.clone());

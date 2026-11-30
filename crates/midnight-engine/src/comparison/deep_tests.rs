@@ -15,6 +15,8 @@ enum Node {
     Dir,
     File(Vec<u8>, u64),
     Link,
+    /// A folder on another volume: listed as a mount boundary, never entered.
+    Mount,
 }
 
 #[derive(Default)]
@@ -66,7 +68,7 @@ impl Fake {
             object
         };
         let (kind, size, seconds) = match node {
-            Node::Dir => (EntryKind::Directory, None, 0),
+            Node::Dir | Node::Mount => (EntryKind::Directory, None, 0),
             Node::File(bytes, seconds) => (EntryKind::File, Some(bytes.len() as u64), *seconds),
             Node::Link => (EntryKind::Symlink, None, 0),
         };
@@ -201,6 +203,15 @@ impl FindSource for Source {
             return Ok(Some(FindChild::Skipped {
                 path,
                 reason: FindSkipReason::Link,
+            }));
+        }
+        if matches!(
+            self.fake.0.nodes.lock().unwrap().get(&path),
+            Some((Node::Mount, _))
+        ) {
+            return Ok(Some(FindChild::Skipped {
+                path,
+                reason: FindSkipReason::MountBoundary,
             }));
         }
         Ok(Some(FindChild::Entry(Box::new(Source {
@@ -814,6 +825,50 @@ fn marks_tell_matching_differing_and_one_sided_entries_at_every_depth() {
     assert_eq!(mark(0, "/left/b"), Some(CompareMark::Same));
     assert_eq!(mark(1, "/right/b/eq"), Some(CompareMark::Same));
     assert_eq!(mark(0, "/elsewhere/b"), None);
+}
+
+/// Inside compared folders, a mounted volume (or a folder link) opposite a folder
+/// differs by kind and Ignore folders leaves it out, as in the panels themselves.
+/// Before, it was grouped as a file: two one-sided names, and Ignore folders missed it.
+#[test]
+fn a_mount_point_opposite_a_folder_inside_differs_by_kind_and_is_an_ignored_folder() {
+    let fake = twins();
+    fake.dir("/left/p")
+        .dir("/right/p")
+        .dir("/left/p/x")
+        .file("/left/p/x/inner", b"i", 1)
+        .insert("/right/p/x", Node::Mount);
+    fake.file("/left/p/same", b"s", 1)
+        .file("/right/p/same", b"s", 1);
+    let cancel = Cancellation::default();
+    let (result, _) = deep(&fake, request(&fake, options(false, true)), &cancel);
+    let result = result.unwrap();
+    assert_eq!(
+        selected(&result),
+        [vec!["p".to_owned()], vec!["p".to_owned()]]
+    );
+    let marks = result.marks.as_ref().unwrap();
+    for (side, path) in [(0, "/left/p/x"), (1, "/right/p/x")] {
+        let outcome = marks.outcome(side, Path::new(path));
+        assert!(
+            outcome.is_some_and(|(mark, detail)| mark == CompareMark::Differs
+                && detail.flags.contains(CompareFlags::KIND)),
+            "{path}: {outcome:?}"
+        );
+    }
+    let ignoring = CompareOptions {
+        ignore_folders: Some("x".into()),
+        ..options(false, true)
+    };
+    let (result, _) = deep(&fake, request(&fake, ignoring), &cancel);
+    let result = result.unwrap();
+    assert_eq!(selected(&result), [Vec::<String>::new(), Vec::new()]);
+    let marks = result.marks.as_ref().unwrap();
+    assert_eq!(marks.mark(1, Path::new("/right/p/x")), None);
+    assert_eq!(
+        marks.mark(1, Path::new("/right/p")),
+        Some(CompareMark::Same)
+    );
 }
 
 #[test]
