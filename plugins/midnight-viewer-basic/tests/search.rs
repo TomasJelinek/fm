@@ -145,6 +145,47 @@ fn search_windows_starting_inside_scalars_never_match_resynchronization_escapes(
 }
 
 #[test]
+fn backward_search_finds_a_match_whose_last_unit_ends_at_the_anchor() {
+    // The last unit of each match ends exactly at the anchor but is decided only by
+    // the bytes after it: an invalid lead byte, a lone CR and an unpaired UTF-16 high
+    // surrogate. A scan from the start finds each match.
+    let mut utf16 = vec![0xff, 0xfe];
+    for word in [u16::from(b'a'), 0xd800, u16::from(b'b')] {
+        utf16.extend_from_slice(&word.to_le_bytes());
+    }
+    let cases = [
+        (&b"ab\xe4cd"[..], "b\\xE4", 3, range(1, 2)),
+        (b"abc\rdef", "c\n", 4, range(2, 2)),
+        (&utf16, "a\\uD800", 6, range(2, 4)),
+    ];
+    for (known, (data, query, anchor, expected)) in [true, false]
+        .into_iter()
+        .flat_map(|known| cases.clone().map(|case| (known, case)))
+    {
+        let mut h = Host::new(data.to_vec());
+        h.submit(
+            1,
+            1,
+            1,
+            abi::REQUEST_OPEN,
+            &messages::Open {
+                reader: 7,
+                length: known.then_some(data.len() as u64),
+                revision: 9,
+                mode: viewer::MODE_TEXT,
+                display_name: "fixture".into(),
+            },
+        );
+        h.pump();
+        assert_eq!(
+            search(&mut h, 2, query, anchor, true, true),
+            Some(expected),
+            "{query:?} before {anchor}, known length {known}"
+        );
+    }
+}
+
+#[test]
 #[ignore = "timing: cargo test --release --test search -- --ignored --nocapture"]
 fn search_throughput() {
     for (name, line) in [

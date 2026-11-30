@@ -402,3 +402,28 @@ fn backward_windows_find_the_same_match_as_a_scan_from_the_start() {
     }
     assert!(found > 200, "only {found} searches found a match");
 }
+
+#[test]
+fn backward_search_finds_a_match_whose_last_scalar_ends_at_the_anchor() {
+    // Each match's last scalar ends exactly at the anchor but is decided only by the
+    // bytes after it: an invalid UTF-8 lead byte, a lone CR and an unpaired UTF-16
+    // high surrogate. A scan from the start finds each match.
+    let mut utf16 = vec![0xff, 0xfe];
+    for word in [u16::from(b'a'), 0xd800, u16::from(b'b')] {
+        utf16.extend_from_slice(&word.to_le_bytes());
+    }
+    let cases: [(&[u8], &str, u64, &str); 3] = [
+        (b"ab\xe4cd", "b\u{fffd}", 3, "1+2"),
+        (b"abc\rdef", "c\n", 4, "2+2"),
+        (&utf16, "a\u{fffd}", 6, "2+4"),
+    ];
+    for (input, query, anchor, expected) in cases {
+        for known in [true, false] {
+            assert_eq!(
+                find_previous(input, known, query, anchor, true),
+                expected,
+                "{query:?} before {anchor}, known length {known}"
+            );
+        }
+    }
+}

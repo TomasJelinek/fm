@@ -219,6 +219,31 @@ fn prepare_rejects_wrong_revision_bounds_text_and_unknown_language() {
 }
 
 #[test]
+fn a_new_target_at_eof_after_a_preparation_that_reached_eof_is_prepared_again() {
+    // The first preparation leaves its cursor at EOF. A later target at the same end,
+    // with other budgets, must not reuse that finished cursor and fail.
+    for (input, name) in [
+        (&b"fn main() {}\n// done\n"[..], "a.rs"),
+        (&[0xff, 0xfe][..], "a.bat"),
+    ] {
+        let mut host = Host::new(input, entry);
+        open(&mut host, input.len(), name, MODE_SOURCE);
+        let end = input.len() as u64;
+        for (max_bytes, max_lines) in [(512, 8), (1, 3), (8192, 40)] {
+            let target = Viewport {
+                source_anchor: end,
+                backwards: false,
+                max_bytes,
+                max_lines,
+            };
+            let prepared = prepare(&mut host, &target, 262144);
+            assert!(prepared.ready, "{name} {max_bytes}/{max_lines}");
+            assert_eq!(prepared.frontier, end);
+        }
+    }
+}
+
+#[test]
 fn multi_megabyte_raw_strings_recover_forward_backward_eof_and_distributed_revisits() {
     let prefix = "return R\"tag(\n";
     let body = "/* raw body */ \\\" λ😀\r\n".repeat(100000);

@@ -335,12 +335,15 @@ pub(crate) fn start(
         }
         index.key = Some(key);
         let target = index.target.take();
+        // A cursor that reached EOF has flushed its lexer and cannot read on, so
+        // another target starts again from the nearest checkpoint instead.
         let cursor = index
             .cursor
             .take()
             .filter(|cursor| {
-                (continuing && target.is_some())
-                    || (initial.offset <= cursor.offset && cursor.offset <= lower)
+                !cursor.eof
+                    && ((continuing && target.is_some())
+                        || (initial.offset <= cursor.offset && cursor.offset <= lower))
             })
             .unwrap_or_else(|| Cursor::new(initial));
         (cursor, target, id)

@@ -31,7 +31,12 @@ const POLL_SCALARS: usize = 4096;
 /// Source bytes of one backward window. A source byte displays as at most
 /// three UTF-8 text bytes, so a whole window always decodes within MAX_TEXT.
 const BACKWARD_WINDOW: u64 = 16 * 1024;
-const _: () = assert!(BACKWARD_WINDOW * 3 <= MAX_TEXT as u64);
+/// Bytes read past a backward window's end. A lone CR, an invalid UTF-8 lead byte
+/// or an unpaired UTF-16 high surrogate ending there is decoded only once the next
+/// unit is known, so a match ending exactly at the anchor needs them.
+const LOOKAHEAD: u64 = 4;
+// A window, its UTF-16 alignment byte and its look-ahead decode within MAX_TEXT.
+const _: () = assert!((BACKWARD_WINDOW + 1 + LOOKAHEAD) * 3 <= MAX_TEXT as u64);
 /// A displayed scalar spans at most four source bytes (a UTF-8 scalar, a
 /// UTF-16 surrogate pair or CRLF), and the decoder resynchronizes on a real
 /// scalar boundary within four bytes of an arbitrary window start.
@@ -225,7 +230,9 @@ fn step_backward(context: Context, mut scan: Scan) {
         context,
         scan.session.clone(),
         start,
-        (end - start) as u32,
+        (end - start)
+            .saturating_add(LOOKAHEAD)
+            .min(u64::MAX - start) as u32,
         Box::new(move |context, data, eof| {
             let Some(decoded) = decode::fragment(
                 &data,

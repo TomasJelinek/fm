@@ -18,8 +18,14 @@ use std::{
 /// Bytes per search read: the protocol maximum. Search never encodes pages, so the
 /// viewport unit cap does not apply and each byte is requested about once.
 const SEARCH_READ_BYTES: usize = viewer::MAX_PAGE_BYTES;
-/// Backward search window; aligned to UTF-16 it stays one protocol read.
-const BACKWARD_WINDOW: u64 = SEARCH_READ_BYTES as u64 - 2;
+/// Bytes read past the end of a backward scan. A lone CR, an invalid UTF-8 lead byte
+/// or an unpaired UTF-16 high surrogate ending at that end is decoded only once the
+/// following unit is known, so a match ending exactly at the anchor needs them.
+const LOOKAHEAD: u64 = 4;
+/// Backward search window; aligned to UTF-16 and with its look-ahead it stays one
+/// protocol read.
+const BACKWARD_WINDOW: u64 = SEARCH_READ_BYTES as u64 - 2 - LOOKAHEAD;
+const _: () = assert!(BACKWARD_WINDOW + 1 + LOOKAHEAD <= SEARCH_READ_BYTES as u64);
 // A window must exceed its overlap (4-byte resynchronization plus the span of a
 // 4096-byte query whose characters fold to at most three characters each).
 const _: () = assert!(BACKWARD_WINDOW > 4 * 3 * 4096 + 4);
@@ -330,7 +336,7 @@ fn scan_linear(context: Context, mut state: SearchState) {
         return;
     }
     let count = if backwards {
-        (anchor - state.offset).min(SEARCH_READ_BYTES as u64) as usize
+        (anchor.saturating_add(LOOKAHEAD) - state.offset).min(SEARCH_READ_BYTES as u64) as usize
     } else {
         SEARCH_READ_BYTES
     };
@@ -402,7 +408,7 @@ fn scan_backward(context: Context, mut state: SearchState) {
         context,
         state.session.clone(),
         start,
-        (end - start) as usize,
+        (end - start + LOOKAHEAD) as usize,
         Box::new(move |context, bytes, eof| {
             let session = state.session.clone();
             state.matcher.reset();

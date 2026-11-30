@@ -330,7 +330,9 @@ Insensitive search compares Unicode lowercase expansions; this is not locale
 collation or full Unicode case folding. Each 32 KiB read is decoded and scanned
 completely, so source bytes are requested about once. Backward search of a source
 of known length scans 16 KiB windows backwards from the anchor, each decoded like a
-scan from the start four bytes after its beginning, and stops at the first window
+scan from the start four bytes after its beginning and read four bytes past its end
+(so a last scalar that the next bytes decide, such as a lone CR, ends a match exactly
+at the anchor), and stops at the first window
 whose last match before the anchor ends where no match can begin before the window
 (four bytes per folded query scalar plus four); repeated "find previous" therefore
 costs about one window. A query longer than about 2,000 scalars, or a source of

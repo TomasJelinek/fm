@@ -82,7 +82,10 @@ The distribution's host tests own native DLL/SO loading and routing checks.
   windows backwards from the anchor and stop at the first window that proves its
   last match is the nearest one ending at or before the anchor, so latency grows
   with the distance to that match, not with the preceding file content. (Content
-  of unknown length is scanned from the BOM instead.) Search decodes without
+  of unknown length is scanned from the BOM instead.) Backward reads take four bytes
+  past the anchor or window end, so a match whose last unit is decided by the next
+  bytes (a lone CR, an invalid lead byte, an unpaired UTF-16 surrogate) and ends
+  exactly at the anchor is found, as a scan from the start finds it. Search decodes without
   per-character allocation and polls host cancellation every 4096 decoded units.
   Search operates on decoded visible text, including visible escapes in binary
   mode, and is not a hexadecimal-pattern search. No match emits only completion.
