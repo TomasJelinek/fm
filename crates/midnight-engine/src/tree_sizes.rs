@@ -95,6 +95,13 @@ impl State {
         self.interval = interval;
         self
     }
+    /// Caches a finished size for `row`, as a completed scan would.
+    #[cfg(test)]
+    pub fn cache(&mut self, row: TreeRowId, size: FolderSize) {
+        self.enabled = true;
+        self.values.insert(row, size);
+        self.dirty = true;
+    }
     pub fn busy(&self) -> bool {
         self.active.is_some() || !self.pending.is_empty() || self.dirty
     }

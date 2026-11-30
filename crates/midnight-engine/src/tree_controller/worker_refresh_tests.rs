@@ -979,3 +979,73 @@ async fn an_ended_session_leaves_no_folder_size_work_behind() {
     );
     fixture.gate.release();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_replacing_session_starts_without_the_old_rows_folder_sizes() {
+    let mut fixture = fixture();
+    fixture.gate.release();
+    fixture.receiver.try_recv().unwrap(); // Drain the fixture output barrier.
+    let old = fixture
+        .worker
+        .session
+        .as_ref()
+        .unwrap()
+        .projection()
+        .clone();
+    let row = old.rows[0].id;
+    fixture.worker.sizes.cache(
+        row,
+        FolderSize {
+            bytes: 123,
+            finished: true,
+            ..Default::default()
+        },
+    );
+    // The flat panel listed the folder again: Enable with the relisted root
+    // replaces the live session of the same navigation.
+    let relisted: Arc<[Entry]> = old.root.entries.to_vec().into();
+    let root = TreeRootSnapshot {
+        index: Arc::new(DirectoryIndex::from_entries(&relisted)),
+        entries: relisted,
+        ..old.root.clone()
+    };
+    let mut state = crate::SnapshotState::default();
+    let path = old.root.entries[0].path.parent().unwrap().to_path_buf();
+    state.remember_native_tree_root(root.clone(), path);
+    fixture.worker.pending = Some(Pending {
+        root,
+        revision: SelectionRevision(0),
+        selected: TreeRootSelection::Empty,
+        ready: state.tree_root.clone(),
+    });
+    let Fixture {
+        mut worker,
+        mut receiver,
+        ..
+    } = fixture;
+    // Construction emits its publication and, while sizes are enabled, their
+    // summary; the one-slot outbox is drained so neither can block.
+    let drain = tokio::spawn(async move { while receiver.recv().await.is_some() {} });
+    let permit = Arc::new(Semaphore::new(1)).try_acquire_owned().unwrap();
+    let worker = tokio::time::timeout(
+        Duration::from_secs(5),
+        tokio::task::spawn_blocking(move || {
+            worker.construct(permit);
+            worker
+        }),
+    )
+    .await
+    .expect("construction hang guard")
+    .unwrap();
+    drain.abort();
+    let session = worker.session.as_ref().unwrap().projection().clone();
+    assert_ne!(session.stamp.session, old.stamp.session, "a new session");
+    assert!(
+        session.rows.iter().any(|new| new.id == row),
+        "the new session reuses the old row's identity"
+    );
+    assert!(
+        worker.sizes.sort_sizes().is_empty(),
+        "no size cached for the old session's rows reaches the new one"
+    );
+}

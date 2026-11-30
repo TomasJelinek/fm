@@ -42,7 +42,7 @@ Checked without a finding:
 | Severity | Area | Finding | State |
 | --- | --- | --- | --- |
 | Low | Tree folder sizes | When a tree session ended (`Worker::end_session`: a failed apply, publication or seeded selection), the pane's folder-size state was kept. A queued scan still started at the next tick, and a running one kept reading, for a session nothing could show; with a map pending, `busy()` stayed true and the model worker woke every 250 ms until the next navigation. | Fixed |
-| Note | Tree folder sizes | `Worker::construct` installs a new session without resetting the size cache when an Enable with a relisted root replaces a live session of the same navigation. Row identities are per session, so sizes cached for the old rows could be shown on rows of the new one that reuse their identities. Not fixed: no failing test was written in the time box. | Open |
+| Low | Tree folder sizes | `Worker::construct` installed a new session without resetting the size cache when an Enable with a relisted root replaced a live session of the same navigation. Row identities are per session, so sizes cached for the old rows were kept for, shown on and used to sort rows of the new one that reuse their identities. | Fixed |
 
 ## Fix and evidence
 
@@ -59,6 +59,21 @@ once and requires `sizes.busy()` to be false. Linux, `TMPDIR=/tmp/claude-mfe-a`:
   ended session, and nothing keeps the worker on a timer").
 - After: 1 passed.
 
+`tree_controller/worker.rs`, `construct`: the size state is reset before a new session
+is installed.
+
+Test `a_replacing_session_starts_without_the_old_rows_folder_sizes` (same file): caches
+a size for the old session's row, replaces the session through `construct` with a
+relisted root, checks that the new session reuses that row identity, and requires an
+empty size map. The outbox is drained by a task and `construct` runs under a 5-second
+hang guard: without the fix, construction also emits a size summary, which a one-slot
+outbox nobody reads would block forever (an earlier draft of this test hung that way).
+`TMPDIR=<worktree>/_build/tmp`:
+
+- Before (the reset removed): 1 failed in 0.01 s (`worker_refresh_tests.rs:1041`, "no
+  size cached for the old session's rows reaches the new one").
+- After: 1 passed; the test binary reports 0.00 s.
+
 No speed claim is made, so nothing was measured.
 
 ## Validation
@@ -69,7 +84,9 @@ Linux, `umask 022`:
 - `cargo clippy -p midnight-engine --all-targets --locked -- -D warnings`: clean.
 - `cargo test -p midnight-engine --locked --no-fail-fast` with
   `TMPDIR=<worktree>/_build/tmp` (ext4): library 2,092 passed, 0 failed, 44 ignored;
-  integration 439 passed, 0 failed, 12 ignored.
+  integration 439 passed, 0 failed, 12 ignored. This run preceded the `construct`
+  fix; after it, `timeout 300 cargo test -p midnight-engine --lib --locked --
+  tree_controller tree_sizes`: 21 passed, 0 failed, in 0.06 s.
 
 The same run with `TMPDIR=/tmp/claude-mfe-a` failed 113 library and 2 integration tests,
 none of them in the reviewed modules. `/tmp` on this machine is tmpfs. 102 of those

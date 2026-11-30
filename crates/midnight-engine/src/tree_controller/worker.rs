@@ -671,6 +671,9 @@ impl Worker {
             });
         match result {
             Ok((session, publication)) if self.active() => {
+                // Row identities are per session: sizes cached for a replaced
+                // session's rows would show on, and sort, unrelated rows of this one.
+                self.sizes.reset();
                 self.session = Some(session);
                 self.emit(TreeEvent::Published(publication));
             }
