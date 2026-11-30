@@ -545,6 +545,7 @@ impl ComparatorWindows {
         *open.tooltip_observer.borrow_mut() =
             Some(tooltip::install(&open).map_err(|error| error.to_string())?);
         open.window.show().map_err(|error| error.to_string())?;
+        placement.shown(open.window.window());
         // The size after `show` may equal the size the layout started with, which raises
         // no change; the worker started from an estimate.
         open.sync_geometry();

@@ -3,8 +3,9 @@
 //! Opens a parent, then a child placed over it as viewers and comparators are, twice
 //! (the second child uses any offset learned from the first), then both maximized.
 //! It compares the native client origins and sizes, which are exact on X11 and
-//! Windows. Wayland reports no origins: only sizes and states are compared there,
-//! and the compositor chooses the child's position.
+//! Windows. Wayland reports no origins: only sizes and states are compared there;
+//! the compositor centers the child over its parent (`WindowPlacement::shown`), which
+//! GNOME Shell's window list confirms (docs/verification/window-geometry.md).
 use midnight_ui_input::WindowPlacement;
 use slint::{ComponentHandle, winit_030::WinitWindowAccessor};
 use std::{cell::RefCell, rc::Rc, time::Duration};
@@ -46,8 +47,10 @@ fn check(
     let parent_window = parent.upgrade().unwrap();
     let child = ProbeWindow::new().unwrap();
     child.set_caption(format!("{label} child: should cover the parent exactly").into());
-    WindowPlacement::capture(parent_window.window()).apply(child.window());
+    let placement = WindowPlacement::capture(parent_window.window());
+    placement.apply(child.window());
     child.show().unwrap();
+    placement.shown(child.window());
     slint::Timer::single_shot(SETTLE, move || {
         let parent = parent.upgrade().unwrap();
         let expected = bounds(parent.window());

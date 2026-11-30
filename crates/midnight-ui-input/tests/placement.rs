@@ -104,6 +104,12 @@ fn child_uses_parent_physical_bounds_before_show_across_dpi_and_native_states() 
             !child.window().is_visible(),
             "placement is applied before showing"
         );
+        child.window().show().unwrap();
+        // A window with its own origin needs no parent: showing leaves it in place.
+        placement.shown(child.window());
+        assert_eq!(child.window().position(), PhysicalPosition::new(-1820, 135));
+        assert_eq!(child.window().is_maximized(), maximized);
+        child.window().hide().unwrap();
     }
 }
 

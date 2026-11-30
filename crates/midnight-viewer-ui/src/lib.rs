@@ -161,7 +161,8 @@ pub struct ViewerWindows {
 /// process exists until an opening shows it. Its native window may exist already: under
 /// Wayland, winit creates the window's xdg_toplevel with the component, and the desktop
 /// lists it (GNOME's dock counts a second window), so the application builds no spare in
-/// a Wayland session (`midnight-explorer` `viewers.rs`). `release_spare_window` drops it
+/// a Wayland session (`midnight-explorer` `viewers.rs`). Nothing is built before
+/// `prepare_spare_window`, not even after an opening; `release_spare_window` drops it
 /// and stops refilling.
 ///
 /// When Slint skips that check (`SLINT_WGPU_CPU`, which the application sets on Windows
@@ -173,7 +174,9 @@ struct SpareWindow {
     useful: bool,
     window: RefCell<Option<ViewerWindow>>,
     timer: Timer,
-    released: Cell<bool>,
+    /// Off until `prepare_spare_window` and again after `release_spare_window`: an
+    /// opening refills the spare only while the application wants one.
+    enabled: Cell<bool>,
     attempts: Cell<u32>,
     windows: std::rc::Weak<WindowList>,
     gate: RefCell<Option<Rc<dyn Fn() -> bool>>>,
@@ -231,7 +234,7 @@ impl SpareWindow {
             useful,
             window: RefCell::default(),
             timer: Timer::default(),
-            released: Cell::new(false),
+            enabled: Cell::new(false),
             attempts: Cell::new(0),
             windows,
             gate: RefCell::default(),
@@ -249,7 +252,7 @@ impl SpareWindow {
     }
 
     fn arm(self: &Rc<Self>, delay: Duration) {
-        if self.released.get() {
+        if !self.enabled.get() {
             return;
         }
         let spare = Rc::downgrade(self);
@@ -271,7 +274,7 @@ impl SpareWindow {
 
     /// Whether the spare can be built at `now`, or how long to wait before asking again.
     fn attempt(&self, now: Instant) -> SpareAttempt {
-        if self.released.get() || self.window.borrow().is_some() {
+        if !self.enabled.get() || self.window.borrow().is_some() {
             return SpareAttempt::Stop;
         }
         let quiet = LAST_INPUT.with(Cell::get).map_or(Duration::ZERO, |at| {
@@ -492,9 +495,9 @@ impl ViewerWindows {
 
     /// Build one viewer component ahead of the next opening while the UI thread is idle
     /// (`SpareWindow`). Call once the main window is shown; every opening then schedules
-    /// the next spare itself.
+    /// the next spare itself. Without this call no spare is ever built.
     pub fn prepare_spare_window(&self) {
-        self.spare.released.set(false);
+        self.spare.enabled.set(true);
         if self.spare.window.borrow().is_none() {
             self.spare.schedule();
         }
@@ -508,7 +511,7 @@ impl ViewerWindows {
 
     /// Drop the spare component and build no other one until `prepare_spare_window`.
     pub fn release_spare_window(&self) {
-        self.spare.released.set(true);
+        self.spare.enabled.set(false);
         self.spare.timer.stop();
         drop(self.spare.window.borrow_mut().take());
     }
@@ -695,6 +698,7 @@ impl ViewerWindows {
             let _ = window.hide();
             return Err(error.to_string());
         }
+        placement.shown(window.window());
         opening_trace.mark(4, 0, 0, 0); // Native window and surface shown.
         let geometry = window_geometry(&window);
         let input = Rc::downgrade(&session);

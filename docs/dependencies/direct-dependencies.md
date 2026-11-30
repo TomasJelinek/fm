@@ -77,8 +77,9 @@ Licenses retain upstream alternatives; see [policy](../dependency-policy.md).
 | [unicode-segmentation](https://crates.io/crates/unicode-segmentation/1.13.3) | 1.13.3 | MIT OR Apache-2.0 | midnight-compare-engine, midnight-engine, midnight-ui, midnight-viewer-engine, midnight-viewer-render |
 | [unicode-width](https://crates.io/crates/unicode-width/0.2.3) | 0.2.3 | MIT OR Apache-2.0 | midnight-viewer-render |
 | [ureq](https://crates.io/crates/ureq/3.5.2) | 3.5.2 | MIT OR Apache-2.0 | midnight-update |
-| [wayland-backend](https://crates.io/crates/wayland-backend/0.3.17) | 0.3.17 | MIT | midnight-platform-linux |
-| [wayland-client](https://crates.io/crates/wayland-client/0.31.15) | 0.31.15 | MIT | midnight-platform-linux |
+| [wayland-backend](https://crates.io/crates/wayland-backend/0.3.17) | 0.3.17 | MIT | midnight-platform-linux, midnight-ui-input |
+| [wayland-client](https://crates.io/crates/wayland-client/0.31.15) | 0.31.15 | MIT | midnight-platform-linux, midnight-ui-input |
+| [wayland-protocols](https://crates.io/crates/wayland-protocols/0.32.13) | 0.32.13 | MIT | midnight-ui-input |
 | [windows](https://crates.io/crates/windows/0.62.2) | 0.62.2 | MIT OR Apache-2.0 | midnight-media-output, midnight-platform-windows, midnight-thumbnail-video |
 | [windows-core](https://crates.io/crates/windows-core/0.62.2) | 0.62.2 | MIT OR Apache-2.0 | midnight-platform-windows, midnight-thumbnail-video |
 | [windows-sys](https://crates.io/crates/windows-sys/0.61.2) | 0.61.2 | MIT OR Apache-2.0 | midnight-elevation, midnight-filesystem-native-windows, midnight-filesystem-network, midnight-platform-windows, midnight-plugin-host, midnight-ui, midnight-update, midnight-viewer-ui, midnight-worker-platform, midnight-worker-sdk |

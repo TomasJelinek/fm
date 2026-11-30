@@ -190,6 +190,8 @@ fn placement(
         client: client.map(|(x, y)| (slint::PhysicalPosition::new(x, y), size)),
         maximized,
         fullscreen,
+        #[cfg(target_os = "linux")]
+        parent: None,
     }
 }
 
@@ -303,5 +305,17 @@ fn a_child_the_user_resizes_keeps_its_size() {
     assert_eq!(
         steps(&[mapped, at((154, 145)), at((154, 145))]),
         [Step::Wait, Step::Wait, Step::Settled((154, 145))]
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn only_a_native_wayland_parent_is_captured_for_placement_over_it() {
+    // A size-only placement has no parent to cover; `capture` exports one only from a
+    // native Wayland window (checked against Mutter in docs/verification/window-geometry.md).
+    assert!(
+        super::WindowPlacement::from(slint::LogicalSize::new(640.0, 400.0))
+            .parent
+            .is_none()
     );
 }

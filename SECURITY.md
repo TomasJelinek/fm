@@ -742,9 +742,10 @@ inspected as possibly holding the item; neither is described as unneeded.
 - Unsafe Rust is forbidden (`forbid(unsafe_code)`) in core, engine, the application
   crate, the platform facade and common platform code, the viewer, rendering, comparison
   and Office-preview crates and the web, archive, media, image and thumbnail hosts. The
-  UI, viewer UI, comparator UI, media output, update check and Linux platform crates deny
-  it and allow it only in named modules: the generated Slint bindings, the native dialog,
-  drag-input and window-position adapters, the Windows motion and wheel settings, audio
+  UI, UI input, viewer UI, comparator UI, media output, update check and Linux platform
+  crates deny it and allow it only in named modules: the generated Slint bindings, the
+  native dialog, drag-input and window-position adapters, the Wayland placement of a
+  viewer over the main window (two handle conversions of winit's display and surface), the Windows motion and wheel settings, audio
   output, the update check's WinHTTP transport, and Linux calls that rustix does not
   wrap (locale, sort keys, `setrlimit` before `exec`, `fchmodat2`, the XFS geometry
   query, the Move's read lease, and a Run directly command's process-group signals and

@@ -1,5 +1,5 @@
 //! Shared keyboard, placement, wheel and native presentation policy. No presenter or backend state.
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 
 mod glide;
 mod kinetic;
@@ -14,6 +14,10 @@ mod native_presentation;
 mod native_presentation;
 mod native_scroll;
 mod placement;
+// Two FFI handle conversions of winit's display and surface.
+#[cfg(target_os = "linux")]
+#[allow(unsafe_code)]
+mod placement_wayland;
 mod post_window_event;
 mod scroll_keys;
 mod scroll_press;

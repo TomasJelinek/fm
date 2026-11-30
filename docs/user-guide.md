@@ -2205,7 +2205,13 @@ next video shown in the same window; a new viewer window starts at full volume. 
 video without sound (no audio track, an audio codec the viewer cannot play or no output
 device, which the status line names) the speaker and slider are disabled.
 
-Each viewer starts at the main window's size. Escape closes it, including from its
+Each viewer opens exactly over the main window, at its size and position, and
+maximized or full screen when the main window is. Under Wayland, which lets no
+application place its windows, the desktop is asked to center the viewer over the main
+window. GNOME does, which covers the main window exactly while it lies within the
+screen's work area, and a viewer that GNOME would maximize because it is large stays at
+the main window's size; a desktop without that support places the viewer by its own
+rules. Escape closes it, including from its
 search field. Space or Alt+Right in the content area advances through the captured
 panel order, wrapping after the last regular file; Backspace or Alt+Left goes back.
 In very large folders

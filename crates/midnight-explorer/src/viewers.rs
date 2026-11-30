@@ -32,9 +32,33 @@ pub(crate) fn finish_after_image_spare<T>(
 
 /// Whether creating a viewer component also creates a native top-level window that the
 /// desktop lists: a Wayland session (Linux), where winit creates the xdg_toplevel with the
-/// window rather than when it is first shown.
-fn component_creates_toplevel(wayland_display: Option<&std::ffi::OsStr>) -> bool {
-    cfg!(target_os = "linux") && wayland_display.is_some_and(|display| !display.is_empty())
+/// window rather than when it is first shown. winit chooses Wayland when either variable
+/// is set and not empty; libwayland unsets `WAYLAND_SOCKET` once it has connected, so the
+/// spare's gate also checks the main window itself (`is_wayland_window`).
+fn component_creates_toplevel(
+    wayland_display: Option<&std::ffi::OsStr>,
+    wayland_socket: Option<&std::ffi::OsStr>,
+) -> bool {
+    cfg!(target_os = "linux")
+        && [wayland_display, wayland_socket]
+            .into_iter()
+            .any(|value| value.is_some_and(|value| !value.is_empty()))
+}
+
+/// Whether the window's native backend is Wayland.
+fn is_wayland_window(window: &slint::Window) -> bool {
+    use slint::winit_030::{
+        WinitWindowAccessor,
+        winit::raw_window_handle::{HasWindowHandle, RawWindowHandle},
+    };
+    window
+        .with_winit_window(|native| {
+            matches!(
+                native.window_handle().map(|handle| handle.as_raw()),
+                Ok(RawWindowHandle::Wayland(_))
+            )
+        })
+        .unwrap_or(false)
 }
 
 #[cfg(test)]
@@ -174,13 +198,19 @@ pub(crate) fn install(
     // idle, and never while its main window is hidden or minimized.
     let main = window.as_weak();
     viewers.set_spare_window_gate(Rc::new(move || {
-        main.upgrade()
-            .is_some_and(|main| main.window().is_visible() && !main.window().is_minimized())
+        main.upgrade().is_some_and(|main| {
+            main.window().is_visible()
+                && !main.window().is_minimized()
+                && !is_wayland_window(main.window())
+        })
     }));
     // Under Wayland, building a viewer component already creates its xdg_toplevel, which
     // the desktop counts as a second application window (GNOME's dock shows two), so no
-    // spare is built there.
-    if !component_creates_toplevel(std::env::var_os("WAYLAND_DISPLAY").as_deref()) {
+    // spare is built there (the gate above refuses one for a Wayland main window too).
+    if !component_creates_toplevel(
+        std::env::var_os("WAYLAND_DISPLAY").as_deref(),
+        std::env::var_os("WAYLAND_SOCKET").as_deref(),
+    ) {
         viewers.prepare_spare_window();
     }
     // A tab's archive that a viewer still shows is not replaced by the tab's next one.
@@ -422,11 +452,19 @@ mod preparation_tests {
     fn a_wayland_session_builds_no_spare_viewer() {
         use std::ffi::OsStr;
         assert_eq!(
-            component_creates_toplevel(Some(OsStr::new("wayland-0"))),
+            component_creates_toplevel(Some(OsStr::new("wayland-0")), None),
             cfg!(target_os = "linux")
         );
-        assert!(!component_creates_toplevel(Some(OsStr::new(""))));
-        assert!(!component_creates_toplevel(None));
+        assert_eq!(
+            component_creates_toplevel(Some(OsStr::new("")), Some(OsStr::new("5"))),
+            cfg!(target_os = "linux"),
+            "a socket handed over by the compositor is a Wayland session too"
+        );
+        assert!(!component_creates_toplevel(
+            Some(OsStr::new("")),
+            Some(OsStr::new(""))
+        ));
+        assert!(!component_creates_toplevel(None, None));
     }
     use midnight_core::{Event, FsError, UserPreferences};
     use std::sync::atomic::{AtomicBool, Ordering};

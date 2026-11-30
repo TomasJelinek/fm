@@ -3196,6 +3196,9 @@ dependencies = [
  "midnight-core",
  "slint",
  "tracing-core",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-protocols",
 ]
 
 [[package]]

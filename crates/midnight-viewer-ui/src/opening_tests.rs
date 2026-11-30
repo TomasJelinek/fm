@@ -212,6 +212,21 @@ fn a_released_spare_is_dropped_and_not_refilled_by_an_opening() {
 }
 
 #[test]
+fn an_opening_builds_no_spare_until_the_application_prepares_one() {
+    // A Wayland session never prepares one: the component's toplevel would be a
+    // second window in the desktop's dock.
+    let (_runtime, manager, open, _service) = opening(Box::new(|_| {}));
+    assert!(!open.closed.get());
+    assert!(
+        !manager.spare.timer.running() && manager.spare.window.borrow().is_none(),
+        "an opening schedules no spare the application did not ask for"
+    );
+    let now = std::time::Instant::now() + Duration::from_secs(60);
+    manager.close_all();
+    assert_eq!(manager.spare.attempt(now), SpareAttempt::Stop);
+}
+
+#[test]
 fn no_spare_is_scheduled_while_slint_skips_its_adapter_check() {
     let spare = Rc::new(SpareWindow::new(std::rc::Weak::new(), false));
     spare.schedule();
@@ -224,6 +239,7 @@ fn no_spare_is_scheduled_while_slint_skips_its_adapter_check() {
 #[test]
 fn recent_input_defers_the_spare_until_the_application_is_quiet() {
     let spare = SpareWindow::new(std::rc::Weak::new(), true);
+    spare.enabled.set(true);
     let now = std::time::Instant::now();
     note_user_input_at(now);
     assert_eq!(spare.attempt(now), SpareAttempt::Wait(SPARE_QUIET));
@@ -239,6 +255,7 @@ fn recent_input_defers_the_spare_until_the_application_is_quiet() {
 #[test]
 fn a_closed_gate_defers_the_spare_and_attempts_are_bounded() {
     let spare = SpareWindow::new(std::rc::Weak::new(), true);
+    spare.enabled.set(true);
     let open = Rc::new(Cell::new(false));
     let gate = open.clone();
     *spare.gate.borrow_mut() = Some(Rc::new(move || gate.get()));
@@ -258,6 +275,7 @@ fn a_closed_gate_defers_the_spare_and_attempts_are_bounded() {
 #[test]
 fn an_opening_in_progress_defers_the_spare_and_a_released_spare_stops() {
     let (_runtime, manager, _open, _service) = opening(Box::new(|_| {}));
+    manager.prepare_spare_window();
     // This viewer has not shown content yet (its capture is unavailable).
     let now = std::time::Instant::now() + Duration::from_secs(60);
     assert_eq!(manager.spare.attempt(now), SpareAttempt::Wait(SPARE_RETRY));

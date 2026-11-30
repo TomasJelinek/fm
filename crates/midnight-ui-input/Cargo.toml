@@ -29,3 +29,8 @@ lazy_static = "1"
 [target.'cfg(target_os = "linux")'.dependencies]
 # The present-mode hook of the vendored FemtoVG-WGPU adapter (vendor/README.md).
 i-slint-renderer-femtovg = { version = "=1.18.1", default-features = false, features = ["wgpu-30"] }
+# A child window's parent while the compositor places it (placement_wayland.rs), on
+# winit's own connection: the versions and features winit and its toolkit already use.
+wayland-client = "=0.31.15"
+wayland-backend = { version = "=0.3.17", features = ["client_system", "dlopen"] }
+wayland-protocols = { version = "=0.32.13", features = ["client", "unstable"] }

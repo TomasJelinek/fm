@@ -146,11 +146,14 @@ how much text it holds. An empty file copies empty text.
 
 `ViewerWindows` keeps at most one viewer component built ahead of the next opening, and
 none while Slint skips its adapter check (below). The application builds none in a Wayland
-session either: there winit creates the component's xdg_toplevel with it, and the desktop
-lists that never-shown window (GNOME's dock showed two windows for one).
-- It is built on the UI thread after `prepare_spare_window` (the application calls it
-  when it installs its viewers) and after each opening takes it, once the application is
-  idle:
+session either: there winit creates the component's xdg_toplevel at the next event-loop
+pass, shown or not, and the desktop lists that never-shown window (GNOME's dock showed
+two windows for one).
+- It is built on the UI thread only after `prepare_spare_window` (the application calls
+  it when it installs its viewers, except in a Wayland session) and then again after each
+  opening takes it, once the application is idle. Without that call an opening builds
+  none either (until 30 November 2026 it did, so the first viewer opened under Wayland
+  left an unmapped spare window behind):
   - no input to any of its windows for 1.5 s (`note_user_input_event`, called by the
     application's window-event observer and by each viewer's native event hook);
   - no viewer opening, gliding or scrolling;
@@ -168,7 +171,7 @@ lists that never-shown window (GNOME's dock showed two windows for one).
   [job window opening record](../verification/2026-11-28-job-window-opening.md)). A
   component is then built in about 0.1 ms (1.6 ms the first time), so no spare is built
   while that variable is set, which on Windows is whenever the application shares a
-  device. On Linux the check remains and so does the spare.
+  device. On Linux the check remains and so does the spare, outside Wayland.
 - Cost: an idle spare held 36–39 MB of private memory in the opening probe.
 - Measurements and the remaining window-creation cost are in the
   [viewer startup record](../verification/2026-11-26-viewer-startup.md).
@@ -185,7 +188,11 @@ native child is created by the event loop. Subsequent native DPI events remain
 authoritative. A placement supplied only as a logical size has no captured scale
 and does not guess one. Where absolute origins exist (Windows, X11) the shown
 viewer's client origin is checked against the parent's and a decoration-sized error
-is corrected once; on Wayland the compositor positions it
+is corrected once. On Wayland, which lets no client position a window,
+`WindowPlacement::shown` makes the viewer the main window's transient through
+xdg-foreign from its creation until the compositor has placed it, so Mutter centers it
+over the main window (KWin is expected to; not measured), and then drops that link so
+the windows stack independently
 ([window geometry](../verification/window-geometry.md#viewer-placement-over-the-main-window)).
 The check ends without moving or resizing the viewer once it keeps moving after the
 window manager placed it (a drag) or gets a size other than the mapped or requested

@@ -649,7 +649,7 @@ captures and does not prove that old captures match today's source files.
 | [wayland-client](https://crates.io/crates/wayland-client/0.31.15) | 0.31.15 | MIT | app | Linux | yes |
 | [wayland-csd-frame](https://crates.io/crates/wayland-csd-frame/0.3.0) | 0.3.0 | MIT | app, renderer-tests | Linux | — |
 | [wayland-cursor](https://crates.io/crates/wayland-cursor/0.31.14) | 0.31.14 | MIT | app, renderer-tests | Linux | — |
-| [wayland-protocols](https://crates.io/crates/wayland-protocols/0.32.13) | 0.32.13 | MIT | app, renderer-tests | Linux | — |
+| [wayland-protocols](https://crates.io/crates/wayland-protocols/0.32.13) | 0.32.13 | MIT | app, renderer-tests | Linux | yes |
 | [wayland-protocols-plasma](https://crates.io/crates/wayland-protocols-plasma/0.3.12) | 0.3.12 | MIT | app, renderer-tests | Linux | — |
 | [wayland-protocols-wlr](https://crates.io/crates/wayland-protocols-wlr/0.3.12) | 0.3.12 | MIT | app, renderer-tests | Linux | — |
 | [wayland-scanner](https://crates.io/crates/wayland-scanner/0.31.10) | 0.31.10 | MIT | renderer-tests | Linux | — |

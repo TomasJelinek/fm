@@ -38,10 +38,15 @@ pub struct WindowPlacement {
     client: Option<(PhysicalPosition, PhysicalSize)>,
     maximized: bool,
     fullscreen: bool,
+    /// The parent's exported toplevel on native Wayland, which reports no origins
+    /// (`placement_wayland`); `None` elsewhere and for a maximized or fullscreen parent.
+    #[cfg(target_os = "linux")]
+    parent: Option<crate::placement_wayland::Parent>,
 }
 
 impl WindowPlacement {
-    /// Capture the parent's native bounds. Wayland leaves placement to its compositor.
+    /// Capture the parent's native bounds. Wayland reports no origins: there the parent
+    /// itself is captured, and the compositor centers the child over it (`shown`).
     pub fn capture(parent: &Window) -> Self {
         let size = parent.size();
         let scale_factor = parent.scale_factor();
@@ -60,14 +65,23 @@ impl WindowPlacement {
             // Not a Winit window (headless test platforms): Slint's own origin.
             None => (Some(parent.position()), None),
         };
+        let maximized = parent.is_maximized();
+        let fullscreen = parent.is_fullscreen();
+        // A maximized or fullscreen child already covers what its parent covers.
+        #[cfg(target_os = "linux")]
+        let parent = (matches!(native, Some(None)) && !maximized && !fullscreen)
+            .then(|| crate::placement_wayland::export(parent))
+            .flatten();
         Self {
             size: size.into(),
             logical_size: size.to_logical(scale_factor),
             scale_factor: Some(scale_factor),
             position,
             client,
-            maximized: parent.is_maximized(),
-            fullscreen: parent.is_fullscreen(),
+            maximized,
+            fullscreen,
+            #[cfg(target_os = "linux")]
+            parent,
         }
     }
 
@@ -102,6 +116,19 @@ impl WindowPlacement {
             });
             slint::Timer::single_shot(ALIGN_INTERVAL, move || alignment.poll(1));
         }
+    }
+
+    /// Call right after showing the child that `apply` prepared. On native Wayland the
+    /// child is the parent's transient while the compositor places it, so it opens
+    /// centered over the parent: with the parent's size, exactly over it
+    /// (`placement_wayland`). Elsewhere `apply` already requested the position.
+    pub fn shown(&self, child: &Window) {
+        #[cfg(target_os = "linux")]
+        if let Some(parent) = &self.parent {
+            crate::placement_wayland::link(parent, child);
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = child;
     }
 
     /// The child's outer-origin request: the parent's plus the learned manager offset.
@@ -333,6 +360,8 @@ impl From<LogicalSize> for WindowPlacement {
             client: None,
             maximized: false,
             fullscreen: false,
+            #[cfg(target_os = "linux")]
+            parent: None,
         }
     }
 }
