@@ -8,13 +8,18 @@ remain in the Git history (`git log -p -- docs/active-work.md`).
 
 ## Current checkpoint
 
-Main of 29 November 2026, after the [0.6.6 preview](releases/0.6.6.md), published that day
+Main of 30 November 2026, after the [0.6.7 preview](releases/0.6.7.md), published that day
+from `5bab5824` (tag `v0.6.7`, with a signed `SHA256SUMS`;
+[release record](verification/2026-11-30-release-0.6.7.md)): on Linux a denied Rename or
+permanent Delete asks for root permission and the dock shows the application's icon, with
+fixes from a review of archives, Find results in a panel, the updater, the Copy/Move
+dialog, panels and viewers. Main also holds an acceptance harness fix (`ddfd9912`) and a
+viewer strip revalidation speed-up (`5cd6ddd8`) that are not in 0.6.7. The
+[0.6.6 preview](releases/0.6.6.md) was published on 29 November
 from `02f28319` (tag `v0.6.6`, with a signed `SHA256SUMS`;
 [release record](verification/2026-11-29-release-0.6.6.md)): fixes from a review of Find,
 folder watching, thumbnails and file comparison, a console window that shows the command's
-folder, no idle spare viewer window on Windows, and enlarged application icons. Main also
-holds an acceptance fix (`7f9965de`) and viewer engine and filesystem host fixes
-(`2fa4edf1`, `4579389b`) that are not in 0.6.6. The
+folder, no idle spare viewer window on Windows, and enlarged application icons. The
 [0.6.5 preview](releases/0.6.5.md) was published on 28 November
 from `70d04255` (tag `v0.6.5`, with a signed `SHA256SUMS`;
 [release record](verification/2026-11-28-release-0.6.5.md)): Copy refuses a folder's own
