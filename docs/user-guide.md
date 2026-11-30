@@ -112,7 +112,7 @@ whose server does not supply file IDs. Verification and **Preserve times and
 attributes** work there. For a file conflict, choose another name or skip the
 file. Copying a link from such a share requires the server to supply a usable ID.
 On Linux, Copy writes only to filesystems with anonymous `O_TMPFILE` files (ext4,
-XFS, Btrfs, tmpfs): FAT/exFAT/NTFS media and NFS/SMB, sshfs or GVfs shares are
+XFS, Btrfs, F2FS, tmpfs): FAT/exFAT/NTFS media and NFS/SMB, sshfs or GVfs shares are
 refused as destinations. Rename and permanent Delete on vfat, exFAT, ntfs3 and CIFS
 mounts are designed to work when the mount maps file ownership to your user, as
 desktop automounting does; this is not yet verified on a live mount. See
@@ -1706,7 +1706,9 @@ holds earlier results under the former `fm-ui`/`fm-engine` package names.
 ### File systems
 
 Midnight Explorer works fully on NTFS and ReFS (Windows) and on ext4, XFS, Btrfs and tmpfs
-(Linux). On other drives some features are limited:
+(Linux), and on F2FS mounted without `nobarrier`, `fsync_mode=nobarrier` or
+`checkpoint=disable` (as desktops mount it; with one of those options a Move from or
+within it is refused). On other drives some features are limited:
 
 | Drive | What is limited |
 | --- | --- |

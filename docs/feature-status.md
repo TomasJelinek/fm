@@ -73,8 +73,16 @@ How to read it:
 - **Linux specifics:** native Wayland drag and drop with other applications is new, not
   yet qualified on a compositor and off unless `MIDNIGHT_WAYLAND_DND=1` (PLAT-03). On
   Ubuntu 23.10 and later the HTML viewer needs an AppArmor profile, which it offers to
-  install; Chromium never runs without its sandbox.
-- **File systems:** every feature works on NTFS, ReFS, ext4, XFS, Btrfs and tmpfs; on
+  install; Chromium never runs without its sandbox. Under native Wayland (0.7.0) a
+  viewer or comparison window is the main window's child through xdg-foreign while the
+  compositor places it, so GNOME opens it exactly over the main window; measured in a
+  headless GNOME Shell 50.1, not on KWin or a physical display
+  ([window geometry record](verification/window-geometry.md)).
+- **File systems:** every feature works on NTFS, ReFS, ext4, XFS, Btrfs and tmpfs, and
+  (0.7.0) on F2FS mounted without `nobarrier`, `fsync_mode=nobarrier` or
+  `checkpoint=disable`, from which Move takes sources and within which it renames
+  (verified on a real volume in the [F2FS record](verification/2026-11-30-f2fs-move.md);
+  the refused mount options by a unit test only); on
   FAT32, exFAT, CD/DVD, network shares, WebDAV, NFS, CIFS and FUSE mounts the limits are
   listed in [File systems](user-guide.md#file-systems). On Windows, files without a
   128-bit file ID are identified by their 64-bit file index, so in 0.6.4 viewers,
@@ -257,8 +265,9 @@ How to read it:
   CD and DVD drives and from SMB shares without file IDs; a Move from or within such a
   drive or share needs file IDs.
 - **Linux specifics:** Copy and cross-volume Move write only to filesystems with
-  `O_TMPFILE` (ext4, XFS, Btrfs, tmpfs); FAT, exFAT, NTFS, NFS, SMB, sshfs and GVfs
-  destinations are refused.
+  `O_TMPFILE` (ext4, XFS, Btrfs, F2FS, tmpfs); FAT, exFAT, NTFS, NFS, SMB, sshfs and GVfs
+  destinations are refused. A Move takes its sources only from ext, XFS, Btrfs, tmpfs and
+  (0.7.0) F2FS with durable flushes.
 - **Open:** ownership, ACLs, extended attributes, streams, Linux creation times, a kept
   link's own times and hard links are not preserved; Paste and drag and drop copy
   content only (COPY-03); a Move from another drive
@@ -398,7 +407,7 @@ How to read it:
   choices (VIEW-03); on Windows the HTML provider wakes about 64 times per second while
   a document is open (VIEW-04); some readers still treat a change of the change time
   alone as a change (VIEW-05); image decode notes and failure kinds need image viewer
-  API 0.4.0 (VIEW-06); each HTML document starts its own browser, about 0.9 s
+  API 0.5.0 (VIEW-06); each HTML document starts its own browser, about 0.9 s
   (VIEW-08); on a loaded machine HTML touchpad momentum can end early, and a wheel glide
   after a stall of over 600 ms (VIEW-09); the HTML
   JavaScript choice lasts for one viewer window, with no Options setting yet, and an

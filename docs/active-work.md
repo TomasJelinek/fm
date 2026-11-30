@@ -13,8 +13,8 @@ from `5bab5824` (tag `v0.6.7`, with a signed `SHA256SUMS`;
 [release record](verification/2026-11-30-release-0.6.7.md)): on Linux a denied Rename or
 permanent Delete asks for root permission and the dock shows the application's icon, with
 fixes from a review of archives, Find results in a panel, the updater, the Copy/Move
-dialog, panels and viewers. Main also holds an acceptance harness fix (`ddfd9912`) and a
-viewer strip revalidation speed-up (`5cd6ddd8`) that are not in 0.6.7. The
+dialog, panels and viewers. Main's version is 0.7.0, not yet published; its
+[notes](releases/0.7.0.md) list what main holds since 0.6.7. The
 [0.6.6 preview](releases/0.6.6.md) was published on 29 November
 from `02f28319` (tag `v0.6.6`, with a signed `SHA256SUMS`;
 [release record](verification/2026-11-29-release-0.6.6.md)): fixes from a review of Find,

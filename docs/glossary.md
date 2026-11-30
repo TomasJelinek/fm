@@ -255,7 +255,7 @@ updates itself. See [Download and install](../README.md#download-and-install).
 
 ### Linux packages
 
-From 0.6.7, the `.deb` and `.rpm` packages, which install the same files as the tar.gz
+From 0.7.0, the `.deb` and `.rpm` packages, which install the same files as the tar.gz
 into `/opt/midnight-explorer` with a menu entry and are updated by the package manager,
 and the AppImage, one file that runs without installing and has no
 [elevated listing helper](#elevated-listing-helper). A `package-manager.json` beside the
