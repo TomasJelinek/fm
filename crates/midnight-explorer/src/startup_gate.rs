@@ -1,4 +1,5 @@
-//! Backend settings writes wait for a successful first reveal, or a bounded abort.
+//! Backend settings writes, and the update thread's startup report, wait for a successful
+//! first reveal, or a bounded abort.
 use std::{
     sync::{Arc, Condvar, Mutex},
     time::{Duration, Instant},
@@ -65,8 +66,8 @@ impl Gate {
         }
     }
 
-    /// Only the existing blocking settings worker waits here. The UI only calls
-    /// reveal/abort; dropping the attempt owner also wakes every waiter.
+    /// Only the blocking settings worker and the update thread wait here. The UI only
+    /// calls reveal/abort; dropping the attempt owner also wakes every waiter.
     pub(crate) fn wait(&self, timeout: Duration) -> Result<(), WaitError> {
         let started = Instant::now();
         let mut state = self.state.lock().map_err(|_| WaitError::Aborted)?;

@@ -3,6 +3,7 @@
 //! the Options choices, runs the startup check and confirms a new version's start, and
 //! hands "Restart now" to the updater (an extracted release folder) or "Install now" to
 //! the Windows Installer hand-off (an installed MSI) once the window has closed.
+use crate::startup_gate::{Gate, WaitError};
 use midnight_ui::{MainWindow, Presenter, UpdatePhase, UpdateState, UpdateView};
 use midnight_update::{
     SystemTransport, apply,
@@ -30,11 +31,8 @@ const STARTUP_DELAY: Duration = Duration::from_secs(5);
 /// startup check (the check follows the user's choice, which only the settings hold).
 const PREFERENCES_WAIT: Duration = Duration::from_secs(120);
 
-/// The startup work of the update service, ticked by a timer from the event loop: the
-/// new version's confirmation and the startup check.
+/// The startup check of the update service, ticked by a timer from the event loop.
 struct StartupSchedule {
-    /// The update in progress whose start this run confirms: its version and folder.
-    confirm: Option<(String, PathBuf)>,
     /// False for smoke and probe runs, which never check on their own.
     automatic: bool,
     shown_at: Option<Instant>,
@@ -45,8 +43,6 @@ struct StartupSchedule {
 /// What one tick asks of the update service.
 #[derive(Debug, Default)]
 struct Tick {
-    /// Confirm this version's start in this installation folder.
-    confirm: Option<(String, PathBuf)>,
     /// Run the startup check with these choices.
     check: Option<midnight_core::UpdatePreferences>,
     /// Nothing remains to do: the timer stops.
@@ -54,18 +50,15 @@ struct Tick {
 }
 
 impl StartupSchedule {
-    fn new(confirm: Option<(String, PathBuf)>, automatic: bool) -> Self {
+    fn new(automatic: bool) -> Self {
         Self {
-            confirm,
             automatic,
             shown_at: None,
             checked: false,
         }
     }
-    /// `revealed`: the main window shows. A tick runs on the event loop, so the new
-    /// version then runs and is usable: it confirms its start whether or not its settings
-    /// have been read (a refused or slow read leaves the defaults in place). A process
-    /// that ends before its window shows never confirms, and the updater rolls back.
+    /// `revealed`: the main window shows. The check follows the user's choice, which only
+    /// the settings hold; a read slower than `PREFERENCES_WAIT` skips it for this run.
     fn tick(
         &mut self,
         now: Instant,
@@ -75,7 +68,6 @@ impl StartupSchedule {
         if !revealed {
             return Tick::default();
         }
-        let confirm = self.confirm.take();
         let shown = *self.shown_at.get_or_insert(now);
         let waited = now.saturating_duration_since(shown);
         let mut check = None;
@@ -91,18 +83,69 @@ impl StartupSchedule {
             }
         }
         Tick {
-            confirm,
             check,
             stop: self.checked,
         }
     }
 }
 
-/// What the process learns about updates before its window exists.
+/// What the process learns about updates before its window exists: where it runs from
+/// and which instance locks it holds. What an update left is read only once the window
+/// shows ([`report_when_shown`]).
 #[derive(Clone)]
 pub(crate) struct AtStart {
     installation: Option<PathBuf>,
-    report: apply::StartupReport,
+    /// This copy holds the release folder's instance lock.
+    locked: bool,
+    /// The private folder where a Windows Installer copy's hand-off leaves its outcome.
+    installer_private: Option<PathBuf>,
+}
+
+impl AtStart {
+    /// Reads what an update left, and removes it: an outcome is reported once.
+    fn read(&self) -> apply::StartupReport {
+        let mut report = match (&self.installation, self.locked) {
+            (Some(folder), true) => {
+                // The installed release's own version: the updater put this
+                // BUILD-INFO.json in place with the executable it describes (checked
+                // against its `binary_sha256`).
+                let version = BuildInfo::read(folder)
+                    .map(|info| info.version)
+                    .unwrap_or_else(|_| current_version());
+                apply::startup(folder, &version.to_string())
+            }
+            _ => apply::StartupReport::default(),
+        };
+        if let (Some(private), Some(folder)) = (&self.installer_private, &self.installation) {
+            report.installer = installer::startup(private, folder);
+        }
+        report
+    }
+}
+
+/// The startup report, read on the update thread once the first window shows; the new
+/// version's start is confirmed then, whether or not its settings have been read. A
+/// process whose window never shows reads nothing and confirms nothing: the updater rolls
+/// back, and the outcome an update left (a rollback, say) stays for the copy the user sees,
+/// such as the software-rendering process that a failed native start hands over to.
+fn report_when_shown(
+    shown: &Gate,
+    read: impl FnOnce() -> apply::StartupReport,
+    confirm: impl FnOnce(&str),
+) -> apply::StartupReport {
+    loop {
+        match shown.wait(Duration::from_secs(60)) {
+            Ok(()) => break,
+            // A slow settings read keeps the window hidden for a bounded time only.
+            Err(WaitError::TimedOut) => {}
+            Err(WaitError::Aborted) => return apply::StartupReport::default(),
+        }
+    }
+    let report = read();
+    if let Some(version) = &report.confirm {
+        confirm(version);
+    }
+    report
 }
 
 /// The instance locks that the process holds for its whole life.
@@ -112,35 +155,27 @@ pub(crate) struct Instance {
 }
 
 /// Takes the instance lock, which the caller holds for the life of the process (the
-/// updater waits until no copy runs from the folder), and reads what an update left.
+/// updater waits until no copy runs from the folder). What an update left is read later,
+/// once the window shows.
 pub(crate) fn at_start() -> (Instance, AtStart) {
     let executable = std::env::current_exe().ok();
     let installation = executable
         .as_deref()
         .and_then(|executable| executable.parent().map(Path::to_path_buf));
     let instance = installation.as_deref().and_then(InstanceLock::acquire);
-    // The installed release's own version: the updater put this BUILD-INFO.json in place
-    // with the executable it describes (checked against its `binary_sha256`).
-    let mut report = match (&installation, &instance) {
-        (Some(folder), Some(_)) => {
-            let version = BuildInfo::read(folder)
-                .map(|info| info.version)
-                .unwrap_or_else(|_| current_version());
-            apply::startup(folder, &version.to_string())
-        }
-        _ => apply::StartupReport::default(),
-    };
     // A copy that Windows Installer may manage (no BUILD-INFO.json): its instance lock
     // lives in the private folder, where the hand-off also leaves its outcome. Whether
     // Windows Installer really manages it is asked later, on the update thread.
     let mut installer_lock = None;
+    let mut installer_private = None;
     if let (Some(executable), Some(folder)) = (&executable, &installation)
         && msi_candidate(executable, folder)
         && let Some(private) = midnight_update::private_folder()
     {
         installer_lock = installer::InstanceLock::acquire(&private, folder);
-        report.installer = installer::startup(&private, folder);
+        installer_private = Some(private);
     }
+    let locked = instance.is_some();
     (
         Instance {
             _folder: instance,
@@ -148,7 +183,8 @@ pub(crate) fn at_start() -> (Instance, AtStart) {
         },
         AtStart {
             installation,
-            report,
+            locked,
+            installer_private,
         },
     )
 }
@@ -276,25 +312,34 @@ pub(crate) fn view(snapshot: &Snapshot) -> UpdateView {
 
 impl Updates {
     /// Connects the update service to `window`. `automatic` is false for smoke and probe
-    /// runs, which never contact GitHub on their own.
+    /// runs, which never contact GitHub on their own. `shown` opens once the first window
+    /// shows, or aborts when it never will.
     pub(crate) fn install(
         window: &MainWindow,
         presenter: Rc<RefCell<Presenter>>,
         at_start: AtStart,
+        shown: Arc<Gate>,
         automatic: bool,
         revealed: Rc<dyn Fn() -> bool>,
         restart: RestartRequest,
     ) -> Rc<Self> {
         let weak = window.as_weak();
-        let confirm = at_start
-            .report
-            .confirm
-            .clone()
-            .zip(at_start.installation.clone());
-        let installation = at_start.installation.clone();
-        let report = at_start.report.clone();
         let controller = UpdateController::start_with(
-            move || environment(installation, report),
+            move || {
+                let report = report_when_shown(
+                    &shown,
+                    || at_start.read(),
+                    |version| {
+                        let Some(folder) = &at_start.installation else {
+                            return;
+                        };
+                        if let Err(error) = apply::confirm(folder, version) {
+                            eprintln!("Midnight Explorer: cannot confirm the update: {error}");
+                        }
+                    },
+                );
+                environment(at_start.installation, report)
+            },
             Box::new(move |snapshot| {
                 let view = view(&snapshot);
                 let _ = weak.upgrade_in_event_loop(move |window| {
@@ -307,7 +352,7 @@ impl Updates {
             _timer: slint::Timer::default(),
         });
         updates.connect(window, &presenter, restart);
-        updates.schedule_startup(presenter, automatic, revealed, confirm);
+        updates.schedule_startup(presenter, automatic, revealed);
         updates
     }
 
@@ -387,10 +432,9 @@ impl Updates {
         presenter: Rc<RefCell<Presenter>>,
         automatic: bool,
         revealed: Rc<dyn Fn() -> bool>,
-        confirm: Option<(String, PathBuf)>,
     ) {
         let this = Rc::downgrade(self);
-        let schedule = RefCell::new(StartupSchedule::new(confirm, automatic));
+        let schedule = RefCell::new(StartupSchedule::new(automatic));
         self._timer.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(500),
@@ -405,13 +449,6 @@ impl Updates {
                 let tick = schedule
                     .borrow_mut()
                     .tick(Instant::now(), revealed(), preferences);
-                if let Some((version, folder)) = tick.confirm {
-                    std::thread::spawn(move || {
-                        if let Err(error) = apply::confirm(&folder, &version) {
-                            eprintln!("Midnight Explorer: cannot confirm the update: {error}");
-                        }
-                    });
-                }
                 if let Some(updates) = tick.check {
                     this.controller
                         .borrow()
@@ -465,7 +502,9 @@ pub(crate) fn start_updater(
 #[cfg(test)]
 mod startup_tests {
     use super::*;
+    use crate::startup_gate::Owner;
     use midnight_core::UpdatePreferences;
+    use std::sync::mpsc;
 
     const TICK: Duration = Duration::from_millis(500);
     const VERSION: &str = "0.5.2";
@@ -487,27 +526,122 @@ mod startup_tests {
             .is_ok_and(|text| text.trim() == VERSION)
     }
 
+    /// What this copy learns at start about the release folder `folder`, whose instance
+    /// lock it holds.
+    fn locked(folder: &Path) -> AtStart {
+        AtStart {
+            installation: Some(folder.to_owned()),
+            locked: true,
+            installer_private: None,
+        }
+    }
+
+    /// A failed native start hands over to a software-rendering process. The first process
+    /// never shows its window, so the outcome an update left (here: not installed) stays
+    /// for the process the user sees, which reports it once.
+    #[test]
+    fn an_update_outcome_waits_for_the_process_whose_window_shows() {
+        let folder = installation("outcome");
+        let result = midnight_update::install::work_folder(&folder).join("result.json");
+        std::fs::write(
+            &result,
+            r#"{"outcome":"not-applied","reason":"The download was incomplete."}"#,
+        )
+        .unwrap();
+        let confirms = std::cell::Cell::new(0);
+
+        // The native attempt: its window never shows.
+        let failed = Owner::new();
+        let at_start = locked(&folder);
+        let gate = failed.gate();
+        drop(failed);
+        let report = report_when_shown(&gate, || at_start.read(), |_| confirms.set(1));
+        assert_eq!(report, apply::StartupReport::default());
+        assert!(result.is_file(), "the failed attempt consumed the outcome");
+
+        // The software-rendering child shows its window.
+        let shown = Owner::new();
+        shown.gate().reveal();
+        let at_start = locked(&folder);
+        let report = report_when_shown(&shown.gate(), || at_start.read(), |_| confirms.set(1));
+        assert_eq!(
+            report.outcome,
+            Some(apply::Outcome::NotApplied {
+                reason: "The download was incomplete.".into()
+            })
+        );
+        assert!(!result.exists(), "an outcome is reported once");
+        assert_eq!(confirms.get(), 0, "no update was in progress");
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// The new version confirms its start as soon as its window shows, however late its
+    /// settings arrive, and never when its window does not show: the updater rolls back.
+    #[test]
+    fn a_start_is_confirmed_when_its_window_shows_and_only_then() {
+        let folder = installation("confirm");
+        let in_progress = || apply::StartupReport {
+            confirm: Some(VERSION.into()),
+            ..Default::default()
+        };
+        let confirm = |version: &str| apply::confirm(&folder, version).unwrap();
+
+        let never = Owner::new();
+        let gate = never.gate();
+        drop(never);
+        report_when_shown(&gate, in_progress, confirm);
+        assert!(!confirmed(&folder));
+
+        let owner = Owner::new();
+        let gate = owner.gate();
+        let (done, finished) = mpsc::channel();
+        std::thread::scope(|scope| {
+            let waiter = gate.clone();
+            scope.spawn(move || {
+                let report = report_when_shown(&waiter, in_progress, confirm);
+                let _ = done.send(report);
+            });
+            // Unblock the waiter whatever happens below, so the scope always ends.
+            struct Release<'a>(&'a Gate);
+            impl Drop for Release<'_> {
+                fn drop(&mut self) {
+                    self.0.abort();
+                }
+            }
+            let _release = Release(&gate);
+            assert!(
+                finished.recv_timeout(Duration::from_millis(40)).is_err(),
+                "the start was confirmed before the window showed"
+            );
+            assert!(!confirmed(&folder));
+            gate.reveal();
+            let report = finished
+                .recv_timeout(Duration::from_secs(5))
+                .expect("the shown window did not release the update thread");
+            assert_eq!(report.confirm.as_deref(), Some(VERSION));
+        });
+        assert!(confirmed(&folder));
+        drop(owner);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
     /// Ticks the timer every 500 ms for `span`, as the event loop does: the window shows
     /// from `shown` on and the settings are read from `read` on (`None`: never). Returns
-    /// when the start was confirmed, when the startup check ran and when the timer
-    /// stopped, as times since the first tick.
+    /// when the startup check ran and when the timer stopped, as times since the first
+    /// tick.
     struct Run {
-        confirmed: Option<Duration>,
         checked: Option<Duration>,
         stopped: Option<Duration>,
     }
     fn simulate(
-        folder: &Path,
         automatic: bool,
         span: Duration,
         shown: Option<Duration>,
         read: Option<Duration>,
     ) -> Run {
         let start = Instant::now();
-        let mut schedule =
-            StartupSchedule::new(Some((VERSION.into(), folder.to_owned())), automatic);
+        let mut schedule = StartupSchedule::new(automatic);
         let mut result = Run {
-            confirmed: None,
             checked: None,
             stopped: None,
         };
@@ -521,11 +655,6 @@ mod startup_tests {
                 });
             let revealed = shown.is_some_and(|shown| elapsed >= shown);
             let tick = schedule.tick(start + elapsed, revealed, preferences);
-            if let Some((version, installation)) = tick.confirm {
-                assert!(result.confirmed.is_none(), "confirmed twice");
-                apply::confirm(&installation, &version).unwrap();
-                result.confirmed = Some(elapsed);
-            }
             if tick.check.is_some() {
                 assert!(result.checked.is_none(), "checked twice");
                 result.checked = Some(elapsed);
@@ -540,84 +669,35 @@ mod startup_tests {
     }
 
     #[test]
-    fn a_settings_read_slower_than_the_confirmation_window_does_not_roll_the_update_back() {
-        let window = apply::Timings::default().confirm;
-        let folder = installation("slow-settings");
-        // The window shows after the startup deadline; the settings arrive after the
-        // updater stopped waiting.
-        let late = window + Duration::from_secs(20);
-        let run = simulate(
-            &folder,
-            true,
-            late * 2,
-            Some(Duration::from_secs(10)),
-            Some(late),
-        );
-        let at = run.confirmed.expect("the start was never confirmed");
-        assert!(at <= Duration::from_secs(10) + TICK, "{at:?}");
-        assert!(at < window);
-        assert!(confirmed(&folder));
-        // Settings that arrive this late skip the startup check of this run.
+    fn settings_read_after_the_wait_skip_the_startup_check() {
+        let late = Duration::from_secs(10) + PREFERENCES_WAIT + Duration::from_secs(20);
+        let run = simulate(true, late * 2, Some(Duration::from_secs(10)), Some(late));
         assert_eq!(run.checked, None);
         assert_eq!(
             run.stopped,
             Some(Duration::from_secs(10) + PREFERENCES_WAIT)
         );
-        let _ = std::fs::remove_dir_all(&folder);
         // Read within the wait, they decide the startup check as before.
-        let folder = installation("late-settings");
         let read = Duration::from_secs(60);
-        let run = simulate(
-            &folder,
-            true,
-            late,
-            Some(Duration::from_secs(10)),
-            Some(read),
-        );
-        assert_eq!(run.confirmed, Some(Duration::from_secs(10)));
+        let run = simulate(true, late, Some(Duration::from_secs(10)), Some(read));
         assert_eq!(run.checked, Some(read));
         assert_eq!(run.stopped, Some(read));
-        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]
-    fn a_start_whose_window_never_shows_stays_unconfirmed_and_rolls_back() {
-        let folder = installation("never-shown");
-        let window = apply::Timings::default().confirm;
-        let run = simulate(&folder, true, window * 2, None, Some(Duration::ZERO));
-        assert_eq!(run.confirmed, None);
+    fn a_window_that_never_shows_makes_no_startup_check() {
+        let run = simulate(true, PREFERENCES_WAIT * 2, None, Some(Duration::ZERO));
         assert_eq!(run.checked, None);
-        // The updater finds no confirmation: when this process exits it rolls back.
-        assert!(!confirmed(&folder));
-        let _ = std::fs::remove_dir_all(&folder);
+        assert_eq!(run.stopped, None);
     }
 
     #[test]
-    fn the_timer_stops_once_confirmed_even_when_the_settings_never_arrive() {
-        let folder = installation("no-settings");
-        let run = simulate(
-            &folder,
-            true,
-            Duration::from_secs(3600),
-            Some(Duration::ZERO),
-            None,
-        );
-        assert_eq!(run.confirmed, Some(Duration::ZERO));
+    fn the_timer_stops_even_when_the_settings_never_arrive() {
+        let run = simulate(true, Duration::from_secs(3600), Some(Duration::ZERO), None);
         assert_eq!(run.checked, None);
         assert_eq!(run.stopped, Some(PREFERENCES_WAIT));
-        // A run that never checks on its own stops as soon as it confirmed.
-        let run = run_manual(&folder);
+        // A run that never checks on its own stops at once.
+        let run = simulate(false, Duration::from_secs(60), Some(Duration::ZERO), None);
         assert_eq!(run.stopped, Some(Duration::ZERO));
-        let _ = std::fs::remove_dir_all(&folder);
-    }
-
-    fn run_manual(folder: &Path) -> Run {
-        simulate(
-            folder,
-            false,
-            Duration::from_secs(60),
-            Some(Duration::ZERO),
-            None,
-        )
     }
 }

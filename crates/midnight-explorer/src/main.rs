@@ -1018,6 +1018,7 @@ fn run_window(
         &window,
         presenter.clone(),
         update_start,
+        startup_owner.gate(),
         !options.ui_smoke && wakeup_probe.is_none(),
         Rc::new(move || revealed_startup.revealed()),
         update_restart,
