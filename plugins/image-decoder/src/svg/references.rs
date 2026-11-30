@@ -10,7 +10,9 @@
 //! limit, and names content that is skipped instead of drawn (see `Omission`).
 //!
 //! The pass over-approximates where usvg shares work (cached clip paths, a cascade that
-//! picks one of several declarations): it charges every candidate.
+//! picks one of several declarations): it charges every candidate. Its own work is charged
+//! too: every element with a referenced ID that it examines, every missing reference and
+//! every reference it copies into an inherited list, once per element.
 use super::{
     Omission,
     document::{SVG_NAMESPACE, limit},
@@ -32,6 +34,8 @@ pub(super) const MAX_DEPTH: usize = 64;
 pub(super) const MAX_TREE_BYTES: u64 = 256 * 1024 * 1024;
 const TREE_BYTES_PER_ELEMENT: u64 = 1024;
 const TREE_BYTES_PER_DATA_BYTE: u64 = 4;
+/// Data bytes of one reference beyond its ID: the `url(#` and `)` around it.
+const REFERENCE_SYNTAX_BYTES: u64 = 6;
 /// Most style rule checks: rules in the document's style sheets times converted elements.
 pub(super) const MAX_RULE_CHECKS: u64 = 1 << 27;
 /// Most bytes the style parser scans: declarations times the bytes of the style sheet or
@@ -62,6 +66,15 @@ fn tree_bytes(instances: u64, data: u64) -> u64 {
     instances
         .saturating_mul(TREE_BYTES_PER_ELEMENT)
         .saturating_add(data.saturating_mul(TREE_BYTES_PER_DATA_BYTE))
+}
+
+/// The data bytes charged for one reference that the walk looks up or copies for an
+/// element. usvg parses an inherited or referenced value again for each element it
+/// applies to; charging the walk's own lookups and copies the same way bounds its work by
+/// the expansion budget, even for one long value inherited by many elements or one ID
+/// repeated on many elements.
+fn reference_bytes(id: &str) -> u64 {
+    (id.len() as u64).saturating_add(REFERENCE_SYNTAX_BYTES)
 }
 
 /// Walk the document as usvg instantiates it. Fails with the exact bound that is exceeded.
@@ -377,7 +390,7 @@ impl<'a, 'input> Walk<'a, 'input> {
         if shape(name) {
             let vertices = vertices(node, name);
             // Marker content may paint with this shape's fill and stroke.
-            let paint = self.paint_of(&own);
+            let paint = self.paint_of(&own)?;
             for (property, count) in [
                 (Property::MarkerStart, 1),
                 (Property::MarkerMid, vertices),
@@ -397,8 +410,8 @@ impl<'a, 'input> Walk<'a, 'input> {
             ("use", Some(Href::Local(id))) => {
                 // The copy inherits from the `use` element, like a child.
                 let mut context = own.clone();
-                context.paint = self.paint_of(&own);
-                for target in self.targets(id) {
+                context.paint = self.paint_of(&own)?;
+                for target in self.targets(id)? {
                     if self.active[target.id().get_usize()] {
                         return Err(cycle(self.document, node));
                     }
@@ -415,7 +428,7 @@ impl<'a, 'input> Walk<'a, 'input> {
                 "feImage" | "linearGradient" | "radialGradient" | "pattern" | "filter",
                 Some(Href::Local(id)),
             ) => {
-                for target in self.targets(id) {
+                for target in self.targets(id)? {
                     if self.active[target.id().get_usize()] {
                         return Err(cycle(self.document, node));
                     }
@@ -425,15 +438,21 @@ impl<'a, 'input> Walk<'a, 'input> {
             }
             ("textPath" | "tref", Some(Href::Local(id))) => {
                 // Text follows the path, or copies the text, of the target element.
-                for target in self.targets(id) {
+                for target in self.targets(id)? {
                     let bytes = data_bytes(target, known(target).unwrap_or_default());
                     self.charge(0, bytes)?;
                 }
             }
             _ => {}
         }
+        // A `foreignObject` inside a `switch` with a drawable child shows that child. Decided
+        // once per `switch`, not once per child: a switch can have many children.
+        let fallback = name == "switch"
+            && node
+                .children()
+                .any(|child| child.is_element() && known(child).is_some());
         for child in node.children().filter(Node::is_element) {
-            if child.tag_name().name() == "foreignObject" && !switch_fallback(child) {
+            if child.tag_name().name() == "foreignObject" && !fallback {
                 self.omissions.insert(Omission::HtmlContent);
             }
             self.visit(child, &own, Reached::Structure, depth + 1)?;
@@ -454,7 +473,7 @@ impl<'a, 'input> Walk<'a, 'input> {
         count: u64,
         paint: &Rc<[&'a str]>,
     ) -> io::Result<()> {
-        for target in self.targets(id) {
+        for target in self.targets(id)? {
             let accepted = matches!(
                 (usage, known(target)),
                 (
@@ -515,29 +534,48 @@ impl<'a, 'input> Walk<'a, 'input> {
         Ok(())
     }
 
-    fn targets(&self, id: &str) -> Vec<Node<'a, 'input>> {
-        self.ids.get(id).cloned().unwrap_or_default()
+    /// The elements with `id`, each charged as an examined reference (a missing one once).
+    fn targets(&mut self, id: &str) -> io::Result<Vec<Node<'a, 'input>>> {
+        let targets = self.ids.get(id).cloned().unwrap_or_default();
+        self.charge(
+            0,
+            reference_bytes(id).saturating_mul(targets.len().max(1) as u64),
+        )?;
+        Ok(targets)
+    }
+
+    /// A reference list without repeats, charged for every value it copies. Repeats would
+    /// otherwise double with each `use` or marker level that passes `context-fill` and
+    /// `context-stroke` on, and an element refers to each target once.
+    fn list(&mut self, mut values: Vec<&'a str>) -> io::Result<Rc<[&'a str]>> {
+        let bytes = values
+            .iter()
+            .fold(0u64, |bytes, id| bytes.saturating_add(reference_bytes(id)));
+        self.charge(0, bytes)?;
+        values.sort_unstable();
+        values.dedup();
+        Ok(Rc::from(values))
     }
 
     /// The paint of an element, for `context-fill` and `context-stroke` in its marker or
     /// `use` content.
-    fn paint_of(&self, own: &Context<'a>) -> Rc<[&'a str]> {
+    fn paint_of(&mut self, own: &Context<'a>) -> io::Result<Rc<[&'a str]>> {
         let fill = &own.values[Property::Fill as usize];
         let stroke = &own.values[Property::Stroke as usize];
         if stroke.is_empty() {
-            return fill.clone();
+            return Ok(fill.clone());
         }
-        fill.iter().chain(stroke.iter()).copied().collect()
+        self.list(fill.iter().chain(stroke.iter()).copied().collect())
     }
 
     /// The values `node` declares, combined with the parent's.
     fn context(&mut self, node: Node<'a, 'input>, parent: &Context<'a>) -> io::Result<Context<'a>> {
         let declared = self.declared(node)?;
         let mut own = parent.clone();
-        for (index, value) in own.values.iter_mut().enumerate() {
+        for index in 0..PROPERTIES {
             if !declared.declared[index] {
                 if index >= INHERITED {
-                    *value = self.empty.clone();
+                    own.values[index] = self.empty.clone();
                 }
                 continue;
             }
@@ -548,7 +586,7 @@ impl<'a, 'input> Walk<'a, 'input> {
             if declared.context[index] {
                 values.extend(parent.paint.iter());
             }
-            *value = Rc::from(values);
+            own.values[index] = self.list(values)?;
         }
         Ok(own)
     }
@@ -835,17 +873,6 @@ fn href<'a>(node: Node<'a, '_>) -> Option<Href<'a>> {
     Some(match value.strip_prefix('#') {
         Some(id) => Href::Local(id),
         None => Href::Other,
-    })
-}
-
-/// A `foreignObject` inside a `switch` with another drawable child shows that child.
-fn switch_fallback(node: Node<'_, '_>) -> bool {
-    node.parent_element().is_some_and(|parent| {
-        known(parent) == Some("switch")
-            && parent
-                .children()
-                .filter(Node::is_element)
-                .any(|sibling| sibling != node && known(sibling).is_some())
     })
 }
 

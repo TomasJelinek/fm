@@ -198,6 +198,91 @@ fn repeated_attribute_data_is_bounded() {
     );
 }
 
+/// The reference pass looked up every element with a referenced ID, and every value of an
+/// inherited list, for each element without charging for it: a 1.3 MB document of 40,000
+/// equal IDs and 40,000 references took 5 to 8 seconds there, and the time grew with the
+/// square of the size. Each lookup now counts against the expansion budget.
+#[test]
+fn repeated_ids_and_long_inherited_reference_lists_are_bounded() {
+    let svg = |body: String| {
+        format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">{body}</svg>"#)
+    };
+    let mut documents = Vec::new();
+    for (target, reference) in [
+        // Paint that refers to elements of another kind, which are never drawn.
+        (r#"<g id="a"/>"#, r##"<rect fill="url(#a)"/>"##),
+        // `use` of elements that usvg does not know.
+        (r#"<foo id="a"/>"#, r##"<use href="#a"/>"##),
+        // Text paths to elements without attribute data.
+        (r#"<g id=""/>"#, r##"<textPath href="#"/>"##),
+    ] {
+        documents.push(svg(format!(
+            "{}{}",
+            target.repeat(40_000),
+            reference.repeat(40_000)
+        )));
+    }
+    // 20,000 missing paint servers inherited by 20,000 shapes.
+    let list: String = (0..20_000).map(|id| format!("url(#m{id})")).collect();
+    documents.push(svg(format!(
+        r#"<g fill="{list}">{}</g>"#,
+        "<rect/>".repeat(20_000)
+    )));
+    for document in documents {
+        assert!(document.len() < 4 << 20);
+        let error = refusal(&document);
+        assert_eq!(error.kind(), io::ErrorKind::FileTooLarge, "{error}");
+        assert!(
+            error
+                .to_string()
+                .starts_with("This SVG needs more than 256 MiB for its elements"),
+            "{error}"
+        );
+    }
+    // A few repeated IDs and a missing reference stay well inside the budget.
+    let ordinary = svg(format!(
+        r##"<linearGradient id="a"/><linearGradient id="a"/>{}"##,
+        r##"<rect width="10" height="10" fill="url(#a) red" stroke="url(#none)"/>"##.repeat(1000)
+    ));
+    assert!(with_note(&ordinary).is_ok());
+}
+
+/// `context-fill` and `context-stroke` copied the referring element's fill and stroke
+/// together into both, so the lists doubled at every level: 20 levels of a 1.7 KB
+/// document built lists of a million entries, and 28 levels would need 4 GiB.
+#[test]
+fn context_paint_passed_through_many_levels_stays_one_reference() {
+    let mut body = String::from(
+        r##"<pattern id="p" width="1" height="1"><rect width="1" height="1" fill="red"/></pattern><use href="#t0" fill="url(#p)" stroke="url(#p)"/>"##,
+    );
+    for level in 0..28 {
+        body.push_str(&format!(
+            r##"<g id="t{level}"><use href="#t{}" fill="context-fill" stroke="context-stroke"/></g>"##,
+            level + 1
+        ));
+    }
+    body.push_str(r#"<g id="t28"><rect width="40" height="20" fill="context-fill"/></g>"#);
+    let image = decode(&body).expect("28 levels of context paint");
+    assert_eq!(image.dimensions(), (20, 10));
+}
+
+/// Each `foreignObject` child of a `switch` searched its siblings for a fallback, so a
+/// switch of n such children took n^2 steps (14.6 s for 80,000).
+#[test]
+fn many_html_children_of_a_switch_are_checked_in_linear_time() {
+    let svg = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="2"><switch>{}</switch></svg>"#,
+        "<foreignObject/>".repeat(200_000)
+    );
+    let start = std::time::Instant::now();
+    let decoded = with_note(&svg).expect("a switch of HTML content");
+    assert_eq!(
+        decoded.note.as_deref(),
+        Some("Not shown: HTML content (foreignObject).")
+    );
+    assert!(start.elapsed() < std::time::Duration::from_secs(10));
+}
+
 #[test]
 fn expansion_budget_follows_the_href_that_usvg_follows() {
     // usvg instantiates the unprefixed `href`; a leading `xlink:href` to a leaf must

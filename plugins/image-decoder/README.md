@@ -77,7 +77,7 @@ The bounds are protection against hostile input, generous for real files:
 | Source size | 4 MiB | before parsing |
 | XML nodes (elements, text runs, comments) | 262,144 | parser |
 | Nesting of elements and references | 64 levels | before conversion |
-| Converted tree after expanding references, estimated as 1 KiB per element plus 4 bytes per byte of attributes and text (so at most 262,144 elements or 64 MiB of data) | 256 MiB | before conversion |
+| Converted tree after expanding references, estimated as 1 KiB per element plus 4 bytes per byte of attributes, text and references looked up or inherited for it (so at most 262,144 elements or 64 MiB of data) | 256 MiB | before conversion |
 | Style-rule checks (rules × elements) | 2^27 | before conversion, and while matching |
 | Style parsing (declarations × bytes of their style sheet or `style` attribute), since usvg's CSS parser counts each declaration's position from the start of its text | 2^32 | before parsing styles |
 | Original size | 32768 px per edge, 256 MiB | after conversion |
@@ -92,7 +92,11 @@ and style sheets matched with usvg's own selector library. The href usvg follows
 an unprefixed `href` before `xlink:href`, in any attribute order. Reference cycles are
 refused ("This SVG is invalid: the reference on line N leads back to itself."), except
 a marker within its own content, which usvg skips. A repeated ID and a reference to a
-missing element do not refuse the document: usvg ignores what it cannot resolve.
+missing element do not refuse the document: usvg ignores what it cannot resolve. Each
+reference counts as its `url(#id)` text for every element it is looked up or inherited
+for, and for every element that has its ID, so thousands of equal IDs referred to
+thousands of times, or a list of thousands of references inherited by thousands of
+shapes, are refused by the converted-tree bound instead of taking minutes.
 The drawing bound follows resvg's recursion: layers for opacity, clip paths, masks,
 filters and blend modes (clamped by resvg to five times the canvas per side), their
 mask buffers, every filter primitive's result over the filter region, pattern tiles at
