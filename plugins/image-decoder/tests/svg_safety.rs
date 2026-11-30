@@ -125,8 +125,8 @@ fn entity_declarations_cycles_deep_xml_and_exponential_reuse_fail_before_render(
     assert_eq!(error.kind(), io::ErrorKind::FileTooLarge);
     assert_eq!(
         error.to_string(),
-        "This SVG needs more than 256 MiB for its elements and path data once its references \
-         are expanded, the limit for SVG images."
+        "This SVG needs more than 256 MiB for its elements and their data once its references \
+         and inherited values are expanded, the limit for SVG images."
     );
 }
 
@@ -193,8 +193,8 @@ fn repeated_attribute_data_is_bounded() {
     svg.push_str("</svg>");
     assert_eq!(
         refusal(&svg).to_string(),
-        "This SVG needs more than 256 MiB for its elements and path data once its references \
-         are expanded, the limit for SVG images."
+        "This SVG needs more than 256 MiB for its elements and their data once its references \
+         and inherited values are expanded, the limit for SVG images."
     );
 }
 
@@ -281,6 +281,84 @@ fn many_html_children_of_a_switch_are_checked_in_linear_time() {
         Some("Not shown: HTML content (foreignObject).")
     );
     assert!(start.elapsed() < std::time::Duration::from_secs(10));
+}
+
+fn expansion_limit(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::FileTooLarge
+        && error.to_string()
+            == "This SVG needs more than 256 MiB for its elements and their data once its \
+                references and inherited values are expanded, the limit for SVG images."
+}
+
+/// usvg parses an inherited or style-rule value again for every element it applies to, and
+/// keeps the parsed list for each: a `stroke-dasharray` of 20,000 numbers inherited by
+/// 20,000 paths (400 KB) took 8.4 s, and a `font-family` of 10,000 names inherited by
+/// 10,000 texts (160 KB) 14.5 s, growing with the square of the size. Every element is now
+/// charged the presentation values of itself and its ancestors as its data.
+#[test]
+fn long_values_inherited_by_many_elements_are_refused_before_conversion() {
+    let svg = |body: String| {
+        format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">{body}</svg>"#)
+    };
+    let numbers = "1 ".repeat(8_000);
+    let paths = r#"<path d="M0 0h1"/>"#.repeat(8_000);
+    let names = "a,".repeat(3_000);
+    let texts = "<text>a</text>".repeat(3_000);
+    for document in [
+        svg(format!(
+            r#"<g stroke="red" stroke-dasharray="{numbers}">{paths}</g>"#
+        )),
+        svg(format!(
+            r#"<g stroke="red" style="stroke-dasharray: {numbers}">{paths}</g>"#
+        )),
+        svg(format!(
+            r#"<style>g {{ stroke-dasharray: {numbers} }}</style><g stroke="red">{paths}</g>"#
+        )),
+        svg(format!(r#"<g font-family="{names}serif">{texts}</g>"#)),
+        svg(format!(
+            r#"<style>g {{ font: 12px {names}serif }}</style><g>{texts}</g>"#
+        )),
+    ] {
+        let start = std::time::Instant::now();
+        let error = refusal(&document);
+        assert!(expansion_limit(&error), "{error}");
+        assert!(start.elapsed() < std::time::Duration::from_secs(2));
+    }
+}
+
+/// usvg copies a style rule's declarations onto every element the rule matches, also onto
+/// definitions that nothing draws: those copies count as the elements' attribute data.
+/// 8,000 copies of a 16 KB `stroke-dasharray` took 0.13 GB before.
+#[test]
+fn style_rule_values_copied_onto_many_elements_count_as_their_data() {
+    let numbers = "1 ".repeat(8_000);
+    for elements in [
+        r#"<path d="M0 0h1" stroke="red"/>"#.repeat(8_000),
+        format!("<defs>{}</defs>", "<path/>".repeat(8_000)),
+    ] {
+        let document = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><style>path {{ stroke-dasharray: {numbers} }}</style>{elements}</svg>"#
+        );
+        let error = refusal(&document);
+        assert!(expansion_limit(&error), "{error}");
+    }
+}
+
+/// Ordinary shared styles stay far inside the bound: 4,000 dashed paths and 4,000 labels
+/// under groups and a style sheet with a font list, a dash pattern and a decoration.
+#[test]
+fn ordinary_inherited_and_style_sheet_values_are_drawn() {
+    let mut body = String::from(
+        r#"<style>.label { font: italic 9px "Segoe UI", Arial, sans-serif; text-decoration: underline } path { stroke-dasharray: 4 2 1 2 }</style><g font-family="Segoe UI, Helvetica Neue, Arial, Noto Sans, sans-serif" font-size="9" stroke="black" stroke-width="0.5"><g fill="none" stroke-dasharray="6 3">"#,
+    );
+    for index in 0..4_000 {
+        let (x, y) = (index % 40, index / 40);
+        body.push_str(&format!(
+            r#"<path d="M{x} {y}h1"/><text class="label" x="{x}" y="{y}">L{index}</text>"#
+        ));
+    }
+    body.push_str("</g></g>");
+    assert!(decode(&body).is_ok());
 }
 
 #[test]
@@ -443,6 +521,14 @@ fn every_reason_fits_a_status_line() {
             .to_owned(),
     ];
     cases.push(refusal(&"<g/>".repeat(270_000)).to_string());
+    cases.push(
+        refusal(&format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg"><g font-family="{}">{}</g></svg>"#,
+            "a,".repeat(3_000),
+            "<text>a</text>".repeat(3_000)
+        ))
+        .to_string(),
+    );
     for reason in cases {
         assert!(reason.len() <= 160, "{reason}");
         assert!(

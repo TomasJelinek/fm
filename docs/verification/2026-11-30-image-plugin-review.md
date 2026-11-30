@@ -67,11 +67,47 @@ now passes empty chroma planes for 4:0:0, as the 10/12-bit branch did
 `a_gray_avif_decodes_without_reading_absent_chroma_planes` (`tests/avif.rs`) aborted
 with that precondition before the change and passes after it.
 
+## Fixed afterwards: values usvg parses again for every element
+
+usvg reads an inherited value again for each element it applies to (and walks all
+ancestors for `font-size` and `text-decoration`), keeps the parsed list for each element
+(a `stroke-dasharray`'s numbers, a text run's family names), and copies a style rule's
+declarations onto every element the rule matches, also onto definitions that are never
+drawn. The expansion estimate counted none of it. It now charges every converted element
+the presentation attributes, `style` declarations and matching style-rule declarations of
+itself and all its ancestors as data, once per text run of text, with `font-family` and
+`font` weighing 8, and counts copied style-rule declarations as data of every element that
+gets them (`src/svg/references.rs`). A cap on list lengths alone was not chosen: the
+element count, not the list length, makes these documents expensive, so 1,024 dash numbers
+inherited by the 230,000 paths that fit in 4 MiB would still keep about 0.9 GiB of lists.
+
+Times and peak resident memory of the whole decode, same machine and profile as above:
+
+| Document | Before | After |
+| --- | --- | --- |
+| `stroke-dasharray` of 20,000 numbers inherited by 20,000 paths (400 KB) | 8.9 s, 1.5 GiB | refused in 2.3 ms |
+| The same from a style rule on their group (400 KB) | 9.3 s, 1.5 GiB | refused in 0.2 s |
+| `font-family` of 10,000 names inherited by 10,000 `text` elements (160 KB) | 14.6 s, 5.3 GiB | refused in 1.1 ms |
+| 8,000 dash numbers inherited by 8,000 paths, as attribute, `style` or rule (160 KB) | 1.4 to 1.5 s, 259 MiB | refused in 1 to 51 ms |
+| 3,000 family names inherited by 3,000 texts, as attribute or `font` rule (48 KB) | 1.4 s, 505 MiB | refused in 0.4 ms |
+| A rule copying 8,000 dash numbers onto 8,000 paths (264 KB) | 1.6 s, 382 MiB | refused in 52 ms |
+| The same rule onto 8,000 undrawn paths in `defs` (72 KB) | 0.13 s, 131 MiB | refused in 51 ms |
+
+The regression tests `long_values_inherited_by_many_elements_are_refused_before_conversion`
+and `style_rule_values_copied_onto_many_elements_count_as_their_data` (`tests/svg_safety.rs`)
+failed against the previous pass (each document accepted after 1.4 to 1.6 s) and pass
+with the change; `ordinary_inherited_and_style_sheet_values_are_drawn` passed before and
+after. The realistic flowchart and map of `large_realistic_documents_stay_far_below_every_bound`
+now estimate 2.7 and 4.2 million data bytes (before 0.4 and 2.1 million), 12 and 16 % of
+the converted-tree bound.
+
+`bash scripts/validate.sh --offline --only viewer-image,thumbnail-image` passed: 3 steps,
+104 tests, none failed. `cargo fmt -- --check` and `cargo clippy --all-targets -- -D
+warnings` passed for the decoder workspace.
+
 ## Not fixed
 
-- **Values usvg parses again for every element.** usvg reads an inherited or style-sheet
-  value afresh for each element it applies to, which the expansion estimate does not
-  count: a `stroke-dasharray` of 20,000 numbers inherited by 20,000 paths (400 KB) took
-  8.4 s, the same from a style rule 8.8 s, and a `font-family` list of 10,000 names
-  inherited by 10,000 `text` elements (160 KB) 14.5 s. The workers' CPU limits end such a
-  decode; bounding it before conversion needs a model of usvg's inherited attributes.
+- **Many text runs in one `text` element.** usvg's text layout takes time growing with the
+  square of the runs of one `text` element, whatever their values: 5,000 runs (40 KB)
+  took 3.5 s and 10,000 runs (80 KB) 13.4 s, as runs split by comments or as `tspan`
+  children. The workers' CPU limits end such a decode.

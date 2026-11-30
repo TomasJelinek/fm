@@ -9,6 +9,15 @@
 //! exponential tree. The pass also refuses reference cycles and nesting beyond a depth
 //! limit, and names content that is skipped instead of drawn (see `Omission`).
 //!
+//! usvg also reads presentation values again for every element they apply to: an element
+//! looks up inherited values on its ancestors (and walks all of them for `font-size` and
+//! `text-decoration`), and a style rule's declarations are copied onto every element it
+//! matches, also onto definitions that are never drawn. The pass charges every converted
+//! element the presentation values of itself and all its ancestors as data read for it,
+//! once per text run for text, and counts copied declarations as attribute data of every
+//! element that gets them, so one long value cannot be parsed or copied for thousands of
+//! elements.
+//!
 //! The pass over-approximates where usvg shares work (cached clip paths, a cascade that
 //! picks one of several declarations): it charges every candidate. Its own work is charged
 //! too: every element with a referenced ID that it examines, every missing reference and
@@ -28,9 +37,9 @@ use std::{
 pub(super) const MAX_DEPTH: usize = 64;
 /// Most memory for the converted tree after expanding references, estimated per converted
 /// element (counting each reference to shared content and each marker vertex again) and
-/// per byte of attributes and text parsed for them. Measured with resvg 0.48.1: about 0.6
-/// to 0.9 KiB per element and 3.5 bytes per byte of path data, rounded up here. So at most
-/// 262,144 elements, or 64 MiB of attribute and text data.
+/// per byte of attributes, text and presentation values parsed for them. Measured with
+/// resvg 0.48.1: about 0.6 to 0.9 KiB per element and 3.5 bytes per byte of path data,
+/// rounded up here. So at most 262,144 elements, or 64 MiB of attribute and text data.
 pub(super) const MAX_TREE_BYTES: u64 = 256 * 1024 * 1024;
 const TREE_BYTES_PER_ELEMENT: u64 = 1024;
 const TREE_BYTES_PER_DATA_BYTE: u64 = 4;
@@ -44,6 +53,11 @@ pub(super) const MAX_RULE_CHECKS: u64 = 1 << 27;
 /// text, so parsing is quadratic: a 4 MiB style sheet would take hours. 2^32 is a few
 /// seconds of release work for a sheet on one line, far less for one with line breaks.
 pub(super) const MAX_STYLE_SCAN: u64 = 1 << 32;
+/// Weight of a `font-family` or `font` byte read for a text run, against one for other
+/// presentation values. usvg keeps a list of family names for every run and matches each
+/// name against the fonts: measured 57 bytes of memory and 75 ns per name of a list of
+/// one-letter names, against 4 bytes and 11 ns per number of an inherited `stroke-dasharray`.
+const TEXT_VALUE_WEIGHT: u64 = 8;
 
 /// What the expansion found.
 pub(super) struct Census {
@@ -82,6 +96,16 @@ pub(super) fn check(document: &Document<'_>) -> io::Result<Census> {
     let mut walk = Walk::new(document)?;
     let context = walk.blank();
     walk.visit(document.root_element(), &context, Reached::Structure, 0)?;
+    // usvg copies style-rule declarations onto every element it keeps, also definitions
+    // that nothing refers to, which the walk does not reach.
+    if !walk.rules.is_empty() {
+        for node in document.descendants().filter(Node::is_element) {
+            if !walk.copied[node.id().get_usize()] && known(node).is_some() {
+                let copied = walk.declared(node)?.copied;
+                walk.charge(0, copied)?;
+            }
+        }
+    }
     let checks = walk.instances.saturating_mul(walk.rule_count);
     if checks > MAX_RULE_CHECKS {
         return Err(rule_limit());
@@ -148,10 +172,112 @@ fn properties(name: &str) -> &'static [Property] {
     }
 }
 
+/// What usvg does with a presentation value beyond reading it for its own element.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Presentation {
+    /// Read by descendants that inherit it or walk their ancestors.
+    Value,
+    /// Also matched against the fonts for every text run below.
+    Text,
+}
+
+/// The presentation properties usvg 0.48.1 knows (`AId::is_presentation`), the `font` and
+/// `marker` shorthands it expands, and `kerning`, which it looks up on ancestors.
+fn presentation(name: &str) -> Option<Presentation> {
+    match name {
+        "font" | "font-family" => Some(Presentation::Text),
+        "alignment-baseline"
+        | "background-color"
+        | "baseline-shift"
+        | "clip-path"
+        | "clip-rule"
+        | "color"
+        | "color-interpolation"
+        | "color-interpolation-filters"
+        | "color-rendering"
+        | "direction"
+        | "display"
+        | "dominant-baseline"
+        | "fill"
+        | "fill-opacity"
+        | "fill-rule"
+        | "filter"
+        | "flood-color"
+        | "flood-opacity"
+        | "font-kerning"
+        | "font-optical-sizing"
+        | "font-size"
+        | "font-size-adjust"
+        | "font-stretch"
+        | "font-style"
+        | "font-variant"
+        | "font-variation-settings"
+        | "font-weight"
+        | "glyph-orientation-horizontal"
+        | "glyph-orientation-vertical"
+        | "image-rendering"
+        | "isolation"
+        | "kerning"
+        | "letter-spacing"
+        | "lighting-color"
+        | "marker"
+        | "marker-end"
+        | "marker-mid"
+        | "marker-start"
+        | "mask"
+        | "mask-type"
+        | "mix-blend-mode"
+        | "opacity"
+        | "overflow"
+        | "paint-order"
+        | "shape-rendering"
+        | "stop-color"
+        | "stop-opacity"
+        | "stroke"
+        | "stroke-dasharray"
+        | "stroke-dashoffset"
+        | "stroke-linecap"
+        | "stroke-linejoin"
+        | "stroke-miterlimit"
+        | "stroke-opacity"
+        | "stroke-width"
+        | "text-anchor"
+        | "text-decoration"
+        | "text-overflow"
+        | "text-rendering"
+        | "transform"
+        | "transform-origin"
+        | "unicode-bidi"
+        | "vector-effect"
+        | "visibility"
+        | "white-space"
+        | "word-spacing"
+        | "writing-mode" => Some(Presentation::Value),
+        _ => None,
+    }
+}
+
+/// Where a declaration comes from.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Source {
+    /// A presentation attribute or the element's `style` attribute, whose bytes the
+    /// element's attribute data already counts.
+    Element,
+    /// A style rule: usvg copies the declaration onto every element the rule matches.
+    Rule,
+}
+
 /// One element's declared reference values: presentation attributes, matching style rules
 /// and its `style` attribute. Every declaration's references count.
 #[derive(Default)]
 struct Declared<'a> {
+    /// Bytes of the element's presentation declarations (name and value), which usvg reads
+    /// for the element and its descendants.
+    values: u64,
+    /// The part of `values` that text matches against the fonts.
+    text_values: u64,
+    /// Bytes of style-rule declarations that usvg copies onto the element.
+    copied: u64,
     targets: [Vec<&'a str>; PROPERTIES],
     /// The property is declared, so it does not inherit unless a value says so.
     declared: [bool; PROPERTIES],
@@ -163,9 +289,27 @@ struct Declared<'a> {
 }
 
 impl<'a> Declared<'a> {
-    /// Record one declaration; returns whether it concerns a reference property.
-    fn add(&mut self, name: &str, value: &'a str, omissions: &mut BTreeSet<Omission>) -> bool {
-        let properties = properties(name.trim());
+    /// Record one declaration; returns whether it is a presentation property.
+    fn add(
+        &mut self,
+        name: &str,
+        value: &'a str,
+        source: Source,
+        omissions: &mut BTreeSet<Omission>,
+    ) -> bool {
+        let name = name.trim();
+        let Some(kind) = presentation(name) else {
+            return false;
+        };
+        let bytes = (name.len() + value.len()) as u64;
+        self.values = self.values.saturating_add(bytes);
+        if kind == Presentation::Text {
+            self.text_values = self.text_values.saturating_add(bytes);
+        }
+        if source == Source::Rule {
+            self.copied = self.copied.saturating_add(bytes);
+        }
+        let properties = properties(name);
         let value = value.trim();
         for &property in properties {
             let index = property as usize;
@@ -185,7 +329,7 @@ impl<'a> Declared<'a> {
                 }
             }
         }
-        !properties.is_empty()
+        true
     }
 }
 
@@ -220,6 +364,10 @@ fn urls(value: &str) -> Vec<Option<&str>> {
 struct Context<'a> {
     values: [Rc<[&'a str]>; PROPERTIES],
     paint: Rc<[&'a str]>,
+    /// Presentation bytes of the element and all its ancestors (`Declared::values`).
+    reads: u64,
+    /// The part of `reads` that text matches against the fonts.
+    text_reads: u64,
 }
 
 /// How a walk reached an element.
@@ -242,7 +390,7 @@ enum Use {
 struct Walk<'a, 'input> {
     document: &'a Document<'input>,
     ids: HashMap<&'a str, Vec<Node<'a, 'input>>>,
-    /// Style rules that declare a reference property, with those declarations.
+    /// Style rules that declare a presentation property, with those declarations.
     rules: Vec<(simplecss::Selector<'a>, Vec<(&'a str, &'a str)>)>,
     rule_count: u64,
     /// Elements matched against `rules` so far: the walk's own style work.
@@ -250,6 +398,8 @@ struct Walk<'a, 'input> {
     declared: Vec<Option<Rc<Declared<'a>>>>,
     ancestors: HashMap<usize, Context<'a>>,
     active: Vec<bool>,
+    /// Elements whose copied style-rule declarations are charged.
+    copied: Vec<bool>,
     nothing: Rc<Declared<'a>>,
     empty: Rc<[&'a str]>,
     omissions: BTreeSet<Omission>,
@@ -323,7 +473,7 @@ impl<'a, 'input> Walk<'a, 'input> {
             let declarations: Vec<_> = rule
                 .declarations
                 .iter()
-                .filter(|declaration| !properties(declaration.name).is_empty())
+                .filter(|declaration| presentation(declaration.name.trim()).is_some())
                 .map(|declaration| (declaration.name, declaration.value))
                 .collect();
             if !declarations.is_empty() {
@@ -340,6 +490,7 @@ impl<'a, 'input> Walk<'a, 'input> {
             declared: vec![None; count],
             ancestors: HashMap::new(),
             active: vec![false; count],
+            copied: vec![false; count],
             nothing: Rc::default(),
             empty,
             omissions,
@@ -353,6 +504,8 @@ impl<'a, 'input> Walk<'a, 'input> {
         Context {
             values: std::array::from_fn(|_| self.empty.clone()),
             paint: self.empty.clone(),
+            reads: 0,
+            text_reads: 0,
         }
     }
 
@@ -372,13 +525,16 @@ impl<'a, 'input> Walk<'a, 'input> {
         let Some(name) = known(node) else {
             return Ok(());
         };
-        self.charge(1, data_bytes(node, name))?;
+        let index = node.id().get_usize();
+        let copied = self.declared(node)?.copied;
+        self.copied[index] = true;
+        self.charge(1, data_bytes(node, name).saturating_add(copied))?;
         if reached == Reached::Structure && definition(name) {
             return Ok(());
         }
-        let index = node.id().get_usize();
         self.active[index] = true;
         let own = self.context(node, parent)?;
+        self.read(node, name, &own)?;
         let none = self.empty.clone();
         if shape(name) || text_content(name) {
             for property in [Property::Fill, Property::Stroke] {
@@ -526,12 +682,27 @@ impl<'a, 'input> Walk<'a, 'input> {
         self.data = self.data.saturating_add(data);
         if tree_bytes(self.instances, self.data) > MAX_TREE_BYTES {
             return Err(limit(format!(
-                "This SVG needs more than {} MiB for its elements and path data once its \
-                 references are expanded, the limit for SVG images.",
+                "This SVG needs more than {} MiB for its elements and their data once its \
+                 references and inherited values are expanded, the limit for SVG images.",
                 MAX_TREE_BYTES >> 20
             )));
         }
         Ok(())
+    }
+
+    /// Charge the presentation values that usvg may read, and keep parsed, to convert
+    /// `node` as its data: its own and its ancestors', once per text run of text, whose font
+    /// lists weigh more.
+    fn read(&mut self, node: Node<'a, 'input>, name: &str, own: &Context<'a>) -> io::Result<()> {
+        if !text_content(name) {
+            return self.charge(0, own.reads);
+        }
+        let runs = node.children().filter(Node::is_text).count().max(1) as u64;
+        let weighted = own
+            .text_reads
+            .saturating_mul(TEXT_VALUE_WEIGHT - 1)
+            .saturating_add(own.reads);
+        self.charge(0, weighted.saturating_mul(runs))
     }
 
     /// The elements with `id`, each charged as an examined reference (a missing one once).
@@ -572,6 +743,8 @@ impl<'a, 'input> Walk<'a, 'input> {
     fn context(&mut self, node: Node<'a, 'input>, parent: &Context<'a>) -> io::Result<Context<'a>> {
         let declared = self.declared(node)?;
         let mut own = parent.clone();
+        own.reads = parent.reads.saturating_add(declared.values);
+        own.text_reads = parent.text_reads.saturating_add(declared.text_values);
         for index in 0..PROPERTIES {
             if !declared.declared[index] {
                 if index >= INHERITED {
@@ -631,16 +804,26 @@ impl<'a, 'input> Walk<'a, 'input> {
             }
             if attribute.name() == "style" {
                 for declaration in simplecss::DeclarationTokenizer::from(attribute.value()) {
-                    any |= declared.add(declaration.name, declaration.value, &mut self.omissions);
+                    any |= declared.add(
+                        declaration.name,
+                        declaration.value,
+                        Source::Element,
+                        &mut self.omissions,
+                    );
                 }
             } else {
-                any |= declared.add(attribute.name(), attribute.value(), &mut self.omissions);
+                any |= declared.add(
+                    attribute.name(),
+                    attribute.value(),
+                    Source::Element,
+                    &mut self.omissions,
+                );
             }
         }
         for (selector, declarations) in &self.rules {
             if selector.matches(&XmlNode(node)) {
                 for (name, value) in declarations {
-                    any |= declared.add(name, value, &mut self.omissions);
+                    any |= declared.add(name, value, Source::Rule, &mut self.omissions);
                 }
             }
         }

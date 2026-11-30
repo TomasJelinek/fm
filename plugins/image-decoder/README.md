@@ -77,7 +77,7 @@ The bounds are protection against hostile input, generous for real files:
 | Source size | 4 MiB | before parsing |
 | XML nodes (elements, text runs, comments) | 262,144 | parser |
 | Nesting of elements and references | 64 levels | before conversion |
-| Converted tree after expanding references, estimated as 1 KiB per element plus 4 bytes per byte of attributes, text and references looked up or inherited for it (so at most 262,144 elements or 64 MiB of data) | 256 MiB | before conversion |
+| Converted tree after expanding references, estimated as 1 KiB per element plus 4 bytes per byte of attributes, text, references looked up or inherited for it, and presentation values of it and its ancestors (so at most 262,144 elements or 64 MiB of data) | 256 MiB | before conversion |
 | Style-rule checks (rules × elements) | 2^27 | before conversion, and while matching |
 | Style parsing (declarations × bytes of their style sheet or `style` attribute), since usvg's CSS parser counts each declaration's position from the start of its text | 2^32 | before parsing styles |
 | Original size | 32768 px per edge, 256 MiB | after conversion |
@@ -97,6 +97,15 @@ reference counts as its `url(#id)` text for every element it is looked up or inh
 for, and for every element that has its ID, so thousands of equal IDs referred to
 thousands of times, or a list of thousands of references inherited by thousands of
 shapes, are refused by the converted-tree bound instead of taking minutes.
+usvg also parses inherited values again for every element, and keeps the parsed list
+(dash numbers, font names) for each: every converted element is charged the presentation
+attributes, `style` declarations and matching style-rule declarations of itself and all
+its ancestors as its data, once per text run of text, where `font-family` and `font` weigh
+8 (measured 57 bytes and 75 ns per one-letter font name, 4 bytes and 11 ns per dash
+number). Style-rule declarations also count as data of every element they are copied onto,
+including definitions that are never drawn. So a `stroke-dasharray` of 20,000 numbers
+inherited by 20,000 paths, or a `font-family` of 10,000 names inherited by 10,000 texts,
+is refused instead of taking 9 or 15 seconds and 1.5 or 5.3 GiB.
 The drawing bound follows resvg's recursion: layers for opacity, clip paths, masks,
 filters and blend modes (clamped by resvg to five times the canvas per side), their
 mask buffers, every filter primitive's result over the filter region, pattern tiles at
