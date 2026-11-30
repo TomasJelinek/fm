@@ -225,15 +225,10 @@ impl CapturedTransferSources for Sources {
         links: CopyLinkPolicy,
         cancel: &Cancellation,
     ) -> Result<PreparedCapturedTransfer, FsError> {
-        if links == CopyLinkPolicy::FollowLinks && self.intent != TransferIntent::Copy {
-            return Err(FsError {
-                kind: io::ErrorKind::Unsupported,
-                ..failure("Following links is available only for Copy.")
-            });
-        }
         if self.intent == TransferIntent::Move {
-            // Any explicit policy carries per-entry link authority; Preserve moves
-            // each link itself.
+            // Any explicit policy carries per-entry link authority: Preserve moves each
+            // link itself; FollowLinks copies what a link points to and then removes
+            // only the link, as a Move from a panel does.
             if links != CopyLinkPolicy::Reject {
                 return self
                     .prepare_move_entries(service, links, cancel)

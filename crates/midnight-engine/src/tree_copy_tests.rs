@@ -960,3 +960,7 @@ async fn captured_preserve_without_move_authority_or_with_required_time_never_st
 #[cfg(windows)]
 #[path = "tree_copy_windows_tests.rs"]
 mod windows;
+
+#[cfg(target_os = "linux")]
+#[path = "tree_copy_linux_tests.rs"]
+mod linux;
