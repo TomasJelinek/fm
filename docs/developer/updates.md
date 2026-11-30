@@ -268,14 +268,18 @@ version reads the same settings and restores the same panels and tabs; explicit
 ## Startup check and rollback
 
 The new version holds the instance lock and finds `pending.json` naming its own
-version. Once its main window shows and its event loop runs, it writes
-`.update/confirmed`: the new version starts and is usable. Reading the user's settings
-does not hold the confirmation back; a read that is refused or slower than the
-updater's wait leaves the defaults in place, and the startup check (which follows the
-user's choices) waits for the settings for up to two minutes after the window shows
-and is skipped in that run if they have not arrived. The 500 ms timer that drives both
-stops once the start is confirmed and the startup check ran or was skipped
-(`StartupSchedule` in `crates/midnight-explorer/src/updates.rs`). The updater waits up
+version. Once its main window shows, the update thread, which waits for that moment
+(`report_when_shown` in `crates/midnight-explorer/src/updates.rs`, on the startup
+gate), writes `.update/confirmed`: the new version starts and is usable. The same thread
+only then reads and removes what an update left (`result.json` and
+`installer-result.json`), so a process whose window never shows, such as a native start
+that fails and hands over to a software-rendering process, leaves the outcome for the
+process the user sees. Reading the user's settings does not hold the confirmation back;
+a read that is refused or slower than the updater's wait leaves the defaults in place,
+and the startup check (which follows the user's choices) waits for the settings for up
+to two minutes after the window shows and is skipped in that run if they have not
+arrived. A 500 ms timer drives that check and stops once it ran or was skipped
+(`StartupSchedule`). The updater waits up
 to 180 s:
 
 - **Confirmed:** it removes the backup and `pending.json`, writes `result.json` and
