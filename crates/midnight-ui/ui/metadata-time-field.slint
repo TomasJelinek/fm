@@ -410,7 +410,8 @@ component DateField inherits HorizontalLayout {
                     accessible-action-increment => { root.move(1, 0); }
                     accessible-action-decrement => { root.move(-1, 0); }
                     accessible-action-default => { root.choose(root.cursor); }
-                    // A calendar that scrolls keeps the cursor's week in view.
+                    // A calendar that scrolls keeps the cursor's week in view, with the
+                    // calendar's 8 px padding between the week and the visible edge.
                     property <string> shown: root.cursor;
                     changed shown => { self.reveal(); }
                     init => { self.reveal(); }
@@ -418,10 +419,11 @@ component DateField inherits HorizontalLayout {
                         if root.scrolls && days.visible-height > 0px {
                             let top = 8px + root.cell + root.names-height
                                 + root.cell * floor((root.view.leading + root.view.day - 1) / 7);
-                            if top + days.viewport-y < 0px {
-                                days.viewport-y = -top;
-                            } else if top + root.cell + days.viewport-y > days.visible-height {
-                                days.viewport-y = days.visible-height - top - root.cell;
+                            if top - 8px + days.viewport-y < 0px {
+                                days.viewport-y = min(0px, 8px - top);
+                            } else if top + root.cell + 8px + days.viewport-y > days.visible-height {
+                                days.viewport-y = max(days.visible-height - root.content-height,
+                                    days.visible-height - top - root.cell - 8px);
                             }
                         }
                     }
