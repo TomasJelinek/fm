@@ -816,6 +816,11 @@ impl Worker {
         self.pending_publication = None;
         self.finish_watch_ticket(false);
         self.retire_watch();
+        // Folder sizes belong to the session: without it no snapshot can be
+        // published, so a queued scan would still start, a running one would
+        // read on, and a pending map would keep the worker waking every 250 ms
+        // until the next navigation.
+        self.sizes.reset();
         self.session.take().map(|session| TreeEvent::Unavailable {
             root: session.projection().root.clone(),
             error: crate::tree_diagnostics::diagnostic(&self.reports, &error),

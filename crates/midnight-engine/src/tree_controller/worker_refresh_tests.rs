@@ -932,3 +932,50 @@ async fn refreshed_never_overtakes_a_publication_of_its_pass_parked_behind_a_com
         TreeEvent::Refreshed { result: Ok(()), .. }
     ));
 }
+
+/// Queues a folder size scan of the fixture's directory row.
+fn queue_size_scan(fixture: &mut Fixture) {
+    let worker = &mut fixture.worker;
+    let session = worker.session.as_mut().unwrap();
+    let last = session.publication().unwrap();
+    session.commit(&last.view);
+    let row = last.view.rows[0].id;
+    let captured = session
+        .capture_sizes(
+            &TreeSizeRequest {
+                view: last.view.clone(),
+                request: TreeRequestId(5),
+                selection_revision: last.selection_revision,
+                selection: last.selection,
+                scope: TreeSizeScope::Single(row),
+            },
+            &Cancellation::default(),
+        )
+        .unwrap();
+    let cancel = worker.generation.as_ref().unwrap().cancel.clone();
+    worker.sizes.enqueue(TreeRequestId(5), captured, &cancel);
+    assert!(worker.sizes.busy());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_ended_session_leaves_no_folder_size_work_behind() {
+    let (mut fixture, _held) = fixture_with_gate(true);
+    fixture.receiver.try_recv().unwrap(); // Drain the fixture output barrier.
+    queue_size_scan(&mut fixture);
+    tokio::task::block_in_place(|| {
+        fixture
+            .worker
+            .fail_session(ProviderError::Failed("fixture failure".into()))
+    });
+    assert!(matches!(
+        tree_event(&mut fixture.receiver),
+        TreeEvent::Unavailable { .. }
+    ));
+    // The model worker ticks sizes before each wait.
+    tokio::task::block_in_place(|| fixture.worker.pump_sizes());
+    assert!(
+        !fixture.worker.sizes.busy(),
+        "no scan starts for an ended session, and nothing keeps the worker on a timer"
+    );
+    fixture.gate.release();
+}
