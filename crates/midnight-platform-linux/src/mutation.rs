@@ -385,15 +385,22 @@ impl PreparedMutation for Prepared {
         match (renamed, restored) {
             (renamed, Ok(())) => renamed,
             (Err(failure), Err(issue)) => Err(tree::with_failure(failure, issue)),
-            // Renamed, but the folder keeps owner write: say so rather than hide it.
-            (Ok(done), Err(issue)) => Err(tree::with_failure(
-                error(
-                    &done.destination,
-                    ErrorKind::Other,
-                    &format!("renamed to {}", done.destination.display()),
-                ),
-                issue,
-            )),
+            // Renamed, but the folder keeps owner write: say so rather than hide it, and
+            // name a staging directory that remains, which this error replaces.
+            (Ok(done), Err(issue)) => {
+                let mut failure = tree::with_failure(
+                    error(
+                        &done.destination,
+                        ErrorKind::Other,
+                        &format!("renamed to {}", done.destination.display()),
+                    ),
+                    issue,
+                );
+                if let Some(residue) = done.residue {
+                    failure.message.push_str(&format!("; {residue}"));
+                }
+                Err(failure)
+            }
         }
     }
 
@@ -823,9 +830,6 @@ impl Staged {
         let Err(residue) = self.cleanup() else {
             return failure;
         };
-        if failure.is_trash_unavailable() {
-            failure.kind = ErrorKind::Other;
-        }
         failure.kind = ErrorKind::Other;
         match staged {
             Some(Err(state)) if state.kind == ErrorKind::InvalidInput => {

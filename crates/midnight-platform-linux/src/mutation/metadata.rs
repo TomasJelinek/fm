@@ -312,9 +312,23 @@ fn apply_fields(
                 failure.raw_os_error(),
                 Some(libc::ENOSYS | libc::EINVAL | libc::EOPNOTSUPP)
             ) {
-                let source = usable_handle(item, current_name, &result.current_path)?;
-                fchmod(&source, Mode::from_raw_mode(mode))
-                    .map_err(|e| native_error(&result.current_path, e))?;
+                // Kernels before 6.6 have no fchmodat2. The pinned descriptor's /proc
+                // entry names exactly its inode (a regular file or folder: the only kinds
+                // with permission capabilities) and, unlike a descriptor opened for
+                // reading, needs no read permission, which an owned mode 0000 entry lacks.
+                // Without /proc, a descriptor opened for reading still serves.
+                match rustix::fs::chmod(
+                    format!("/proc/self/fd/{}", item._source.as_raw_fd()).as_str(),
+                    Mode::from_raw_mode(mode),
+                ) {
+                    Ok(()) => {}
+                    Err(rustix::io::Errno::NOENT | rustix::io::Errno::NOTDIR) => {
+                        let source = usable_handle(item, current_name, &result.current_path)?;
+                        fchmod(&source, Mode::from_raw_mode(mode))
+                            .map_err(|e| native_error(&result.current_path, e))?;
+                    }
+                    Err(e) => return Err(native_error(&result.current_path, e)),
+                }
             } else {
                 return Err(FsError::from_io(
                     "change permissions",
@@ -468,8 +482,18 @@ fn record_staged_path(item: &Prepared, staged: &Staged, result: &mut MetadataOut
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The next `chmod_pinned` of this thread answers ENOSYS, as kernels before 6.6 do.
+    pub(super) static NO_FCHMODAT2: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 #[allow(unsafe_code)] // rustix 1.1 has no fchmodat2 wrapper accepting AT_EMPTY_PATH.
 fn chmod_pinned(file: &File, mode: u32) -> io::Result<()> {
+    #[cfg(test)]
+    if NO_FCHMODAT2.take() {
+        return Err(io::Error::from_raw_os_error(libc::ENOSYS));
+    }
     // SAFETY: the O_PATH descriptor remains owned and pinned; empty path requests that exact inode.
     let code = unsafe {
         libc::syscall(

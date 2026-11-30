@@ -391,6 +391,43 @@ fn a_metadata_rename_moves_an_owned_write_protected_folder_and_keeps_its_mode() 
     }
 }
 
+/// Without fchmodat2 (kernels before 6.6) Properties still gives an owned file or folder
+/// without read permission (`chmod 000`) a readable mode back, as `chmod` does.
+#[test]
+fn permissions_change_on_an_unreadable_entry_without_fchmodat2() {
+    use midnight_core::{MetadataPatch, TimeEdit};
+    use std::os::unix::fs::PermissionsExt;
+    if rustix::process::geteuid().is_root() {
+        eprintln!("SKIP: permissions do not apply to the superuser");
+        return;
+    }
+    let fixture = tempfile::tempdir().unwrap();
+    let file = fixture.path().join("locked.txt");
+    fs::write(&file, b"kept").unwrap();
+    let folder = fixture.path().join("locked");
+    fs::create_dir(&folder).unwrap();
+    let cancel = Cancellation::default();
+    for (path, wanted) in [(&file, 0o644), (&folder, 0o755)] {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o000)).unwrap();
+        let prepared = LinuxFileSystem::new(None).prepare(path, &cancel).unwrap();
+        let patch = MetadataPatch {
+            unix_mask: 0o777,
+            unix_value: wanted,
+            modified: TimeEdit::Keep,
+            ..MetadataPatch::default()
+        };
+        super::metadata::NO_FCHMODAT2.set(true);
+        let outcome = prepared.edit_metadata(&patch, None, &cancel);
+        let injected = super::metadata::NO_FCHMODAT2.take();
+        let mode = fs::metadata(path).unwrap().permissions().mode() & 0o7777;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(!injected, "the permission change was attempted");
+        assert!(outcome.error.is_none(), "{outcome:?}");
+        assert!(outcome.changes.permissions, "{outcome:?}");
+        assert_eq!(mode, wanted, "{}", path.display());
+    }
+}
+
 /// The metadata's name in info/ is flushed (its folder synced) before the item moves
 /// into files/, so a crash after the move never leaves a trashed item without metadata.
 #[test]

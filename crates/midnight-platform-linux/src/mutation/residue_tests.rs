@@ -404,3 +404,43 @@ fn a_metadata_step_failing_after_a_residue_names_both_and_is_never_a_cancellatio
     );
     assert!(error.message.contains(&residue), "{error:?}");
 }
+
+/// A rename of a write-protected folder that completes, leaves its staging directory
+/// behind and cannot give the folder its mode back fails for the mode, and still names
+/// the staging directory that remains: the error replaces the completion that held it.
+#[test]
+fn a_renamed_folder_that_keeps_owner_write_still_names_its_staging_residue() {
+    if rustix::process::geteuid().is_root() {
+        eprintln!("SKIP: permissions do not apply to the superuser");
+        return;
+    }
+    let fixture = tempfile::tempdir().unwrap();
+    let folder = fixture.path().join("locked");
+    fs::create_dir(&folder).unwrap();
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).unwrap();
+    let cancel = Cancellation::default();
+    let prepared = LinuxFileSystem::new(None)
+        .prepare(&folder, &cancel)
+        .unwrap();
+    super::tree::FAIL_RESTORE.set(Some(rustix::io::Errno::ROFS));
+    let failure = with_interference_before_cleanup(foreign_entry, || {
+        prepared.rename(OsStr::new("renamed"), &cancel)
+    });
+    let injected = super::tree::FAIL_RESTORE.take();
+    let _ = fs::set_permissions(
+        fixture.path().join("renamed"),
+        fs::Permissions::from_mode(0o755),
+    );
+    assert_eq!(injected, None, "the folder's mode was set back");
+    let failure = failure.unwrap_err();
+    assert_eq!(failure.kind, ErrorKind::Other, "{failure:?}");
+    assert!(failure.message.contains("renamed to"), "{failure:?}");
+    let stage = stages(fixture.path());
+    assert_eq!(stage.len(), 1, "{stage:?}");
+    assert!(
+        failure
+            .message
+            .contains(&format!("remains at {}", stage[0].display())),
+        "{failure:?}"
+    );
+}
