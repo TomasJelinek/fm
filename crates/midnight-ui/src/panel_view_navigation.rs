@@ -1,5 +1,16 @@
 //! Source-row movement for the two virtualized multi-column panel layouts.
 
+/// The row a key moves from: the cursor row, or the first row when there is none. A
+/// filtered view being computed (a re-read of a filtered panel) shows no cursor row, and
+/// moving from the first row would lose the cursor's place: then there is none (`None`).
+pub(crate) fn origin(cursor: Option<usize>, view_waiting: bool) -> Option<usize> {
+    match cursor {
+        Some(cursor) => Some(cursor),
+        None if view_waiting => None,
+        None => Some(0),
+    }
+}
+
 pub(crate) fn destination(
     mode: i32,
     key: i32,
@@ -40,6 +51,22 @@ pub(crate) fn destination(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn keys_wait_for_a_filtered_view_that_shows_no_cursor_row() {
+        assert_eq!(super::origin(Some(7), true), Some(7));
+        assert_eq!(super::origin(Some(7), false), Some(7));
+        assert_eq!(
+            super::origin(None, false),
+            Some(0),
+            "no cursor yet: the first row"
+        );
+        assert_eq!(
+            super::origin(None, true),
+            None,
+            "a view being computed: no move"
+        );
+    }
+
     use super::destination;
 
     #[test]

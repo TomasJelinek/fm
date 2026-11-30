@@ -1733,14 +1733,21 @@ pub fn install_with_owned(
             // Detailed view pages by the rows its list shows.
             p.panes[id.index()].page_rows = rows.max(1) as usize;
             let panel = &p.panes[id.index()];
-            if let Some(row) = panel_view_navigation::destination(
-                mode,
-                key,
-                panel.cursor_index().unwrap_or(0),
-                panel.display_len() + panel.parent_offset(),
-                columns.max(1) as usize,
-                rows.max(1) as usize,
-            ) {
+            // In Brief and Thumbnails too, a key waits while a re-read recomputes a
+            // filtered view (`move_cursor` then ignores it as well).
+            if let Some(row) =
+                panel_view_navigation::origin(panel.cursor_index(), panel.search_view_waiting())
+                    .and_then(|current| {
+                        panel_view_navigation::destination(
+                            mode,
+                            key,
+                            current,
+                            panel.display_len() + panel.parent_offset(),
+                            columns.max(1) as usize,
+                            rows.max(1) as usize,
+                        )
+                    })
+            {
                 p.focus_display_row(id, row);
             } else {
                 p.move_cursor(id, key, s);

@@ -60,12 +60,18 @@ Commands (Linux x86-64): `cargo test -p midnight-ui --locked --lib` (1,781 passe
 12 ignored), `cargo fmt --all -- --check` and
 `cargo clippy -p midnight-ui --all-targets --locked -- -D warnings`, all clean.
 
+## Fixed afterwards: Brief and Thumbnails
+
+Brief and Thumbnails views computed the destination of Up, Down, Page Up, Page Down,
+Left and Right in `lib.rs` from `cursor_index().unwrap_or(0)`, so while a filtered view
+was computed again they moved from row 0. They now start from
+`panel_view_navigation::origin`, which gives no row while that view is being computed,
+so the key waits as in Detailed view. Unit test
+`panel_view_navigation::tests::keys_wait_for_a_filtered_view_that_shows_no_cursor_row`;
+`midnight-ui` lib 1,782 and integration 1,281 tests pass.
+
 ## Not fixed
 
-- Brief and Thumbnails views compute the destination of Up, Down, Page Up, Page Down,
-  Left and Right in `lib.rs` (`panel_view_navigation::destination`) from
-  `cursor_index().unwrap_or(0)`, outside the presenter; while a filtered view is computed
-  again they still move from row 0.
 - The tree view's Insert and Space take row 0 when the tree's search is pending; not
   reproduced in a test in this review.
 - Quick search Page Up and Page Down move 20 matches (`move_search_cursor`,
