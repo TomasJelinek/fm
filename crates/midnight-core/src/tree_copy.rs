@@ -57,8 +57,9 @@ pub trait CapturedTransferSources: std::fmt::Debug + Send + Sync {
     /// legacy preparation. Unimplemented policies fail before opening roots.
     /// Keep the exact original occurrence and its retained pins through recursion
     /// and retry. A browsed referent does not grant authority for the selected link.
-    /// FollowLinks is available only for Copy; a Move with Preserve moves links
-    /// themselves and prepares `MoveWithDirectoryLinks` entries.
+    /// A Move with any explicit policy prepares `MoveWithDirectoryLinks` entries:
+    /// with Preserve it moves links themselves, with FollowLinks it copies what each
+    /// link points to and removes only the link.
     fn prepare_with_links(
         &self,
         service: &dyn TransferService,
