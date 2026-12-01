@@ -51,6 +51,10 @@ export component SharedToolbar inherits Rectangle {
     private property <length> actions-width: max(0px, root.width - root.right-tools - 8px);
     private property <bool> overflowing: root.full-width > root.actions-width - 8px;
     out property <bool> hot-path-popup-open: hot-path-picker.popup-open;
+    // A keyboard shortcut can add a path while the Hot Paths button is scrolled out of view.
+    out property <length> hot-path-right: min(hot-paths-control.absolute-position.x + hot-paths-control.width,
+        tools.absolute-position.x + tools.visible-width);
+    out property <length> hot-path-bottom: hot-paths-control.absolute-position.y + hot-paths-control.height;
     callback action(int);
     callback history-choice(bool, string);
     callback mutation(int);
@@ -160,7 +164,7 @@ export component SharedToolbar inherits Rectangle {
                 native-icon: root.action-icons.run; icon: FallbackIcons.run;
                 hint: "Custom Commands"; clicked => { root.custom-commands(); }
             }
-            Rectangle {
+            hot-paths-control := Rectangle {
                 width: root.tool-width + root.arrow-width; height: root.control-height;
                 border-width: 1px; border-color: Theme.frame; border-radius: 4px;
                 NavigationButton {

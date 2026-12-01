@@ -1,29 +1,9 @@
 import { Theme } from "theme.slint";
 
-// A short confirmation that floats above the panels and fades out by itself, such as
-// "Added to Hot Paths". It takes no focus and no input, so typing and clicking go on
-// beneath it. A new `generation` shows `message` again for the full time, also when the
-// text is the same as before.
+// A floating confirmation that leaves focus and input with the controls beneath it.
 export component Toast inherits Rectangle {
     in property <string> message;
-    in property <int> generation;
-    private property <bool> shown;
-    changed generation => {
-        if root.generation != 0 {
-            root.shown = true;
-            hide.stop();
-            hide.start();
-            hide.restart();
-        }
-    }
-    hide := Timer {
-        interval: 2s;
-        running: false;
-        triggered => { self.stop(); root.shown = false; }
-    }
     visible: self.opacity > 0;
-    opacity: root.shown ? 1 : 0;
-    animate opacity { duration: 180ms; }
     min-width: 0px;
     preferred-width: caption.preferred-width + 32px;
     height: max(Theme.control-height, Theme.font-size + 16px);

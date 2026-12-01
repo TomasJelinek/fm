@@ -327,6 +327,13 @@ fn embedded_hot_paths_add_uses_opening_location_and_close_keeps_saved_edits() {
     );
     h.main.invoke_activate(1);
     modeless::click(&main, "Add current");
+    slint::platform::update_timers_and_animations();
+    let message = h.main.get_toast_text();
+    assert!(
+        modeless::accessible_popup_item(&main, AccessibleRole::Text, &message)
+            .is_some_and(|toast| toast.is_visible()),
+        "the confirmation is visible above the manager"
+    );
     modeless::click(&main, "Add current");
     assert_eq!(
         h.state.borrow().bookmarks().len(),

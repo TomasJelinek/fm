@@ -6,7 +6,7 @@ use crate::support::ui;
 use i_slint_core::items::AccessibleRole;
 use midnight_ui::{LocationRole, NavigationChoiceRow};
 use slint::{ComponentHandle, VecModel};
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, rc::Rc, time::Duration};
 
 #[test]
 fn each_panel_owns_its_filter_next_to_its_view_picker() {
@@ -117,6 +117,54 @@ fn sort_and_hot_path_actions_are_available_without_detailed_headers() {
     ui::click_popup(&ui.window, "Add path", AccessibleRole::Button);
     assert_eq!(added.borrow().len(), 2);
     ui.window.hide().unwrap();
+}
+
+#[test]
+fn hot_path_toast_stays_below_the_button_for_three_seconds() {
+    let (mut ui, clock) = ui::TestUi::with_virtual_clock();
+    let message = "Added to Hot Paths: /srv/work";
+    ui.window.set_toast_text(message.into());
+    ui.draw();
+    let picker = ui::root_item(&ui.window, "Hot Paths", AccessibleRole::Combobox);
+    let toast = ui::root_item(&ui.window, message, AccessibleRole::Text);
+    let picker_rect = picker.geometry();
+    let picker_origin = picker.map_to_native_window(picker_rect.origin);
+    let toast_rect = toast.geometry();
+    let toast_origin = toast.map_to_native_window(toast_rect.origin);
+    let gap = toast_origin.y - picker_origin.y - picker_rect.height();
+    assert!(
+        (0.0..=8.0).contains(&gap),
+        "toast should sit below the button, gap was {gap}"
+    );
+    assert!(
+        (toast_origin.x + toast_rect.width() - picker_origin.x - picker_rect.width()).abs() <= 1.0
+    );
+
+    let sample = (
+        toast_origin.x + 12.0,
+        toast_origin.y + toast_rect.height() / 2.0,
+    );
+    let background = ui.pixel(sample.0, sample.1);
+    ui.window.set_toast_generation(1);
+    ui.draw();
+    let visible = ui.pixel(sample.0, sample.1);
+    assert_ne!(visible, background, "toast appears immediately");
+    for step in [2500, 500] {
+        ui::advance(&clock, Duration::from_millis(step));
+        ui.draw();
+        assert_eq!(
+            ui.pixel(sample.0, sample.1),
+            visible,
+            "toast stays fully visible for three seconds"
+        );
+    }
+    ui::advance(&clock, Duration::from_millis(200));
+    ui.draw();
+    assert_eq!(
+        ui.pixel(sample.0, sample.1),
+        background,
+        "toast fades out on its own"
+    );
 }
 
 #[test]
