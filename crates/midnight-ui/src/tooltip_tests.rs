@@ -286,6 +286,15 @@ fn actual_find_hint_is_offset_and_clamped_to_the_find_host() {
 
 #[test]
 fn hovering_a_folder_link_lazily_reads_its_native_target() {
+    hovering_a_link_lazily_reads_its_native_target(midnight_core::EntryKind::DirectoryLink);
+}
+
+#[test]
+fn hovering_a_file_link_lazily_reads_its_native_target() {
+    hovering_a_link_lazily_reads_its_native_target(midnight_core::EntryKind::Symlink);
+}
+
+fn hovering_a_link_lazily_reads_its_native_target(kind: midnight_core::EntryKind) {
     use midnight_core::{Command, DirectoryIndex, Entry, EntryId, EntryKind, Event, PaneId};
     use std::path::PathBuf;
 
@@ -342,7 +351,7 @@ fn hovering_a_folder_link_lazily_reads_its_native_target() {
         .unwrap();
     commands.borrow_mut().clear();
     let entries = vec![
-        Entry::new(EntryId(17), path.clone(), EntryKind::DirectoryLink),
+        Entry::new(EntryId(17), path.clone(), kind),
         Entry::new(
             EntryId(19),
             path.with_file_name("ordinary"),
@@ -402,14 +411,18 @@ fn hovering_a_folder_link_lazily_reads_its_native_target() {
             .collect::<Vec<_>>()
     };
     assert!(lookups().is_empty());
-    move_to("hovered link · Folder link");
+    move_to(if kind == EntryKind::DirectoryLink {
+        "hovered link · Folder link"
+    } else {
+        "hovered link"
+    });
     time.set(Duration::from_millis(100));
     draw();
     assert!(
         hovered_tooltip_areas(ItemRc::new_root(
             WindowInner::from_pub(window.window()).component()
         )) > 0,
-        "the completed native directory-link row must receive tooltip hover"
+        "the completed native link row must receive tooltip hover"
     );
     assert!(lookups().is_empty());
     time.set(Duration::from_millis(600));
@@ -458,7 +471,7 @@ fn hovering_a_folder_link_lazily_reads_its_native_target() {
         .find(|p| matches!(p.window_kind, WindowKind::ToolTip))
         .unwrap();
     let PopupWindowLocation::ChildWindow(origin) = tooltip.location else {
-        panic!("Expected embedded folder link tooltip");
+        panic!("Expected embedded link tooltip");
     };
     let popup = ItemRc::new_root(tooltip.component.clone())
         .downcast::<WindowItem>()

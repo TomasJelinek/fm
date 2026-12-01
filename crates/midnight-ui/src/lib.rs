@@ -474,6 +474,7 @@ impl Rows {
             modified_date: modified_date.into(),
             modified_time: modified_time.into(),
             folder_link: entry.kind == EntryKind::DirectoryLink,
+            link: matches!(entry.kind, EntryKind::DirectoryLink | EntryKind::Symlink),
             icon: thumbnail.unwrap_or_else(|| {
                 state.desktop.entry_image(
                     &IconKey::for_entry(entry),

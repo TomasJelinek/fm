@@ -1869,7 +1869,7 @@ the application stops a calculation; a folder whose whole drive disappears finis
 as a partial total. The status-line total of selected folders shows such totals as
 `≈ … (N partial)`, and Properties of a folder says how many items could not be read.
 A file row has a tooltip only when its name is shortened (the whole name); a native
-folder link's row shows its target, read when the pointer rests on it. Size-only
+file or folder link's row shows its target, read when the pointer rests on it. Size-only
 UI updates are combined for both panels and shown
 at most four times per second; input and navigation remain immediate.
 Sorting by size (Ctrl+F6) keeps folders before files. Folders whose calculation

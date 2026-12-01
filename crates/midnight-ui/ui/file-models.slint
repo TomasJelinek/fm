@@ -23,6 +23,8 @@ export struct FileRow {
     modified-time: string,
     // A directory link; accessibility announces it as a folder link.
     folder-link: bool,
+    // A file or directory link with a stored target to show on hover.
+    link: bool,
     icon: image,
     // `icon` is a decoded image or video preview: a Thumbnails tile fits it to the
     // tile's preview box instead of an icon's square.

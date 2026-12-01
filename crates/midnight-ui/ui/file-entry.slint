@@ -107,7 +107,7 @@ export component FileEntry inherits Rectangle {
     // What the comparison found, as the badge's tooltip says it.
     accessible-description: item.compare-detail;
     pointer := TouchArea {
-        if item.folder-link && root.link-tooltips-enabled && root.visible && !root.touch-contact : Tooltip {
+        if item.link && root.link-tooltips-enabled && root.visible && !root.touch-contact : Tooltip {
             TipBody {
                 text: root.link-target-text == "" ? "Link target unavailable" : root.link-target-text;
                 // A path can use all the room on either side of the pointer.
@@ -272,11 +272,11 @@ export component FileEntry inherits Rectangle {
                         // Limit the paragraph before centering it in a single row.
                         wrap: no-wrap; max-lines: 1;
                         overflow: elide; vertical-alignment: center; horizontal-alignment: left;
-                        // A shortened name shows whole in a tooltip over it. A folder link's
+                        // A shortened name shows whole in a tooltip over it. A link's
                         // row has its own tooltip, the link target, over the whole row.
                         Tip {
                             text: root.visible && !root.touch-contact
-                                && !(item.folder-link && root.link-tooltips-enabled)
+                                && !(item.link && root.link-tooltips-enabled)
                                 && parent.preferred-width > parent.width + 0.5px ? item.name : "";
                         }
                     }

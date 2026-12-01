@@ -1,4 +1,4 @@
-//! Bounded advisory metadata reads for committed native directory-link rows.
+//! Bounded advisory metadata reads for committed native file- and directory-link rows.
 use super::*;
 use crate::Snapshots;
 use std::path::Component;

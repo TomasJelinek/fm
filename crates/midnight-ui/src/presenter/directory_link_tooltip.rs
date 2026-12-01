@@ -32,7 +32,9 @@ impl Presenter {
         let entry = panel.display_entry(position)?;
         // The existing identity includes the tab's navigation, the flat search
         // revision or the inline tree session and revision, and the exact row.
-        if entry.kind != EntryKind::DirectoryLink || panel.row_identity(entry) != identity {
+        if !matches!(entry.kind, EntryKind::DirectoryLink | EntryKind::Symlink)
+            || panel.row_identity(entry) != identity
+        {
             return None;
         }
         Some((navigation, entry.native_path()?))

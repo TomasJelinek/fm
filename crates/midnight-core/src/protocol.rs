@@ -461,7 +461,7 @@ pub enum Command {
         navigation: NavigationId,
         path: PathBuf,
     },
-    /// Read the stored target of the exact native directory-link row under the pointer.
+    /// Read the stored target of the exact native file- or directory-link row under the pointer.
     /// The caller scopes the token to the row, view revision and active tab.
     ReadDirectoryLinkTarget {
         request: DesktopRequestId,

@@ -2,15 +2,20 @@ use super::*;
 
 #[test]
 fn directory_link_tooltip_matches_the_hover_and_current_listing() {
+    link_tooltip_matches_the_hover_and_current_listing(EntryKind::DirectoryLink);
+}
+
+#[test]
+fn file_link_tooltip_matches_the_hover_and_current_listing() {
+    link_tooltip_matches_the_hover_and_current_listing(EntryKind::Symlink);
+}
+
+fn link_tooltip_matches_the_hover_and_current_listing(kind: EntryKind) {
     let root = test_root().join("link-tooltip");
     let mut p = Presenter::new(root.clone(), root.clone());
     let pane = PaneId::Left;
     let generation = begin(&mut p, pane, root.to_str().unwrap());
-    let link = Entry::new(
-        EntryId(11),
-        root.join("linked folder"),
-        EntryKind::DirectoryLink,
-    );
+    let link = Entry::new(EntryId(11), root.join("linked folder"), kind);
     let regular = Entry::new(EntryId(12), root.join("ordinary"), EntryKind::Directory);
     finish(
         &mut p,
