@@ -253,12 +253,11 @@ fn a_move_child_that_cannot_be_prepared_fails_alone_and_can_be_prepared_again_by
     assert_eq!(entry.source().entry().item.path, folder.join("written"));
 }
 
-/// FollowLinks keeps a selected link to the folder that holds it as a link, with the
-/// cycle as its reason, as it already did for that link inside a followed folder and as
-/// FollowDirectoryContents refuses it. Before, a selected link's parent had no identity
-/// yet, so the check missed it and the whole folder was copied below the link.
+/// FollowLinks follows a selected link to the folder that holds it once, as on Linux
+/// (T-L02 in docs/developer/acceptance/transfers.md): the folder is copied below the
+/// link's name, and only the same link met again inside that copy is kept as a cycle.
 #[test]
-fn a_selected_link_to_the_folder_that_holds_it_is_kept_under_follow_links() {
+fn a_selected_link_to_the_folder_that_holds_it_is_followed_once_under_follow_links() {
     let temp = build_temp("root-link-cycle-");
     let folder = temp.path().join("folder");
     fs::create_dir(&folder).unwrap();
@@ -270,10 +269,11 @@ fn a_selected_link_to_the_folder_that_holds_it_is_kept_under_follow_links() {
     let source = crate::WindowsFileSystem::new(None)
         .prepare_transfer_source_with_links(&link, CopyLinkPolicy::FollowLinks, &cancel)
         .unwrap();
-    let reason = source
-        .link_not_followed()
-        .expect("the link is kept as a link");
-    assert!(reason.contains("contains it"), "{reason}");
+    assert_eq!(
+        source.link_not_followed(),
+        None,
+        "the selected link is followed"
+    );
     drop(source);
     fs::remove_dir(&link).unwrap();
 }

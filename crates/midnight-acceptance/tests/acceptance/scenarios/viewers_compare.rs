@@ -825,6 +825,14 @@ fn choose_files(app: &mut App, context: &mut Context) -> Result<(), String> {
         .window()
         .dispatch_event(WindowEvent::WindowActiveChanged(true));
     app.settle();
+    // The window shows "Preparing comparison…" until the form replaces it, as above.
+    let deadline = Instant::now() + STEP;
+    while !window.get_choosing_files() {
+        if Instant::now() >= deadline {
+            return Err("the second Ctrl+Shift+C showed no File A / File B form".into());
+        }
+        app.idle(Duration::from_millis(10));
+    }
     input::click_button(window.window(), "Cancel")?;
     let deadline = Instant::now() + STEP;
     while support::software_window(app, window.window()).is_some() {

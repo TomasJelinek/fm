@@ -145,7 +145,7 @@ What was checked, with no defect found except those listed under Findings:
 | Severity | Where | Finding | State |
 | --- | --- | --- | --- |
 | Medium | `shell_menu.rs` `wide_path` (`OwnedPidl::parse`, `invoke_command`) | The system menu passed a verbatim path (`\\?\C:\…`, `\\?\UNC\…`) to `SHParseDisplayName` unchanged. The Shell does not parse such paths, as `desktop_properties.rs` already records, so the menu failed where Properties worked. The same spelling went to `lpDirectoryW` of `InvokeCommand`. | Fixed: `wide_path` spells the path through the `shell_spelling` helper of `desktop_properties.rs`, now shared through `desktop`. A verbatim path whose plain spelling would name another item (a trailing dot or space, a device name, `.` or `..`) is still refused, now with an error that says the Shell cannot parse it. Not checked on Windows. |
-| Low | `transfer_source.rs` `Source::follow` | Under FollowLinks, the cycle check compared the link's target with `parent.identity`, which is still `None` for a selected link. So a selected junction to the folder that holds it was followed: the folder was copied below the link's name, and the inner link was kept only one level down. The same link inside a followed folder, and FollowDirectoryContents, already treated it as a cycle. | Fixed: the parent's identity is read when it is not known yet, as `open_with_access` does already. |
+| Low | `transfer_source.rs` `Source::follow` | Under FollowLinks, the cycle check compared the link's target with `parent.identity`, which is still `None` for a selected link. So a selected junction to the folder that holds it was followed: the folder was copied below the link's name, and the inner link was kept only one level down. The same link inside a followed folder, and FollowDirectoryContents, already treated it as a cycle. | Reverted on 1 December 2026: following the selected link once is the intended behavior on Linux and Windows alike (T-L02 in [transfers](../developer/acceptance/transfers.md)). With the change, the 0.7.0 release build failed `files_links` on Windows, which copied that junction as a link. The test below now asserts that the link is followed. |
 
 Open items, not changed:
 
@@ -165,6 +165,9 @@ None of these tests was run, because this host cannot run Windows tests.
   - selects `folder\back`, a junction to `folder`, under FollowLinks;
   - expects the source to be the link kept as a link, with the cycle as its reason.
   - Before the fix, the link was followed and `link_not_followed` returned `None`.
+  - On 1 December 2026 the fix was reverted, and the test was renamed
+    `a_selected_link_to_the_folder_that_holds_it_is_followed_once_under_follow_links`.
+    It now expects the link to be followed (`link_not_followed` returns `None`).
 
 ### Validation
 
