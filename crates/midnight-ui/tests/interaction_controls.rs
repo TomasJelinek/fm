@@ -610,6 +610,45 @@ fn location_menu_keeps_stable_compact_width_and_does_not_repeat_the_drive_captio
     }
 }
 
+/// Forty Hot Paths: the menu below the toolbar's Hot Paths button grows past the former
+/// 360 px down to the window's bottom edge, is 800 px wide (500 px before) where the
+/// window has room, and stays inside the window.
+#[test]
+fn hot_paths_menu_uses_the_height_below_the_toolbar() {
+    let mut ui = TestUi::new();
+    ui.window.set_hot_path_choices(ModelRc::new(VecModel::from(
+        (0..40)
+            .map(|index| NavigationChoiceRow {
+                identity: format!("hot-{index}").into(),
+                label: format!("C:\\Projects\\folder {index}").into(),
+                ..Default::default()
+            })
+            .collect::<Vec<_>>(),
+    )));
+    ui.draw();
+    ui::click_root(&ui.window, "Hot Paths", AccessibleRole::Combobox);
+    ui.draw();
+    let inner = WindowInner::from_pub(ui.window.window());
+    let popups = inner.active_popups();
+    let popup = popups.iter().last().expect("the Hot Paths menu opens");
+    let size = ItemRc::new_root(popup.component.clone()).geometry().size;
+    assert!(
+        size.height > 360.0,
+        "the menu is no longer capped at 360 pixels: {size:?}"
+    );
+    assert!(
+        size.height < ui.height as f32,
+        "the menu stays within the window: {size:?}"
+    );
+    let wide = (ui.width as f32 - 16.0).min(800.0);
+    assert!(
+        (size.width - wide).abs() < 0.5,
+        "the menu is {wide} px wide: {size:?}"
+    );
+    drop(popups);
+    key(&ui.window, Key::Escape);
+}
+
 #[test]
 fn drive_menu_uses_available_height_and_scrolls_only_for_overflow() {
     let mut ui = TestUi::new();

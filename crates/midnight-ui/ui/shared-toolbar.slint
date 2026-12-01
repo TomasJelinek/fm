@@ -181,7 +181,9 @@ export component SharedToolbar inherits Rectangle {
                     choices: root.hot-path-choices; model-revision: root.choice-revision; context: root.context-key; press-context: root.press-context; press-cancelled: root.press-cancelled;
                     separator-before-key: "add-hot-path";
                     accessible-name: "Hot Paths"; hint: "Choose a saved folder, add the current path or manage numbered Hot Paths. Configure their keys in Options → Keyboard.";
-                    popup-width: 500px; popup-align-right: true;
+                    // Long paths and long lists: 800 px wide (at most the window's width less
+                    // 16 px), and as tall as the room down to the window's bottom edge.
+                    popup-width: 800px; popup-align-right: true; fill-available-height: true;
                     shortcut-event(event) => { return root.volume-key(event); }
                     selected-key(identity) => {
                         if identity == "manage-hot-paths" { root.bookmark-manage(); }
