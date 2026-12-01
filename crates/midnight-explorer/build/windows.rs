@@ -51,10 +51,9 @@ fn compile_resources() {
     let output = output_dir.join("application.res");
     write_version_header(&output_dir);
     println!("cargo:rerun-if-changed={}", resource.display());
-    println!(
-        "cargo:rerun-if-changed={}",
-        assets.join("midnight-explorer.ico").display()
-    );
+    for icon in icon_files(&resource) {
+        println!("cargo:rerun-if-changed={}", assets.join(icon).display());
+    }
     let arch = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap();
     let sdk = find_msvc_tools::find_windows_sdk(&arch)
         .expect("Install the Windows SDK with Visual Studio C++ Build Tools.");
@@ -82,6 +81,25 @@ fn compile_resources() {
         "cargo:rustc-link-arg-bin=midnight-explorer={}",
         output.display()
     );
+}
+
+/// The icon files that the resource script's `ICON` lines name, relative to the branding
+/// folder, so that replacing any of them rebuilds the resources.
+fn icon_files(resource: &std::path::Path) -> Vec<String> {
+    let text = std::fs::read_to_string(resource).expect("Read the Windows resource script.");
+    let icons: Vec<String> = text
+        .lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            if line.starts_with("//") {
+                return None;
+            }
+            let (_, rest) = line.split_once(" ICON ")?;
+            Some(rest.trim().trim_matches('"').to_owned())
+        })
+        .collect();
+    assert!(!icons.is_empty(), "The resource script names no icon.");
+    icons
 }
 
 fn write_version_header(output_dir: &std::path::Path) {

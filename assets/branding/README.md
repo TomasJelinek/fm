@@ -20,6 +20,11 @@ and drive icons continue to come from the operating system.
 - `midnight-explorer.ico`: Windows executable icon with 16, 20, 24, 32, 40, 48, 64,
   128 and 256-pixel frames. Embedded at build time using the Windows SDK resource
   compiler; the application does not need to load an external icon file at runtime.
+  The executable embeds every design's ICO, this one first, in Options picker order
+  ([application.rc](../../crates/midnight-explorer/build/windows/application.rc)).
+  A new design adds its `ICON` line there in the same position as in
+  `midnight_core::AppIcon`; the `windows_icons` test of `midnight-explorer` checks
+  the order and each frame.
 
 The artwork was created with the built-in image generation tool; the design brief and
 its final color refinement are retained in [prompt.md](prompt.md#harvest-navigator).
@@ -46,8 +51,10 @@ the installed desktop entry. Windows shortcuts can also have their own icon.
 | <img src="variants/origami-trail/midnight-explorer.png" width="80" alt=""> | Origami Trail | The split window pairs a thumbnail grid with a file list. An angular gold fold crosses the violet cover. | [PNG](variants/origami-trail/midnight-explorer.png) · [Windows ICO](variants/origami-trail/midnight-explorer.ico) |
 | <img src="variants/interleave/midnight-explorer.png" width="80" alt=""> | Interleave | Smooth turquoise and deep teal sheets interlock around a gold fold engraved with a tiny crescent. | [PNG](variants/interleave/midnight-explorer.png) · [Windows ICO](variants/interleave/midnight-explorer.ico) |
 
-To use a design on a Windows desktop shortcut, open **Properties → Shortcut →
-Change Icon** and select its ICO file. To rebuild an alternate design's PNG and ICO
+To use a design on a Windows shortcut, open **Properties → Shortcut → Change Icon**:
+the dialog lists every design that `midnight-explorer.exe` carries, in picker order.
+A pinned taskbar button shows its shortcut's icon, so pick it there as well. The
+executable file itself always shows the first design. To rebuild an alternate design's PNG and ICO
 from its `master.png`, run the export script from the repository root with its folder
 name. For example, to rebuild Origami Trail, run
 `powershell -NoProfile -File scripts/build-app-icon.ps1 -Variant origami-trail`.

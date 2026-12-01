@@ -1211,7 +1211,10 @@ current keys. Terms such as [panel](glossary.md#panel), [tab](glossary.md#tab) a
   base sizes (8–32px). In **Appearance › Application icon**, choose Harvest Navigator
   (the default), Origami Trail, or Interleave. The toolbar and
   supported window icons preview your selection immediately. **OK** saves it for
-  the next launch and **Cancel** restores your previous icon.
+  the next launch and **Cancel** restores your previous icon. Windows draws shortcuts,
+  pinned taskbar buttons and the executable file from the file instead: to show a design
+  there, open the shortcut's **Properties › Shortcut › Change Icon**, which lists every
+  design that `midnight-explorer.exe` carries, in the picker's order.
   [Preview the designs](../assets/branding/README.md#icon-shortlist).
   Appearance › **Text rendering**
   chooses how glyphs meet the pixel grid: Sharp (fitted, the default), Balanced
