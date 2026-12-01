@@ -1451,12 +1451,15 @@ current keys. Terms such as [panel](glossary.md#panel), [tab](glossary.md#tab) a
   verified: …"). The badges stay until you clear them: the × at the right end of
   the result line closes it and removes the badges from both panels; Escape in the
   panel (after any filename search), Ctrl+Shift+F11 or **Clear comparison marks** in
-  the menu do the same. The selection stays as it is; opening another folder, re-reading a panel or a new
-  comparison clears them too. Folders in
+  the menu do the same. The selection stays as it is; opening another folder,
+  refreshing a panel, a compared file that changes or a new comparison clears them too
+  (when a folder changes only in what was not compared, such as a folder's own time
+  without **Compare subfolders**, they stay). Folders in
   one panel only can be selected without comparing subfolders, and files or folders
   can be ignored by masks. While contents or subfolders are compared, the dialog shows
   "Comparing … with …", the counts and a progress bar; Cancel, Escape or Alt+C stops
-  it and leaves the panels unchanged. The result is a line below the active panel.
+  it and leaves the panels unchanged. The result is a line below the active panel; it
+  stays while both panels show what was compared and the selection it made.
   See [Compare directories](developer/compare-directories.md).
 - Ctrl+F or Alt+F7 **Find** searches names (masks, regular expressions or metadata
   expressions), sizes, dates and contents; the content query can be a regular

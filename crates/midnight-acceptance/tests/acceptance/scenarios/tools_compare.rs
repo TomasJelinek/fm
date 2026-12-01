@@ -242,9 +242,12 @@ fn compare(app: &mut App, options: Options) -> Result<[BTreeSet<String>; 2], Str
     };
     if !line.starts_with(&wanted) {
         return Err(format!(
-            "below the left panel: {line:?}; the panels show {} and {} selected",
+            "below the left panel: {line:?}; the panels show {} and {} selected; below the \
+             right panel: {:?}\n{}",
             both[0].len(),
-            both[1].len()
+            both[1].len(),
+            app.window.get_right_watch_status(),
+            app.presenter.borrow().comparison_line_state()
         ));
     }
     if !inspect::visible_texts(app.slint()).contains(&line) {

@@ -1671,11 +1671,13 @@ impl Presenter {
                         note_new_folders(&mut p.size_scan_new_folders, &p.index, &entries, &index);
                     }
                 }
-                if request.background && Arc::ptr_eq(&p.entries, &entries) {
-                    self.comparison.carry_unchanged_marks(
+                if request.background {
+                    self.comparison.carry_compared_rows(
                         pane,
                         p.successful_generation,
                         navigation,
+                        &p.entries,
+                        &entries,
                     );
                 }
                 p.rows_committing(&request, &entries, &index, &mut self.retired);
