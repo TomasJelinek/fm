@@ -14,9 +14,11 @@ from `c90ce904` (tag `v0.7.0`, with a signed `SHA256SUMS`;
 AppImage packages, a folder opened with root permission that works like a `sudo` session,
 Network Neighborhood through WS-Discovery on Windows, two dark themes, five application
 icons that the Windows executable all carries, and the fixes of a review of the whole
-code base. Main also holds an acceptance fix (`375531e8`) that is not in 0.7.0. A known
-Windows issue: Compare directories' result line can stay hidden after a folder re-read
-([record](verification/2026-12-01-release-0.7.0.md#whole-suite-acceptance)). The
+code base. Main's version is 0.7.1, not yet published; its [notes](releases/0.7.1.md)
+list what main holds since 0.7.0. A known Windows issue of 0.7.0: Compare directories'
+result line can stay hidden
+([record](verification/2026-12-01-release-0.7.0.md#whole-suite-acceptance)). Main also
+holds an acceptance fix (`375531e8`). The
 [0.6.7 preview](releases/0.6.7.md) was published on 30 November
 from `5bab5824` (tag `v0.6.7`, with a signed `SHA256SUMS`;
 [release record](verification/2026-11-30-release-0.6.7.md)): on Linux a denied Rename or
