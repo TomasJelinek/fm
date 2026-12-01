@@ -416,7 +416,7 @@ fn job_rows(window: &Tool) -> Vec<(String, String, bool)> {
                     .filter(|text| text != "!")
                     .collect();
                 let checked = item
-                    .accessible_string_property(AccessibleStringProperty::Checked)
+                    .accessible_string_property(AccessibleStringProperty::ItemSelected)
                     .is_some_and(|value| value == "true");
                 (
                     inspect::rect(&item).1,

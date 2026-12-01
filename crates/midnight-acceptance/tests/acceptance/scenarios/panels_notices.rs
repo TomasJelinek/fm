@@ -187,21 +187,27 @@ fn typed_path(app: &mut App, path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Click the expander of `name` whatever it offers (Expand, Discover, Retry).
+/// Click the expander of `name` whatever it offers (Expand, Discover, Check again,
+/// Collapse); the labels are those of tree-disclosure.slint.
 fn click_expander(app: &mut App, name: &str) -> Result<(), String> {
     let edge = app.window.get_left_list_left() + app.window.get_left_list_width();
-    let item = ["Expand", "Discover", "Retry", "Collapse"]
-        .iter()
-        .find_map(|verb| {
-            crate::inspect::find_all(
-                app.slint(),
-                i_slint_core::items::AccessibleRole::Button,
-                &format!("{verb} folders in {name}"),
-            )
-            .into_iter()
-            .find(|item| crate::inspect::center(item).x < edge)
-        })
-        .ok_or_else(|| format!("no expander for {name:?} in the left panel"))?;
+    let item = [
+        "Expand folders in",
+        "Discover folders in",
+        "Check again for subfolders in",
+        "Collapse folders in",
+    ]
+    .iter()
+    .find_map(|label| {
+        crate::inspect::find_all(
+            app.slint(),
+            i_slint_core::items::AccessibleRole::Button,
+            &format!("{label} {name}"),
+        )
+        .into_iter()
+        .find(|item| crate::inspect::center(item).x < edge)
+    })
+    .ok_or_else(|| format!("no expander for {name:?} in the left panel"))?;
     input::click_at(app.slint(), crate::inspect::center(&item));
     app.settle();
     Ok(())

@@ -460,7 +460,7 @@ fn settings_file(context: &mut Context) -> Result<(), String> {
         !error && text.starts_with("Imported other-system.json.")
     })?;
     if !message.contains(&format!(
-        "Kept inactive because they use {system} paths: 1 hot path and the editor."
+        "Kept inactive because they use {system} paths: 1 Hot Path and the editor."
     )) {
         return Err(format!(
             "the other system's file was imported with {message:?}"
