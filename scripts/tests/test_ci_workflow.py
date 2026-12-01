@@ -357,6 +357,12 @@ class WorkflowTests(unittest.TestCase):
         self.assertRegex(setup, r"uses: Swatinem/rust-cache@[0-9a-f]{40} # v\d+\.\d+\.\d+\n")
         self.assertIn('workspaces: ". -> _build"', setup)
         self.assertIn("save-if: ${{ github.ref == 'refs/heads/main' }}", setup)
+        # The restored `_build/tmp` (TEMP) is emptied after the restore: its private spool
+        # roots come back with inherited permissions, which the application refuses.
+        restored = setup.index("uses: Swatinem/rust-cache@")
+        emptied = setup.index("Remove-Item -LiteralPath $temporary -Recurse -Force")
+        self.assertLess(restored, emptied)
+        self.assertIn("$temporary = Join-Path $env:GITHUB_WORKSPACE '_build/tmp'", setup[restored:emptied])
         self.assertIn("if: inputs.build-cache != 'true' && inputs.download-cache == 'true'\n      uses: actions/cache@v6", setup)
         self.assertRegex(setup, r'  download-cache:\n    description: >-\n(?:      .*\n)+    default: "true"\n')
 

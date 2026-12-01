@@ -199,7 +199,10 @@ workspace crates are always compiled. Pushes to `main` save a new entry when its
 changes: the job, the installed rustc versions, any Cargo manifest, lockfile or Cargo
 configuration, and the `CARGO_*` and `RUST*` environment. Other runs only restore; when
 no key matches they take the newest entry of the same job, toolchains and environment.
-The plugin jobs cache their downloads only. Measurements and the decisions behind
+The cache restores the rest of `_build` too; `rust-setup` then empties `_build/tmp`, the
+jobs' `TEMP`, whose restored folders would carry `_build`'s inherited permissions (the
+archive spool refuses such a root as not private, and a leftover per-process root failed
+a test whose process ID matched it). The plugin jobs cache their downloads only. Measurements and the decisions behind
 these settings: [CI time](../verification/2026-11-21-ci-time.md).
 
 Locally too, Cargo, libtest and the validation and test scripts use every logical CPU;
