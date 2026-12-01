@@ -7,14 +7,47 @@
 //! the application (FemtoVG on WGPU, one shared device on Windows, without Slint's
 //! per-window adapter check). `MIDNIGHT_PROBE_ADAPTER_CHECK=1` restores that check, as
 //! before 0.6.5, for comparison. `MIDNIGHT_PROBE_REPEAT=N` opens N windows one after
-//! another (default 8). Results: docs/verification/2026-11-28-job-window-opening.md.
-use midnight_ui::{JobProgressWindow, MainWindow};
+//! another (default 8). `MIDNIGHT_PROBE_WINDOW=find` or `checksums` opens the Find or
+//! Checksums window instead of a job window (default `job`). Results:
+//! docs/verification/2026-11-28-job-window-opening.md.
+use midnight_ui::{ChecksumWindow, FindWindow, JobProgressWindow, MainWindow};
 use slint::ComponentHandle;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
     time::{Duration, Instant},
 };
+
+/// One window the probe opens: its Slint window, shown and hidden as the application does.
+trait Probe {
+    fn window(&self) -> &slint::Window;
+    fn show(&self) -> Result<(), slint::PlatformError>;
+    fn hide(&self) -> Result<(), slint::PlatformError>;
+}
+macro_rules! probe {
+    ($($component:ty),*) => {$(
+        impl Probe for $component {
+            fn window(&self) -> &slint::Window { ComponentHandle::window(self) }
+            fn show(&self) -> Result<(), slint::PlatformError> { ComponentHandle::show(self) }
+            fn hide(&self) -> Result<(), slint::PlatformError> { ComponentHandle::hide(self) }
+        }
+    )*};
+}
+probe!(JobProgressWindow, FindWindow, ChecksumWindow);
+
+/// The window `MIDNIGHT_PROBE_WINDOW` names and its constructor.
+fn chosen() -> (
+    &'static str,
+    fn() -> Result<Box<dyn Probe>, slint::PlatformError>,
+) {
+    match std::env::var("MIDNIGHT_PROBE_WINDOW").as_deref() {
+        Ok("find") => ("Find window", || Ok(Box::new(FindWindow::new()?))),
+        Ok("checksums") => ("Checksums window", || Ok(Box::new(ChecksumWindow::new()?))),
+        _ => ("Job progress window", || {
+            Ok(Box::new(JobProgressWindow::new()?))
+        }),
+    }
+}
 
 fn select_renderer() -> Result<(), Box<dyn std::error::Error>> {
     let selector = slint::BackendSelector::new()
@@ -32,7 +65,7 @@ fn select_renderer() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 struct Opening {
-    window: Option<JobProgressWindow>,
+    window: Option<Box<dyn Probe>>,
     started: Instant,
     constructed: Duration,
     shown: Duration,
@@ -41,6 +74,7 @@ struct Opening {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     select_renderer()?;
+    let (name, create) = chosen();
     let repeat: usize = std::env::var("MIDNIGHT_PROBE_REPEAT")
         .ok()
         .and_then(|value| value.parse().ok())
@@ -89,7 +123,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 return;
             }
             let started = Instant::now();
-            let window = match JobProgressWindow::new() {
+            let window = match create() {
                 Ok(window) => window,
                 Err(error) => {
                     eprintln!("cannot create the window: {error}");
@@ -130,7 +164,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         "adapter check per window"
     };
-    println!("Job progress window, femtovg-wgpu, {profile}, {check}:");
+    println!("{name}, femtovg-wgpu, {profile}, {check}:");
     for (index, (constructed, shown, framed, closed)) in results.borrow().iter().enumerate() {
         println!(
             "  {index}: constructed {:.1} ms, shown {:.1} ms, first frame {:.1} ms; closed in {:.1} ms",
