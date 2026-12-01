@@ -4,7 +4,8 @@ Recorded on 1 December 2026. Image and byte (Hex) comparisons reported a compare
 as changed when endpoint protection moved its change time (NTFS ChangeTime) shortly after
 the file was written; text comparisons already recovered. The comparator now recovers
 the same way for every comparison, by re-reading the bytes it used
-([file comparison](../developer/file-comparison.md)).
+([file comparison](../developer/file-comparison.md)). The change is part of 0.7.1: the
+first candidate, `a7bd55dc`, was withdrawn before publication to include it.
 
 ## Reproduction
 
