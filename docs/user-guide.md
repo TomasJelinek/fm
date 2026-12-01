@@ -822,8 +822,11 @@ may not hold even when a terminal's does), is written as the script below writes
 naming the running executable by its absolute path. An entry that starts an existing
 copy by its path is kept, so the launcher keeps starting the copy it named. When a
 system-wide entry of the same name exists (in `$XDG_DATA_DIRS`, as the `.deb` and `.rpm`
-install it), nothing is written: that entry stays the launcher. Another program's file or
-a symbolic link at the entry's name is never replaced. A copy started from an AppImage
+install it), startup removes a generated per-user entry if its executable is gone and the
+entry matches what Midnight Explorer generated. If the launcher is missing after switching
+from a build or archive to a system package, run `midnight-explorer` from a terminal once
+to trigger this cleanup. Another program's file or a symbolic link at the entry's name
+is never replaced. A copy started from an AppImage
 names the AppImage file (`$APPIMAGE`) in its entry, not the executable inside its
 temporary mount. The icon is always rewritten when it differs (a link there is replaced,
 not followed).

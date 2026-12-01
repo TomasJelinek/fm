@@ -188,6 +188,65 @@ fn unrelated_files_system_entries_and_the_opt_out_are_left_alone() {
     assert!(!folders.entry().exists());
 }
 
+#[test]
+fn a_stale_generated_launcher_stops_masking_the_system_entry() {
+    let folders = folders();
+    let old_executable = folders.executable("old-build");
+    let installed_executable = folders.executable("midnight-explorer");
+    let environment = folders.environment();
+    register(&environment, &old_executable).unwrap();
+    let generated = fs::read_to_string(folders.entry()).unwrap();
+    let system_entry = folders
+        .system
+        .join(format!("applications/{APP_ID}.desktop"));
+    let system_text = entry_text(&installed_executable).unwrap();
+    fs::create_dir_all(system_entry.parent().unwrap()).unwrap();
+    fs::write(&system_entry, &system_text).unwrap();
+
+    register(&environment, &installed_executable).unwrap();
+    assert_eq!(fs::read_to_string(folders.entry()).unwrap(), generated);
+
+    fs::remove_file(old_executable).unwrap();
+    let customized = format!("{generated}NoDisplay=true\n");
+    fs::write(folders.entry(), &customized).unwrap();
+    register(&environment, &installed_executable).unwrap();
+    assert_eq!(fs::read_to_string(folders.entry()).unwrap(), customized);
+
+    fs::write(folders.entry(), generated).unwrap();
+    assert_eq!(
+        register(&environment, &installed_executable).unwrap(),
+        Registration::Removed(folders.entry())
+    );
+    assert!(!folders.entry().exists());
+    assert_eq!(fs::read_to_string(system_entry).unwrap(), system_text);
+    assert!(matches!(
+        register(&environment, &installed_executable).unwrap(),
+        Registration::Skipped(_)
+    ));
+    assert_eq!(
+        fs::read_dir(folders.entry().parent().unwrap())
+            .unwrap()
+            .count(),
+        0
+    );
+}
+
+#[test]
+fn cleanup_restores_a_launcher_replaced_after_the_initial_check() {
+    let folders = folders();
+    let replacement = folders.executable("replacement");
+    let text = entry_text(&replacement).unwrap();
+    let entry = folders.entry();
+    fs::create_dir_all(entry.parent().unwrap()).unwrap();
+    fs::write(&entry, &text).unwrap();
+
+    assert!(matches!(
+        remove_stale_entry(entry.clone()).unwrap(),
+        Registration::Skipped(_)
+    ));
+    assert_eq!(fs::read_to_string(entry).unwrap(), text);
+}
+
 /// A changed icon is written again; a link at the icon's name is replaced, not followed.
 #[test]
 fn the_icon_is_rewritten_when_it_differs() {

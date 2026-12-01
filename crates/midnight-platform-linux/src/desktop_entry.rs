@@ -8,9 +8,14 @@
 //! (`$XDG_DATA_HOME`, default `$HOME/.local/share`), as `scripts/install-linux-desktop.py`
 //! writes them: an entry that already starts an existing executable is kept, so the
 //! launcher keeps starting the copy it named, and an unrelated file is never replaced.
-//! The `.deb` and `.rpm` packages install a system-wide entry, which this leaves alone; a
-//! copy that runs from an AppImage names the AppImage file in its entry.
+//! The `.deb` and `.rpm` packages install a system-wide entry. A stale generated entry
+//! is removed so it cannot hide the system-wide entry. A copy that runs from an AppImage
+//! names the AppImage file in its entry.
 
+use rustix::{
+    fs::{CWD, RenameFlags, renameat_with},
+    io::Errno,
+};
 use std::{
     ffi::OsString,
     fs,
@@ -42,6 +47,8 @@ pub enum Registration {
     /// The entry (and perhaps the icon) was written, at this path; or only the icon,
     /// at the icon's path.
     Written(PathBuf),
+    /// A stale generated entry was removed, revealing the system-wide entry.
+    Removed(PathBuf),
     /// Nothing was written, for this reason.
     Skipped(&'static str),
 }
@@ -125,17 +132,23 @@ pub fn register(environment: &Environment, executable: &Path) -> io::Result<Regi
         ));
     };
     let name = format!("{APP_ID}.desktop");
+    let applications = data_home.join("applications");
+    let entry_path = applications.join(&name);
+    let entry = read_entry(&entry_path)?;
     // A packaged installation owns the launcher: an entry of ours would override it.
     if environment
         .data_dirs
         .iter()
         .any(|dir| dir.join("applications").join(&name).is_file())
     {
+        if let Existing::Ours(text) = &entry
+            && is_stale_generated_entry(text)
+        {
+            return remove_stale_entry(entry_path);
+        }
         return Ok(Registration::Skipped("a system-wide desktop entry exists"));
     }
-    let applications = data_home.join("applications");
-    let entry_path = applications.join(&name);
-    let entry = match read_entry(&entry_path)? {
+    let entry = match entry {
         Existing::Unrelated => return Ok(Registration::Skipped("an unrelated file has its name")),
         // It starts a copy that exists, perhaps another one: the launcher keeps it.
         Existing::Ours(text) if starts_an_executable(&text) => None,
@@ -333,6 +346,35 @@ fn entry_text(executable: &Path) -> Option<String> {
         text.push('\n');
     }
     Some(text)
+}
+
+/// Only remove a launcher that still matches the generated text for its old executable.
+fn is_stale_generated_entry(text: &str) -> bool {
+    let Some(program) = value(text, "TryExec").map(unescape) else {
+        return false;
+    };
+    let executable = Path::new(&program);
+    entry_text(executable).as_deref() == Some(text)
+        && matches!(fs::metadata(executable), Err(error) if error.kind() == io::ErrorKind::NotFound)
+}
+
+fn remove_stale_entry(path: PathBuf) -> io::Result<Registration> {
+    let inactive = path.with_extension(format!("desktop.{}.stale", std::process::id()));
+    // Move the file out of the desktop's lookup before rechecking it. A concurrent
+    // installer or editor may have published a replacement since the first read.
+    match renameat_with(CWD, &path, CWD, &inactive, RenameFlags::NOREPLACE) {
+        Ok(()) => {}
+        Err(Errno::NOENT) => return Ok(Registration::Skipped("the per-user entry disappeared")),
+        Err(error) => return Err(error.into()),
+    }
+    if matches!(read_entry(&inactive), Ok(Existing::Ours(text)) if is_stale_generated_entry(&text))
+    {
+        fs::remove_file(&inactive)?;
+        return Ok(Registration::Removed(path));
+    }
+    // Keep the moved file recoverable if another writer has reclaimed the original name.
+    renameat_with(CWD, &inactive, CWD, &path, RenameFlags::NOREPLACE)?;
+    Ok(Registration::Skipped("the per-user entry changed"))
 }
 
 /// A desktop entry string value for `value`.
