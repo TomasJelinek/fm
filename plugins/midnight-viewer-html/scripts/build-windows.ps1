@@ -56,8 +56,28 @@ if ($CefSdk) {
     }
 }
 $env:CEF_PATH = $cefStage
-$ninja = 'C:/Program Files/Microsoft Visual Studio/2022/Professional/Common7/IDE/CommonExtensions/Microsoft/CMake/Ninja'
-if (Test-Path -LiteralPath $ninja) { $env:PATH = $ninja + ';' + $env:PATH }
+# cef-dll-sys compiles CEF's C++ wrapper with CMake's Ninja generator. Tools already on
+# PATH are used; otherwise those of the newest Visual Studio installation (any edition)
+# with the "C++ CMake tools for Windows" component, which vswhere locates.
+$missingTools = @(@('cmake', 'ninja') | Where-Object { -not (Get-Command "$_.exe" -CommandType Application -ErrorAction Ignore) })
+if ($missingTools.Count) {
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+    if (Test-Path -LiteralPath $vswhere -PathType Leaf) {
+        $installation = @(& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.CMake.Project -property installationPath)
+        if ($LASTEXITCODE -eq 0 -and $installation.Count -and $installation[0]) {
+            $vsCMake = Join-Path $installation[0] 'Common7/IDE/CommonExtensions/Microsoft/CMake'
+            foreach ($directory in @((Join-Path $vsCMake 'Ninja'), (Join-Path $vsCMake 'CMake/bin'))) {
+                if (Test-Path -LiteralPath $directory -PathType Container) { $env:PATH = $directory + ';' + $env:PATH }
+            }
+        }
+    }
+    $missingTools = @($missingTools | Where-Object { -not (Get-Command "$_.exe" -CommandType Application -ErrorAction Ignore) })
+    if ($missingTools.Count) {
+        throw ('The CEF wrapper build needs CMake and Ninja; not found: ' + ($missingTools -join ', ') +
+            '. Install the Visual Studio component "C++ CMake tools for Windows" ' +
+            '(Microsoft.VisualStudio.Component.VC.CMake.Project) or put cmake.exe and ninja.exe on PATH.')
+    }
+}
 $arguments = @('build','--manifest-path',(Join-Path $project 'Cargo.toml'),'--config',(Join-Path $project '.cargo/config.toml'),
     '--config',$SdkConfig,'--target-dir',$TargetDirectory,'--locked','--offline','--lib')
 if ($Release) { $arguments += '--release' }

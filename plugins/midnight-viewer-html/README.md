@@ -36,7 +36,10 @@ supplies the OS shader compiler; the package does not redistribute Microsoft's
 
 Obtain the exact official minimal CEF archive recorded in [THIRD_PARTY.md](THIRD_PARTY.md),
 verify its published SHA-1 and recorded SHA-256, then extract beneath `_build`.
-Use the repository's Rust/MSVC environment, CMake and Ninja. Build with the
+Use the repository's Rust/MSVC environment, CMake and Ninja: `cmake.exe` and
+`ninja.exe` on `PATH`, or else those of the newest Visual Studio installation (any
+edition) with the "C++ CMake tools for Windows" component, which the helper locates
+with `vswhere`; without either it stops before compiling. Build with the
 immutable public API offline registry bundle generated from `web-viewer-api`:
 
 ```powershell

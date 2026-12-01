@@ -254,6 +254,9 @@ class HtmlViewerBuildWindows(unittest.TestCase):
             "    library = pathlib.Path(os.environ['HTML_TEST_LIBRARY']).read_bytes()\n"
             "    (output / 'midnight_viewer_html.dll').write_bytes(library)\n")
         (tools / "cargo.cmd").write_text(f'@"{sys.executable}" "{tools / "cargo.py"}" %*\n')
+        # The wrapper only looks CMake and Ninja up; the stub Cargo never runs them.
+        for name in ("cmake.exe", "ninja.exe"):
+            (tools / name).write_bytes(b"")
         self.config = self.root / "sdk.toml"
         self.config.write_text("# web SDK fixture\n")
         self.environment = dict(os.environ, PATH=str(tools) + os.pathsep + os.environ["PATH"],
@@ -539,6 +542,29 @@ class HtmlViewerBuildWindows(unittest.TestCase):
         code, output, _ = build()
         self.assertNotEqual(code, 0)
         self.assertIn("differs from its SDK receipt: libcef.dll", output)
+
+    def test_missing_cmake_and_ninja_stop_the_build_before_cargo(self):
+        tools = self.root / "bin"
+        for name in ("cmake.exe", "ninja.exe"):
+            (tools / name).unlink()
+        # No tools on PATH and no Visual Studio installer for vswhere to name.
+        program_files = self.root / "no-visual-studio"
+        program_files.mkdir()
+        system = Path(os.environ["SystemRoot"]) / "System32"
+        environment = dict(self.environment, PATH=str(tools) + os.pathsep + str(system))
+        environment["ProgramFiles(x86)"] = str(program_files)
+        result = subprocess.run(
+            [shutil.which("pwsh") or "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+             str(self.root / "plugins/midnight-viewer-html/scripts/build-windows.ps1"),
+             "-SdkConfig", str(self.config), "-CefSdk", str(self.sdk),
+             "-TargetDirectory", str(self.root / "_build/tools-target"),
+             "-OutputDirectory", str(self.root / "_build/tools-package")],
+            cwd=self.root, env=environment, capture_output=True, text=True, timeout=120)
+        output = result.stdout + result.stderr
+        self.assertNotEqual(result.returncode, 0, output)
+        self.assertIn("not found: cmake, ninja", output)
+        self.assertIn("Microsoft.VisualStudio.Component.VC.CMake.Project", output)
+        self.assertFalse(self.log.exists(), "The build reached Cargo without CMake and Ninja")
 
     def test_target_override_must_be_an_absolute_plain_path_outside_the_sources(self):
         values = ["mh", r"D:\mh\..\other", r"D:\name with dot.", str(self.root / "plugins/target")]

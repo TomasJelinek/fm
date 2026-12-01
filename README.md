@@ -123,8 +123,9 @@ Prerequisites:
 
 - Rust **1.99.1** with rustfmt and Clippy, as pinned in
   [rust-toolchain.toml](rust-toolchain.toml); install it with rustup.
-- **Windows:** the Visual Studio *Desktop development with C++* workload (MSVC x64 and a
-  Windows SDK), PowerShell 7 and Python 3.12 or later.
+- **Windows:** the Visual Studio *Desktop development with C++* workload (MSVC x64, a
+  Windows SDK and the *C++ CMake tools for Windows*), PowerShell 7 and Python 3.12 or
+  later.
 - **Linux:** a C compiler, `pkg-config` and the desktop development libraries
   ([scripts/setup-linux.sh](scripts/setup-linux.sh) prints or installs them) and
   Python 3.11 or later; or Docker, which `build.sh` uses when native prerequisites are

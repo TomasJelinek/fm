@@ -471,7 +471,10 @@ launcher; the module build helpers run Python through `py -3`, or through a real
 
 Install the Visual Studio **Desktop development with C++** workload, including
 the MSVC x64/x86 tools and a Windows SDK, as described in the
-[rustup MSVC prerequisites](https://rust-lang.github.io/rustup/installation/windows-msvc.html).
+[rustup MSVC prerequisites](https://rust-lang.github.io/rustup/installation/windows-msvc.html),
+and its **C++ CMake tools for Windows** component, whose CMake and Ninja compile the HTML
+viewer's CEF wrapper. The build finds them in any Visual Studio edition, Build Tools
+included; `cmake.exe` and `ninja.exe` already on `PATH` take precedence.
 Use the `x86_64-pc-windows-msvc` Rust host toolchain; the GNU/MinGW toolchain is not
 supported. The full Visual Studio IDE is optional. The video thumbnailer also needs the
 FFmpeg prefix, source archive and libclang described in [Build and run](#build-and-run).
