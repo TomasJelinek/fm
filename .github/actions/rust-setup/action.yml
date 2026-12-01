@@ -50,3 +50,18 @@ runs:
         workspaces: ". -> _build"
         cache-bin: "false"
         save-if: ${{ github.ref == 'refs/heads/main' }}
+    # The build cache restores `_build` with an earlier run's `_build/tmp`, which is TEMP:
+    # its leftover private spool roots come back with `_build`'s inherited permissions,
+    # which the application rightly refuses as not private ("Cache directory is not
+    # private"), and a leftover per-process root then fails a test whose process ID
+    # matches it. Every run starts with an empty temporary folder; TEMP set earlier
+    # still names it.
+    - if: inputs.build-cache == 'true'
+      name: Empty the restored temporary folder
+      shell: pwsh
+      run: |
+        $temporary = Join-Path $env:GITHUB_WORKSPACE '_build/tmp'
+        if (Test-Path -LiteralPath $temporary) {
+          Remove-Item -LiteralPath $temporary -Recurse -Force
+        }
+        New-Item -ItemType Directory -Force -Path $temporary | Out-Null
