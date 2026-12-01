@@ -339,13 +339,23 @@ fn listed(names: &[(&str, EntryKind, u64)]) -> Presenter {
 /// A comparison with subfolders whose result selects `bits` of both panels and
 /// stores `marks`.
 fn compared(p: &mut Presenter, bits: u64, marks: CompareMarks) {
+    compared_with(
+        p,
+        bits,
+        marks,
+        CompareOptions {
+            recursive: true,
+            by_content: true,
+            ..CompareOptions::default()
+        },
+    );
+}
+
+/// A comparison with `options` whose result selects `bits` of both panels and stores
+/// `marks`.
+fn compared_with(p: &mut Presenter, bits: u64, marks: CompareMarks, options: CompareOptions) {
     let commands = RefCell::new(Vec::new());
     p.open_comparison();
-    let options = CompareOptions {
-        recursive: true,
-        by_content: true,
-        ..CompareOptions::default()
-    };
     p.submit_comparison(options, IgnoreChoices::default(), &|command| {
         commands.borrow_mut().push(command);
         true
@@ -475,6 +485,127 @@ fn silent_rereads_keep_both_badges_until_a_changed_listing_commits() {
     }
 }
 
+/// The result line below the left panel, if any.
+fn compared_line(p: &Presenter) -> Option<String> {
+    p.comparison_note(PaneId::Left)
+        .map(|(line, _)| line.to_owned())
+}
+
+/// A folder watch's silent re-read of `pane` that lists the shown rows as `edit`
+/// leaves them; the result line shows while it runs.
+fn reread(p: &mut Presenter, pane: PaneId, edit: impl FnOnce(&mut [Entry])) {
+    let shown = &p.panes[pane.index()];
+    let previous = shown.successful_generation.unwrap();
+    let mut entries = shown.entries.clone();
+    assert!(p.refresh_if_changed(pane, previous, &|_| true));
+    p.flush_comparison(&|_| true);
+    assert!(
+        compared_line(p).is_some_and(|line| line.starts_with("Compared: ")),
+        "while the re-read runs"
+    );
+    edit(Arc::make_mut(&mut entries));
+    let navigation = NavigationId(p.panes[pane.index()].generation);
+    p.apply(Event::ListingFinished {
+        pane,
+        navigation,
+        index: Arc::new(DirectoryIndex::from_entries(&entries)),
+        entries,
+    });
+    p.flush_comparison(&|_| true);
+}
+
+/// The selection rebased onto `pane`'s current index, selecting `bits`.
+fn rebase(p: &mut Presenter, pane: PaneId, bits: u64) {
+    let index = p.panes[pane.index()].index.clone();
+    p.panes[pane.index()].selected =
+        Arc::new(SelectionSnapshot::from_bits(index, vec![bits]).unwrap());
+    p.flush_comparison(&|_| true);
+}
+
+/// A folder watch re-reads a compared folder right after the comparison: the line
+/// stays while the re-read runs, after it commits the same rows, and after the
+/// selection is rebased onto the new index. A re-read that changes a compared row,
+/// or another selection, ends it.
+#[test]
+fn the_result_line_survives_silent_rereads_and_their_rebase() {
+    let unchanged = |_: &mut [Entry]| {};
+    let entries = [("f", EntryKind::File, 200_000), ("g", EntryKind::File, 1)];
+    let mut p = listed(&entries);
+    compared(&mut p, 1, marks_with_newer_left());
+    let line = compared_line(&p).unwrap();
+    assert!(
+        line.starts_with("Compared: 1 selected here, 1 in the right panel"),
+        "{line}"
+    );
+    for pane in [PaneId::Right, PaneId::Left] {
+        reread(&mut p, pane, unchanged);
+        assert_eq!(compared_line(&p).as_ref(), Some(&line), "the same rows");
+        rebase(&mut p, pane, 1);
+        assert_eq!(
+            compared_line(&p).as_ref(),
+            Some(&line),
+            "rebased, the same rows"
+        );
+    }
+    // A rebase that selects another row: the counts no longer apply.
+    rebase(&mut p, PaneId::Right, 2);
+    assert!(p.comparison.reported.is_none());
+    assert!(!compared_line(&p).is_some_and(|line| line.starts_with("Compared: ")));
+
+    // A re-read that changes a compared row ends the line with the marks.
+    let mut p = listed(&entries);
+    compared(&mut p, 1, marks_with_newer_left());
+    reread(&mut p, PaneId::Right, |rows| {
+        rows[0].metadata.size = Some(17)
+    });
+    assert_eq!(compared_line(&p), None);
+}
+
+/// Windows acceptance (`tools_compare_dirs`, 1 December 2026): right after the fixture
+/// was written, the watch re-read a compared folder whose subfolder's modification
+/// time had moved by 2 ms, and the line and the marks disappeared. Without subfolders,
+/// folders are not compared: a folder's own new time keeps both. A file's new time, or
+/// a folder's when subfolders were compared, still ends them.
+#[test]
+fn a_folders_new_time_keeps_a_comparison_without_subfolders() {
+    let entries = [
+        ("d", EntryKind::Directory, 100),
+        ("f", EntryKind::File, 200_000),
+    ];
+    let touch = |row: usize| {
+        move |rows: &mut [Entry]| {
+            rows[row].metadata.modified =
+                Some(rows[row].metadata.modified.unwrap() + Duration::from_millis(2));
+        }
+    };
+    let top_level = CompareOptions::default();
+    assert!(!top_level.recursive);
+    let marks_shown = |p: &Presenter| {
+        [PaneId::Left, PaneId::Right]
+            .map(|pane| p.comparison_mark(pane, &p.panes[pane.index()].entries[1]))
+    };
+
+    let mut p = listed(&entries);
+    compared_with(&mut p, 2, marks_with_newer_left(), top_level.clone());
+    let line = compared_line(&p).unwrap();
+    assert!(
+        line.starts_with("Compared: 1 selected here, 1 in the right panel"),
+        "{line}"
+    );
+    reread(&mut p, PaneId::Right, touch(0));
+    rebase(&mut p, PaneId::Right, 2);
+    assert_eq!(compared_line(&p).as_ref(), Some(&line), "a folder's time");
+    assert_eq!(marks_shown(&p), [2, 2], "the marks stay");
+    reread(&mut p, PaneId::Left, touch(1));
+    assert_eq!(compared_line(&p), None, "a file's time");
+    assert_eq!(marks_shown(&p), [0, 0]);
+
+    let mut p = listed(&entries);
+    compared(&mut p, 2, marks_with_newer_left());
+    reread(&mut p, PaneId::Right, touch(0));
+    assert_eq!(compared_line(&p), None, "with subfolders, a folder's time");
+}
+
 #[test]
 fn clear_comparison_removes_both_panels_marks_and_the_line_but_keeps_the_selection() {
     let mut p = listed(&[("f", EntryKind::File, 200_000)]);
@@ -516,7 +647,7 @@ fn marks_outlive_the_result_line_with_a_line_of_their_own() {
     let mut p = listed(&[("f", EntryKind::File, 200_000)]);
     compared(&mut p, 1, marks_with_newer_left());
     // The user selects something else: the counts no longer apply, the marks do.
-    p.panes[0].selection_revision.0 += 1;
+    p.panes[0].selected = Arc::new(SelectionSnapshot::default());
     let (line, details) = p.comparison_note(PaneId::Left).unwrap();
     assert!(
         line.starts_with("Comparison marks: = matches, ≠ differs"),

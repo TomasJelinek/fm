@@ -350,8 +350,10 @@ fn the_result_is_a_line_below_the_active_panel_while_the_panels_show_its_selecti
     assert_eq!(line, "Compared: 1 selected here, 1 in the left panel");
     assert!(details.contains("Selected: 1 in the left panel, 1 in the right panel."));
     // Once a panel's selection changes, the line no longer describes it.
-    p.panes[0].selection_revision.0 += 1;
+    p.panes[0].selected = Arc::new(SelectionSnapshot::default());
     assert!(p.comparison_note(PaneId::Right).is_none());
+    p.flush_comparison(&|_| true);
+    assert!(p.comparison.reported.is_none(), "the line ends");
 
     let mut p = loaded();
     let request = start(&mut p);

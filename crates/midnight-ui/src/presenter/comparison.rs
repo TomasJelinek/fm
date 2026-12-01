@@ -21,12 +21,105 @@ pub(crate) struct IgnoreChoices {
 }
 
 /// The last result as the panels show it: its line, the panel it is shown below,
-/// and each panel's generation and selection revision as the result left them.
+/// and each panel as the result left it.
 pub(crate) struct Reported {
     pub(crate) line: String,
     pub(crate) details: String,
     pub(crate) pane: PaneId,
-    shown: [(u64, SelectionRevision); 2],
+    shown: [ShownSide; 2],
+    /// Whether subfolders were compared: then a folder's own metadata counts too.
+    recursive: bool,
+}
+
+/// One panel as a result left it: the listing it compared, as the marks track it
+/// (a silent re-read that changes nothing the comparison compared keeps it), and the
+/// selection it made. A tree view's selection is told by its revision; a folder's by
+/// what it selects, so the rebase that follows a re-read keeps the line while it
+/// selects the same rows.
+struct ShownSide {
+    listing: u64,
+    selection: Arc<SelectionSnapshot>,
+    tree: Option<SelectionRevision>,
+}
+
+impl ShownSide {
+    fn new(pane: &Pane) -> Self {
+        Self {
+            listing: pane.generation,
+            selection: pane.selected.clone(),
+            tree: pane
+                .tree_view()
+                .is_some()
+                .then(|| tree::selection_revision(pane)),
+        }
+    }
+
+    /// Whether `pane` still shows this listing and selection. A selection edit the
+    /// user made and the panel has not applied yet already counts as a change.
+    fn shown_by(&self, pane: &Pane) -> bool {
+        pane.comparison_listing_generation() == self.listing
+            && match self.tree {
+                Some(revision) => {
+                    pane.tree_view().is_some() && tree::selection_revision(pane) == revision
+                }
+                None => {
+                    pane.tree_view().is_none()
+                        && pane.selection_preview.is_empty()
+                        && Arc::ptr_eq(&pane.selected, &self.selection)
+                }
+            }
+    }
+}
+
+/// Whether two selections of one folder select the same rows. A rebase onto a
+/// re-read's index lists them at their new positions, so then the paths decide:
+/// with equal counts, every row `b` selects is selected in `a` too. Linear in the
+/// listing; it runs once per new selection while a result line is shown.
+fn same_selection(a: &SelectionSnapshot, b: &SelectionSnapshot) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    if Arc::ptr_eq(a.basis(), b.basis()) {
+        return a.bits() == b.bits();
+    }
+    b.basis()
+        .by_path
+        .keys()
+        .filter(|path| b.contains_path(path))
+        .all(|path| a.contains_path(path))
+}
+
+/// Whether the rows `after` of a silent re-read still show what a comparison found in
+/// `before`: the same names and kinds, and for every file the same metadata. A
+/// folder's own metadata counts only when subfolders were compared; otherwise folders
+/// are not compared, and their modification time follows any change inside them (on
+/// Windows, endpoint protection touching a file just written). Linear in the listing;
+/// it runs only for re-reads that changed a row while a comparison is shown.
+fn rows_still_compared(before: &[Entry], after: &[Entry], recursive: bool) -> bool {
+    if before.len() != after.len()
+        || before
+            .iter()
+            .chain(after)
+            .any(|entry| entry.virtual_node.is_some() || entry.network_node.is_some())
+    {
+        return false;
+    }
+    let shown: HashMap<&Path, &Entry> = before
+        .iter()
+        .map(|entry| (entry.path.as_path(), entry))
+        .collect();
+    shown.len() == before.len()
+        && after.iter().all(|entry| {
+            shown.get(entry.path.as_path()).is_some_and(|old| {
+                old.kind == entry.kind
+                    && (old.metadata == entry.metadata
+                        || (!recursive
+                            && matches!(
+                                entry.kind,
+                                EntryKind::Directory | EntryKind::DirectoryLink
+                            )))
+            })
+        })
 }
 
 /// Per-row outcomes of the last comparison, while both panels still
@@ -64,18 +157,38 @@ pub(crate) struct ComparisonState {
 }
 
 impl ComparisonState {
-    /// The backend reuses the entry snapshot only when every displayed row is
-    /// unchanged. Carry the badges to its new navigation after a silent re-read.
-    pub(super) fn carry_unchanged_marks(
+    /// Carry the badges and the result line to a silent re-read's navigation when its
+    /// rows still show what the comparison compared: the backend reuses the very
+    /// entry snapshot when no displayed row changed, and otherwise
+    /// `rows_still_compared` decides.
+    pub(super) fn carry_compared_rows(
         &mut self,
         pane: PaneId,
         previous: Option<NavigationId>,
         next: NavigationId,
+        before: &Arc<[Entry]>,
+        after: &Arc<[Entry]>,
     ) {
+        let Some(recursive) = self
+            .reported
+            .as_ref()
+            .map(|reported| reported.recursive)
+            .or_else(|| self.marks.as_ref().map(|shown| shown.options.recursive))
+        else {
+            return;
+        };
+        if !Arc::ptr_eq(before, after) && !rows_still_compared(before, after, recursive) {
+            return;
+        }
         if let Some(shown) = &mut self.marks
             && previous == Some(NavigationId(shown.generations[pane.index()]))
         {
             shown.generations[pane.index()] = next.0;
+        }
+        if let Some(reported) = &mut self.reported
+            && previous == Some(NavigationId(reported.shown[pane.index()].listing))
+        {
+            reported.shown[pane.index()].listing = next.0;
         }
     }
 
@@ -145,8 +258,9 @@ impl Presenter {
     }
 
     /// The last comparison's result line below `pane`, with its details, while both
-    /// panes still show the selections it made. Once a selection changes, the line
-    /// says that the panels still show the comparison's marks, as long as they do.
+    /// panes still show the listings it compared and the selections it made. Once a
+    /// selection changes, the line says that the panels still show the comparison's
+    /// marks, as long as they do.
     pub(crate) fn comparison_note(&self, pane: PaneId) -> Option<(&str, &str)> {
         if let Some(reported) = self.comparison.reported.as_ref()
             && reported.pane == pane
@@ -154,9 +268,7 @@ impl Presenter {
                 .panes
                 .iter()
                 .zip(&reported.shown)
-                .all(|(pane, (generation, revision))| {
-                    pane.generation == *generation && tree::selection_revision(pane) == *revision
-                })
+                .all(|(pane, side)| side.shown_by(pane))
         {
             return Some((reported.line.as_str(), reported.details.as_str()));
         }
@@ -170,6 +282,66 @@ impl Presenter {
                     shown.details.as_str(),
                 )
             })
+    }
+
+    /// What decides whether the result line shows, for the acceptance harness's
+    /// failure messages.
+    #[cfg(feature = "acceptance-seams")]
+    pub fn comparison_line_state(&self) -> String {
+        let mut text = format!(
+            "active {:?}, origin {:?}, open {}, busy {}, in progress {}, marks {:?}",
+            self.active,
+            self.comparison.origin,
+            self.comparison.open,
+            self.comparison.busy,
+            self.comparison.in_progress(),
+            self.comparison
+                .marks
+                .as_ref()
+                .map(|shown| shown.generations),
+        );
+        for (slot, pane) in self.panes.iter().enumerate() {
+            text.push_str(&format!(
+                "\n  pane {slot}: generation {}, listing {}, successful {:?}, pending {:?}, \
+                 loading {}, tree {}, selection revision {:?} applied {:?} resolved {:?}, \
+                 previews {}, selected {}, search note {:?}",
+                pane.generation,
+                pane.comparison_listing_generation(),
+                pane.successful_generation,
+                pane.pending
+                    .as_ref()
+                    .map(|request| (request.navigation, request.background)),
+                pane.loading,
+                pane.tree_view().is_some(),
+                pane.selection_revision,
+                pane.selection_applied,
+                pane.selection_resolved,
+                pane.selection_preview.len(),
+                pane.selected.len(),
+                self.search_note([PaneId::Left, PaneId::Right][slot]),
+            ));
+        }
+        match &self.comparison.reported {
+            None => text.push_str("\n  reported: none"),
+            Some(reported) => {
+                text.push_str(&format!(
+                    "\n  reported below {:?}: {:?}",
+                    reported.pane, reported.line
+                ));
+                for (slot, (side, pane)) in reported.shown.iter().zip(&self.panes).enumerate() {
+                    text.push_str(&format!(
+                        "\n    side {slot}: listing {}, tree {:?}, same selection {}, \
+                         selected {}, shown {}",
+                        side.listing,
+                        side.tree,
+                        Arc::ptr_eq(&side.selection, &pane.selected),
+                        side.selection.len(),
+                        side.shown_by(pane),
+                    ));
+                }
+            }
+        }
+        text
     }
 
     /// Whether Clear comparison has something to clear: a result line or marks.
@@ -339,9 +511,38 @@ impl Presenter {
         self.report_comparison(title, message.into());
     }
 
+    /// A folder panel's new selection keeps the result line when it selects the same
+    /// rows as the one the result made (the rebase after a silent re-read) and ends
+    /// it otherwise.
+    fn observe_comparison_line(&mut self) {
+        let Some(reported) = self.comparison.reported.as_mut() else {
+            return;
+        };
+        let mut changed = false;
+        for (pane, side) in self.panes.iter().zip(reported.shown.iter_mut()) {
+            if side.tree.is_some()
+                || pane.tree_view().is_some()
+                || !pane.selection_preview.is_empty()
+                || pane.comparison_listing_generation() != side.listing
+                || Arc::ptr_eq(&pane.selected, &side.selection)
+            {
+                continue;
+            }
+            if same_selection(&pane.selected, &side.selection) {
+                side.selection = pane.selected.clone();
+            } else {
+                changed = true;
+            }
+        }
+        if changed {
+            self.retired.push(Box::new(self.comparison.reported.take()));
+        }
+    }
+
     pub fn flush_comparison(&mut self, send: &dyn Fn(Command) -> bool) {
         self.observe_tree_comparison();
         self.observe_comparison_marks();
+        self.observe_comparison_line();
         if self
             .comparison
             .pending
@@ -525,16 +726,14 @@ impl Presenter {
                     details.push_str("\n\n");
                     details.push_str(&clear);
                 }
-                let shown = [0, 1].map(|slot| {
-                    let pane = &self.panes[slot];
-                    (pane.generation, tree::selection_revision(pane))
-                });
+                let shown = [0, 1].map(|slot| ShownSide::new(&self.panes[slot]));
                 self.retired
                     .push(Box::new(self.comparison.reported.replace(Reported {
                         line,
                         details,
                         pane: origin,
                         shown,
+                        recursive: result.request.options.recursive,
                     })));
                 if let Some(marks) = &result.marks {
                     let generations = [0, 1].map(|slot| self.panes[slot].generation);
