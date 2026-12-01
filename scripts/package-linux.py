@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Linux distribution packages of a finished release archive: .deb, .rpm and AppImage.
+"""Linux packages of a finished release archive: .deb, .rpm, AppImage and Snap.
 
 Reads the Linux release tar.gz that package-release.py wrote and never builds the
 application. Every file comes from that archive, checked against its BUILD-INFO.json and
@@ -50,7 +50,8 @@ PREFIX = "/opt/midnight-explorer"
 # Beside the executable: the updater leaves a package-managed copy to its package manager
 # (crates/midnight-update/src/install.rs, PACKAGE_MARKER).
 MARKER = "package-manager.json"
-FORMATS = ("deb", "rpm", "appimage")
+DEFAULT_FORMATS = ("deb", "rpm", "appimage")
+FORMATS = (*DEFAULT_FORMATS, "snap")
 HOMEPAGE = package_release.SOURCE_REPOSITORY
 # The Debian Maintainer and RPM Packager field: a name and a reachable address.
 MAINTAINER = "Tomas Jelinek <midnight.explorer.tj@gmail.com>"
@@ -66,6 +67,7 @@ DESKTOP_ENTRY = ROOT / "packaging/linux" / f"{APP_ID}.desktop"
 METAINFO = ROOT / "packaging/linux" / f"{APP_ID}.metainfo.xml"
 ICON = ROOT / "assets/branding/midnight-explorer.png"
 RUNTIME_NOTICES = ROOT / "packaging/linux/appimage-runtime"
+SNAP_METADATA = ROOT / "packaging/linux/snap.yaml"
 
 # Runtime dependencies: the application's desktop libraries, the HTML viewer's Chromium
 # (CEF) libraries and the programs the application starts, as scripts/setup-linux.sh
@@ -156,7 +158,7 @@ RPMBUILD_IMAGE = "fedora:44"
 
 def artifact_name(version, kind):
     """The file name of a package: the release archive's name with the format's suffix."""
-    suffix = {"deb": "deb", "rpm": "rpm", "appimage": "AppImage"}[kind]
+    suffix = {"deb": "deb", "rpm": "rpm", "appimage": "AppImage", "snap": "snap"}[kind]
     return f"{PACKAGE}-{version}-{TARGET}.{suffix}"
 
 
@@ -395,6 +397,28 @@ def appimage_payload(release):
     for notice in sorted(RUNTIME_NOTICES.iterdir()):
         entries.append(Entry(f"usr/share/doc/appimage-runtime/{notice.name}", "file", 0o644,
                              source=notice))
+    return with_parents(entries)
+
+
+def snap_payload(release):
+    """The classic Snap uses the host desktop runtime, like the release archive."""
+    prefix = PREFIX.lstrip("/")
+    # The privileged helper and Chromium's AppArmor setup are qualified for other layouts.
+    entries = release_entries(release, prefix, exclude=(
+        HELPER, SANDBOX_INSTALLER, "viewers/midnight-viewer-html",
+    ))
+    metadata = SNAP_METADATA.read_text(encoding="utf-8").replace("@VERSION@", release.version)
+    desktop = (DESKTOP_ENTRY.read_text(encoding="utf-8")
+               .replace(f"TryExec={APPLICATION}\n", "")
+               .replace(f"Icon={APP_ID}\n", "Icon=${SNAP}/meta/gui/icon.png\n"))
+    entries += [
+        Entry(f"{prefix}/{MARKER}", "file", 0o644, data=marker("snap", release.version)),
+        Entry("meta/snap.yaml", "file", 0o644, data=metadata.encode()),
+        Entry(f"meta/gui/{PACKAGE}.desktop", "file", 0o644, data=desktop.encode()),
+        Entry("meta/gui/icon.png", "file", 0o644, source=ICON),
+        Entry(f"usr/share/doc/{PACKAGE}/BUILD-INFO.json", "file", 0o644,
+              source=release.folder / "BUILD-INFO.json"),
+    ]
     return with_parents(entries)
 
 
@@ -773,7 +797,11 @@ def validate_metadata(entries, work):
             continue
         copy = folder / PurePosixPath(entry.path).name
         with entry.open() as source:
-            copy.write_bytes(source.read())
+            contents = source.read()
+        if entry.path.startswith("meta/gui/"):
+            # snapd expands ${SNAP} in the icon path before exporting the desktop entry.
+            contents = contents.replace(b"\nIcon=${SNAP}/", f"\nIcon=/snap/{PACKAGE}/current/".encode())
+        copy.write_bytes(contents)
         command = [tool, str(copy)] if tool != "appstreamcli" else [tool, "validate", "--no-net", str(copy)]
         subprocess.run(command, check=True, stdout=subprocess.DEVNULL)
 
@@ -799,6 +827,8 @@ def build(archive, formats, output, *, rpmbuild=None, keep_work=False, validate_
         rpmbuild = find_rpmbuild(rpmbuild)
     if "appimage" in formats and not shutil.which(mksquashfs):
         raise ValueError("mksquashfs is not installed: install squashfs-tools")
+    if "snap" in formats and not (shutil.which("snap") and shutil.which("mksquashfs")):
+        raise ValueError("Snap packaging requires snapd and squashfs-tools")
     work = output / f"linux-packages-{version}.work"
     if work.exists():
         shutil.rmtree(work)
@@ -806,8 +836,12 @@ def build(archive, formats, output, *, rpmbuild=None, keep_work=False, validate_
     written = []
     try:
         for kind in formats:
-            entries = (appimage_payload(release) if kind == "appimage"
-                       else system_payload(release, kind))
+            if kind == "appimage":
+                entries = appimage_payload(release)
+            elif kind == "snap":
+                entries = snap_payload(release)
+            else:
+                entries = system_payload(release, kind)
             validate_metadata(entries, work)
             if kind == "deb":
                 external, glibc = scan_payload(entries)
@@ -816,13 +850,17 @@ def build(archive, formats, output, *, rpmbuild=None, keep_work=False, validate_
                 external, glibc = scan_payload(entries)
                 write_rpm(entries, version, rpm_requires(external, glibc), targets["rpm"],
                           release.mtime, work / "rpm-build", rpmbuild)
-            else:
+            elif kind == "appimage":
                 runtime = fetch(APPIMAGE_RUNTIME)
                 sources = [fetch(item, TOOL_CACHE / "src") for item in APPIMAGE_RUNTIME_SOURCES]
                 write_appimage(entries, targets["appimage"], release.mtime, work / "appimage",
                                runtime, mksquashfs)
                 write_source_bundle(targets["source"], sources, release.mtime)
                 written.append(targets["source"])
+            else:
+                stage = materialize(entries, work / "snap")
+                subprocess.run(["snap", "pack", f"--filename={targets[kind].name}",
+                                str(stage), str(output)], check=True, stdout=subprocess.DEVNULL)
             written.append(targets[kind])
     except BaseException:
         # All or nothing: a refused or interrupted run leaves no package behind, so the
@@ -842,8 +880,8 @@ def main(argv=None):
     make = commands.add_parser("build", help="Write the packages of a release archive")
     make.add_argument("--archive", type=Path, required=True,
                       help=f"the release's {PACKAGE}-VERSION-{TARGET}.tar.gz")
-    make.add_argument("--formats", default=",".join(FORMATS),
-                      help="comma-separated: deb, rpm, appimage (default: all)")
+    make.add_argument("--formats", default=",".join(DEFAULT_FORMATS),
+                      help="comma-separated: deb, rpm, appimage, snap (default: deb,rpm,appimage)")
     make.add_argument("--output", type=Path, help="folder below _build; default: the archive's")
     make.add_argument("--rpmbuild", help=f"rpmbuild program, or docker:IMAGE (such as docker:{RPMBUILD_IMAGE})")
     make.add_argument("--keep-work", action="store_true", help="keep the work folder for inspection")

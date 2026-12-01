@@ -323,6 +323,47 @@ class PayloadTests(Workspace):
         self.assertIn("usr/share/doc/appimage-runtime/libfuse-LGPL2.txt", notices)
         self.assertIn("usr/share/doc/appimage-runtime/source.md", notices)
 
+    def test_snap_payload_has_branded_metadata_and_preserves_the_native_application(self):
+        release = self.read(self.release(release_files(extra=[
+            ("viewers/midnight-viewer-html/viewer.json", b"{}", 0o644),
+        ])))
+        paths = {entry.path: entry for entry in linux.snap_payload(release)}
+        prefix = "opt/midnight-explorer"
+        self.assertEqual(paths[f"{prefix}/midnight-explorer"].mode, 0o755)
+        self.assertIn(f"{prefix}/viewers/basic/libviewer.so", paths)
+        self.assertNotIn(f"{prefix}/viewers/midnight-viewer-html", paths)
+        self.assertNotIn(f"{prefix}/midnight-elevated-listing", paths)
+        self.assertNotIn(f"{prefix}/install-html-viewer-apparmor.sh", paths)
+        self.assertEqual(json.loads(paths[f"{prefix}/package-manager.json"].data)["manager"], "snap")
+        self.assertIn("usr/share/doc/midnight-explorer/BUILD-INFO.json", paths)
+        with paths["meta/snap.yaml"].open() as source:
+            metadata = source.read().decode()
+        self.assertIn("title: Midnight Explorer\n", metadata)
+        self.assertIn(f"version: '{VERSION}'\n", metadata)
+        self.assertIn("confinement: classic\n", metadata)
+        self.assertIn(f"command: {prefix}/midnight-explorer\n", metadata)
+        self.assertIn("MIDNIGHT_DESKTOP_ENTRY: '0'\n", metadata)
+        with paths["meta/gui/midnight-explorer.desktop"].open() as source:
+            entry = source.read().decode()
+        self.assertIn("Name=Midnight Explorer\n", entry)
+        self.assertIn("Exec=midnight-explorer\n", entry)
+        self.assertIn("Icon=${SNAP}/meta/gui/icon.png\n", entry)
+        self.assertNotIn("TryExec=", entry)
+        self.assertEqual(paths["meta/gui/icon.png"].source.read_bytes(), linux.ICON.read_bytes())
+
+    @unittest.skipUnless(shutil.which("snap") and shutil.which("unsquashfs")
+                         and shutil.which("mksquashfs"), "Snap packaging tools are unavailable")
+    def test_build_writes_a_snap_with_readable_metadata(self):
+        archive = self.release()
+        output = self.folder / "out"
+        snap, = linux.build(archive, ("snap",), output, validate_modules=False)
+        self.assertEqual(snap.name, f"{RELEASE_ROOT}.snap")
+        metadata = subprocess.check_output(["unsquashfs", "-cat", str(snap), "meta/snap.yaml"],
+                                           text=True)
+        self.assertIn("name: midnight-explorer\n", metadata)
+        self.assertIn("title: Midnight Explorer\n", metadata)
+        self.assertFalse((output / f"linux-packages-{VERSION}.work").exists())
+
     @unittest.skipIf(os.name == "nt", "Unix file modes: the packages are built on Linux")
     def test_materialized_trees_keep_exact_modes_whatever_the_umask(self):
         release = self.read()

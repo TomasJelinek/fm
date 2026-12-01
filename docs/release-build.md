@@ -761,8 +761,8 @@ the thumbnailers and HTML viewer that a real release ZIP adds, and a ZIP made by
 
 ### Linux packages (.deb, .rpm, AppImage)
 
-`scripts/package-linux.py build` turns the finished Linux tar.gz into three more
-downloads beside it, all with the archive's name and their own suffix:
+`scripts/package-linux.py build` turns the finished Linux tar.gz into packages with
+the archive's name and their own suffix. It builds the first three formats by default.
 
 | File | Installs | For |
 | --- | --- | --- |
@@ -770,6 +770,7 @@ downloads beside it, all with the archive's name and their own suffix:
 | `midnight-explorer-<version>-x86_64-unknown-linux-gnu.rpm` | `/opt/midnight-explorer` with `dnf` or `zypper` | Fedora 44+, openSUSE Leap 16 / Tumbleweed |
 | `midnight-explorer-<version>-x86_64-unknown-linux-gnu.AppImage` | nothing: one file that runs where it is | any glibc 2.39+ desktop with the runtime libraries |
 | `midnight-explorer-<version>-appimage-runtime-source.tar` | — | the AppImage runtime's corresponding source and notices |
+| `midnight-explorer-<version>-x86_64-unknown-linux-gnu.snap` | local install with `snapd` | a compatible x86-64 Linux desktop with the runtime libraries ([Snap package](#snap-package)) |
 
 The names keep the project's scheme rather than the distributions' (`name_version_amd64.deb`,
 `name-version-release.x86_64.rpm`), so that one sorted `SHA256SUMS` lists every download of
@@ -792,9 +793,9 @@ python3 -B scripts/test-linux-packages.py \
     --appimage _build/releases/v0.7.1/midnight-explorer-0.7.1-x86_64-unknown-linux-gnu.AppImage
 ```
 
-`--formats` takes any of `deb`, `rpm` and `appimage` (default all), `--output` another
-folder below `_build`. It refuses an existing package and removes its work folder
-(`linux-packages-<version>.work`) unless `--keep-work` is given.
+`--formats` takes any of `deb`, `rpm`, `appimage` and `snap`. `--output` selects another
+folder below `_build`. The script refuses an existing package and removes its work
+folder (`linux-packages-<version>.work`) unless `--keep-work` is given.
 
 - **Single source:** every application file comes from the tar.gz. The script extracts it
   refusing anything but the packager's layout (one root folder named after the archive,
@@ -850,15 +851,12 @@ folder below `_build`. It refuses an existing package and removes its work folde
   (`packaging/linux/appimage-runtime/source.md`); publish it whenever the AppImage is
   published.
 - **Package marker:** each package puts `package-manager.json`
-  (`{"schema": 1, "manager": "deb" | "rpm" | "appimage", "package": ..., "version": ...}`)
+  (`{"schema": 1, "manager": "deb" | "rpm" | "appimage" | "snap", "package": ..., "version": ...}`)
   beside the executable. The updater then neither updates that copy nor creates its
-  `.update` work folder there, also when root runs it, and the update dialog says how
-  to update it: the new `.deb` with apt, the new `.rpm` with dnf or zypper, or the new
-  AppImage ([Updates](developer/updates.md)). A package's desktop entry is system-wide,
-  so the application's own launcher registration leaves it alone; started from an
-  AppImage, it registers the AppImage file (`$APPIMAGE`) instead of the temporary
-  mount.
-- **Reproducible:** file times are the archive's `BUILD-INFO.json` time (or
+  `.update` work folder there, also when root runs it. Install a new package through
+  its package manager or replace the AppImage file ([Updates](developer/updates.md)).
+  snapd registers the Snap launcher. An AppImage registers its file (`$APPIMAGE`).
+- **Reproducible `.deb`, `.rpm` and AppImage builds:** file times are the archive's `BUILD-INFO.json` time (or
   `SOURCE_DATE_EPOCH`), owners are root and entries are sorted; rpmbuild (build time,
   host name, file times) and mksquashfs take the same time. Two runs on one archive gave
   byte-identical `.deb`, `.rpm` (same rpmbuild image), AppImage and source bundle.
@@ -866,7 +864,8 @@ folder below `_build`. It refuses an existing package and removes its work folde
   checks the archive checks, the file list, modes and owners, the marker, the ELF scan,
   the dependency lists against `setup-linux.sh`, the spec, a written `.deb` read back
   (and with `dpkg-deb --info` and `--contents` where installed), the runtime download
-  check and the source bundle. `scripts/test-linux-packages.py` installs the packages in
+  check, the source bundle and Snap metadata and contents. `scripts/test-linux-packages.py`
+  checks the `.deb`, `.rpm` and AppImage in
   throwaway containers (docker or podman; default images `ubuntu:24.04` and `fedora:44`):
   apt or dnf installs the package with its dependencies, the installation must be
   root-owned with no group- or other-writable object or link, every ELF file must find
@@ -876,12 +875,40 @@ folder below `_build`. It refuses an existing package and removes its work folde
   Ubuntu with the declared runtime packages. It never installs anything on the host.
 - **CI:** the `linux-packages` workflow (run by hand with a release tag) downloads that
   release's Linux archive, checks it against the release's signed `SHA256SUMS`, builds
-  the three packages, runs `scripts/test-linux-packages.py` on the runner and uploads
-  them as the `linux-packages-<version>` artifact with their `SHA256SUMS` lines. The
+  all four formats and uploads them as the `linux-packages-<version>` artifact with
+  their `SHA256SUMS` lines. The `.deb`, `.rpm` and AppImage have installation and start
+  checks through `scripts/test-linux-packages.py` on the hosted runner's images. The
   published packages are built on the owner's machine with the archive and signed with
-  it (below); the workflow shows that they install and start on the hosted runner's
-  images, and its `.deb` should have the published checksum (the `.rpm` and the
-  AppImage may differ with another rpmbuild or mksquashfs version).
+  it (below). The workflow's `.deb` should have the published checksum (the `.rpm` and
+  the AppImage may differ with another rpmbuild or mksquashfs version).
+
+#### Snap package
+
+Select `--formats snap` to build an unsigned local Snap from the same validated release
+archive. The builder uses the distribution's `snap pack` from snapd and `mksquashfs`.
+The package gives the desktop launcher the **Midnight Explorer** name and existing
+application icon. Its metadata includes the title and icon for a Store listing.
+
+```sh
+python3 -B scripts/package-linux.py build \
+    --archive _build/releases/v0.7.0/midnight-explorer-0.7.0-x86_64-unknown-linux-gnu.tar.gz \
+    --formats snap
+sudo snap install --dangerous --classic \
+    _build/releases/v0.7.0/midnight-explorer-0.7.0-x86_64-unknown-linux-gnu.snap
+snap run midnight-explorer
+```
+
+The Snap uses classic confinement with base `core24` and the host's runtime libraries.
+Install the prerequisites listed under
+[Runtime software](system-requirements.md#runtime-software) for the Linux archive.
+Classic confinement preserves access to user files and the `openat2` system call used
+by file operations. Strict confinement blocks that call in the
+[snapd seccomp policy](https://github.com/canonical/snapd/blob/master/interfaces/seccomp/template.go).
+The package omits the authorization helper, Chromium HTML viewer and its AppArmor installer.
+
+The build produces a local artifact. A Snap Store listing requires a separate upload
+and approval for classic confinement. Store reviewers have
+[declined classic confinement for file managers](https://forum.snapcraft.io/t/requesting-classic-confinement-ls-go/37338/6).
 
 ### Signing the release
 
