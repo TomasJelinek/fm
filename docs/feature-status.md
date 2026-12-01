@@ -450,8 +450,8 @@ How to read it:
   (the others wait, shown as waiting); text comparison admits files up to 64 MiB (was
   32 MiB); the restricted image workers, which the image viewer shares, may use 1 GiB
   of memory (was 512 MiB) and read up to 1 GiB of source (was 256 MiB).
-- **After 0.7.1 (unit-tested on Windows and Linux; the `viewers_compare` rerun with it
-  is pending):** text, image and byte (Hex) comparisons continue when only a compared
+- **After 0.7.1 (unit-tested on Windows and Linux; `viewers_compare` passed 6 of 6
+  runs on Windows):** text, image and byte (Hex) comparisons continue when only a compared
   file's change time moves, after every byte range they already read is read again
   and found unchanged; before, image and byte comparisons reported such a file as
   changed ([record](verification/2026-12-01-compare-change-time.md)).

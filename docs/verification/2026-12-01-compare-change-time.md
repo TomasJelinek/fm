@@ -56,5 +56,11 @@ the mode on Linux).
 
 ## Acceptance
 
-Not yet verified: `viewers_compare` with the change, repeated on Windows where it failed
-before. This record is to be completed with that result.
+`viewers_compare` with the change (the working tree of `1f7a8644`), alone, full scale,
+on the same Windows machine and with the release candidate's plugin packages: 6 of 6
+passed (runs `20261201-170125` to `20261201-170351`, 18–21 s each), where the candidate
+failed 1 of 3. The scenario does not report whether a recovery took place, so these runs
+show that the comparison no longer fails here, not how often the change time moved; the
+recovery itself is proven by the unit tests above.
+
+Not verified: `viewers_compare` on Linux with the change, and a whole-suite run.
