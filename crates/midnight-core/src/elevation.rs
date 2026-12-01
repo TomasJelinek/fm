@@ -62,10 +62,10 @@ pub trait ElevatedListingSession: Send + Sync {
 
     /// Open the regular file `path`, in the authorized folder or a folder inside it, for
     /// reading: the helper opens it with the authorization and hands this process a
-    /// read-only descriptor of it; the helper decides containment on the opened file's
-    /// location, as for folders. Only this host process reads through it, and it hands
-    /// plugins the content, never the descriptor. Unsupported (`Failed`) where the platform
-    /// cannot pass descriptors (Windows).
+    /// read-only descriptor (Linux) or handle (Windows) of it; the helper decides
+    /// containment on the location of the file's opened folder, as for folders. Only this
+    /// host process reads through it, and it hands plugins the content, never the
+    /// descriptor. Unsupported (`Failed`) for a session that does not open files.
     fn open_file(
         &self,
         path: &Path,

@@ -22,8 +22,20 @@ use std::{
 /// The operation of listing failures.
 const OPERATION: &str = "authorized directory listing";
 /// The operation of file opening failures.
-#[cfg(target_os = "linux")]
 const READ: &str = "authorized file read";
+
+/// The helper's handle as a file, only when it is a regular file. The helper duplicated it
+/// with read access only (`FILE_READ_DATA`, `FILE_READ_ATTRIBUTES`, `SYNCHRONIZE`).
+#[cfg(windows)]
+fn read_only_file(handle: std::os::windows::io::OwnedHandle) -> io::Result<std::fs::File> {
+    let file = std::fs::File::from(handle);
+    if !file.metadata()?.is_file() {
+        return Err(protocol::invalid(
+            "The authorization helper returned an unexpected file",
+        ));
+    }
+    Ok(file)
+}
 
 /// The helper's descriptor as a file, only when it is a regular file open for reading only.
 #[cfg(target_os = "linux")]
@@ -390,7 +402,6 @@ impl ElevatedListingSession for AuthorizedSession {
         }
     }
 
-    #[cfg(target_os = "linux")]
     fn open_file(
         &self,
         path: &Path,
@@ -414,9 +425,14 @@ impl ElevatedListingSession for AuthorizedSession {
             state.connection = None;
             return Err(SessionListingError::Ended);
         };
+        #[cfg(target_os = "linux")]
+        let received = |connection: &mut native::Connection| connection.receive_descriptor();
+        #[cfg(windows)]
+        let received = |connection: &mut native::Connection| connection.receive_handle();
         let descriptor = match &reply.result {
-            // The descriptor follows the reply; a channel that loses it is out of step.
-            Ok(_) => match connection.receive_descriptor() {
+            // The descriptor or handle follows the reply; a channel that loses it is out of
+            // step.
+            Ok(_) => match received(connection) {
                 Ok(descriptor) => Some(descriptor),
                 Err(_) => {
                     state.connection = None;

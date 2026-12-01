@@ -170,12 +170,12 @@ How to read it:
   other accounts can change, no trusted `pkexec`); one consent lists the folder and,
   without another prompt while the panel stays inside it (up to 30 minutes, 5 minutes
   after the last use), its subfolders and Refresh, refusing links and mount points
-  that lead elsewhere; the subfolder marks of its rows are checked through it, and on
-  Linux the viewers and thumbnails read its files through it (the helper hands the host a
-  read-only descriptor; plugins get content only; not through a folder that is itself a
-  link, and not for a file the user's account could have planted; their thumbnails stay
-  out of the disk cache; a content read with actual polkit consent is not yet verified,
-  ELEV-01); the listing stays shown, unwatched, and
+  that lead elsewhere; the subfolder marks of its rows are checked through it, and the
+  viewers and thumbnails read its files through it (on Windows from 0.7.1; the helper
+  hands the host a read-only descriptor or handle; plugins get content only; not through a
+  folder that is itself a link, and not for a file the user's account could have planted;
+  their thumbnails stay out of the disk cache; a content read with actual polkit or UAC
+  consent is not yet verified, ELEV-01); the listing stays shown, unwatched, and
   other file actions inside stay denied; after the authorization ends, Refresh offers the retry again (tree disclosure
   and folder sizes are not covered; actual UAC/polkit consent of a session is verified
   manually only); on Linux a denied Rename or permanent Delete asks for root permission

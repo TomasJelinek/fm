@@ -246,15 +246,18 @@ Viewer and thumbnail captures of a file that this process may not read fall back
 live **Retry with authorization** session (`native_content::with_elevated_reads` and
 `capture_with_elevated_reads` in `midnight-explorer`). The fallback runs only when the
 native capture failed, the capture is not cancelled, a live listing session of either pane
-covers the path by name (`ElevatedReads::covers`) and the kernel's access check denies
-this process the read (`midnight_elevation::read_denied`); any other failure stands. The
-helper opens the file as root and hands back a read-only descriptor
+covers the path by name (`ElevatedReads::covers`) and this process is denied the read
+for lack of permission (`midnight_elevation::read_denied`: the kernel's access check on
+Linux, an open for reading data refused with `ERROR_ACCESS_DENIED` on Windows); any other
+failure stands. The helper opens the file as root (Linux) or with administrator rights
+(Windows, from 0.7.1) and hands back a read-only descriptor or handle
 ([content reads](../../SECURITY.md#authorized-content-reads)), which
-`elevated_content_linux.rs` wraps as a `ContentSource` served through
-`CapturedFile::from_source`, so plugins receive bytes only. Its revision is the
-descriptor's device, inode, length and modification time (a change of the change time
-alone is accepted, as `AcceptChangeTimeOnly` does), and `read_checked` compares it before
-and after each read. A thumbnail capture's borrowed cancellation flag is mirrored into the
+`elevated_content.rs` wraps as a `ContentSource` served through
+`CapturedFile::from_source`, so plugins receive bytes only. Its revision is the file's
+length and modification time, and on Linux also the descriptor's device and inode (on
+Windows the handle pins the file); a change of the change time alone is accepted, as
+`AcceptChangeTimeOnly` does, and `read_checked` compares the revision before and after
+each read. A thumbnail capture's borrowed cancellation flag is mirrored into the
 request's `Cancellation::observing`, polled every 20 ms.
 
 `ContentSource::persistable` (default true) is false for such a source.
@@ -262,4 +265,8 @@ request's `Cancellation::observing`, polled every 20 ms.
 frame up in nor stores it into the persistent or memory cache (`Cache::transient_frame`):
 the frame serves only the request that decoded it. Copy, Properties, checksums, folder
 sizes, comparisons and editors capture without the fallback. Tests:
-`elevated_content_linux_tests.rs`, `midnight-thumbnail-host/src/service_tests.rs`.
+`elevated_content_tests.rs`, `midnight-thumbnail-host/src/service_tests.rs`, and for the
+helper's side `midnight-elevation`'s `linux_tests.rs` and `windows_tests.rs`
+(`files_of_the_authorized_folder_open_read_only_through_the_session`,
+`files_are_not_opened_for_a_requester_who_could_have_put_them_there`,
+`read_denied_tells_a_permission_denial_from_other_failures`).

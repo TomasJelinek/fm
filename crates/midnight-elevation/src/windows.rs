@@ -18,15 +18,18 @@ use std::{
 };
 use windows_sys::Win32::{
     Foundation::{
-        ERROR_PIPE_BUSY, FILETIME, GENERIC_READ, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE,
-        LocalFree, WAIT_TIMEOUT,
+        DUPLICATE_CLOSE_SOURCE, DuplicateHandle, ERROR_ACCESS_DENIED, ERROR_PIPE_BUSY, FILETIME,
+        GENERIC_READ, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE, LocalFree, WAIT_TIMEOUT,
     },
     Security::{
-        Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW, SECURITY_ATTRIBUTES,
+        Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW, DuplicateToken,
+        SECURITY_ATTRIBUTES, SecurityIdentification, TOKEN_DUPLICATE, TOKEN_QUERY,
     },
     Storage::FileSystem::{
-        CreateFileW, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, OPEN_EXISTING,
-        PIPE_ACCESS_DUPLEX, SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT,
+        CreateFileW, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, FILE_READ_ATTRIBUTES,
+        FILE_READ_DATA, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TYPE_DISK,
+        GetFileType, OPEN_EXISTING, PIPE_ACCESS_DUPLEX, SECURITY_IDENTIFICATION,
+        SECURITY_SQOS_PRESENT, SYNCHRONIZE,
     },
     System::{
         Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize},
@@ -37,7 +40,8 @@ use windows_sys::Win32::{
         },
         Threading::{
             GetCurrentProcess, GetCurrentProcessId, GetProcessId, GetProcessTimes, OpenProcess,
-            PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+            OpenProcessToken, PROCESS_DUP_HANDLE, PROCESS_QUERY_LIMITED_INFORMATION,
+            PROCESS_SYNCHRONIZE, WaitForSingleObject,
         },
     },
     UI::{
@@ -58,7 +62,72 @@ mod listing;
 #[path = "windows_trust.rs"]
 mod trust;
 use channel::{Channel, Monitor};
-pub(crate) use listing::{Directory, Location, list_directory, open_directory};
+pub(crate) use listing::{
+    Directory, Location, list_directory, open_directory, open_file_folder, open_file_in,
+};
+
+/// The requesting account, for whom files are opened: an identification token of the
+/// requester's process.
+pub(crate) type Invoker = OwnedHandle;
+/// A file that the helper opened for the requester.
+pub(crate) type Opened = OwnedHandle;
+
+/// [`crate::read_denied`]: an open for reading data (sharing everything, so another
+/// program's lock is no denial) refused for lack of permission. Nothing is read.
+pub(crate) fn read_denied(path: &Path) -> bool {
+    let Ok(name) = wide(path.as_os_str()) else {
+        return false;
+    };
+    // SAFETY: a terminated path; a successful open's handle is closed at once.
+    let raw = unsafe {
+        CreateFileW(
+            name.as_ptr(),
+            FILE_READ_DATA,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            ptr::null(),
+            OPEN_EXISTING,
+            0,
+            ptr::null_mut(),
+        )
+    };
+    if raw == INVALID_HANDLE_VALUE {
+        return io::Error::last_os_error().raw_os_error() == Some(ERROR_ACCESS_DENIED as i32);
+    }
+    // SAFETY: the new handle, closed once.
+    drop(unsafe { OwnedHandle::from_raw_handle(raw) });
+    false
+}
+
+/// An identification token of the process `peer`: whose rights decide whether a folder's
+/// files may be opened for it ([`listing::open_file_in`]).
+fn requester_token(peer: &OwnedHandle) -> io::Result<OwnedHandle> {
+    let mut primary = ptr::null_mut();
+    // SAFETY: a live process handle and an output that receives a new handle on success.
+    if unsafe {
+        OpenProcessToken(
+            peer.as_raw_handle(),
+            TOKEN_QUERY | TOKEN_DUPLICATE,
+            &mut primary,
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    let primary = handle(primary)?;
+    let mut identification = ptr::null_mut();
+    // SAFETY: a live token handle and an output that receives a new handle on success.
+    if unsafe {
+        DuplicateToken(
+            primary.as_raw_handle(),
+            SecurityIdentification,
+            &mut identification,
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    handle(identification)
+}
 
 /// Change sessions are Linux only (`helper::Session::begin_changes` refuses them here).
 pub(crate) fn rename_in(_: &Directory, _: &[u8], _: &[u8]) -> io::Result<()> {
@@ -289,6 +358,28 @@ impl Connection {
         protocol::write_request(&mut self.io, request)?;
         protocol::read_reply(&mut self.io)
     }
+
+    /// The handle that follows a successful `Open` reply, within the same exchange's
+    /// deadline and cancellation grace: its value in this process, which the helper
+    /// duplicated here read-only. Only a file on a disk is accepted; anything else is closed.
+    pub(crate) fn receive_handle(&mut self) -> io::Result<OwnedHandle> {
+        let mut value = [0u8; 8];
+        self.io.read_exact(&mut value)?;
+        let raw = u64::from_le_bytes(value) as usize as HANDLE;
+        if raw.is_null() || raw == INVALID_HANDLE_VALUE {
+            return Err(protocol::invalid("The authorization helper sent no file"));
+        }
+        // SAFETY: the helper duplicated this handle into this process for this reply and
+        // keeps no claim on it; it is owned here from now on.
+        let file = unsafe { OwnedHandle::from_raw_handle(raw) };
+        // SAFETY: a live handle; the query has no other effect.
+        if unsafe { GetFileType(file.as_raw_handle()) } != FILE_TYPE_DISK {
+            return Err(protocol::invalid(
+                "The authorization helper returned an unexpected file",
+            ));
+        }
+        Ok(file)
+    }
 }
 
 impl Drop for Connection {
@@ -410,11 +501,37 @@ pub(crate) fn serve(args: &[OsString]) -> io::Result<()> {
     serve_with(args, || std::process::exit(1), &helper::Limits::SESSION)
 }
 
-/// The helper's end of the pipe, with the requester's process for its watch.
+/// The helper's end of the pipe, with the requester's process for its watch and the
+/// requesting account for file opens (`None` opens no file).
 struct PipeRequester {
     io: Channel,
     peer: OwnedHandle,
     terminate: fn(),
+    invoker: Option<OwnedHandle>,
+}
+
+impl PipeRequester {
+    /// The requester's process, opened to receive a handle: the same process as `peer`
+    /// (its creation time is compared), so a reused process ID never receives one.
+    fn receiver(&self) -> io::Result<OwnedHandle> {
+        // SAFETY: a live process handle; querying its ID transfers nothing.
+        let pid = unsafe { GetProcessId(self.peer.as_raw_handle()) };
+        // SAFETY: ownership is taken only on success.
+        let target = handle(unsafe {
+            OpenProcess(
+                PROCESS_DUP_HANDLE | PROCESS_QUERY_LIMITED_INFORMATION,
+                0,
+                pid,
+            )
+        })?;
+        if stamp(target.as_raw_handle())? != stamp(self.peer.as_raw_handle())? {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Requesting process changed",
+            ));
+        }
+        Ok(target)
+    }
 }
 impl Read for PipeRequester {
     fn read(&mut self, data: &mut [u8]) -> io::Result<usize> {
@@ -443,6 +560,55 @@ impl helper::Requester for PipeRequester {
             cancel.clone(),
             self.terminate,
         )
+    }
+
+    fn invoker(&self) -> Option<Invoker> {
+        self.invoker
+            .as_ref()
+            .and_then(|token| token.try_clone().ok())
+    }
+
+    /// Duplicate `file` into the requester's process with read access only and send the
+    /// new handle's value. If the value cannot be sent, the handle is closed in the
+    /// requester again, so a lost reply leaves nothing open there.
+    fn send_handle(&mut self, file: &OwnedHandle) -> io::Result<()> {
+        let target = self.receiver()?;
+        let mut duplicate = ptr::null_mut();
+        // SAFETY: live handles of this process and the target; the duplicate belongs to the
+        // target process and is only named here.
+        if unsafe {
+            DuplicateHandle(
+                GetCurrentProcess(),
+                file.as_raw_handle(),
+                target.as_raw_handle(),
+                &mut duplicate,
+                FILE_READ_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+                0,
+                0,
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        let sent = self
+            .io
+            .write_all(&(duplicate as usize as u64).to_le_bytes())
+            .and_then(|()| self.io.flush());
+        if sent.is_err() {
+            // SAFETY: closes the handle created above in the target; nothing else uses it.
+            unsafe {
+                DuplicateHandle(
+                    target.as_raw_handle(),
+                    duplicate,
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                    0,
+                    0,
+                    DUPLICATE_CLOSE_SOURCE,
+                )
+            };
+        }
+        sent
     }
 }
 
@@ -487,10 +653,14 @@ fn serve_with(args: &[OsString], terminate: fn(), limits: &helper::Limits) -> io
         return Err(protocol::invalid("Request nonce mismatch"));
     }
     io.write_all(&nonce)?;
+    // Without the requesting account's token (another account approved the prompt and may
+    // not query it), the session lists folders and opens no file.
+    let invoker = requester_token(&peer).ok();
     let mut requester = PipeRequester {
         io,
         peer,
         terminate,
+        invoker,
     };
     helper::serve_session(&mut requester, started, deadline, limits)
 }

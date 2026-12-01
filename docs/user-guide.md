@@ -428,16 +428,18 @@ would. While the panel stays inside the folder you authorized:
 - the subfolder marks of its folders (see [Folder row marks](#folder-row-marks)) are
   checked through it too, so a folder that the authorization can read shows **+** or no
   mark, not the red mark of a folder that cannot be read;
-- on Linux, the viewers (F3, the image, text, Markdown, source and PDF viewers and the
-  others) and the thumbnails read its files through it. The viewer plugins never get root
-  permission: Midnight Explorer has the helper open the file read-only, reads it itself
-  and gives the plugin only its content
+- the viewers (F3, the image, text, Markdown, source and PDF viewers and the others) and
+  the thumbnails read its files through it (on Windows from 0.7.1). The viewer plugins
+  never get root or administrator permission: Midnight Explorer has the helper open the
+  file read-only, reads it itself and gives the plugin only its content
   ([content reads](../SECURITY.md#authorized-content-reads)). Thumbnails of such files are
   kept in memory only, never in the thumbnail cache on disk. Files are not read this way
   when the authorized folder is itself a link (the **Cannot open folder** message names
   where it leads before you agree), when the file is a link, or when your account could
-  have put the file there: in a folder that belongs to you or that others may add files
-  to, or a hard link with another owner than its folder.
+  have put the file there: on Linux in a folder that belongs to you or that others may
+  add files to, or a hard link with another owner than its folder; on Windows in a folder
+  where your account may add files or change the permissions, or a file with more than
+  one name (a hard link).
 
 A folder that your account can read is listed and read with your own rights as usual. The
 authorization ends when the panel leaves the authorized folder (going up above it, another
@@ -451,7 +453,7 @@ the authorized folder and offers its own retry; a file reached that way is not r
 tree view's disclosure does not use the authorization.
 
 Copying, moving, Properties, checksums, folder sizes, comparisons and editors still run
-with your account's rights and are denied (on Windows, viewers and thumbnails too). Nothing
+with your account's rights and are denied. Nothing
 asks for permission unless you choose **Retry with authorization**.
 
 When **Cannot open folder** says that other accounts on this computer can change the

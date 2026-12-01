@@ -6,8 +6,6 @@ mod command_reclaim;
 mod comparator;
 mod comparator_external;
 mod content_appearance;
-#[cfg(target_os = "linux")]
-#[path = "elevated_content_linux.rs"]
 mod elevated_content;
 mod idle_probe;
 mod native_content;

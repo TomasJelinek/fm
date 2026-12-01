@@ -480,9 +480,9 @@ inspected as possibly holding the item; neither is described as unneeded.
   another explicit action); a denied re-read never moves the panel to another
   folder. Background presence probes of the folders that such a listing shows use the
   pane's live session too, and never prompt. The helper loads no plugins, changes no
-  ACLs, stores no passwords, and grants no file mutation authority to the host; on Linux
-  it grants read-only content access to files inside the authorized folder for the host's
-  viewers and thumbnails ([content reads](#authorized-content-reads)). Native operation
+  ACLs, stores no passwords, and grants no file mutation authority to the host; it grants
+  read-only content access to files inside the authorized folder for the host's viewers
+  and thumbnails ([content reads](#authorized-content-reads); on Windows from 0.7.1). Native operation
   capture/revalidation otherwise remains unelevated. It runs
   only from an installation that standard users cannot change; see
   [the directory authorization helper](#directory-authorization-helper).
@@ -898,9 +898,9 @@ verifies its original parent PID/UID, `/proc` creation time and `PKEXEC_UID`. Th
 only rejects a stale or foreign helper and authenticates nothing.
 
 The helper lists directories from enumeration metadata through the handle it opened,
-without opening any entry and without reading any file (on Linux a listing session also
-opens files for the host on request, see [content reads](#authorized-content-reads), but
-never reads them itself); Windows classifies links from
+without opening any entry and without reading any file (a listing session also opens
+files for the host on request, see [content reads](#authorized-content-reads), but never
+reads them itself); Windows classifies links from
 their own attributes and reparse tags, and Linux follows a symbolic link only with `stat`
 to classify a directory link. Frames are bounded (64 MiB, 250,000 entries, 256 KiB
 names, 16 KiB errors) per reply, and truncation is an error. Both ends wait on I/O
@@ -950,12 +950,11 @@ for a bounded time, not one listing ([session record](docs/verification/2026-11-
 - **What the user consents to.** Listing names and metadata of the retried folder and of
   the folders below it on its volume, from this pane, for at most 30 minutes, as a `sudo`
   session in a terminal would: entering subfolders, Refresh and the subfolder marks
-  (folder presence probes) of the rows it shows. On Linux also reading the content of
-  regular files below it, read-only, for the host's viewers and thumbnails, from either
-  pane while the session lives ([content reads](#authorized-content-reads)). Not copying
-  or changing any file (copies, Properties, checksums and folder sizes still run with the
-  user's own rights and stay denied; so do viewers and thumbnails on Windows), not other
-  folders. The host still lists and reads every folder and file with its own rights first
+  (folder presence probes) of the rows it shows. Also reading the content of regular
+  files below it, read-only, for the host's viewers and thumbnails, from either pane
+  while the session lives ([content reads](#authorized-content-reads); on Windows from
+  0.7.1). Not copying or changing any file (copies, Properties, checksums and folder
+  sizes still run with the user's own rights and stay denied), not other folders. The host still lists and reads every folder and file with its own rights first
   and uses the session only for a denied one, so readable folders keep their ordinary
   watch and actions. The prompt
   itself names the helper, not the folder; the folder is the one whose **Cannot open
@@ -975,38 +974,63 @@ for a bounded time, not one listing ([session record](docs/verification/2026-11-
   asks with ordinary rights and then for its own consent.
 
 <a id="authorized-content-reads"></a>
-**Content reads (Linux).** After its first listing a listing session also serves `Open`
-requests (`crates/midnight-elevation/src/helper.rs` `Session::open_file`,
-`crates/midnight-elevation/src/linux_listing.rs` `open_file_in`;
-`crates/midnight-explorer/src/elevated_content_linux.rs`):
+**Content reads (Linux; Windows from 0.7.1).** After its first listing a listing session
+also serves `Open` requests (`crates/midnight-elevation/src/helper.rs`
+`Session::open_file`, `crates/midnight-elevation/src/linux_listing.rs` and
+`windows_listing.rs` `open_file_in`; `crates/midnight-explorer/src/elevated_content.rs`):
 
-- **When.** Only after the host's own capture of a file failed and the kernel's access
-  check says that this process may not read it (`midnight_elevation::read_denied`; a
-  missing file, an I/O error or a refused admission stands), and only when a live listing
-  session of either pane covers the file by name (`ElevatedReads::covers`); nothing
-  prompts. Folder presence probes likewise use the session only after a permission denial.
-  A change session, a session's first request and a helper that does not know the
-  requesting account (`PKEXEC_UID`) never open a file.
+- **When.** Only after the host's own capture of a file failed and this process may not
+  read it for lack of permission (`midnight_elevation::read_denied`: on Linux the
+  kernel's access check, on Windows an open for reading data, sharing everything, refused
+  with `ERROR_ACCESS_DENIED`; a missing file, an I/O error, a sharing violation or a
+  refused admission stands), and only when a live listing session of either pane covers
+  the file by name (`ElevatedReads::covers`); nothing prompts. Folder presence probes
+  likewise use the session only after a permission denial. A change session, a session's
+  first request and a helper that does not know the requesting account (`PKEXEC_UID` on
+  Linux; on Windows an identification token of the requester's process, which the helper
+  may not be able to query when another account approved the prompt) never open a file.
 - **The consent names the folder, not a link's target.** The session's folder is opened
   following links, as navigation does, so a folder the user names may be a link (to `/root`
   or `/proc/1/root`, say) whose target the consent would then cover. A session whose
   folder's resolved location differs from the path the host requested opens no file
   (listings keep working); before the user consents, the **Cannot open folder** notice
   names the target when this process can resolve the link (`Event::DirectoryElevationTarget`).
+  On Windows the folder's normalized final path (`GetFinalPathNameByHandleW` with
+  `VOLUME_NAME_DOS`) must equal the requested path, ASCII letters compared without case;
+  a junction, symbolic link or mount point on the way, another letter case or an 8.3
+  name all count as a link.
 - **Containment.** The requester checks the name, the helper checks it again
   (`within_by_name`, the root itself excluded), opens the file's folder (following links
   as navigation does) and compares that folder's location (`/proc/self/fd` path and
-  `mnt_id`) with the root's, exactly as for listings. It opens the file itself by its plain
-  name relative to that folder as a path only and without following a link
-  (`O_PATH | O_NOFOLLOW`, which never opens a FIFO or device and reads nothing): links and
-  anything but a regular file are refused.
-- **Files the requesting account could have planted are refused.** The folder belongs to
-  that account; its group or other users may add entries (mode `022`, a sticky folder
-  included), or its access ACL grants write to that account or to any group; or the file
-  has more than one name and another owner than its folder (a hard link made elsewhere).
-  Otherwise a user who can move or (with `fs.protected_hardlinks=0`) hard-link a file into
-  a folder of the authorized tree could read any file as root.
-- **Hand-over.** Only then is that very descriptor reopened read-only (`O_RDONLY`, with
+  `mnt_id` on Linux; the final NT path on Windows) with the root's, exactly as for
+  listings. It opens the file itself by its plain name relative to that folder without
+  following a link: on Linux as a path only (`O_PATH | O_NOFOLLOW`, which never opens a
+  FIFO or device and reads nothing); on Windows with `NtCreateFile` relative to the
+  folder's handle, as a non-directory, with `FILE_OPEN_REPARSE_POINT`, a name without
+  separators or a stream (`:`), and read access only (`FILE_READ_DATA`,
+  `FILE_READ_ATTRIBUTES`), sharing read, write and delete so that no other program is
+  disturbed. Links, every reparse point and anything but a regular file on a disk are
+  refused.
+- **Files the requesting account could have planted are refused.** On Linux: the folder
+  belongs to that account; its group or other users may add entries (mode `022`, a
+  sticky folder included), or its access ACL grants write to that account or to any
+  group; or the file has more than one name and another owner than its folder (a hard
+  link made elsewhere). On Windows: an access check of the requester's own token against
+  the folder's security descriptor (`AccessCheck` with `MAXIMUM_ALLOWED`, the owner,
+  group, DACL and integrity label; the token's groups, integrity level and the owner's
+  implicit rights apply) grants it `FILE_ADD_FILE`, `WRITE_DAC` or `WRITE_OWNER`; or the
+  file has more than one name. Otherwise a user who can move or hard-link a file into a
+  folder of the authorized tree could read any file with root or administrator rights.
+- **Hand-over (Windows).** The helper duplicates its handle into the requester's process
+  (`DuplicateHandle`, the process opened by the ID of the pipe's verified requester with
+  `PROCESS_DUP_HANDLE`, its creation time compared with the session's), with the same
+  read-only access named explicitly, and sends the new handle's value after the reply.
+  If that value cannot be sent, the helper closes the duplicate in the requester again
+  (`DUPLICATE_CLOSE_SOURCE`). The requester accepts only a handle to a regular file on a
+  disk (`GetFileType`, its metadata) and owns it from then on; the helper closes its own.
+  When another account approved the prompt, the helper may not open the requester's
+  process or token, and no file is opened.
+- **Hand-over (Linux).** Only then is that very descriptor reopened read-only (`O_RDONLY`, with
   `O_NOATIME` so that reading leaves the file's access time alone, through
   `/proc/self/fd`) and its device and inode checked again. The reply is followed by one
   byte that carries the descriptor (`SCM_RIGHTS`) over the same identity-bound socket; the
@@ -1023,16 +1047,18 @@ requests (`crates/midnight-elevation/src/helper.rs` `Session::open_file`,
   persistable (`ContentSource::persistable`): its thumbnails are neither looked up in nor
   written to the persistent thumbnail cache, so no derived pixels outlive the session.
   Copy, Properties, checksums, folder sizes, comparisons and editors do not use it.
-- **Residual risks.** A read-only descriptor opened by root lets this process read that
-  one file; it cannot write it, and reopening it through `/proc` is checked against the
-  user's own rights. Code that already runs as the user can drive a live session to read
-  any eligible file below the authorized folder until the session ends (as it could drive
-  its listings); such code could equally ask for its own consent. The planting checks look
-  at the file's own folder only: a folder of the tree that the requesting account may
-  change can still receive a whole folder that root owns from a place where that account
-  could rename it (both places must let it), whose files are then read. Group membership is
-  not looked up, so any group-writable folder is refused. Windows sessions do not open
-  files.
+- **Residual risks.** A read-only descriptor or handle opened with root or administrator
+  rights lets this process read that one file; it cannot write it, and reopening it
+  through `/proc` is checked against the user's own rights. Code that already runs as the
+  user can drive a live session to read any eligible file below the authorized folder
+  until the session ends (as it could drive its listings); such code could equally ask
+  for its own consent. The planting checks look at the file's own folder only: a folder
+  of the tree that the requesting account may change can still receive a whole folder
+  that root or an administrator owns from a place where that account could rename it
+  (both places must let it), whose files are then read. On Linux group membership is not
+  looked up, so any group-writable folder is refused. A Windows handle that the helper
+  duplicated but whose value the requester never read (its process ended, or the channel
+  broke after the send) stays open in that process until the process ends.
 
 <a id="changes-with-root-permission"></a>
 ### Changes with root permission (Linux)

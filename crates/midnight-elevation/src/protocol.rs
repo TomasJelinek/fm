@@ -3,11 +3,13 @@
 //! say that the session continues, later requests name that folder or a folder inside it.
 //!
 //! A session is of one kind, set by its first request: a listing session (`List`) lists and,
-//! on Linux, opens files it covers for reading (`Open`); a change session (`Change`, Linux
+//! opens files it covers for reading (`Open`); a change session (`Change`, Linux
 //! only) only renames and deletes items in folders that it covers (`Rename`, `Delete`).
 //!
 //! A successful `Open` reply is followed by one byte that carries the opened, read-only
-//! descriptor (`SCM_RIGHTS`); the helper never reads the file itself.
+//! descriptor (`SCM_RIGHTS`, Linux), or by the eight-byte little-endian value of a
+//! read-only handle that the helper duplicated into the requester (Windows); the helper
+//! never reads the file itself.
 use std::{
     io::{self, Cursor, Read, Write},
     time::Duration,
@@ -49,7 +51,7 @@ pub(crate) enum Request {
     /// In `folder`, delete the item `name` permanently, a folder with everything in it.
     Delete { folder: Vec<u8>, name: Vec<u8> },
     /// Open this regular file (native code units of an absolute path) for reading and hand
-    /// the requester its descriptor (a listing session only, Linux).
+    /// the requester its descriptor or handle (a listing session only).
     Open(Vec<u8>),
 }
 #[derive(Debug, PartialEq, Eq)]

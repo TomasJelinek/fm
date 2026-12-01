@@ -150,11 +150,11 @@ denied.`
 with authorization** and accept the UAC prompt (Windows) or the polkit password prompt
 (Linux). The [elevated listing helper](glossary.md#elevated-listing-helper) lists that
 folder and, while the panel stays inside it, its subfolders without asking again for up
-to 30 minutes (5 minutes after the last use); it changes nothing. On Linux the viewers
-and thumbnails also read the folder's files through it, read-only (the helper opens
-each file and Midnight Explorer reads it; the plugins get only the content). Copying,
-Properties, checksums and folder sizes still use your own rights, so files in the folder
-cannot be copied (on Windows not viewed either)
+to 30 minutes (5 minutes after the last use); it changes nothing. The viewers and
+thumbnails also read the folder's files through it, read-only (on Windows from 0.7.1;
+the helper opens each file and Midnight Explorer reads it; the plugins get only the
+content). Copying, Properties, checksums and folder sizes still use your own rights, so
+files in the folder cannot be copied
 ([content reads](../SECURITY.md#authorized-content-reads)).
 
 **When the message adds** `This folder is a link to …: Retry with authorization
@@ -217,14 +217,17 @@ subfolder is a link or mount point that leads elsewhere (the message then says s
 
 ### Folders inside an authorized folder show a red mark, or its files do not open
 
-**Symptom (0.6.6 and earlier):** after **Retry with authorization** listed a folder, its
-subfolders showed the red "cannot be read" mark although entering them worked, and on
-Linux its files could not be viewed.
+**Symptom (0.6.6 and earlier; for files on Windows, 0.7.0 and earlier):** after **Retry
+with authorization** listed a folder, its subfolders showed the red "cannot be read" mark
+although entering them worked, and its files could not be viewed.
 
-**Fix:** use 0.6.7 or later. While the authorization lasts, the subfolder marks are checked
-through it, and on Linux the viewers and thumbnails read its files through it (the
-plugins get the content, never root permission). Copying, Properties, checksums and folder
-sizes still use your own rights.
+**Fix:** use 0.6.7 or later, on Windows 0.7.1 or later for the files. While the
+authorization lasts, the subfolder marks are checked through it, and the viewers and
+thumbnails read its files through it (the plugins get the content, never root or
+administrator permission). Copying, Properties, checksums and folder sizes still use your
+own rights. A file still does not open when your account could have put it into the
+folder (the viewer's message then says why), see
+[content reads](../SECURITY.md#authorized-content-reads).
 
 ### Delete or F8 asks to delete permanently instead of moving to the Trash
 

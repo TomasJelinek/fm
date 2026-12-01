@@ -304,6 +304,7 @@ fn hostile_frames_end_the_session_helper_in_bounded_time() {
                 terminate: || {
                     TERMINATED.fetch_add(1, Ordering::SeqCst);
                 },
+                invoker: None,
             };
             let started = Instant::now();
             helper::serve_session(&mut helper, started, started + limits.request, &limits)
@@ -730,6 +731,16 @@ fn session_over_pipe(
     idle: Duration,
     lifetime: Duration,
 ) -> (Connection, thread::JoinHandle<io::Result<()>>) {
+    session_for(root, idle, lifetime, None)
+}
+
+/// [`session_over_pipe`] whose helper opens files for the account of `invoker`.
+fn session_for(
+    root: &Path,
+    idle: Duration,
+    lifetime: Duration,
+    invoker: Option<OwnedHandle>,
+) -> (Connection, thread::JoinHandle<io::Result<()>>) {
     let (requester, helper_end) = connected(Duration::from_secs(30), Cancellation::default());
     let helper = thread::spawn(move || {
         let limits = Limits {
@@ -741,6 +752,7 @@ fn session_over_pipe(
             io: helper_end,
             peer: own_process(),
             terminate: || {},
+            invoker,
         };
         let started = Instant::now();
         helper::serve_session(&mut helper, started, started + limits.request, &limits)
@@ -876,6 +888,7 @@ fn a_session_ends_when_idle_too_old_or_disconnected() {
             io: helper_end,
             peer: own_process(),
             terminate: || {},
+            invoker: None,
         };
         let started = Instant::now();
         helper::serve_session(
@@ -926,4 +939,254 @@ fn a_cancelled_request_keeps_the_session_only_when_its_reply_arrives_soon() {
     assert_eq!(error.kind(), io::ErrorKind::ConnectionAborted);
     assert!(started.elapsed() >= CANCEL_GRACE);
     assert!(started.elapsed() < CANCEL_GRACE + Duration::from_secs(5));
+}
+
+/// An identification token of this process lowered to Low integrity: an account that may not
+/// add files to a folder of ordinary integrity (no write up), so it stands for a requester
+/// whose own rights do not reach the authorized folder.
+fn low_integrity_token() -> OwnedHandle {
+    use windows_sys::Win32::Security::{
+        Authorization::ConvertStringSidToSidW, DuplicateTokenEx, SID_AND_ATTRIBUTES,
+        SetTokenInformation, TOKEN_ALL_ACCESS, TOKEN_MANDATORY_LABEL, TokenImpersonation,
+        TokenIntegrityLevel,
+    };
+    /// The attribute of a token's integrity label group.
+    const SE_GROUP_INTEGRITY: u32 = 0x20;
+    let own = own_process();
+    let mut primary = ptr::null_mut();
+    // SAFETY: a live process handle; the output receives a new handle on success.
+    assert_ne!(
+        unsafe {
+            OpenProcessToken(
+                own.as_raw_handle(),
+                TOKEN_QUERY | TOKEN_DUPLICATE,
+                &mut primary,
+            )
+        },
+        0
+    );
+    let primary = handle(primary).unwrap();
+    let mut token = ptr::null_mut();
+    // SAFETY: a live token; the output receives a new handle on success.
+    assert_ne!(
+        unsafe {
+            DuplicateTokenEx(
+                primary.as_raw_handle(),
+                TOKEN_ALL_ACCESS,
+                ptr::null(),
+                SecurityIdentification,
+                TokenImpersonation,
+                &mut token,
+            )
+        },
+        0
+    );
+    let token = handle(token).unwrap();
+    let text: Vec<u16> = "S-1-16-4096".encode_utf16().chain([0]).collect();
+    let mut sid = ptr::null_mut();
+    // SAFETY: a terminated SID string; the SID is freed below.
+    assert_ne!(
+        unsafe { ConvertStringSidToSidW(text.as_ptr(), &mut sid) },
+        0
+    );
+    let label = TOKEN_MANDATORY_LABEL {
+        Label: SID_AND_ATTRIBUTES {
+            Sid: sid,
+            Attributes: SE_GROUP_INTEGRITY,
+        },
+    };
+    // SAFETY: a token opened with every access and a label that points at a live SID.
+    let set = unsafe {
+        SetTokenInformation(
+            token.as_raw_handle(),
+            TokenIntegrityLevel,
+            (&raw const label).cast(),
+            size_of::<TOKEN_MANDATORY_LABEL>() as u32,
+        )
+    };
+    // SAFETY: the SID that ConvertStringSidToSidW allocated.
+    unsafe { LocalFree(sid) };
+    assert_ne!(set, 0, "{}", io::Error::last_os_error());
+    token
+}
+
+/// The requester's side of a session over a real pipe whose helper opens files for the
+/// account of `invoker`.
+fn file_session(
+    root: &Path,
+    invoker: Option<OwnedHandle>,
+) -> (
+    Box<dyn ElevatedListingSession>,
+    thread::JoinHandle<io::Result<()>>,
+) {
+    let (connection, helper) = session_for(
+        root,
+        Duration::from_secs(30),
+        Duration::from_secs(60),
+        invoker,
+    );
+    (
+        crate::session::connected(root, connection, Duration::from_secs(60)),
+        helper,
+    )
+}
+
+fn opened(
+    session: &dyn ElevatedListingSession,
+    path: &Path,
+) -> Result<String, SessionListingError> {
+    session
+        .open_file(path, &Cancellation::default())
+        .map(|mut file| {
+            let mut text = String::new();
+            file.read_to_string(&mut text).unwrap();
+            text
+        })
+}
+
+fn failure_message(result: Result<String, SessionListingError>) -> String {
+    match result {
+        Err(SessionListingError::Failed(error)) => error.message,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Files inside the authorized folder open read-only through the session, for a requester
+/// that could not have put them there: the handle reads, refuses writes and leaves the
+/// helper's session live. Anything outside, a folder, a stream, a missing file and a file
+/// with a second name are refused, by name or by the helper.
+#[test]
+fn files_of_the_authorized_folder_open_read_only_through_the_session() {
+    let tree = tree();
+    fs::write(
+        tree.root.join("child").join("grandchild").join("deep.txt"),
+        b"deep",
+    )
+    .unwrap();
+    let (session, helper) = file_session(&tree.root, Some(low_integrity_token()));
+    assert_eq!(
+        opened(&*session, &tree.root.join("file.txt")).unwrap(),
+        "file"
+    );
+    let file = session
+        .open_file(&tree.root.join("file.txt"), &Cancellation::default())
+        .unwrap();
+    assert!((&file).write_all(b"x").is_err(), "the handle reads only");
+    drop(file);
+    let deep = tree.root.join("child").join("grandchild").join("deep.txt");
+    assert_eq!(opened(&*session, &deep).unwrap(), "deep");
+    // A junction whose target stays inside leads to the same file.
+    let through = tree.root.join("inside").join("grandchild").join("deep.txt");
+    assert_eq!(opened(&*session, &through).unwrap(), "deep");
+    for outside in [
+        tree.root.clone(),
+        tree.sibling.join("secret.txt"),
+        tree.root.join("outside").join("secret.txt"),
+    ] {
+        assert!(
+            matches!(
+                opened(&*session, &outside),
+                Err(SessionListingError::Outside(_))
+            ),
+            "{}",
+            outside.display()
+        );
+    }
+    for refused in [
+        tree.root.join("child"),
+        tree.root.join("inside"),
+        tree.root.join("missing.txt"),
+        tree.root.join("file.txt:stream"),
+    ] {
+        failure_message(opened(&*session, &refused));
+    }
+    fs::hard_link(
+        tree.root.join("file.txt"),
+        tree.root.join("child").join("twin.txt"),
+    )
+    .unwrap();
+    let message = failure_message(opened(&*session, &tree.root.join("file.txt")));
+    assert!(message.contains("more than one name"), "{message}");
+    assert!(session.is_live(), "refusals keep the session");
+    assert_eq!(read(&*session, &tree.root).unwrap().len(), 4);
+    drop(session);
+    helper.join().unwrap().unwrap();
+}
+
+/// A requester whose own account may add files to the folder gets none of them (it could
+/// have moved any file there to read it with administrator rights); a helper that cannot
+/// tell the requesting account opens no file; and a session whose folder was reached
+/// through a junction opens no file either. Listings keep working in each.
+#[test]
+fn files_are_not_opened_for_a_requester_who_could_have_put_them_there() {
+    let tree = tree();
+    let file = tree.root.join("file.txt");
+    let (session, helper) =
+        file_session(&tree.root, Some(requester_token(&own_process()).unwrap()));
+    let message = failure_message(opened(&*session, &file));
+    assert!(message.contains("can add files"), "{message}");
+    assert_eq!(read(&*session, &tree.root).unwrap().len(), 4);
+    drop(session);
+    helper.join().unwrap().unwrap();
+    let (session, helper) = file_session(&tree.root, None);
+    failure_message(opened(&*session, &file));
+    assert!(session.is_live());
+    drop(session);
+    helper.join().unwrap().unwrap();
+    let link = tree.root.parent().unwrap().join("authorized-link");
+    create_junction(&link, &tree.root).unwrap();
+    let (session, helper) = file_session(&link, Some(low_integrity_token()));
+    let message = failure_message(opened(&*session, &link.join("file.txt")));
+    assert!(message.contains("is a link to"), "{message}");
+    assert_eq!(read(&*session, &link).unwrap().len(), 4);
+    drop(session);
+    helper.join().unwrap().unwrap();
+    fs::remove_dir(&link).unwrap();
+}
+
+/// Only a permission denial counts: a readable, a missing and a locked file do not; a file
+/// whose access list denies reading does.
+#[test]
+fn read_denied_tells_a_permission_denial_from_other_failures() {
+    use windows_sys::Win32::Security::{DACL_SECURITY_INFORMATION, SetFileSecurityW};
+    let base = tempfile::tempdir().unwrap();
+    let readable = base.path().join("readable.txt");
+    fs::write(&readable, b"x").unwrap();
+    assert!(!read_denied(&readable));
+    assert!(!read_denied(&base.path().join("missing.txt")));
+    let _exclusive = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .share_mode(0)
+        .open(&readable)
+        .unwrap();
+    assert!(!read_denied(&readable), "a sharing violation is no denial");
+    let private = base.path().join("private.txt");
+    fs::write(&private, b"x").unwrap();
+    let protect = |sddl: &str| {
+        let text: Vec<u16> = sddl.encode_utf16().chain([0]).collect();
+        let name: Vec<u16> = private.as_os_str().encode_wide().chain([0]).collect();
+        let mut descriptor = ptr::null_mut();
+        // SAFETY: terminated strings; the descriptor is freed below.
+        assert_ne!(
+            unsafe {
+                ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                    text.as_ptr(),
+                    1,
+                    &mut descriptor,
+                    ptr::null_mut(),
+                )
+            },
+            0
+        );
+        // SAFETY: a terminated path and a live descriptor.
+        let set = unsafe { SetFileSecurityW(name.as_ptr(), DACL_SECURITY_INFORMATION, descriptor) };
+        // SAFETY: the descriptor allocated above.
+        unsafe { LocalFree(descriptor) };
+        assert_ne!(set, 0, "{}", io::Error::last_os_error());
+    };
+    protect("D:P(D;;FR;;;WD)(A;;FA;;;WD)");
+    assert!(read_denied(&private));
+    protect("D:P(A;;FA;;;WD)");
+    assert!(!read_denied(&private));
 }

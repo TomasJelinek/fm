@@ -450,18 +450,11 @@ fn helper_beside(executable: &Path, shipped: Option<&HelperDigest>) -> io::Resul
     Ok(helper)
 }
 /// Whether this process may not read `path` for lack of permission (Linux: the kernel's
-/// access check with the effective identity; a missing file or any other failure is not a
-/// denial). Only such a denial is worth asking an authorization about. False elsewhere.
+/// access check with the effective identity; Windows: an open for reading data, sharing
+/// everything, refused with `ERROR_ACCESS_DENIED`; a missing file or any other failure is
+/// not a denial). Only such a denial is worth asking an authorization about.
 pub fn read_denied(path: &Path) -> bool {
-    #[cfg(target_os = "linux")]
-    {
-        native::read_denied(path)
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = path;
-        false
-    }
+    native::read_denied(path)
 }
 
 pub(crate) fn cancelled() -> io::Error {

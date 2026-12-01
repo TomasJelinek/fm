@@ -3,10 +3,10 @@
 //! and nothing else. Containment is decided twice: by name, before anything is opened, and on
 //! the opened folder's final location, so a link, junction or mount point inside the folder
 //! cannot lead elsewhere. Folders are listed from enumeration metadata through the open
-//! handle. On Linux a listing session also opens a regular file inside the authorized folder
-//! for reading (`Open`), checked the same way on the opened file's location, and hands its
-//! read-only descriptor to the requester; the helper itself never reads a file. The process
-//! has no plugin or shell entry point.
+//! handle. A listing session also opens a regular file inside the authorized folder for
+//! reading (`Open`), checked the same way on the opened file's folder, and hands the
+//! requester a read-only descriptor (Linux) or handle (Windows); the helper itself never
+//! reads a file. The process has no plugin or shell entry point.
 //!
 //! A change session (Linux) begins with `Change` instead: it lists nothing, and renames or
 //! deletes only items named by a plain name in a folder that it covers, through that folder's
@@ -37,10 +37,46 @@ impl Limits {
     };
 }
 
-/// The authorized folder: as requested, and where the system resolved it.
+/// The authorized folder: as requested, where the system resolved it, and where that is
+/// when the requested path led elsewhere (a link): then no file is opened.
 struct Root {
     requested: PathBuf,
     location: native::Location,
+    elsewhere: Option<String>,
+}
+
+impl Root {
+    fn new(requested: PathBuf, directory: &native::Directory) -> io::Result<Self> {
+        let location = directory.location()?;
+        let elsewhere = reached_elsewhere(directory, &location, &requested);
+        Ok(Self {
+            requested,
+            location,
+            elsewhere,
+        })
+    }
+}
+
+/// Where the folder opened for `requested` resolved, when that is not `requested` itself.
+#[cfg(target_os = "linux")]
+fn reached_elsewhere(
+    _: &native::Directory,
+    location: &native::Location,
+    requested: &Path,
+) -> Option<String> {
+    (location.path() != requested).then(|| location.path().display().to_string())
+}
+
+/// See the Linux variant; a final path that cannot be read counts as elsewhere.
+#[cfg(windows)]
+fn reached_elsewhere(
+    directory: &native::Directory,
+    _: &native::Location,
+    requested: &Path,
+) -> Option<String> {
+    directory
+        .reached_elsewhere(requested)
+        .unwrap_or_else(|_| Some("a location that cannot be determined".into()))
 }
 
 /// One session's state: no folder until the first listing (or change request) succeeded.
@@ -50,12 +86,11 @@ pub(crate) struct Session {
     /// A change session: it renames and deletes, and lists nothing.
     changes: bool,
     /// The file that the last `Open` opened, handed to the requester after the reply.
-    #[cfg(target_os = "linux")]
-    opened: Option<std::os::fd::OwnedFd>,
-    /// The account that asked for the authorization (`PKEXEC_UID`), for whom files are
-    /// opened; `None` opens no file.
-    #[cfg(target_os = "linux")]
-    invoker: Option<u32>,
+    opened: Option<native::Opened>,
+    /// The account that asked for the authorization, for whom files are opened: its user ID
+    /// (`PKEXEC_UID`, Linux) or an identification token of the requester (Windows); `None`
+    /// opens no file.
+    invoker: Option<native::Invoker>,
 }
 
 /// A request for a folder that is not the authorized folder or inside it.
@@ -115,7 +150,6 @@ impl Session {
     pub(crate) fn serve(&mut self, request: Request, cancel: &Cancellation) -> Reply {
         let result = match request {
             Request::List(path) if !self.changes => return self.list(&path, cancel),
-            #[cfg(target_os = "linux")]
             Request::Open(path) if !self.changes && self.established() => {
                 self.open_file(&path).map(|file| {
                     self.opened = Some(file);
@@ -151,10 +185,7 @@ impl Session {
             return Err(protocol::invalid("The authorized folder must be absolute"));
         }
         let directory = native::open_directory(&path)?;
-        self.root = Some(Root {
-            requested: path,
-            location: directory.location()?,
-        });
+        self.root = Some(Root::new(path, &directory)?);
         self.changes = true;
         Ok(())
     }
@@ -178,17 +209,15 @@ impl Session {
     /// the folder that leads out of it, or a folder on another mount, is outside), and only
     /// in a session whose folder was not itself reached through a link: the user consented
     /// to the folder whose name the prompt's notice showed, not to wherever a link leads.
-    #[cfg(target_os = "linux")]
-    fn open_file(&self, path: &[u8]) -> io::Result<std::os::fd::OwnedFd> {
+    fn open_file(&self, path: &[u8]) -> io::Result<native::Opened> {
         let root = self.root.as_ref().ok_or_else(wrong_kind)?;
-        let invoker = self.invoker.ok_or_else(wrong_kind)?;
-        if root.location.path() != root.requested {
+        let invoker = self.invoker.as_ref().ok_or_else(wrong_kind)?;
+        if let Some(target) = &root.elsewhere {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 format!(
-                    "The authorized folder is a link to {}; files are not opened through a \
-                     link's authorization.",
-                    root.location.path().display()
+                    "The authorized folder is a link to {target}; files are not opened \
+                     through a link's authorization."
                 ),
             ));
         }
@@ -200,30 +229,31 @@ impl Session {
         let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
             return Err(outside());
         };
-        let directory = native::open_directory(folder)?;
+        let directory = native::open_file_folder(folder)?;
         if !root.location.contains(&directory.location()?) {
             return Err(outside());
         }
-        native::open_file_in(
+        #[cfg(target_os = "linux")]
+        return native::open_file_in(
             &directory,
             std::os::unix::ffi::OsStrExt::as_bytes(name),
-            invoker,
-        )
+            *invoker,
+        );
+        #[cfg(windows)]
+        return native::open_file_in(&directory, &native::encode_path(Path::new(name)), invoker);
     }
 
-    /// A session that opens files on behalf of the account `invoker` (`PKEXEC_UID`); a
-    /// session without one opens no file.
-    #[cfg(target_os = "linux")]
-    pub(crate) fn for_invoker(invoker: u32) -> Self {
+    /// A session that opens files on behalf of the account `invoker`; a session without
+    /// one opens no file.
+    pub(crate) fn for_invoker(invoker: native::Invoker) -> Self {
         Self {
             invoker: Some(invoker),
             ..Self::default()
         }
     }
 
-    /// The descriptor of the file that the last request opened, to send after its reply.
-    #[cfg(target_os = "linux")]
-    pub(crate) fn take_opened(&mut self) -> Option<std::os::fd::OwnedFd> {
+    /// The file that the last request opened, to send after its reply.
+    pub(crate) fn take_opened(&mut self) -> Option<native::Opened> {
         self.opened.take()
     }
 
@@ -259,11 +289,8 @@ impl Session {
         }
         let entries = native::list_directory(&directory, cancel)?;
         // Without a known location the first listing stays a single one.
-        if let Ok(location) = directory.location() {
-            self.root = Some(Root {
-                requested: path,
-                location,
-            });
+        if let Ok(root) = Root::new(path, &directory) {
+            self.root = Some(root);
         }
         Ok(entries)
     }
@@ -307,6 +334,14 @@ pub(crate) trait Requester: Read + Write {
     /// The account that asked for the authorization (`PKEXEC_UID`, Linux).
     #[cfg(target_os = "linux")]
     fn invoker(&self) -> u32;
+    /// Hand the requester a read-only duplicate of `file` after the reply that announced it
+    /// (Windows).
+    #[cfg(windows)]
+    fn send_handle(&mut self, file: &native::Opened) -> io::Result<()>;
+    /// An identification token of the requesting account, when the helper may query it
+    /// (Windows).
+    #[cfg(windows)]
+    fn invoker(&self) -> Option<native::Invoker>;
 }
 
 /// Serve the session's requests until the requester closes it or disconnects, it stays idle
@@ -321,8 +356,10 @@ pub(crate) fn serve_session(
     let end = started + limits.lifetime;
     #[cfg(target_os = "linux")]
     let mut session = Session::for_invoker(requester.invoker());
-    #[cfg(not(target_os = "linux"))]
-    let mut session = Session::default();
+    #[cfg(windows)]
+    let mut session = requester
+        .invoker()
+        .map_or_else(Session::default, Session::for_invoker);
     let cancel = Cancellation::default();
     let mut wait = first.min(end);
     loop {
@@ -359,6 +396,10 @@ pub(crate) fn serve_session(
         #[cfg(target_os = "linux")]
         if let Some(file) = session.take_opened() {
             requester.send_descriptor(std::os::fd::AsFd::as_fd(&file))?;
+        }
+        #[cfg(windows)]
+        if let Some(file) = session.take_opened() {
+            requester.send_handle(&file)?;
         }
         if !reply.session {
             return Ok(());

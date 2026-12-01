@@ -58,16 +58,13 @@ pub(crate) fn thumbnail_factory(filesystem: Arc<InstalledProvider>) -> Capture {
 
 /// `capture`, and for a file that it cannot capture because this process may not read it,
 /// inside a folder that a live authorization covers (Retry with authorization), the file's
-/// content through that authorization (Linux; elsewhere `capture` alone). Viewers then show
-/// files of an authorized folder without the plugins gaining any permission. Any other
-/// failure (a missing file, an I/O error, a refused admission) stands.
+/// content through that authorization. Viewers then show files of an authorized folder
+/// without the plugins gaining any permission. Any other failure (a missing file, an I/O
+/// error, a refused admission) stands.
 pub(crate) fn with_elevated_reads(
     capture: midnight_viewer_engine::NativeCapture,
     reads: midnight_engine::ElevatedReads,
 ) -> midnight_viewer_engine::NativeCapture {
-    if !cfg!(target_os = "linux") {
-        return capture;
-    }
     Arc::new(move |path, cancel| {
         capture(path, cancel).or_else(|denied| {
             if !authorizable(&reads, path, cancel) {
@@ -90,9 +87,6 @@ pub(crate) fn capture_with_elevated_reads(
     capture: Capture,
     reads: midnight_engine::ElevatedReads,
 ) -> Capture {
-    if !cfg!(target_os = "linux") {
-        return capture;
-    }
     Arc::new(move |path, cancel| {
         capture(path, cancel).or_else(|denied| {
             if !authorizable(&reads, path, cancel) {
@@ -133,7 +127,6 @@ fn authorizable(reads: &midnight_engine::ElevatedReads, path: &Path, cancel: &At
     !cancel.load(Ordering::Acquire) && reads.covers(path) && midnight_elevation::read_denied(path)
 }
 
-#[cfg(target_os = "linux")]
 fn elevated(
     reads: &midnight_engine::ElevatedReads,
     path: &Path,
@@ -141,16 +134,6 @@ fn elevated(
     denied: String,
 ) -> Result<midnight_plugin_host::CapturedFile, String> {
     crate::elevated_content::capture(reads, path, cancel, denied)
-}
-
-#[cfg(not(target_os = "linux"))]
-fn elevated(
-    _: &midnight_engine::ElevatedReads,
-    _: &Path,
-    _: &midnight_core::Cancellation,
-    denied: String,
-) -> Result<midnight_plugin_host::CapturedFile, String> {
-    Err(denied)
 }
 
 /// Parent-directory pins shared by sibling viewer files: at most `MAX_PINS`, each released

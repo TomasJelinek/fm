@@ -236,8 +236,8 @@ The live connection to the [elevated listing helper](#elevated-listing-helper) t
 consent opens. A **listing session** belongs to one panel: while the panel stays inside
 the authorized folder (at most 30 minutes, 5 minutes after its last use) it lists denied
 subfolders, serves Refresh and checks the [folder row marks](#folder-row-marks) of their
-rows, and on Linux it also serves **content reads**: it opens a file below the folder
-read-only for the application's viewers and thumbnails, which read it themselves
+rows, and it also serves **content reads** (on Windows from 0.7.1): it opens a file below
+the folder read-only for the application's viewers and thumbnails, which read it themselves
 (`ElevatedReads`). A **change session** (Linux) renames or deletes one job's items as
 root and lists nothing. Neither prompts again while it lives. See
 [the session](../SECURITY.md#authorization-session) and

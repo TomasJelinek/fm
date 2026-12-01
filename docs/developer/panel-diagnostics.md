@@ -306,12 +306,13 @@ The same sessions serve two more readers, never prompting. The folder presence w
 probe was denied (`NativeProvider::probe_subfolders`) through its pane's live session when
 that session's root contains it by name (`AuthorizedSessions::has_subfolders`), so the rows of an authorized listing show
 **+** or nothing instead of the red unavailable mark. The engine exposes the sessions as
-`ElevatedReads` (`Engine::elevated_reads`); on Linux the host wraps its viewer and
+`ElevatedReads` (`Engine::elevated_reads`); the host wraps its viewer and
 thumbnail captures (`native_content::with_elevated_reads`,
 `capture_with_elevated_reads`): a capture that failed for a file this process may not read
 (`midnight_elevation::read_denied`) and that a live session of either pane covers opens it through `ElevatedListingSession::open_file` (the helper's
-`Open` request, which hands back a read-only descriptor over `SCM_RIGHTS`) and serves it
-as a provider source (`elevated_content_linux.rs`, `CapturedFile::from_source`), so plugins
+`Open` request, which hands back a read-only descriptor over `SCM_RIGHTS` on Linux, or on
+Windows from 0.7.1 a read-only handle that the helper duplicates into this process) and
+serves it as a provider source (`elevated_content.rs`, `CapturedFile::from_source`), so plugins
 receive content only, and is not persistable, so its thumbnails skip the disk cache
 ([content reads](../../SECURITY.md#authorized-content-reads)). A denied folder that is a
 link is followed by `Event::DirectoryElevationTarget`, which names its target in the

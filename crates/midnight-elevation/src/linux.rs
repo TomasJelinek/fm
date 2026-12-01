@@ -32,7 +32,14 @@ use std::{
 
 #[path = "linux_listing.rs"]
 mod listing;
+/// The folder of a file to open is opened as any listed folder.
+pub(crate) use listing::open_directory as open_file_folder;
 pub(crate) use listing::{Directory, Location, list_directory, open_directory, open_file_in};
+
+/// The requesting account, for whom files are opened (`PKEXEC_UID`).
+pub(crate) type Invoker = u32;
+/// A file that the helper opened for the requester.
+pub(crate) type Opened = OwnedFd;
 #[path = "linux_changes.rs"]
 mod changes;
 pub(crate) use changes::{delete_in, rename_in};
