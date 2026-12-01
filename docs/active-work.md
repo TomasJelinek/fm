@@ -8,13 +8,21 @@ remain in the Git history (`git log -p -- docs/active-work.md`).
 
 ## Current checkpoint
 
-Main of 30 November 2026, after the [0.6.7 preview](releases/0.6.7.md), published that day
+Main of 1 December 2026, after the [0.7.0 preview](releases/0.7.0.md), published that day
+from `c90ce904` (tag `v0.7.0`, with a signed `SHA256SUMS`;
+[release record](verification/2026-12-01-release-0.7.0.md)): Linux `.deb`, `.rpm` and
+AppImage packages, a folder opened with root permission that works like a `sudo` session,
+Network Neighborhood through WS-Discovery on Windows, two dark themes, five application
+icons that the Windows executable all carries, and the fixes of a review of the whole
+code base. Main also holds an acceptance fix (`375531e8`) that is not in 0.7.0. A known
+Windows issue: Compare directories' result line can stay hidden after a folder re-read
+([record](verification/2026-12-01-release-0.7.0.md#whole-suite-acceptance)). The
+[0.6.7 preview](releases/0.6.7.md) was published on 30 November
 from `5bab5824` (tag `v0.6.7`, with a signed `SHA256SUMS`;
 [release record](verification/2026-11-30-release-0.6.7.md)): on Linux a denied Rename or
 permanent Delete asks for root permission and the dock shows the application's icon, with
 fixes from a review of archives, Find results in a panel, the updater, the Copy/Move
-dialog, panels and viewers. Main's version is 0.7.0, not yet published; its
-[notes](releases/0.7.0.md) list what main holds since 0.6.7. The
+dialog, panels and viewers. The
 [0.6.6 preview](releases/0.6.6.md) was published on 29 November
 from `02f28319` (tag `v0.6.6`, with a signed `SHA256SUMS`;
 [release record](verification/2026-11-29-release-0.6.6.md)): fixes from a review of Find,
