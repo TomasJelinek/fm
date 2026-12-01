@@ -7,6 +7,8 @@
 1 ICON "midnight-explorer.ico"
 2 ICON "variants/origami-trail/midnight-explorer.ico"
 3 ICON "variants/interleave/midnight-explorer.ico"
+4 ICON "variants/charcoal/midnight-explorer.ico"
+5 ICON "variants/porcelain/midnight-explorer.ico"
 
 1 VERSIONINFO
 FILEVERSION MIDNIGHT_VERSION_NUMBERS

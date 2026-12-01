@@ -1209,7 +1209,7 @@ current keys. Terms such as [panel](glossary.md#panel), [tab](glossary.md#tab) a
   the one that matches the system appearance; **Cancel** restores the previous theme.
   The same page offers Desktop/Touch spacing, an installed font family and independent Desktop/Touch
   base sizes (8–32px). In **Appearance › Application icon**, choose Harvest Navigator
-  (the default), Origami Trail, or Interleave. The toolbar and
+  (the default), Origami Trail, Interleave, Charcoal or Porcelain. The toolbar and
   supported window icons preview your selection immediately. **OK** saves it for
   the next launch and **Cancel** restores your previous icon. Windows draws shortcuts,
   pinned taskbar buttons and the executable file from the file instead: to show a design

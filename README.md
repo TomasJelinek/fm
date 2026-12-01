@@ -52,7 +52,7 @@ The terms are defined in the [glossary](docs/glossary.md).
   Neighborhood (the computers and shares of the local network); drive information;
   [Custom Commands](docs/glossary.md#custom-commands), the command line and a terminal
   button.
-- **Options:** four application icons, 32 dark and 16 light themes that follow the
+- **Options:** five application icons, 32 dark and 16 light themes that follow the
   system appearance, density and fonts, filename colors, configurable keyboard
   shortcuts, file-type assignments and settings export and import.
 

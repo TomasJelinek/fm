@@ -78,7 +78,7 @@ The documents describe this source.
   the host appearance. The defaults are Dark and Light (Blue until 0.6.3). The theme picked last is previewed while
   Options is open and OK shows the choice matching the system. The [palette catalog](theme-provenance.md)
   lists the designs and the [settings format](settings-files.md) describes how choices are saved.
-- **Application icons.** Options → Appearance previews [three designs](../assets/branding/README.md#icon-shortlist).
+- **Application icons.** Options → Appearance previews [five designs](../assets/branding/README.md#icon-shortlist).
   Harvest Navigator replaced the Moon as the default application icon after the 0.6.0
   release commit; settings that named the Moon open with Harvest Navigator. The evidence
   below predates that change, when the picker offered four designs.

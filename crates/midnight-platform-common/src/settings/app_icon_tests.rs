@@ -9,6 +9,8 @@ fn app_icon_uses_picker_indices_and_stable_storage_names() {
         (0, AppIcon::HarvestNavigator, "harvest-navigator"),
         (1, AppIcon::OrigamiTrail, "origami-trail"),
         (2, AppIcon::Interleave, "interleave"),
+        (3, AppIcon::Charcoal, "charcoal"),
+        (4, AppIcon::Porcelain, "porcelain"),
     ];
     for (index, icon, name) in choices {
         assert_eq!(AppIcon::from_index(index), Some(icon));
@@ -29,7 +31,7 @@ fn app_icon_uses_picker_indices_and_stable_storage_names() {
         assert_eq!(decode_preferences(&bytes).unwrap(), preferences);
     }
     assert_eq!(AppIcon::from_index(-1), None);
-    assert_eq!(AppIcon::from_index(3), None);
+    assert_eq!(AppIcon::from_index(5), None);
     assert_eq!(AppIcon::default(), AppIcon::HarvestNavigator);
 }
 

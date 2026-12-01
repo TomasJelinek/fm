@@ -297,12 +297,20 @@ pub enum AppIcon {
     HarvestNavigator = 0,
     OrigamiTrail = 1,
     Interleave = 2,
+    Charcoal = 3,
+    Porcelain = 4,
 }
 
 impl AppIcon {
     /// Every design in Options picker order; the Windows executable embeds them in the
     /// same order.
-    pub const ALL: [Self; 3] = [Self::HarvestNavigator, Self::OrigamiTrail, Self::Interleave];
+    pub const ALL: [Self; 5] = [
+        Self::HarvestNavigator,
+        Self::OrigamiTrail,
+        Self::Interleave,
+        Self::Charcoal,
+        Self::Porcelain,
+    ];
 
     /// Position in the Options picker.
     pub const fn index(self) -> i32 {
@@ -320,6 +328,8 @@ impl AppIcon {
             Self::HarvestNavigator => "harvest-navigator",
             Self::OrigamiTrail => "origami-trail",
             Self::Interleave => "interleave",
+            Self::Charcoal => "charcoal",
+            Self::Porcelain => "porcelain",
         }
     }
 

@@ -50,6 +50,8 @@ the installed desktop entry. Windows shortcuts can also have their own icon.
 | <img src="midnight-explorer.png" width="80" alt=""> | Harvest Navigator (default) | An amethyst-and-ivory compass needle and gold crescent sit on a blue folder with two closely spaced tab stripes. | [PNG](midnight-explorer.png) · [Windows ICO](midnight-explorer.ico) |
 | <img src="variants/origami-trail/midnight-explorer.png" width="80" alt=""> | Origami Trail | The split window pairs a thumbnail grid with a file list. An angular gold fold crosses the violet cover. | [PNG](variants/origami-trail/midnight-explorer.png) · [Windows ICO](variants/origami-trail/midnight-explorer.ico) |
 | <img src="variants/interleave/midnight-explorer.png" width="80" alt=""> | Interleave | Smooth turquoise and deep teal sheets interlock around a gold fold engraved with a tiny crescent. | [PNG](variants/interleave/midnight-explorer.png) · [Windows ICO](variants/interleave/midnight-explorer.ico) |
+| <img src="variants/charcoal/midnight-explorer.png" width="80" alt=""> | Charcoal | A graphite folder pairs a file list with apricot thumbnails. Dashed lines frame both views. | [PNG](variants/charcoal/midnight-explorer.png) · [Windows ICO](variants/charcoal/midnight-explorer.ico) |
+| <img src="variants/porcelain/midnight-explorer.png" width="80" alt=""> | Porcelain | An ivory folder uses the same split view with a burnt-orange tab and thumbnails. | [PNG](variants/porcelain/midnight-explorer.png) · [Windows ICO](variants/porcelain/midnight-explorer.ico) |
 
 To use a design on a Windows shortcut, open **Properties → Shortcut → Change Icon**:
 the dialog lists every design that `midnight-explorer.exe` carries, in picker order.
@@ -58,3 +60,7 @@ executable file itself always shows the first design. To rebuild an alternate de
 from its `master.png`, run the export script from the repository root with its folder
 name. For example, to rebuild Origami Trail, run
 `powershell -NoProfile -File scripts/build-app-icon.ps1 -Variant origami-trail`.
+
+Charcoal and Porcelain use individually sized PNGs to keep the dashes legible.
+Run the same script with `-Variant charcoal` or `-Variant porcelain` to package
+their checked-in PNG frames into the Windows ICO.

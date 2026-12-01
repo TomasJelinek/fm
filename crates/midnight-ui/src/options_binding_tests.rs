@@ -263,7 +263,7 @@ fn application_icon_picker_previews_restores_and_saves_the_selected_artwork() {
     let icon = || window.as_pin_ref().icon();
     let label = "Application icon";
     let chooser = AccessibleRole::Combobox;
-    let preview = |h: &Harness, name| {
+    let preview = |h: &Harness, name: &str| {
         h.item(name, AccessibleRole::Image)
             .downcast::<i_slint_core::items::ImageItem>()
             .unwrap()
@@ -275,18 +275,24 @@ fn application_icon_picker_previews_restores_and_saves_the_selected_artwork() {
     assert_eq!(h.value(label, chooser), "Origami Trail");
     assert_eq!(saved.size().to_tuple(), (256, 256));
     assert_eq!(saved_preview.size().to_tuple(), (32, 32));
-    // Picker steps are relative: one down from Origami Trail.
-    h.choose(label, 1);
-    assert_eq!(h.value(label, chooser), "Interleave");
-    let interleave = icon();
-    assert_ne!(interleave, saved);
-    let interleave_preview = preview(&h, "Interleave icon preview");
-    assert_eq!(interleave_preview.size(), saved_preview.size());
-    assert_ne!(interleave_preview, saved_preview);
+    let mut window_icons = vec![saved.clone()];
+    let mut previews = vec![saved_preview.clone()];
+    for name in ["Interleave", "Charcoal", "Porcelain"] {
+        h.choose(label, 1);
+        assert_eq!(h.value(label, chooser), name);
+        let current = icon();
+        let current_preview = preview(&h, &format!("{name} icon preview"));
+        assert_eq!(current.size(), saved.size());
+        assert_eq!(current_preview.size(), saved_preview.size());
+        assert!(!window_icons.contains(&current), "{name} window icon");
+        assert!(!previews.contains(&current_preview), "{name} preview");
+        window_icons.push(current);
+        previews.push(current_preview);
+    }
     h.activate("Reset to defaults", AccessibleRole::Button);
     assert_eq!(h.value(label, chooser), "Harvest Navigator");
-    assert_ne!(icon(), interleave);
-    assert_ne!(icon(), saved);
+    assert!(!window_icons.contains(&icon()));
+    assert!(!previews.contains(&preview(&h, "Harvest Navigator icon preview")));
     h.activate("Cancel", AccessibleRole::Button);
     assert_eq!(icon(), saved);
     assert!(
@@ -301,20 +307,18 @@ fn application_icon_picker_previews_restores_and_saves_the_selected_artwork() {
     h.settle();
     assert_eq!(h.value(label, chooser), "Origami Trail");
     assert_eq!(preview(&h, "Origami Trail icon preview"), saved_preview);
-    h.choose(label, -1);
-    assert_eq!(h.value(label, chooser), "Harvest Navigator");
-    let harvest_preview = preview(&h, "Harvest Navigator icon preview");
-    assert_eq!(harvest_preview.size(), saved_preview.size());
-    assert_ne!(harvest_preview, saved_preview);
-    assert_ne!(harvest_preview, interleave_preview);
-    assert_ne!(icon(), saved);
+    h.choose(
+        label,
+        AppIcon::Porcelain.index() - AppIcon::OrigamiTrail.index(),
+    );
+    assert_eq!(h.value(label, chooser), "Porcelain");
     h.activate("OK", AccessibleRole::Button);
     let commands = h.sent.borrow();
     let mut writes = commands.iter().filter_map(|c| match c {
         Command::SavePreferences { preferences, .. } => Some(preferences.app_icon),
         _ => None,
     });
-    assert_eq!(writes.next(), Some(AppIcon::HarvestNavigator));
+    assert_eq!(writes.next(), Some(AppIcon::Porcelain));
     assert_eq!(writes.next(), None);
 }
 

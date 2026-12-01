@@ -1,13 +1,20 @@
 # Image generation brief
 
 Built-in `image_gen` tool, transparent background enabled. Harvest Navigator is the
-default application icon (`master.png` in this folder); Origami Trail and Interleave
-are the alternates in `variants/`.
+default application icon (`master.png` in this folder). The alternates are in `variants/`.
 
 ## Selected launcher candidates
 
 The following briefs cover the retained designs and their final refinements.
-The built-in image generator used a transparent background for each asset.
+All finished icons have transparent backgrounds.
+
+### Charcoal and Porcelain
+
+Draw one outlined folder with a central divider, three file-list strokes on the left,
+and four square thumbnails on the right. A diagonal in one thumbnail suggests a photo.
+Use neutral charcoal with an apricot tab and thumbnails for the dark design, and ivory
+with burnt orange for the light one. Add a row of three short dashes across each pane
+above and below the contents. Match Harvest Navigator's visible size on the taskbar.
 
 ### Origami Trail
 

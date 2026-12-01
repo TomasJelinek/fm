@@ -240,7 +240,7 @@ earlier schema, reads as its default.
 | 41 | `find` | Find's accepted file-mask history (`mask_history`, newest first) and the Find window's placement (`window_geometry`) | there is one of them | no history, default placement |
 | 42 | `nested` in an [archive address](#archive-addresses) | the archives inside archives of a Hot Path or saved tab (archive address `version` 3) | a saved location lies inside archives inside an archive | none; Hot Paths and tabs in one archive keep address version 1 or 2 and their older schema |
 | 43 | `copy_preserve_metadata` | Options › General › File operations › **Preserve times and attributes in Copy and Move** (a boolean): how the Copy/Move dialog's option starts | it is off | `true`; existing explicit `true` and `false` choices are kept |
-| 44 | `app_icon` | **Options › Appearance › Application icon**: `"origami-trail"` or `"interleave"` | it is not the default Harvest Navigator | Harvest Navigator; `"harvest-navigator"` is still read, and the retired Moon icon's `"moon"` reads as Harvest Navigator and is not written back |
+| 44 | `app_icon` | **Options › Appearance › Application icon** accepts `"origami-trail"`, `"interleave"`, `"charcoal"` or `"porcelain"` | an alternate icon is selected | Harvest Navigator by default. Existing `"harvest-navigator"` and legacy `"moon"` values both load as Harvest Navigator. |
 | 45 | `dark_theme`, `light_theme` (replacing `theme`) | the palettes for dark and light appearance, for example `"blue"`, `"light"` | a custom dark or light palette is chosen; both are then saved | Dark for dark appearance and Light for light appearance |
 
 The former per-dialog "Preserve exact modified time" choice was never saved, so

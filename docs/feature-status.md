@@ -573,7 +573,7 @@ How to read it:
 
 ## Options, keyboard and appearance
 
-- **Windows and Linux:** Options pages for general settings, appearance (three application icons with
+- **Windows and Linux:** Options pages for general settings, appearance (five application icons with
   Harvest Navigator by default, independent dark and light theme choices that follow the OS (Dark and Light by default),
   a preview of the last theme picked while Options is open, 32 dark and 16 light palettes,
   density, fonts, the Scrolling glide slider: Off, Very short, Short, Default, Long or

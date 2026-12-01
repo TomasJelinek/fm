@@ -101,11 +101,16 @@ pub fn appearance(context: &mut Context) -> Result<(), String> {
         ));
     }
 
-    options::choose(&mut app, ICON_PICKER, "Interleave")?;
-    let interleave = app.window.get_current_app_icon();
-    if interleave == harvest || interleave == origami {
-        return Err("Interleave repeated a previous window icon".into());
+    let mut previews = vec![harvest.clone(), origami];
+    for label in ["Charcoal", "Porcelain", "Interleave"] {
+        options::choose(&mut app, ICON_PICKER, label)?;
+        let icon = app.window.get_current_app_icon();
+        if previews.contains(&icon) {
+            return Err(format!("{label} repeated a previous window icon"));
+        }
+        previews.push(icon);
     }
+    let interleave = app.window.get_current_app_icon();
 
     // Desktop font size: rows grow with the text.
     let desktop_rows = row_height(&app);
@@ -309,7 +314,7 @@ pub fn appearance(context: &mut Context) -> Result<(), String> {
             saved.glyph_fitting
         ));
     }
-    context.note("All three icon choices displayed distinct window artwork. OK saved Interleave, restart restored it, cancelling Reset kept it, and accepting Reset saved Harvest Navigator.");
+    context.note("All five icon choices displayed distinct window artwork. OK saved Interleave, restart restored it, cancelling Reset kept it, and accepting Reset saved Harvest Navigator.");
     context.note("Appearance: Cancel restored the previewed theme. Paper Contrast was previewed on a dark host, then the Blue pick. The 16 px desktop and 18 px touch fonts, touch spacing and font face changed the panels. OK saved them with smooth text rendering and a restart restored them. Reset selected Dark and Light with desktop spacing, 12/15 px fonts and sharp text. Text rendering configures FemtoVG at startup and is verified here through persistence.");
     app.shutdown()
 }
