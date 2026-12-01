@@ -15,9 +15,10 @@ AppImage packages, a folder opened with root permission that works like a `sudo`
 Network Neighborhood through WS-Discovery on Windows, two dark themes, five application
 icons that the Windows executable all carries, and the fixes of a review of the whole
 code base. Main's version is 0.7.1, not yet published; its [notes](releases/0.7.1.md)
-list what main holds since 0.7.0. A known Windows issue of 0.7.0: Compare directories'
-result line can stay hidden
-([record](verification/2026-12-01-release-0.7.0.md#whole-suite-acceptance)). Main also
+list what main holds since 0.7.0, among them the fix for a known Windows issue of 0.7.0:
+Compare directories' result line and badges disappeared when a folder watch re-read a
+panel in which only a folder's own time had changed (`c2160f3b`;
+[record](verification/2026-12-01-release-0.7.0.md#whole-suite-acceptance)). Main also
 holds an acceptance fix (`375531e8`). The
 [0.6.7 preview](releases/0.6.7.md) was published on 30 November
 from `5bab5824` (tag `v0.6.7`, with a signed `SHA256SUMS`;
