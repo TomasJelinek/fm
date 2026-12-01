@@ -323,6 +323,7 @@ class PayloadTests(Workspace):
         self.assertIn("usr/share/doc/appimage-runtime/libfuse-LGPL2.txt", notices)
         self.assertIn("usr/share/doc/appimage-runtime/source.md", notices)
 
+    @unittest.skipIf(os.name == "nt", "Unix file modes: the packages are built on Linux")
     def test_snap_payload_has_branded_metadata_and_preserves_the_native_application(self):
         release = self.read(self.release(release_files(extra=[
             ("viewers/midnight-viewer-html/viewer.json", b"{}", 0o644),
