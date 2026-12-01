@@ -302,6 +302,15 @@ fn conflicts_by_keys(app: &mut App, journey: &mut Journey, other: &Path) -> Resu
                     files::decision_window(app).is_some()
                 })?;
             }
+            // The answer's window closes before the engine takes it: wait for the job to
+            // move on (or ask again) rather than read the state it is leaving.
+            Some(CopyOperationState::WaitingForDecision) => {
+                wait(app, "the copy to take the answer", STEP, move |app| {
+                    files::decision_window(app).is_some()
+                        || files::job(app, start)
+                            .is_some_and(|job| job.state != CopyOperationState::WaitingForDecision)
+                })?;
+            }
             Some(state) if state.is_terminal() => break,
             other => return Err(format!("the copy is {other:?} after {answered:?}")),
         }
