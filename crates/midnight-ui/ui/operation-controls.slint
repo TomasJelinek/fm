@@ -83,11 +83,18 @@ export component OperationDialog inherits Rectangle {
     // The question names the file, so a new warning means a newly armed name.
     changed warning => { root.armed-name = root.dangerous && root.has-name ? name.text : ""; }
     private property <bool> confirmation: !root.transfer && root.question != "";
-    // A confirmation keeps its regular layout at the height it asks for, and turns compact
-    // only when the window cannot give it that height.
+    // A single-field form (Rename): a summary, the field's label and the field.
+    private property <bool> classic: !root.transfer && !root.confirmation && !root.folder-form;
+    // The gap above a single-field form's field, which the field's row carries.
+    private property <length> name-gap: root.classic && root.has-name ? root.row-spacing : 0px;
+    // A confirmation, the new-folder form and the other single-field forms (Rename) keep
+    // their regular layout at the height they ask for, and turn compact only when the
+    // window cannot give them that height. The Copy/Move form turns compact below 280 px.
     private property <bool> compact: root.height < 280px
         && (!root.confirmation || root.height + 0.5px < root.confirmation-height)
-        && (!root.folder-form || root.height + 0.5px < root.folder-height);
+        && (!root.folder-form || root.height + 0.5px < root.folder-height)
+        && (root.transfer || root.confirmation || root.folder-form
+            || root.height + 0.5px < root.classic-height);
     // The name field keeps the stock field's 32 px and the theme's control height; a
     // form without a name gives the hidden field no room.
     private property <length> name-height: !root.has-name ? 0px
@@ -278,12 +285,19 @@ export component OperationDialog inherits Rectangle {
         + confirmation-measure.preferred-height
         + max(32px, Theme.control-height, cancel-button.min-height),
         180px, root.tallest-height);
+    // A single-field form (Rename) in its regular layout, block by block as the form lays
+    // it out: the padding, the header and the gaps around the middle; the summary (a
+    // warning included, as `summary-measure` counts it); the field's label and the field,
+    // each with the gap above it; and the actions' row. Nothing is left over below the
+    // field, and nothing is missing above it.
     private property <length> classic-height: clamp(
-        42px + max(36px, Theme.font-size * 1.2 + 6px)
+        2 * root.form-padding(false) + header.regular-height + 2 * root.regular-row-spacing
         + min(280px, summary-measure.preferred-height)
-        + (root.has-name ? max(Theme.control-height, name.preferred-height) + root.regular-row-spacing : 0px)
-        + (root.has-name && root.input-label != "" ? Theme.font-size * 1.5 + root.regular-row-spacing : 0px)
-        + max(32px, confirm-button.preferred-height) + 36px, 220px, root.tallest-height);
+        + (root.has-name ? root.regular-row-spacing + root.name-height : 0px)
+        + (root.has-name && root.input-label != ""
+            ? root.regular-row-spacing + input-label-measure.preferred-height : 0px)
+        + max(32px, Theme.control-height, cancel-button.min-height),
+        180px, root.tallest-height);
     // The Copy/Move form in its regular layout, block by block as the form lays it out:
     // the padding, the header and the gaps around the middle; the first line and its
     // gap, the field and its note; the options' heading after its gap, then each shown
@@ -316,6 +330,11 @@ export component OperationDialog inherits Rectangle {
         width: root.summary-width(root.compact);
         text: root.summary;
         font-size: Theme.font-size; wrap: word-wrap;
+    }
+    // The single-field form's label above its field, as the regular layout draws it.
+    input-label-measure := Text {
+        visible: false; accessible-role: none;
+        text: root.input-label; font-size: Theme.font-size;
     }
     // The Copy/Move form's texts at the regular layout's width (a note's glyph and
     // insets take `note-chrome` of it; a note under the destination and one under the
@@ -411,11 +430,16 @@ export component OperationDialog inherits Rectangle {
                 changed content-height => { root.reveal-focused(); }
                 form := VerticalLayout {
                     height: middle.content-height;
-                    // The Copy/Move form spaces its blocks itself; a confirmation has one block.
-                    spacing: root.transfer || root.confirmation || root.folder-form ? 0px : root.row-spacing; alignment: start;
-                    if !root.transfer && !root.confirmation && root.warning != "" && !root.compact : Text {
-                        text: root.warning; color: Theme.error-text; font-weight: 600;
-                        font-size: Theme.font-size; wrap: word-wrap;
+                    // Every form spaces its blocks itself, each block carrying its gap, so
+                    // a block that a form leaves out (the Copy/Move options in Rename) adds
+                    // no gap either; a confirmation has one block.
+                    spacing: 0px; alignment: start;
+                    if root.classic && root.warning != "" && !root.compact : VerticalLayout {
+                        padding-bottom: root.row-spacing;
+                        Text {
+                            text: root.warning; color: Theme.error-text; font-weight: 600;
+                            font-size: Theme.font-size; wrap: word-wrap;
+                        }
                     }
                     if root.confirmation : ConfirmationSummary {
                         question: root.question; warning: root.warning; danger: root.dangerous;
@@ -445,8 +469,11 @@ export component OperationDialog inherits Rectangle {
                             Tip { text: root.body-hint; }
                         }
                     }
-                    if !root.transfer && !root.folder-form && root.has-name && root.input-label != "" && !root.compact : Text {
-                        text: root.input-label; color: Theme.text; font-size: Theme.font-size;
+                    if !root.transfer && !root.folder-form && root.has-name && root.input-label != "" && !root.compact : VerticalLayout {
+                        padding-top: root.row-spacing;
+                        Text {
+                            text: root.input-label; color: Theme.text; font-size: Theme.font-size;
+                        }
                     }
                     if root.folder-form : VerticalLayout {
                         padding-bottom: root.block-gap;
@@ -459,7 +486,9 @@ export component OperationDialog inherits Rectangle {
                     // colours, which the stock LineEdit does not let a host set.
                     name-row := HorizontalLayout {
                         visible: root.has-name; spacing: root.transfer ? 6px : 0px;
-                        min-height: root.name-height; max-height: root.name-height;
+                        padding-top: root.name-gap;
+                        min-height: root.name-height + root.name-gap;
+                        max-height: root.name-height + root.name-gap;
                         name := ThemedLineEdit {
                             horizontal-stretch: 1; min-width: 0px;
                             min-height: root.name-height; max-height: root.name-height;
@@ -468,7 +497,7 @@ export component OperationDialog inherits Rectangle {
                             accessible-label: root.input-label == "" ? root.title : root.input-label;
                             accessible-description: root.name-missing ? root.name-reason
                                 : root.field-note && !root.links-note ? root.note-text : "";
-                            changed has-focus => { if self.has-focus { root.reveal-middle(name-row.y, self.height); } }
+                            changed has-focus => { if self.has-focus { root.reveal-middle(name-row.y + root.name-gap, self.height); } }
                             accepted => { if root.confirm-enabled && self.text != "" { root.confirm(self.text); } }
                         }
                         // A field's Browse button: the drawn folder-with-ellipsis icon, centred,
@@ -482,9 +511,12 @@ export component OperationDialog inherits Rectangle {
                             clicked => { root.browse-destination(name.text); }
                         }
                     }
-                    if !root.transfer && !root.folder-form && root.name-missing : Text {
-                        text: root.name-reason; color: Theme.error-text;
-                        font-size: Theme.font-size; wrap: word-wrap;
+                    if !root.transfer && !root.folder-form && root.name-missing : VerticalLayout {
+                        padding-top: root.row-spacing;
+                        Text {
+                            text: root.name-reason; color: Theme.error-text;
+                            font-size: Theme.font-size; wrap: word-wrap;
+                        }
                     }
                     if root.field-note || (root.folder-form && root.name-missing) : VerticalLayout {
                         padding-top: root.block-gap;

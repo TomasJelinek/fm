@@ -198,5 +198,43 @@ fn rename_initial_height_fits_its_summary_without_a_large_empty_body() {
         &find_text(test.popup(), "Rename").expect("The form needs an internal title"),
         "title",
     );
+    // The regular layout at the height it asked for: the field has its label and a full
+    // gap above it, and the actions follow it with no empty band in between.
+    let label = find_text(test.popup(), "New name").expect("the regular layout labels the field");
+    let top = |item: &ItemRc| item.map_to_window(item.geometry().origin).y;
+    let bottom = |item: &ItemRc| top(item) + item.geometry().height();
+    let field = ui::root_item(&test, "New name", AccessibleRole::TextInput);
+    let above = top(&field) - bottom(&label);
+    assert!(
+        (11.0..=14.0).contains(&above),
+        "{above} px between the label and the field"
+    );
+    let cancel = ui::root_item(&test, "Cancel", AccessibleRole::Button);
+    let below = top(&cancel) - bottom(&field);
+    assert!(
+        (11.0..=14.0).contains(&below),
+        "{below} px between the field and the actions"
+    );
+    fn flickables(item: ItemRc, found: &mut Vec<(f32, f32)>) {
+        if let Some(flickable) = item.downcast::<i_slint_core::items::Flickable>() {
+            found.push((
+                flickable.as_pin_ref().content_height().get(),
+                item.geometry().height(),
+            ));
+        }
+        let mut child = item.first_child();
+        while let Some(item) = child {
+            child = item.next_sibling();
+            flickables(item, found);
+        }
+    }
+    // The form's scroll view needs no scroll bar: its content is no taller than its view.
+    let mut found = Vec::new();
+    flickables(test.popup(), &mut found);
+    let (content, visible) = found[0];
+    assert!(
+        content <= visible + 0.5,
+        "the form overflows: {content} in {visible}"
+    );
     ui::snapshot(&test, "rename-content-sized");
 }
