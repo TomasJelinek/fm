@@ -1,4 +1,5 @@
 use super::*;
+use midnight_plugin_host::CapturedFile;
 use midnight_plugin_host::{ContentSource, Error};
 use std::sync::{
     Arc, Mutex,
@@ -54,18 +55,18 @@ fn bytes(data: Vec<u8>) -> Arc<Bytes> {
     })
 }
 
-fn captured(source: &Arc<Bytes>) -> CapturedFile {
-    CapturedFile::from_source(source.clone()).unwrap()
+fn captured(source: &Arc<Bytes>) -> ComparedSource {
+    ComparedSource::fixed(CapturedFile::from_source(source.clone()).unwrap())
 }
 
-fn verifier(sources: &[CapturedFile; 2], decoded_equal: Option<bool>) -> WholeInput {
+fn verifier(sources: &[ComparedSource; 2], decoded_equal: Option<bool>) -> WholeInput {
     WholeInput {
         gate: Arc::new(Gate::new(4)),
         ..WholeInput::new(sources, decoded_equal, false)
     }
 }
 
-fn finish(work: &mut WholeInput, sources: &[CapturedFile; 2]) -> Result<IdentityVerdict, String> {
+fn finish(work: &mut WholeInput, sources: &[ComparedSource; 2]) -> Result<IdentityVerdict, String> {
     let cancel = AtomicBool::new(false);
     for _ in 0..1000 {
         match work.step(sources, &cancel, || true)? {

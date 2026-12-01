@@ -1,5 +1,6 @@
 use super::*;
 use crate::text::tests::appearance;
+use midnight_plugin_host::CapturedFile;
 use midnight_plugin_host::{ContentSource, Error};
 use std::sync::{
     Mutex,
@@ -34,17 +35,17 @@ impl ContentSource for Memory {
     }
 }
 
-fn memory(bytes: Vec<u8>) -> (Arc<Memory>, CapturedFile) {
+fn memory(bytes: Vec<u8>) -> (Arc<Memory>, ComparedSource) {
     let source = Arc::new(Memory {
         bytes,
         reads: Mutex::default(),
         version: AtomicUsize::new(1),
     });
-    let file = CapturedFile::from_source(source.clone()).unwrap();
+    let file = ComparedSource::fixed(CapturedFile::from_source(source.clone()).unwrap());
     (source, file)
 }
 
-fn pair(left: Vec<u8>, right: Vec<u8>) -> [CapturedFile; 2] {
+fn pair(left: Vec<u8>, right: Vec<u8>) -> [ComparedSource; 2] {
     [memory(left).1, memory(right).1]
 }
 
@@ -59,7 +60,7 @@ fn random(length: usize, mut seed: u64) -> Vec<u8> {
         .collect()
 }
 
-fn finish(bytes: &mut BinaryComparison, sources: &[CapturedFile; 2]) -> IdentityVerdict {
+fn finish(bytes: &mut BinaryComparison, sources: &[ComparedSource; 2]) -> IdentityVerdict {
     let cancel = AtomicBool::new(false);
     for _ in 0..100_000 {
         match bytes.scan.step(sources, &cancel, || true).unwrap() {
@@ -73,7 +74,7 @@ fn finish(bytes: &mut BinaryComparison, sources: &[CapturedFile; 2]) -> Identity
     panic!("the byte comparison did not finish");
 }
 
-fn comparison(sources: &[CapturedFile; 2]) -> BinaryComparison {
+fn comparison(sources: &[ComparedSource; 2]) -> BinaryComparison {
     BinaryComparison::new(sources, [false; 2], None)
 }
 
@@ -85,7 +86,7 @@ fn geometry(width: u32) -> ViewerGeometry {
     }
 }
 
-fn paint(bytes: &mut BinaryComparison, sources: &[CapturedFile; 2], width: u32) -> Frame {
+fn paint(bytes: &mut BinaryComparison, sources: &[ComparedSource; 2], width: u32) -> Frame {
     let appearance = appearance(12.0);
     bytes
         .paint(
@@ -435,7 +436,7 @@ fn byte_scan_timing() {
     }
     let sources = paths
         .each_ref()
-        .map(|path| CapturedFile::capture(path).unwrap());
+        .map(|path| ComparedSource::fixed(CapturedFile::capture(path).unwrap()));
     let peak = || {
         std::fs::read_to_string("/proc/self/status")
             .unwrap_or_default()
@@ -458,40 +459,4 @@ fn byte_scan_timing() {
         bytes.scan.stops.starts.len(),
         peak()
     );
-}
-
-/// Revalidation adopts a recapture whose content is equal but whose revision is new
-/// (only the change time moved). The text pair's Hex scan, keyed to the old revisions,
-/// refuses the new pair; restarted, it scans the new pair and keeps the view.
-#[test]
-fn a_restarted_scan_compares_the_recaptured_pair_and_keeps_the_view() {
-    let content = random(300 << 10, 11);
-    let (left, captured) = memory(content.clone());
-    let (right, other) = memory(content);
-    let mut comparison = BinaryComparison::new(&[captured, other], [true, true], None);
-    comparison.top = 3;
-    let recaptured = [
-        CapturedFile::from_source(left).unwrap(),
-        CapturedFile::from_source(right).unwrap(),
-    ];
-    let cancel = AtomicBool::new(false);
-    assert!(
-        comparison.scan.step(&recaptured, &cancel, || true).is_err(),
-        "a scan keyed to the previous captures refuses the new pair"
-    );
-    comparison.restart(&recaptured);
-    let mut verdict = None;
-    // Other tests may hold the shared I/O gate for a moment: a blocked turn waits.
-    for _ in 0..5000 {
-        match comparison.scan.step(&recaptured, &cancel, || true).unwrap() {
-            IdentityTurn::Complete(found) => {
-                verdict = Some(found);
-                break;
-            }
-            IdentityTurn::Blocked => std::thread::sleep(std::time::Duration::from_millis(1)),
-            _ => {}
-        }
-    }
-    assert_eq!(verdict, Some(IdentityVerdict::IdenticalFiles));
-    assert_eq!(comparison.top, 3, "the view stays where it was");
 }

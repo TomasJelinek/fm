@@ -4,6 +4,7 @@
 //!
 //! A byte at offset `n` differs when the files hold different bytes there or only one file
 //! is that long. A region is a maximal run of differing bytes.
+use crate::revalidation::ComparedSource;
 use crate::{
     Frame, IdentityVerdict, Palette, check_cancel,
     identity::IdentityTurn,
@@ -12,7 +13,6 @@ use crate::{
     typeface::Typeface,
 };
 use midnight_core::{ViewerAppearance, ViewerGeometry};
-use midnight_plugin_host::CapturedFile;
 use midnight_viewer_render::{RasterMut, TextOptions, TextRenderer};
 use midnight_work_budget::{Admission, Gate, storage_admission};
 use std::{
@@ -103,10 +103,10 @@ pub(crate) struct Scan {
 }
 
 impl Scan {
-    pub fn new(sources: &[CapturedFile; 2], confirmed_ssd: [bool; 2]) -> Self {
+    pub fn new(sources: &[ComparedSource; 2], confirmed_ssd: [bool; 2]) -> Self {
         Self {
-            lengths: sources.each_ref().map(CapturedFile::length),
-            revisions: sources.each_ref().map(CapturedFile::revision),
+            lengths: sources.each_ref().map(ComparedSource::length),
+            revisions: sources.each_ref().map(ComparedSource::revision),
             offset: 0,
             in_region: false,
             differing: 0,
@@ -137,7 +137,7 @@ impl Scan {
     /// without being read. Both captured revisions are validated before completion.
     pub fn step(
         &mut self,
-        sources: &[CapturedFile; 2],
+        sources: &[ComparedSource; 2],
         cancel: &AtomicBool,
         is_current: impl Fn() -> bool,
     ) -> Result<IdentityTurn, String> {
@@ -145,7 +145,7 @@ impl Scan {
             return Ok(IdentityTurn::Complete(self.verdict()));
         }
         check_current(cancel, &is_current)?;
-        if self.revisions != sources.each_ref().map(CapturedFile::revision) {
+        if self.revisions != sources.each_ref().map(ComparedSource::revision) {
             return Err("The byte comparison belongs to a different captured pair.".into());
         }
         let Some(_permit) = self.gate.try_acquire(self.admission) else {
@@ -335,7 +335,7 @@ pub(crate) struct BinaryComparison {
 }
 
 impl BinaryComparison {
-    pub fn new(sources: &[CapturedFile; 2], ssd: [bool; 2], reason: Option<String>) -> Self {
+    pub fn new(sources: &[ComparedSource; 2], ssd: [bool; 2], reason: Option<String>) -> Self {
         Self {
             scan: Scan::new(sources, ssd),
             reason,
@@ -353,14 +353,6 @@ impl BinaryComparison {
             window: Window::default(),
             advance: None,
         }
-    }
-
-    /// Restart the byte scan on a recaptured pair: revalidation adopted equal content under
-    /// new revisions. The view (position, row width, zoom, typeface) stays; the bytes it
-    /// shows are read again from the new captures.
-    pub fn restart(&mut self, sources: &[CapturedFile; 2]) {
-        self.scan = Scan::new(sources, self.ssd);
-        self.window = Window::default();
     }
 
     fn row(&self, offset: u64) -> u64 {
@@ -507,7 +499,7 @@ impl BinaryComparison {
     /// Read the bytes of both files around `range`, unless the window already has them.
     fn load(
         &mut self,
-        sources: &[CapturedFile; 2],
+        sources: &[ComparedSource; 2],
         range: Range<u64>,
         cancel: &AtomicBool,
     ) -> Result<(), String> {
@@ -549,7 +541,7 @@ impl BinaryComparison {
         geometry: ViewerGeometry,
         appearance: &ViewerAppearance,
         palette: Palette,
-        sources: &[CapturedFile; 2],
+        sources: &[ComparedSource; 2],
         cancel: &AtomicBool,
     ) -> Result<Frame, String> {
         let family = self.typeface.painted().to_owned();

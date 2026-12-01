@@ -2852,6 +2852,7 @@ dependencies = [
  "midnight-plugin-host",
  "midnight-viewer-render",
  "midnight-work-budget",
+ "sha2",
  "similar",
  "tempfile",
  "tokio",

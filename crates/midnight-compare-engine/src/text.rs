@@ -1,9 +1,9 @@
+use crate::revalidation::ComparedSource;
 use crate::scroll_view::{self, HORIZONTAL_LIMIT, MAX_ROWS, Surface};
 use crate::{
     Frame, Palette, TextNavigation, check_cancel, identity::DecodedText, typeface::Typeface,
 };
 use midnight_core::{ViewerAppearance, ViewerGeometry};
-use midnight_plugin_host::CapturedFile;
 use midnight_viewer_render::{TextOptions, TextPage, TextRenderer, Viewport};
 use similar::{DiffOp, DiffTag};
 use std::sync::{Arc, atomic::AtomicBool};
@@ -195,7 +195,7 @@ pub(crate) struct TextComparison {
 /// exclusive otherwise, so a long copy cannot hold back comparisons of SSD files.
 /// `progress` receives the bytes read so far after every few MiB of a large file.
 pub(crate) fn read(
-    file: &CapturedFile,
+    file: &ComparedSource,
     confirmed_ssd: bool,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(u64),
@@ -386,14 +386,6 @@ impl TextComparison {
     pub fn identity_turn(&mut self) -> Option<bool> {
         self.decoded_identity
             .step([self.lines[0].text(), self.lines[1].text()])
-    }
-
-    /// Whether `input` is exactly the text and encoding retained for `side`. Decoding is
-    /// strict, so equal text and encoding mean equal file bytes.
-    pub fn retains(&self, side: usize, input: &TextInput) -> bool {
-        self.encodings
-            .is_some_and(|encodings| encodings[side] == input.encoding)
-            && self.lines[side].text() == input.lines.text()
     }
 
     pub fn find_pending(&self) -> bool {

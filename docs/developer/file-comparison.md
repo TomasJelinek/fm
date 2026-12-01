@@ -182,14 +182,28 @@ Reading a large file reports its progress (*Reading File A: 12 of 30 MiB…*), t
 *Matching lines…*; both stop at the next block or alignment step after Escape or Close.
 
 Both files are captured exactly, change time included (see
-[content reads](content-reads.md#change-time-drift-view-05)). When a text source fails
-revalidation and a fresh capture of its path differs only in the change time (endpoint
-protection adding a stream to a fresh file, for example), the comparator reads that
-capture completely, as the first read does, and adopts it only when its decoded text and
-encoding equal the retained ones; whole-input verification then starts again
-(`revalidation.rs`). An interrupted first read is repeated once on the fresh capture.
-Any other change, and image and byte comparisons, report that a compared file changed
-(COMPARE-02 in the [backlog](../implementation-backlog.md)).
+[content reads](content-reads.md#change-time-drift-view-05)), and every comparison reads
+them through one source per side (`ComparedSource` in `revalidation.rs`). It records a
+witness of each read: the range and the SHA-256 of the bytes, whichever reader asked
+(text, the byte scan and the visible byte rows, whole-input verification and the image
+decoders). When a read or revalidation fails and a fresh capture of the path differs
+only in the change time (endpoint protection adding a stream to a fresh file, for
+example), every witnessed range is read again from the fresh capture, which replaces the
+current one only when each range holds exactly the bytes read before. The read then
+continues on it; a revalidation succeeds. The source keeps reporting the first capture's
+length, revision bytes and revision ID, so the text, the byte scan, whole-input
+verification and the image sessions continue: everything they derived from is proven
+unchanged. Bytes that no reader used are not compared (an image decoder reads only part
+of some files).
+
+A fresh capture is refused, and the comparison reports that a compared file changed,
+when its revision differs in more than the change time, when a witnessed range differs or
+cannot be read, for a provider source (an archive member, a file read with
+authorization), after four recoveries of one side, and when one side has more than
+262,144 witnessed ranges (about 64 GiB of scan blocks) or read one range twice with
+different bytes. A recovery inside a read runs under that read's I/O admission; one in
+the paint loop admits each read as the comparison's other reads are
+([compare change-time recovery](../verification/2026-12-01-compare-change-time.md)).
 
 The installed fixed-pitch families are scanned on a `comparator-fonts` thread, started
 when a text comparison begins reading; the scan reads every installed family and can

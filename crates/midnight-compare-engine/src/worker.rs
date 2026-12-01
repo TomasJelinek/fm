@@ -8,9 +8,9 @@ use crate::{
     external_compare::{self, Attempt},
     identity::{IdentityTurn, WholeInput},
     images::Images,
-    revalidation,
+    revalidation::{ComparedSource, Recapture},
     routing::{self, BuiltInPlan, BuiltInTarget, Target},
-    text::{ReadError, TextComparison, TextInput},
+    text::{self, ReadError, TextComparison, TextInput},
     typeface::Typeface,
 };
 use midnight_core::{
@@ -43,7 +43,7 @@ enum Content {
 impl Content {
     fn identity_turn(
         &mut self,
-        sources: &[CapturedFile; 2],
+        sources: &[ComparedSource; 2],
         confirmed_ssd: bool,
     ) -> Option<WholeInput> {
         match self {
@@ -53,14 +53,6 @@ impl Content {
                 .map(|equal| WholeInput::new(sources, Some(equal), confirmed_ssd)),
             Self::Images(_) => Some(WholeInput::new(sources, None, confirmed_ssd)),
             Self::Bytes(_) => None,
-        }
-    }
-
-    /// The retained text; images retain decoded pixels, not their source bytes.
-    fn text(&self) -> Option<&TextComparison> {
-        match self {
-            Self::Text(pair) => Some(&pair.text),
-            Self::Images(_) | Self::Bytes(_) => None,
         }
     }
 
@@ -142,17 +134,17 @@ fn background(content: &mut Content, identity: IdentityVerdict) -> Option<Backgr
 
 /// Read both captured files as text, publishing the progress of large ones. `Ok(Err)`
 /// names the file and the reason text comparison refused (the pair is then compared as
-/// bytes); `Err` is a failed read, which fails the comparison.
+/// bytes); `Err` is a failed read, which fails the comparison. A source whose change time
+/// alone moves during its read recovers within the read (`revalidation`).
 fn read_texts(
-    sources: &mut [CapturedFile; 2],
-    recapture: impl Fn(usize) -> Result<CapturedFile, String>,
+    sources: &[ComparedSource; 2],
     ssd: [bool; 2],
     generation: u64,
     output: &Mailbox,
     cancel: &AtomicBool,
 ) -> Result<Result<[TextInput; 2], String>, String> {
     let mut texts = Vec::with_capacity(2);
-    for (side, source) in sources.iter_mut().enumerate() {
+    for (side, source) in sources.iter().enumerate() {
         let name = if side == 0 { "File A" } else { "File B" };
         let length = source.length();
         let mut progress = |read: u64| {
@@ -165,8 +157,7 @@ fn read_texts(
                 )),
             );
         };
-        match revalidation::read_text(source, || recapture(side), ssd[side], cancel, &mut progress)
-        {
+        match text::read(source, ssd[side], cancel, &mut progress) {
             Ok(text) => texts.push(text),
             Err(ReadError::Refused(reason)) => return Ok(Err(format!("{name}: {reason}"))),
             Err(ReadError::Failed(error)) => return Err(error),
@@ -265,6 +256,35 @@ impl Capture<'_> {
         let result = (self.factory)(path, self.cancel);
         check_cancel(self.cancel)?;
         result
+    }
+
+    /// `open`, as a comparison source that captures `path` again to recover from a moved
+    /// change time (`revalidation`). The re-capture owns what it uses, since the image
+    /// decoders keep the source.
+    fn compared(
+        &self,
+        path: &std::path::Path,
+        confirmed_ssd: bool,
+    ) -> Result<ComparedSource, String> {
+        let file = self.open(path)?;
+        let factory = Arc::clone(self.factory);
+        let cancel = Arc::clone(self.cancel);
+        let path = path.to_path_buf();
+        let recapture: Recapture = {
+            let cancel = Arc::clone(&cancel);
+            Arc::new(move || {
+                check_cancel(&cancel)?;
+                let result = factory(&path, &cancel);
+                check_cancel(&cancel)?;
+                result
+            })
+        };
+        Ok(ComparedSource::new(
+            file,
+            Some(recapture),
+            cancel,
+            confirmed_ssd,
+        ))
     }
 
     /// Only a positive local-SSD answer admits this source's reads as shared I/O.
@@ -484,20 +504,20 @@ fn compare(
     let cancel = capture.cancel;
     // Opening the files may block on a slow or unresponsive share, so it takes no
     // preparation permit; neither does resolving the text font.
-    let left = capture.open(&paths[0]).map_err(|error| {
+    let ssd = paths.each_ref().map(|path| capture.confirmed_ssd(path));
+    let left = capture.compared(&paths[0], ssd[0]).map_err(|error| {
         format!(
             "File A could not be opened: {error}\n{}",
             paths[0].display()
         )
     })?;
-    let right = capture.open(&paths[1]).map_err(|error| {
+    let right = capture.compared(&paths[1], ssd[1]).map_err(|error| {
         format!(
             "File B could not be opened: {error}\n{}",
             paths[1].display()
         )
     })?;
-    let mut sources = [left, right];
-    let ssd = paths.each_ref().map(|path| capture.confirmed_ssd(path));
+    let sources = [left, right];
     check_cancel(cancel)?;
     let fonts = match plan {
         BuiltInPlan::Images { .. } => None,
@@ -566,10 +586,7 @@ fn compare(
                         generation,
                         Output::Status("Reading and comparing text…".into()),
                     );
-                    // A source whose change time alone moved during its read is read
-                    // once more from a fresh capture (`revalidation::read_text`).
-                    let recapture = |side: usize| capture.open(&paths[side]);
-                    read_texts(&mut sources, recapture, ssd, generation, output, cancel)?
+                    read_texts(&sources, ssd, generation, output, cancel)?
                 }
             };
             let mut content = match refused {
@@ -638,14 +655,7 @@ fn compare(
         let requested = output.appearance();
         dirty |= requested.revision != painted_appearance;
         if dirty && output.is_current(generation) {
-            revalidate(
-                &mut sources,
-                &mut content,
-                &mut whole_input,
-                paths,
-                capture,
-                ssd,
-            )?;
+            revalidate(&sources, cancel)?;
             let hex_shown = matches!(&content, Content::Text(pair) if pair.hex);
             let mut frame = match &mut content {
                 Content::Text(pair) => match pair.bytes.as_mut().filter(|_| hex_shown) {
@@ -680,14 +690,7 @@ fn compare(
             frame.scanning = content.scanning().is_some();
             content.describe_identity(identity, &mut frame.status);
             check_cancel(cancel)?;
-            revalidate(
-                &mut sources,
-                &mut content,
-                &mut whole_input,
-                paths,
-                capture,
-                ssd,
-            )?;
+            revalidate(&sources, cancel)?;
             check_cancel(cancel)?;
             let published = output.put(
                 generation,
@@ -775,28 +778,9 @@ fn compare(
                     whole_input = content.identity_turn(&sources, ssd[0] && ssd[1]);
                 }
                 last_turn = if let Some(verifier) = whole_input.as_mut() {
-                    match verifier.step(&sources, cancel, || output.is_current(generation)) {
-                        Ok(turn) => turn,
-                        // Replacing a source whose change time alone moved, with unchanged
-                        // content, restarts verification on the new pair. Other failures
-                        // stand.
-                        Err(error) => {
-                            let replaced = output.is_current(generation)
-                                && revalidate(
-                                    &mut sources,
-                                    &mut content,
-                                    &mut whole_input,
-                                    paths,
-                                    capture,
-                                    ssd,
-                                )
-                                .unwrap_or(false);
-                            if !replaced {
-                                return Err(error);
-                            }
-                            IdentityTurn::Advanced
-                        }
-                    }
+                    // A source whose change time alone moved recovers within the step's
+                    // reads and revalidation, so a failure here stands.
+                    verifier.step(&sources, cancel, || output.is_current(generation))?
                 } else {
                     // An incomplete decoded-text turn always advanced its bounded
                     // cursors; unlike unavailable I/O admission, it needs no wait.
@@ -883,37 +867,25 @@ fn navigate(rows: &mut dyn Rows, input: Input) -> bool {
     true
 }
 
-/// Revalidate both sources (`revalidation::revalidate`). A replaced source discards
-/// whole-input work keyed to the previous pair, which restarts from its first byte, and
-/// restarts the text pair's byte scan (its Hex view), which is keyed to the previous
-/// revisions too. Returns whether a source was replaced.
-fn revalidate(
-    sources: &mut [CapturedFile; 2],
-    content: &mut Content,
-    whole_input: &mut Option<WholeInput>,
-    paths: &[std::path::PathBuf; 2],
-    capture: &Capture<'_>,
-    ssd: [bool; 2],
-) -> Result<bool, String> {
-    let recapture = |side: usize| capture.open(&paths[side]);
-    let replaced =
-        revalidation::revalidate(sources, content.text(), recapture, ssd, capture.cancel)?;
-    if replaced {
-        *whole_input = None;
-        if let Content::Text(pair) = content
-            && let Some(bytes) = pair.bytes.as_mut()
-        {
-            bytes.restart(sources);
+/// Revalidate both sources around a published frame. A source whose change time alone
+/// moved adopts a fresh capture whose witnessed bytes are unchanged, so the text, byte
+/// scan, whole-input verification and image sessions continue; any other change fails
+/// the comparison. The paint loop holds no I/O admission: the recovery takes its own.
+fn revalidate(sources: &[ComparedSource; 2], cancel: &AtomicBool) -> Result<(), String> {
+    for source in sources {
+        if let Err(error) = source.revalidate_admitted() {
+            check_cancel(cancel)?;
+            return Err(format!("Compared file changed: {error}"));
         }
     }
-    Ok(replaced)
+    Ok(())
 }
 
 fn apply(
     input: Input,
     content: &mut Content,
     viewport: &mut Viewport,
-    sources: &[CapturedFile; 2],
+    sources: &[ComparedSource; 2],
     ssd: [bool; 2],
 ) -> bool {
     let geometry = viewport.geometry;

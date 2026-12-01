@@ -1,9 +1,7 @@
 use super::*;
-use midnight_plugin_host::{ContentSource, Error};
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicUsize, Ordering},
-};
+use crate::{IdentityVerdict, binary::BinaryComparison, identity::IdentityTurn};
+use midnight_plugin_host::ContentSource;
+use std::sync::atomic::AtomicUsize;
 
 /// A file whose content and native revision a test replaces after capture, as a rewrite or
 /// a metadata-only update (an alternate data stream added by endpoint protection) would.
@@ -40,7 +38,7 @@ impl ContentSource for File {
         self.state.lock().unwrap().0.len() as u64
     }
     fn display_name(&self) -> String {
-        "drift.txt".into()
+        "drift.bin".into()
     }
     fn version(&self) -> Vec<u8> {
         self.state.lock().unwrap().1.clone()
@@ -156,228 +154,223 @@ fn only_a_moved_change_time_qualifies_in_each_native_layout() {
     assert!(!change_time_only(&[1], &[2]));
 }
 
-/// Two captured files and the text the comparison retained from them.
-struct Comparison {
-    files: [Arc<File>; 2],
-    sources: [CapturedFile; 2],
-    text: TextComparison,
-    recaptures: AtomicUsize,
+/// A comparison source over a test file, counting its re-captures.
+struct Side {
+    file: Arc<File>,
+    source: ComparedSource,
+    recaptures: Arc<AtomicUsize>,
+    cancel: Arc<AtomicBool>,
 }
 
-/// The text a comparison retains after its initial reads of `sources`.
-fn retained(sources: &[CapturedFile; 2]) -> TextComparison {
-    let cancel = AtomicBool::new(false);
-    let inputs = sources
-        .each_ref()
-        .map(|source| text::read(source, false, &cancel, &mut |_| {}).unwrap());
-    let mut text =
-        TextComparison::new(inputs[0].lines.text(), inputs[1].lines.text(), &cancel).unwrap();
-    text.encodings = Some(inputs.each_ref().map(|input| input.encoding));
-    text
-}
-
-impl Comparison {
-    fn new(left: &[u8], right: &[u8]) -> Self {
-        let files = [left, right]
-            .map(|content| File::new(content, windows(7, 1, content.len() as u64, 100, 200)));
-        let sources = files.each_ref().map(|file| file.capture().unwrap());
+impl Side {
+    fn new(content: &[u8]) -> Self {
+        let file = File::new(content, windows(7, 1, content.len() as u64, 100, 200));
+        let recaptures = Arc::new(AtomicUsize::new(0));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let recapture: Recapture = {
+            let (file, recaptures) = (Arc::clone(&file), Arc::clone(&recaptures));
+            Arc::new(move || {
+                recaptures.fetch_add(1, Ordering::AcqRel);
+                file.capture()
+            })
+        };
+        let source = ComparedSource::new(
+            file.capture().unwrap(),
+            Some(recapture),
+            Arc::clone(&cancel),
+            false,
+        );
         Self {
-            text: retained(&sources),
-            files,
-            sources,
-            recaptures: AtomicUsize::new(0),
+            file,
+            source,
+            recaptures,
+            cancel,
         }
     }
 
-    fn revalidate(&mut self, retained: bool, cancel: bool) -> Result<bool, String> {
-        let files = &self.files;
-        let recaptures = &self.recaptures;
-        revalidate(
-            &mut self.sources,
-            retained.then_some(&self.text),
-            |side| {
-                recaptures.fetch_add(1, Ordering::AcqRel);
-                files[side].capture()
-            },
-            [false; 2],
-            &AtomicBool::new(cancel),
-        )
+    /// The content's length with only the change time moved by `step`.
+    fn drift(&self, content: &[u8], step: i64) {
+        self.file.set(
+            content,
+            windows(7, 1, content.len() as u64, 100, 200 + step),
+        );
     }
 
-    fn reads(&self) -> [usize; 2] {
-        self.files.each_ref().map(|file| file.reads())
-    }
-
-    fn versions(&self) -> [Vec<u8>; 2] {
-        self.sources.each_ref().map(CapturedFile::stable_version)
+    fn recaptures(&self) -> usize {
+        self.recaptures.load(Ordering::Acquire)
     }
 }
 
 #[test]
-fn a_change_time_drift_with_identical_content_adopts_the_fresh_capture() {
-    let mut comparison = Comparison::new(b"same\nleft\n", b"same\nright\n");
-    let left = comparison.sources[0].stable_version();
-    let drifted = windows(7, 1, 11, 100, 201);
-    comparison.files[1].set(b"same\nright\n", drifted.clone());
-    let before = comparison.reads();
-    assert_eq!(comparison.revalidate(true, false), Ok(true));
-    assert_eq!(comparison.versions(), [left, drifted]);
-    let after = comparison.reads();
-    assert_eq!(after[0], before[0]);
-    assert!(after[1] > before[1], "the fresh capture's content was read");
-    // The adopted revision validates: a later check captures and reads nothing.
-    assert_eq!(comparison.revalidate(true, false), Ok(false));
-    assert_eq!(comparison.reads(), after);
-    assert_eq!(comparison.recaptures.load(Ordering::Acquire), 1);
-}
-
-/// A real permission change moves only the change time: the read-only attribute and NTFS
-/// ChangeTime on Windows, the mode and ctime on Linux. Captured in-process, as
-/// `Service::new` does, the drifted file is adopted after its content is read again.
-#[test]
-fn a_real_permission_change_is_adopted_through_the_in_process_capture() {
-    let directory = tempfile::tempdir().unwrap();
-    // No extension: endpoint protection on some machines rescans fresh `.txt` files.
-    let paths = ["left", "right"].map(|name| directory.path().join(name));
-    for (path, content) in paths.iter().zip(["same\nleft\n", "same\nright\n"]) {
-        std::fs::write(path, content).unwrap();
-    }
-    let capture =
-        |side: usize| CapturedFile::capture(&paths[side]).map_err(|error| error.to_string());
-    let mut sources = [0, 1].map(|side| capture(side).unwrap());
-    let text = retained(&sources);
-    let captured = sources[0].stable_version();
-    // Leave the clock past the write's timestamp, which may be as coarse as a tick.
-    std::thread::sleep(std::time::Duration::from_millis(50));
-    let writable = std::fs::metadata(&paths[0]).unwrap().permissions();
-    let mut read_only = writable.clone();
-    read_only.set_readonly(true);
-    std::fs::set_permissions(&paths[0], read_only).unwrap();
-    let drifted = sources[0].revalidate().is_err();
-    let result = revalidate(
-        &mut sources,
-        Some(&text),
-        capture,
-        [false; 2],
-        &AtomicBool::new(false),
+fn a_drift_whose_witnessed_bytes_are_unchanged_adopts_the_fresh_capture() {
+    let side = Side::new(b"0123456789");
+    let original = side.source.stable_version();
+    assert_eq!(side.source.read_at(2, 4).unwrap(), b"2345");
+    side.drift(b"0123456789", 1);
+    let before = side.file.reads();
+    // The read fails on the captured revision, recovers and is read again.
+    assert_eq!(side.source.read_at(6, 4).unwrap(), b"6789");
+    assert_eq!(side.recaptures(), 1);
+    assert!(
+        side.file.reads() >= before + 2,
+        "the witnessed range was read again"
     );
-    std::fs::set_permissions(&paths[0], writable).unwrap();
-    assert!(drifted, "the permission change moved the captured revision");
-    assert_eq!(result, Ok(true));
-    assert!(change_time_only(&captured, &sources[0].stable_version()));
+    assert_eq!(side.source.current_version(), windows(7, 1, 10, 100, 201));
+    // What the comparison keys on stays the first capture's.
+    assert_eq!(side.source.stable_version(), original);
+    assert_eq!(side.source.length(), 10);
+    // The adopted capture validates without another re-capture.
+    side.source.revalidate().unwrap();
+    side.source.revalidate_admitted().unwrap();
+    assert_eq!(side.recaptures(), 1);
 }
 
 #[test]
-fn a_change_time_drift_with_different_or_unreadable_content_is_a_change() {
-    // Each rewrite keeps the length and LastWriteTime, so only the content reveals it.
-    for content in [
-        b"same\nLeft\n".as_slice(),
-        b"same\nle\x01t\n",
-        b"same\nle\xfft\n",
-    ] {
-        let mut comparison = Comparison::new(b"same\nleft\n", b"same\nright\n");
-        let captured = comparison.versions();
-        comparison.files[0].set(content, windows(7, 1, 10, 100, 201));
-        let error = comparison.revalidate(true, false).unwrap_err();
-        assert!(error.starts_with("Compared file changed: "), "{error}");
-        assert_eq!(comparison.versions(), captured);
-        assert_eq!(comparison.recaptures.load(Ordering::Acquire), 1);
-    }
+fn a_drift_with_different_bytes_in_a_witnessed_range_is_a_change() {
+    // The rewrite keeps the length and write time: only the content reveals it.
+    let side = Side::new(b"0123456789");
+    side.source.read_at(0, 10).unwrap();
+    side.drift(b"01234X6789", 1);
+    let error = side.source.revalidate().unwrap_err();
+    assert!(error.0.contains("changed"), "{error}");
+    assert!(side.source.read_at(0, 10).is_err());
+    assert_eq!(side.source.current_version(), windows(7, 1, 10, 100, 200));
+}
+
+#[test]
+fn bytes_the_comparison_never_read_do_not_hold_a_recovery_back() {
+    // An image decoder reads part of a file: only what it read can be compared.
+    let side = Side::new(b"0123456789");
+    side.source.read_at(0, 4).unwrap();
+    side.drift(b"0123XXXXXX", 1);
+    side.source.revalidate().unwrap();
+    assert_eq!(side.source.read_at(4, 6).unwrap(), b"XXXXXX");
 }
 
 #[test]
 fn an_identity_length_or_write_time_change_is_a_change_without_a_content_read() {
     for (content, revision) in [
-        (b"same\nleft\n".as_slice(), windows(8, 1, 10, 100, 201)),
-        (b"same\nleft\n", windows(7, 2, 10, 100, 201)),
-        (b"same\nleft!\n", windows(7, 1, 11, 100, 201)),
-        (b"same\nleft\n", windows(7, 1, 10, 101, 201)),
-        (b"same\nleft\n", windows(7, 1, 10, 101, 200)),
+        (b"0123456789".as_slice(), windows(8, 1, 10, 100, 201)),
+        (b"0123456789", windows(7, 2, 10, 100, 201)),
+        (b"0123456789!", windows(7, 1, 11, 100, 201)),
+        (b"0123456789", windows(7, 1, 10, 101, 201)),
+        (b"0123456789", windows(7, 1, 10, 101, 200)),
     ] {
-        let mut comparison = Comparison::new(b"same\nleft\n", b"same\nright\n");
-        let captured = comparison.versions();
-        comparison.files[0].set(content, revision);
-        let before = comparison.reads();
-        let error = comparison.revalidate(true, false).unwrap_err();
-        assert!(error.starts_with("Compared file changed: "), "{error}");
-        assert_eq!(comparison.reads(), before, "no content was read");
-        assert_eq!(comparison.versions(), captured);
+        let side = Side::new(b"0123456789");
+        side.source.read_at(0, 10).unwrap();
+        side.file.set(content, revision);
+        let before = side.file.reads();
+        assert!(side.source.revalidate_admitted().is_err());
+        assert_eq!(side.file.reads(), before, "no content was read");
+        assert_eq!(side.source.current_version(), windows(7, 1, 10, 100, 200));
     }
 }
 
 #[test]
-fn image_sources_report_a_change_time_drift_without_a_capture_or_read() {
-    let mut comparison = Comparison::new(b"same\nleft\n", b"same\nright\n");
-    comparison.files[0].set(b"same\nleft\n", windows(7, 1, 10, 100, 201));
-    let before = comparison.reads();
-    let error = comparison.revalidate(false, false).unwrap_err();
-    assert!(error.starts_with("Compared file changed: "), "{error}");
-    assert_eq!(comparison.reads(), before);
-    assert_eq!(comparison.recaptures.load(Ordering::Acquire), 0);
+fn a_source_without_a_recapture_reports_every_drift() {
+    let file = File::new(b"0123456789", windows(7, 1, 10, 100, 200));
+    let source = ComparedSource::fixed(file.capture().unwrap());
+    source.read_at(0, 10).unwrap();
+    file.set(b"0123456789", windows(7, 1, 10, 100, 201));
+    assert!(source.revalidate().is_err());
+    assert!(source.read_at(0, 10).is_err());
 }
 
 #[test]
-fn a_cancelled_content_check_reports_the_cancellation_and_keeps_the_source() {
-    let mut comparison = Comparison::new(b"same\nleft\n", b"same\nright\n");
-    let captured = comparison.versions();
-    comparison.files[0].set(b"same\nleft\n", windows(7, 1, 10, 100, 201));
-    let before = comparison.reads();
-    assert_eq!(
-        comparison.revalidate(true, true),
-        Err("Comparison cancelled.".into())
-    );
-    assert_eq!(comparison.reads(), before);
-    assert_eq!(comparison.versions(), captured);
+fn a_cancelled_recovery_says_so_and_keeps_the_capture() {
+    let side = Side::new(b"0123456789");
+    side.source.read_at(0, 10).unwrap();
+    side.drift(b"0123456789", 1);
+    side.cancel.store(true, Ordering::Release);
+    let error = side.source.revalidate().unwrap_err();
+    assert_eq!(error.0, "Comparison cancelled.");
+    assert_eq!(side.source.current_version(), windows(7, 1, 10, 100, 200));
 }
 
 #[test]
-fn an_initial_read_interrupted_by_a_change_time_drift_reads_the_fresh_capture() {
-    let file = File::new(b"same\nleft\n", windows(7, 1, 10, 100, 200));
-    let mut source = file.capture().unwrap();
-    let drifted = windows(7, 1, 10, 100, 201);
-    file.set(b"same\nleft\n", drifted.clone());
-    assert_eq!(
-        initial_text(&mut source, || file.capture()),
-        Ok("same\nleft\n".into())
-    );
-    assert_eq!(source.stable_version(), drifted);
-}
-
-fn initial_text(
-    source: &mut CapturedFile,
-    recapture: impl FnOnce() -> Result<CapturedFile, String>,
-) -> Result<String, String> {
-    read_text(
-        source,
-        recapture,
-        false,
-        &AtomicBool::new(false),
-        &mut |_| {},
-    )
-    .map(|input| input.lines.text().to_owned())
-    .map_err(|error| match error {
-        ReadError::Refused(reason) | ReadError::Failed(reason) => reason,
-    })
+fn a_file_whose_change_time_keeps_moving_is_reported_after_the_recovery_limit() {
+    let side = Side::new(b"0123456789");
+    side.source.read_at(0, 10).unwrap();
+    for step in 1..=i64::from(MAX_RECOVERIES) {
+        side.drift(b"0123456789", step);
+        side.source.revalidate().unwrap();
+    }
+    side.drift(b"0123456789", i64::from(MAX_RECOVERIES) + 1);
+    assert!(side.source.revalidate().is_err());
+    assert_eq!(side.recaptures(), MAX_RECOVERIES as usize);
 }
 
 #[test]
-fn an_initial_read_keeps_every_other_failure() {
-    let file = File::new(b"same\nleft\n", windows(7, 1, 10, 100, 200));
-    let mut source = file.capture().unwrap();
-    let captured = source.stable_version();
-    file.set(b"same\nleft\n", windows(7, 1, 10, 101, 201));
-    let reads = file.reads();
-    let error = initial_text(&mut source, || file.capture()).unwrap_err();
-    assert!(error.contains("Source changed since capture"), "{error}");
-    assert_eq!(file.reads(), reads);
+fn one_range_read_twice_with_different_bytes_ends_recovery() {
+    // Equal revisions that return different bytes cannot vouch for any content.
+    let side = Side::new(b"0123456789");
+    side.source.read_at(0, 4).unwrap();
+    side.file.set(b"X123456789", windows(7, 1, 10, 100, 200));
+    side.source.read_at(0, 4).unwrap();
+    side.drift(b"X123456789", 1);
+    assert!(side.source.revalidate().is_err());
+    assert_eq!(side.recaptures(), 0);
+}
+
+/// The byte scan of a pair continues across a recovery: it keys on the first capture,
+/// and every block it compared is proven unchanged before the fresh capture is used.
+#[test]
+fn a_byte_scan_continues_across_a_change_time_recovery() {
+    let content = (0..(600 << 10))
+        .map(|index| (index % 251) as u8)
+        .collect::<Vec<_>>();
+    let sides = [Side::new(&content), Side::new(&content)];
+    let sources = [sides[0].source.clone(), sides[1].source.clone()];
+    let mut comparison = BinaryComparison::new(&sources, [true, true], None);
+    let cancel = AtomicBool::new(false);
+    let mut verdict = None;
+    let mut drifted = false;
+    // Other tests may hold the shared I/O gate for a moment: a blocked turn waits.
+    for _ in 0..5000 {
+        match comparison.scan.step(&sources, &cancel, || true).unwrap() {
+            IdentityTurn::Complete(found) => {
+                verdict = Some(found);
+                break;
+            }
+            IdentityTurn::Advanced if !drifted => {
+                sides[1].drift(&content, 1);
+                drifted = true;
+            }
+            IdentityTurn::Blocked => std::thread::sleep(std::time::Duration::from_millis(1)),
+            _ => {}
+        }
+    }
+    assert!(drifted, "the scan took more than one block");
+    assert_eq!(verdict, Some(IdentityVerdict::IdenticalFiles));
+    assert_eq!(sides[1].recaptures(), 1);
+}
+
+/// A real permission change moves only the change time: the read-only attribute and NTFS
+/// ChangeTime on Windows, the mode and ctime on Linux. Captured in-process, as
+/// `Service::new` does, the drifted file is adopted after the bytes read are read again.
+#[test]
+fn a_real_permission_change_is_adopted_through_the_in_process_capture() {
+    let directory = tempfile::tempdir().unwrap();
+    // No extension: endpoint protection on some machines rescans fresh `.txt` files.
+    let path = directory.path().join("left");
+    std::fs::write(&path, "same\nleft\n").unwrap();
+    let recapture: Recapture = {
+        let path = path.clone();
+        Arc::new(move || CapturedFile::capture(&path).map_err(|error| error.to_string()))
+    };
+    let source = ComparedSource::new(recapture().unwrap(), Some(recapture), Arc::default(), false);
+    assert_eq!(source.read_at(0, 10).unwrap(), b"same\nleft\n");
+    let captured = source.current_version();
+    // Leave the clock past the write's timestamp, which may be as coarse as a tick.
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    let writable = std::fs::metadata(&path).unwrap().permissions();
+    let mut read_only = writable.clone();
+    read_only.set_readonly(true);
+    std::fs::set_permissions(&path, read_only).unwrap();
+    let result = source.revalidate_admitted();
+    let current = source.current_version();
+    std::fs::set_permissions(&path, writable).unwrap();
+    assert!(result.is_ok(), "{result:?}");
+    assert!(change_time_only(&captured, &current));
     assert_eq!(source.stable_version(), captured);
-    // A source that still validates failed for its content: no capture is taken.
-    let binary = File::new(b"\x01\n", windows(7, 1, 2, 100, 200));
-    let mut source = binary.capture().unwrap();
-    let error = initial_text(&mut source, || {
-        unreachable!("a valid source is not captured again")
-    })
-    .unwrap_err();
-    // An early control byte refuses the content as text (the pair is compared as bytes).
-    assert!(error.contains("not UTF-8 or UTF-16 text"), "{error}");
 }

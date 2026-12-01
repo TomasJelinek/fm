@@ -1,6 +1,6 @@
 //! Incremental whole-input evidence. Owned and driven only by the comparison worker.
+use crate::revalidation::ComparedSource;
 use crate::{IdentityVerdict, check_cancel};
-use midnight_plugin_host::CapturedFile;
 use midnight_work_budget::{Gate, storage_admission};
 use std::sync::{Arc, atomic::AtomicBool};
 
@@ -55,12 +55,12 @@ pub(crate) struct WholeInput {
 
 impl WholeInput {
     pub fn new(
-        sources: &[CapturedFile; 2],
+        sources: &[ComparedSource; 2],
         decoded_equal: Option<bool>,
         confirmed_ssd: bool,
     ) -> Self {
         Self {
-            revisions: sources.each_ref().map(CapturedFile::revision),
+            revisions: sources.each_ref().map(ComparedSource::revision),
             offset: 0,
             decoded_equal,
             gate: midnight_work_budget::shared_io(),
@@ -72,12 +72,12 @@ impl WholeInput {
     /// processes its bounded input queue between turns and fences publication.
     pub fn step(
         &mut self,
-        sources: &[CapturedFile; 2],
+        sources: &[ComparedSource; 2],
         cancel: &AtomicBool,
         is_current: impl Fn() -> bool,
     ) -> Result<IdentityTurn, String> {
         check_current(cancel, &is_current)?;
-        if self.revisions != sources.each_ref().map(CapturedFile::revision) {
+        if self.revisions != sources.each_ref().map(ComparedSource::revision) {
             return Err("Whole-input verification belongs to a different captured pair.".into());
         }
         let Some(_permit) = self.gate.try_acquire(storage_admission(self.confirmed_ssd)) else {
@@ -86,7 +86,7 @@ impl WholeInput {
         if self.decoded_equal == Some(false) {
             return self.finish(sources, IdentityVerdict::Different, cancel, &is_current);
         }
-        let [left_length, right_length] = sources.each_ref().map(CapturedFile::length);
+        let [left_length, right_length] = sources.each_ref().map(ComparedSource::length);
         if left_length != right_length {
             return self.finish(sources, self.unequal(), cancel, &is_current);
         }
@@ -132,7 +132,7 @@ impl WholeInput {
 
     fn finish(
         &self,
-        sources: &[CapturedFile; 2],
+        sources: &[ComparedSource; 2],
         verdict: IdentityVerdict,
         cancel: &AtomicBool,
         is_current: &impl Fn() -> bool,

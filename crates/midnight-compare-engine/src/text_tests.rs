@@ -1,5 +1,6 @@
 use super::*;
 use crate::{FontChoices, typeface::resolve_family};
+use midnight_plugin_host::CapturedFile;
 use midnight_plugin_host::{ContentSource, Error};
 use std::sync::{
     Mutex,
@@ -349,7 +350,7 @@ fn captured_source_change_is_rejected() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("český.txt");
     std::fs::write(&path, "before").unwrap();
-    let file = CapturedFile::capture(&path).unwrap();
+    let file = ComparedSource::fixed(CapturedFile::capture(&path).unwrap());
     std::fs::write(&path, "after mutation").unwrap();
     assert!(matches!(
         read(&file, false, &AtomicBool::new(false), &mut |_| {}),
@@ -387,13 +388,13 @@ impl ContentSource for Generated {
     }
 }
 
-fn generated(length: u64, byte: u8) -> (Arc<Generated>, CapturedFile) {
+fn generated(length: u64, byte: u8) -> (Arc<Generated>, ComparedSource) {
     let source = Arc::new(Generated {
         length,
         byte,
         reads: AtomicUsize::new(0),
     });
-    let file = CapturedFile::from_source(source.clone()).unwrap();
+    let file = ComparedSource::fixed(CapturedFile::from_source(source.clone()).unwrap());
     (source, file)
 }
 
@@ -482,7 +483,7 @@ fn confirmed_ssd_reads_share_the_io_gate_and_unknown_storage_stays_exclusive() {
     }
     for confirmed_ssd in [true, false] {
         let source = std::sync::Arc::new(Observed(Default::default()));
-        let file = CapturedFile::from_source(source.clone()).unwrap();
+        let file = ComparedSource::fixed(CapturedFile::from_source(source.clone()).unwrap());
         assert_eq!(
             read(&file, confirmed_ssd, &AtomicBool::new(false), &mut |_| {})
                 .unwrap()

@@ -1,10 +1,10 @@
 use crate::{
     Frame, ImageMode, check_cancel,
     image_cache::{LayoutCache, LayoutRequest},
+    revalidation::ComparedSource,
 };
 use midnight_core::ViewerGeometry;
 use midnight_image_viewer_host::{ImageSession, Provider, Source};
-use midnight_plugin_host::CapturedFile;
 use std::{
     io,
     sync::{Arc, atomic::AtomicBool},
@@ -22,23 +22,26 @@ pub(crate) struct Images {
 }
 
 /// A captured comparison file with its positively established storage hint, so the
-/// decoder's source reads use the same shared-I/O admission as other readers.
+/// decoder's source reads use the same shared-I/O admission as other readers. The
+/// session reads and validates while holding that admission, and pins the version: the
+/// source keeps its first capture's version across a change-time recovery, after which
+/// every byte the decoder read is proven unchanged (`revalidation`).
 struct StorageSource {
-    file: CapturedFile,
+    file: ComparedSource,
     confirmed_ssd: bool,
 }
 impl Source for StorageSource {
     fn length(&self) -> u64 {
-        Source::length(&self.file)
+        self.file.length()
     }
     fn version(&self) -> Vec<u8> {
-        Source::version(&self.file)
+        self.file.stable_version()
     }
     fn validate(&self) -> io::Result<()> {
-        Source::validate(&self.file)
+        self.file.revalidate().map_err(io::Error::other)
     }
     fn read_at(&self, offset: u64, length: u32) -> io::Result<Vec<u8>> {
-        Source::read_at(&self.file, offset, length)
+        self.file.read_at(offset, length).map_err(io::Error::other)
     }
     fn confirmed_local_ssd(&self) -> bool {
         self.confirmed_ssd
@@ -48,7 +51,7 @@ impl Source for StorageSource {
 impl Images {
     pub fn open(
         providers: [&Provider; 2],
-        sources: &[CapturedFile; 2],
+        sources: &[ComparedSource; 2],
         confirmed_ssd: [bool; 2],
         cancel: &AtomicBool,
     ) -> Result<Self, String> {

@@ -146,9 +146,10 @@ and LastWriteTime stay the same. Every capture therefore carries an explicit
 
 - `Exact`, the default of `CapturedFile::capture` and `InstalledProvider::capture`:
   every captured field must still match. Comparison, command-icon artwork import,
-  manifest and package captures use it; the comparator's own content check for a
-  moved change time is described in [file comparison](file-comparison.md), and the
-  image viewer's manifest pin's in [plugin manifests and
+  manifest and package captures use it; the comparator adopts a fresh capture whose
+  change time alone moved only after it reads every byte range it already used again
+  and finds the same bytes ([file comparison](file-comparison.md)), and the
+  image viewer's manifest pin's check is in [plugin manifests and
   executables](#plugin-manifests-and-executables).
 - `AcceptChangeTimeOnly`: a revision whose change time alone moved is unchanged.
   Windows still requires the same volume, file ID, length and LastWriteTime; Linux the
