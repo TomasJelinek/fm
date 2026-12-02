@@ -441,7 +441,11 @@ fn find_bar(app: &mut App, context: &mut Context, viewing: &Viewing) -> Result<(
     Ok(())
 }
 
-/// Pick `mode` in the mode picker.
+/// Pick `mode` in the mode picker and wait for its first frame. The window takes the
+/// new mode's properties (Source, Markdown) when the backend accepts the layout, before
+/// that layout's pixels arrive; its position context returns from `mode:` and `layout:`
+/// to a frame's (`text:`, `image:`, `document:`) once a frame of the new layout is shown.
+/// A late frame of the old layout would restore the old mode index.
 fn choose_mode(app: &mut App, viewing: &Viewing, mode: &str) -> Result<(), String> {
     let modes: Vec<String> = viewing
         .window
@@ -456,9 +460,19 @@ fn choose_mode(app: &mut App, viewing: &Viewing, mode: &str) -> Result<(), Strin
     input::click(viewing.slint(), AccessibleRole::Combobox, "Viewer mode")?;
     app.settle();
     input::click(viewing.slint(), AccessibleRole::Button, mode)?;
-    viewing.wait(app, &format!("the {mode} mode"), STEP, |window| {
-        window.get_mode_index() == index as i32 && !window.get_status().starts_with("Opening")
-    })
+    viewing.wait(
+        app,
+        &format!("the {mode} mode's first frame"),
+        STEP,
+        |window| {
+            let context = window.get_position_context();
+            window.get_mode_index() == index as i32
+                && !window.get_status().starts_with("Opening")
+                && ["text:", "image:", "document:"]
+                    .iter()
+                    .any(|frame| context.starts_with(frame))
+        },
+    )
 }
 
 /// The number of text colours on the page.
