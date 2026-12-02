@@ -21,6 +21,8 @@ use std::{
 pub(crate) mod feed;
 #[path = "find_window_geometry.rs"]
 mod geometry;
+#[path = "find_log.rs"]
+mod log;
 #[cfg(test)]
 #[path = "find_window_order_tests.rs"]
 mod order_tests;
@@ -195,6 +197,8 @@ struct WindowRecord {
     history: Vec<String>,
     /// A dialog can open before the first settings read finishes.
     prefill_pending: bool,
+    /// The Find Log window, while open.
+    log: Option<log::LogRecord>,
 }
 type Windows = Rc<RefCell<HashMap<FindSessionId, WindowRecord>>>;
 
@@ -251,6 +255,14 @@ pub(crate) fn install(
                 main.set_active_pane(pane.index() as i32);
                 main.invoke_focus_files();
             }
+            // Go to file: the panel that shows the result comes in front of the Find
+            // window (a working tool, not owned by the main window natively).
+            let revealed = state.borrow().finds.reveal_focus.take();
+            if let Some(pane) = revealed {
+                crate::dialog_native::activate(main.window());
+                main.set_active_pane(pane.index() as i32);
+                main.invoke_focus_files();
+            }
         });
     }
     main.on_close_find_windows(move || {
@@ -288,8 +300,10 @@ fn refresh(
         .copied()
         .collect();
     for id in removed {
-        if let Some(record) = windows.borrow_mut().remove(&id) {
+        if let Some(mut record) = windows.borrow_mut().remove(&id) {
             record.placement.capture(record.window.window());
+            // The log goes with its Find window.
+            drop(record.log.take());
             record.host.close(record.window.window());
             // Refresh can run under a shared Presenter borrow. Commit the captured
             // placement after that caller returns, without polling idle windows.
@@ -433,6 +447,11 @@ fn refresh(
         if let Err(error) = shown {
             windows.borrow_mut().remove(&id);
             failures.record(id, error.to_string());
+            continue;
+        }
+        if let Some(record) = windows.borrow_mut().get_mut(&id) {
+            let find = record.window.clone_strong();
+            log::sync(main, &find, &mut record.log, id, sessions, state, send);
         }
     }
 }
@@ -477,7 +496,7 @@ fn show_session(
     ));
     w.set_sort_column(sort_index(s.sort.column));
     w.set_sort_descending(s.sort.descending);
-    w.set_details(shown_text(&details(s, &p.number_locale)));
+    w.set_log_count(i32::try_from(log::count(s)).unwrap_or(i32::MAX));
     if record.roots != s.roots {
         update_roots(&record.root_rows, &record.roots, &s.roots);
         record.roots = s.roots.clone();
@@ -634,6 +653,10 @@ fn create(
     callback!(on_reveal, |p, send, row| {
         p.reveal_find(id, &row, send);
     });
+    callback!(on_show_log, |p, _send| {
+        p.open_find_log(id);
+    });
+    window.on_mask_note(|text| shown_text(&plain_mask_note(&text)));
     callback!(on_feed_panel, |p, send| {
         p.request_feed_find_results(id, send);
     });
@@ -741,12 +764,12 @@ fn create(
     callback!(on_copy_details, |p, send| {
         if let Some(s) = p.finds.sessions.get(&id) {
             let locale = &p.number_locale;
-            let text = format!(
-                "{}\n\n{}\n{}",
-                progress(s, locale),
-                s.error,
-                details(s, locale)
-            );
+            let mut text = format!("{}\n\n{}", progress(s, locale), counts(s, locale));
+            let messages = log::messages(s);
+            if !messages.is_empty() {
+                text.push_str("\n\nFind Log\n\n");
+                text.push_str(&log::text(&messages));
+            }
             p.copy_viewer_text(text, send);
         }
     });
@@ -770,6 +793,7 @@ fn create(
         revision: None,
         history,
         prefill_pending,
+        log: None,
     })
 }
 
@@ -839,7 +863,7 @@ fn sort_index(column: FindSortColumn) -> i32 {
 
 fn progress(s: &crate::presenter::find::FindSession, locale: &NumberLocale) -> String {
     let status = if !s.error.is_empty() {
-        "Error · click for details"
+        "Error · click for Find Log"
     } else if s.stopping {
         "Stopping…"
     } else if s.running {
@@ -851,9 +875,9 @@ fn progress(s: &crate::presenter::find::FindSession, locale: &NumberLocale) -> S
     } else {
         match s.summary.as_ref().map(|s| s.completion) {
             Some(FindCompletion::Completed) => "Completed",
-            Some(FindCompletion::Incomplete) => "Incomplete · click for details",
+            Some(FindCompletion::Incomplete) => "Incomplete · click for Find Log",
             Some(FindCompletion::Cancelled) => "Cancelled",
-            Some(FindCompletion::Failed) => "Failed · click for details",
+            Some(FindCompletion::Failed) => "Failed · click for Find Log",
             None => "Ready",
         }
     };
@@ -872,7 +896,9 @@ fn progress(s: &crate::presenter::find::FindSession, locale: &NumberLocale) -> S
     text
 }
 
-fn details(s: &crate::presenter::find::FindSession, locale: &NumberLocale) -> String {
+/// What the search went through: counts, skipped entries and limits. Its messages are
+/// in the Find Log.
+fn counts(s: &crate::presenter::find::FindSession, locale: &NumberLocale) -> String {
     let p = &s.progress;
     let count = |value: u64| locale.format_u64(value);
     let mut text = format!(
@@ -901,24 +927,50 @@ fn details(s: &crate::presenter::find::FindSession, locale: &NumberLocale) -> St
             count(p.archive_members)
         ));
     }
-    if let Some(summary) = &s.summary {
-        if !summary.reached_budgets.is_empty() {
-            let limits: Vec<_> = summary
-                .reached_budgets
-                .iter()
-                .copied()
-                .map(budget)
-                .collect();
-            text.push_str(&format!("\nReached limits: {}", limits.join(", ")));
-        }
-        for error in &summary.diagnostics {
-            text.push_str(&format!(
-                "\n\n{}",
-                crate::error_presentation::describe(error)
-            ));
-        }
+    if let Some(summary) = &s.summary
+        && !summary.reached_budgets.is_empty()
+    {
+        let limits: Vec<_> = summary
+            .reached_budgets
+            .iter()
+            .copied()
+            .map(budget)
+            .collect();
+        text.push_str(&format!("\nReached limits: {}", limits.join(", ")));
     }
     text
+}
+
+/// What a Masks query searches when some of its masks are plain text, which Find
+/// searches as `*text*` (`FilterMasks::containing_plain_text`); the field keeps what
+/// was typed. Empty when no mask changes or the query does not parse.
+pub(crate) fn plain_mask_note(expression: &str) -> String {
+    let Ok(typed) = FilterMasks::parse(expression) else {
+        return String::new();
+    };
+    let searched = typed.clone().containing_plain_text();
+    let changed = |typed: &[String], searched: &[String]| -> Vec<String> {
+        typed
+            .iter()
+            .zip(searched)
+            .filter(|(typed, searched)| typed != searched)
+            .map(|(_, searched)| searched.clone())
+            .collect()
+    };
+    let included = changed(&typed.include, &searched.include);
+    let excluded = changed(&typed.exclude, &searched.exclude);
+    let mut parts = Vec::new();
+    if !included.is_empty() {
+        parts.push(format!("searches {}", included.join(", ")));
+    }
+    if !excluded.is_empty() {
+        parts.push(format!("excludes {}", excluded.join(", ")));
+    }
+    if parts.is_empty() {
+        String::new()
+    } else {
+        format!("Asterisks added: {}", parts.join("; "))
+    }
 }
 
 /// User wording for a backend resource budget, never a Rust identifier.

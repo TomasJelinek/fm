@@ -216,7 +216,7 @@ fn duplicate_phases_and_localized_counts_are_visible_and_cancellation_retains_di
     session.stopping = true;
     assert!(progress(session, &locale).starts_with("Stopping…"));
     assert!(
-        details(session, &locale).contains("8 verified groups · 1.200 candidates · 4.096 bytes")
+        counts(session, &locale).contains("8 verified groups · 1.200 candidates · 4.096 bytes")
     );
     // A cancelled run keeps its diagnostics and names the limits in plain words.
     let unreadable = std::env::temp_dir().join("unreadable\nReached limits: forged");
@@ -233,13 +233,15 @@ fn duplicate_phases_and_localized_counts_are_visible_and_cancellation_retains_di
         )],
     });
     assert!(progress(session, &locale).starts_with("Cancelled"));
-    let text = details(session, &locale);
+    let text = counts(session, &locale);
     assert!(
         text.contains("Reached limits: total content read, duplicate candidates"),
         "{text}"
     );
-    assert!(text.contains("Access denied"), "{text}");
     assert_eq!(text.matches("\nReached limits:").count(), 1, "{text}");
+    // The failure itself is in the Find Log.
+    let log = super::log::text(&super::log::messages(session));
+    assert!(log.contains("Access denied"), "{log}");
 }
 
 /// Counts what a model tells its listeners.

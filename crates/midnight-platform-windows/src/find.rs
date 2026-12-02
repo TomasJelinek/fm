@@ -2,6 +2,7 @@
 use crate::{directory_records::Cursor, mutation::native, reparse::Native};
 use midnight_core::*;
 use std::{
+    cell::OnceCell,
     collections::VecDeque,
     ffi::OsString,
     fs::{File, OpenOptions},
@@ -13,11 +14,10 @@ use std::{
         io::AsRawHandle,
     },
     path::{Component, Path, PathBuf, Prefix},
+    sync::Arc,
+    time::SystemTime,
 };
-use windows_sys::{
-    Wdk::Storage::FileSystem::{FILE_DIRECTORY_FILE, FILE_OPEN},
-    Win32::Storage::FileSystem::*,
-};
+use windows_sys::{Wdk::Storage::FileSystem::FILE_OPEN, Win32::Storage::FileSystem::*};
 
 /// Cloud-state attributes change when a placeholder hydrates, dehydrates or is pinned,
 /// without any change to its content. They are excluded from the content revision.
@@ -56,11 +56,15 @@ impl FindService for crate::WindowsFileSystem {
 struct Pending {
     name: OsString,
     native: Native,
+    size: u64,
+    modified: Option<SystemTime>,
 }
 struct Source {
     entry: FindEntry,
     native: Native,
-    file: File,
+    /// Shared with the child files described by their records, which open themselves
+    /// relative to it.
+    file: Arc<File>,
     pending: VecDeque<Pending>,
     cursor: Cursor,
     reader: Option<File>,
@@ -70,7 +74,7 @@ impl Source {
         Self {
             entry,
             native,
-            file,
+            file: Arc::new(file),
             pending: VecDeque::new(),
             cursor: Cursor::default(),
             reader: None,
@@ -86,26 +90,23 @@ impl Source {
                 reason: FindSkipReason::Link,
             });
         }
-        // One no-follow open per child, with listing access only for a directory.
-        let listing = pending.native.directory();
-        let open = |access, options| {
-            native::open_relative(
-                &self.file,
-                &pending.name,
-                access,
-                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                FILE_OPEN,
-                options,
-            )
-            .map_err(|error| FsError::from_io("find child", &path, error))
-        };
-        let directory_access =
-            FILE_READ_ATTRIBUTES | FILE_LIST_DIRECTORY | FILE_TRAVERSE | SYNCHRONIZE;
-        let file = if listing {
-            open(directory_access, 0)?
-        } else {
-            open(FILE_READ_ATTRIBUTES | SYNCHRONIZE, 0)?
-        };
+        // A file is described by its record and opened only if the search needs it
+        // (a match to publish, content to read): most files examined never match.
+        if !pending.native.directory() {
+            return Ok(FindChild::Entry(Box::new(RecordFile::new(
+                self, pending, path,
+            ))));
+        }
+        // One no-follow open per child directory, with listing access.
+        let file = native::open_relative(
+            &self.file,
+            &pending.name,
+            FILE_READ_ATTRIBUTES | FILE_LIST_DIRECTORY | FILE_TRAVERSE | SYNCHRONIZE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            FILE_OPEN,
+            0,
+        )
+        .map_err(|error| FsError::from_io("find child", &path, error))?;
         let (entry, native) = snapshot(&file, &path)?;
         if matches!(entry.kind, EntryKind::DirectoryLink | EntryKind::Symlink) {
             return Ok(FindChild::Skipped {
@@ -119,16 +120,6 @@ impl Source {
                 reason: FindSkipReason::MountBoundary,
             });
         }
-        let file = if entry.kind == EntryKind::Directory && !listing {
-            // Replaced by a directory after enumeration: listing needs another open.
-            let directory = open(directory_access, FILE_DIRECTORY_FILE)?;
-            if !snapshot(&directory, &path)?.0.matches_capture(&entry) {
-                return Err(changed(&path));
-            }
-            directory
-        } else {
-            file
-        };
         Ok(FindChild::Entry(Box::new(Source::new(entry, native, file))))
     }
     fn fill_names(&mut self) -> Result<(), FsError> {
@@ -138,6 +129,8 @@ impl Source {
                 pending.push_back(Pending {
                     name: OsString::from_wide(record.name),
                     native: record.native,
+                    size: record.size,
+                    modified: record.modified(),
                 });
                 Ok(())
             })
@@ -220,6 +213,96 @@ impl FindSource for Source {
         }
     }
 }
+/// A child file described by its directory record: name, size, modification time and
+/// attributes, on its parent's volume (a file is never a mount point). It is opened
+/// relative to its pinned parent, without following a link, the first time the search
+/// needs the object (`pin`, `revalidate`, `read_chunk`); from then on its facts are the
+/// opened object's own. Until then it has no identity or revision.
+struct RecordFile {
+    parent: Arc<File>,
+    name: OsString,
+    entry: FindEntry,
+    opened: OnceCell<Source>,
+}
+impl RecordFile {
+    fn new(parent: &Source, pending: Pending, path: PathBuf) -> Self {
+        Self {
+            parent: parent.file.clone(),
+            name: pending.name,
+            entry: FindEntry {
+                path,
+                kind: EntryKind::File,
+                identity: TransferIdentity {
+                    device: parent.entry.identity.device,
+                    object: [0; 16],
+                },
+                revision: FindRevision([0; 6]),
+                metadata: EntryMetadata {
+                    size: Some(pending.size),
+                    modified: pending.modified,
+                    native_attributes: Some(pending.native.attributes),
+                    ..Default::default()
+                },
+            },
+            opened: OnceCell::new(),
+        }
+    }
+    fn opened(&self, cancel: &Cancellation) -> Result<&Source, FsError> {
+        if let Some(source) = self.opened.get() {
+            return Ok(source);
+        }
+        let path = &self.entry.path;
+        checked(cancel, path)?;
+        let file = native::open_relative(
+            &self.parent,
+            &self.name,
+            FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            FILE_OPEN,
+            0,
+        )
+        .map_err(|error| FsError::from_io("find child", path, error))?;
+        let (entry, native) = snapshot(&file, path)?;
+        // Replaced since the directory was read: by a directory, a link or an object
+        // on another volume.
+        if entry.kind != EntryKind::File || entry.identity.device != self.entry.identity.device {
+            return Err(changed(path));
+        }
+        Ok(self.opened.get_or_init(|| Source::new(entry, native, file)))
+    }
+}
+impl FindSource for RecordFile {
+    fn entry(&self) -> &FindEntry {
+        self.opened
+            .get()
+            .map_or(&self.entry, |source| &source.entry)
+    }
+    fn pin(&mut self, cancel: &Cancellation) -> Result<(), FsError> {
+        self.opened(cancel).map(|_| ())
+    }
+    fn revalidate(&self, cancel: &Cancellation) -> Result<(), FsError> {
+        self.opened(cancel)?.revalidate(cancel)
+    }
+    fn next_child(&mut self, _cancel: &Cancellation) -> Result<Option<FindChild>, FsError> {
+        Err(find_error(
+            &self.entry.path,
+            io::ErrorKind::InvalidInput,
+            "Find source is not a directory.",
+        ))
+    }
+    fn read_chunk(&mut self, buffer: &mut [u8], cancel: &Cancellation) -> Result<usize, FsError> {
+        self.opened(cancel)?;
+        match self.opened.get_mut() {
+            Some(source) => source.read_chunk(buffer, cancel),
+            None => Err(find_error(
+                &self.entry.path,
+                io::ErrorKind::Other,
+                "Find content reader is unavailable.",
+            )),
+        }
+    }
+}
+
 fn open_path(path: &Path, access: u32) -> Result<File, FsError> {
     OpenOptions::new()
         .access_mode(access)

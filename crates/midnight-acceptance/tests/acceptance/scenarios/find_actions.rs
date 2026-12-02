@@ -453,8 +453,8 @@ fn multi_selection(
 /// The results' context menu: Go to file, View, Edit, Open, Copy names, Copy full paths,
 /// Copy row details, Select all and Deselect all, its copies counting the selection; it
 /// opens with Shift+F10, the Menu key and a right click, which first selects an
-/// unselected row alone; Escape closes only the menu; on a folder View and Edit are
-/// disabled; each entry does what it says.
+/// unselected row alone; Escape closes only the menu; on a folder View, Edit and Open
+/// show the folder in the panel, as Go to file does; each entry does what it says.
 fn context_menu(
     app: &mut App,
     context: &mut Context,
@@ -628,7 +628,7 @@ fn context_menu(
             tools::selected_names(&window, LIST)
         ));
     }
-    // On a folder: View and Edit disabled; Go to file goes there.
+    // On a folder: every entry enabled; View shows the folder in the panel.
     let (_, (x, y, width, height)) = find::reveal_row(app, &window, |row| row.name == "zfolder.d")?;
     let opened = tools::context_menu(
         app,
@@ -647,21 +647,21 @@ fn context_menu(
         .filter(|(_, enabled)| !enabled)
         .map(|(label, _)| label.as_str())
         .collect();
-    if disabled != ["View", "Edit"] {
+    if !disabled.is_empty() {
         input::key(w, Key::Escape);
         app.settle();
         return Err(format!(
             "on the folder zfolder.d the menu's states are {states:?}"
         ));
     }
-    tools::choose(app, w, "Go to file")?;
+    tools::choose(app, w, "View")?;
     find::wait_cursor(app, PaneId::Left, &setup.act, "zfolder.d");
     find::close(app, &window);
     Ok(())
 }
 
-/// Copy details in the footer, and Copy on the details page, put the search's progress,
-/// errors and counts on the clipboard.
+/// Copy details in the footer puts the search's progress, counts and Find Log messages
+/// on the clipboard; the Find Log's Copy puts the counts and messages there.
 fn copy_details(app: &mut App) -> Result<(), String> {
     let window = search_act(app)?;
     let w = window.window();
@@ -677,30 +677,27 @@ fn copy_details(app: &mut App) -> Result<(), String> {
     input::click_at(w, LogicalPosition::new(x + width / 2.0, y + height / 2.0));
     let footer_text = tools::wait_copied(app, before, "the footer's Copy details")?;
     let details = find::details(app, &window)?;
-    // The counts line: the page may wrap paths in its later lines for display.
+    // The counts line: the log may wrap paths in its later lines for display.
     let counts = details
         .iter()
         .flat_map(|text| text.lines())
         .find(|line| line.contains(" files · ") && line.contains(" content bytes"))
         .map(str::to_owned)
-        .ok_or_else(|| format!("the details page shows no counts: {details:?}"))?;
+        .ok_or_else(|| format!("the Find Log shows no counts: {details:?}"))?;
     if !footer_text.starts_with(&line) || !footer_text.contains(&counts) {
         return Err(format!(
             "the footer's Copy details copied {footer_text:?}, not the status {line:?} and the counts {counts:?}"
         ));
     }
-    // The details page's Copy.
-    let item = tools::control(w, AccessibleRole::Button, &line)?;
-    input::click_at(w, inspect::center(&item));
-    app.settle();
+    // The Find Log's Copy.
+    let log = find::open_log(app, &window, &line)?;
     let before = tools::clipboard_writes(app);
-    tools::click_last(w, "Copy")?;
-    let page_text = tools::wait_copied(app, before, "the details page's Copy")?;
-    input::click_button(w, "Back")?;
-    app.settle();
-    if page_text != footer_text {
+    tools::click_last(log.window(), "Copy")?;
+    let log_text = tools::wait_copied(app, before, "the Find Log's Copy")?;
+    find::close_log(app, &log);
+    if !log_text.starts_with("Find Log\n") || !log_text.contains(&counts) {
         return Err(format!(
-            "the details page's Copy copied {page_text:?}, the footer's Copy details {footer_text:?}"
+            "the Find Log's Copy copied {log_text:?}, not the counts {counts:?}"
         ));
     }
     find::close(app, &window);

@@ -80,6 +80,7 @@ fn find_exposes_separate_view_edit_and_open_actions() {
     });
     assert_eq!(keys.borrow().len(), 1);
     assert_eq!(keys.borrow()[0].1, "4:11");
+    // A folder's View and Edit show it in the panel, as Go to file does.
     window.set_selected_row(1);
     for label in ["View", "Edit"] {
         modeless::accessible_item(&native, AccessibleRole::Button, label)
@@ -87,8 +88,8 @@ fn find_exposes_separate_view_edit_and_open_actions() {
             .accessible_action(&AccessibilityAction::Default);
     }
     assert_eq!(
-        actions.borrow().len(),
-        3,
-        "folder View/Edit buttons must be disabled"
+        actions.borrow()[3..],
+        [("4:12".to_owned(), 0), ("4:12".to_owned(), 2)],
+        "a folder's View and Edit are enabled"
     );
 }

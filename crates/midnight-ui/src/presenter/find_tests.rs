@@ -160,6 +160,11 @@ fn result_validation_never_executes_and_cannot_retarget_a_new_search() {
         p.panes[1].pending.as_ref().unwrap().wanted_cursor,
         Some(path)
     );
+    assert_eq!(
+        p.finds.reveal_focus.take(),
+        Some(PaneId::Right),
+        "Go to file brings the main window to the front, once"
+    );
     commands.borrow_mut().clear();
     p.start_find(id, FindForm::default(), &|_| true);
     p.apply(Event::Find(Box::new(FindEvent {
@@ -188,6 +193,43 @@ fn result_validation_never_executes_and_cannot_retarget_a_new_search() {
         &send,
     );
     assert!(commands.borrow().is_empty());
+}
+
+#[test]
+fn the_find_log_opens_raises_once_and_focus_shows_its_path_in_the_origin_panel() {
+    let mut p = presenter();
+    let id = p.create_find(PaneId::Right).unwrap();
+    assert!(!p.finds.sessions[&id].log_open);
+    p.open_find_log(id);
+    let s = &p.finds.sessions[&id];
+    assert!(s.log_open);
+    assert!(s.log_raise.take());
+    assert!(!s.log_raise.take(), "an open request raises the log once");
+    let commands = std::cell::RefCell::new(Vec::new());
+    let send = |c| {
+        commands.borrow_mut().push(c);
+        true
+    };
+    assert!(!p.reveal_find_path(id, Path::new("relative folder"), &send));
+    assert!(commands.borrow().is_empty());
+    let folder = p.panes[1].path.join("locked folder");
+    assert!(p.reveal_find_path(id, &folder, &send));
+    assert!(matches!(
+        commands.borrow().last(),
+        Some(Command::Navigate {
+            pane: PaneId::Right,
+            ..
+        })
+    ));
+    assert_eq!(
+        p.panes[1].pending.as_ref().unwrap().wanted_cursor,
+        Some(folder)
+    );
+    assert_eq!(p.active, PaneId::Right);
+    assert_eq!(p.finds.reveal_focus.take(), Some(PaneId::Right));
+    p.close_find_log(id);
+    assert!(!p.finds.sessions[&id].log_open);
+    assert!(p.finds.sessions.contains_key(&id), "the Find window stays");
 }
 
 #[test]

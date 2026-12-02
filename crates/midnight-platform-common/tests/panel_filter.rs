@@ -28,6 +28,26 @@ fn masks_include_exclude_escape_and_extensionless_names() {
 }
 
 #[test]
+fn find_masks_typed_as_plain_text_match_names_containing_them() {
+    let find = CompiledFilter::for_find(&masks("Report;*.rs;notes.txt|draft")).unwrap();
+    for name in ["Q3 report.pdf", "REPORT", "main.rs", "notes.txt"] {
+        assert!(find.matches(OsStr::new(name)), "{name}");
+    }
+    for name in ["rep.txt", "report draft.doc", "my notes.txt", "lib.rsx"] {
+        assert!(!find.matches(OsStr::new(name)), "{name}");
+    }
+    // A panel filter keeps the exact-name meaning of the same masks.
+    let panel = CompiledFilter::new(&masks("report")).unwrap();
+    assert!(panel.matches(OsStr::new("report")));
+    assert!(!panel.matches(OsStr::new("Q3 report.pdf")));
+    // Regex mode is never rewritten.
+    let mut regex = masks("^report$");
+    regex.mode = FilterMode::Regex;
+    let regex = CompiledFilter::for_find(&regex).unwrap();
+    assert!(!regex.matches(OsStr::new("Q3 report.pdf")));
+}
+
+#[test]
 fn regex_and_explicit_case_policy_are_distinct_from_masks() {
     let mut filter = masks("^文[0-9]+\\.txt$");
     filter.mode = FilterMode::Regex;

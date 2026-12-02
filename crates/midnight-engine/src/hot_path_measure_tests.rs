@@ -123,6 +123,8 @@ fn find_by_name_and_content() {
     for (label, masks, content, expected) in [
         ("name *.rs", "*.rs", None, Some(files / EXTENSIONS.len())),
         ("name *.*", "*.*", None, None),
+        ("name without a match", "*absent*", None, Some(0)),
+        ("name 042", "*042*", None, Some(FOLDERS * SUBFOLDERS)),
         ("content needle", "*.*", Some("needle"), Some(files / 100)),
     ] {
         let mut times = Vec::new();

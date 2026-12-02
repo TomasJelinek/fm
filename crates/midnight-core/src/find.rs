@@ -16,7 +16,9 @@ use std::{
 pub const MAX_FIND_ROOTS: usize = 16;
 pub const MAX_FIND_SESSIONS: usize = 4;
 pub const FIND_BATCH_SIZE: usize = 64;
-pub const MAX_FIND_DIAGNOSTICS: usize = 32;
+/// Failures a search keeps with their path and reason (`FindUpdate::Issues`,
+/// `FindSummary::diagnostics`); `FindProgress::errors` counts every failure.
+pub const MAX_FIND_DIAGNOSTICS: usize = 100;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct FindSessionId(pub u64);
@@ -268,8 +270,20 @@ pub enum FindChild {
 
 /// Each source pins one ordinary native file or directory, without following its
 /// final component. Child traversal never follows links or crosses a mount/volume.
+///
+/// A provider may describe a child file by its directory record and open it only when
+/// it is needed: `pin` (also implied by `revalidate` and `read_chunk`) opens it, and
+/// from then on `entry` reports the opened object's own facts. Until then `entry`
+/// carries the record's name, kind, size, times and attributes, but no identity or
+/// revision, so a search matches names without opening every file.
 pub trait FindSource: Send {
     fn entry(&self) -> &FindEntry;
+    /// Opens the object of an entry described by its directory record. Sources opened
+    /// when they were created have nothing to do.
+    fn pin(&mut self, cancel: &Cancellation) -> Result<(), FsError> {
+        let _ = cancel;
+        Ok(())
+    }
     fn revalidate(&self, cancel: &Cancellation) -> Result<(), FsError>;
     fn next_child(&mut self, cancel: &Cancellation) -> Result<Option<FindChild>, FsError>;
     fn read_chunk(&mut self, buffer: &mut [u8], cancel: &Cancellation) -> Result<usize, FsError>;
@@ -344,6 +358,11 @@ pub enum FindUpdate {
     Started,
     Batch(Arc<[Arc<FindResult>]>),
     Progress(FindProgress),
+    /// Failures sampled since the previous `Issues`, in the order they happened: each
+    /// one's path, operation and the system's reason. Published with progress, so the
+    /// Find window lists them while the search runs; at most `MAX_FIND_DIAGNOSTICS` in
+    /// all, which `FindSummary::diagnostics` repeats at the end.
+    Issues(Arc<[FsError]>),
     /// Raw scan location (directory during traversal, file during duplicate
     /// hashing/comparison), sampled no more than four times per second even
     /// while native I/O blocks. Never an operation target.

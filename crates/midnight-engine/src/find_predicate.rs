@@ -18,7 +18,8 @@ impl Predicate {
                     )
                 })
         } else {
-            CompiledFilter::new(&PanelFilter {
+            // Masks typed as plain text find the names that contain them.
+            CompiledFilter::for_find(&PanelFilter {
                 enabled: true,
                 mode: request.name_mode,
                 expression: request.masks.clone(),

@@ -290,14 +290,18 @@ fn search_folders_add_tick_choose_and_remove_through_one_list() {
 }
 
 #[test]
-fn error_and_status_lines_open_details_without_a_details_button() {
+fn error_and_status_lines_open_the_find_log_without_a_details_button() {
     let (window, native) = open();
+    let opened = Rc::new(Cell::new(0));
+    window.on_show_log({
+        let opened = opened.clone();
+        move || opened.set(opened.get() + 1)
+    });
     let error = "Access denied\n\nFolder: C:\\Žluťoučký 日本語";
-    let progress = "Incomplete · click for details · 3 found · 120 examined";
+    let progress = "Incomplete · click for Find Log · 3 found · 120 examined";
     window.set_error(error.into());
     window.set_progress(progress.into());
     window.set_attention(true);
-    window.set_details("100 files · 12 folders\n1 errors".into());
     for (width, height) in [(860, 620), (320, 200)] {
         modeless::draw(&native, width, height, "find-error-lines");
         assert!(
@@ -315,14 +319,17 @@ fn error_and_status_lines_open_details_without_a_details_button() {
             assert_eq!(
                 line.accessible_string_property(AccessibleStringProperty::Description)
                     .as_deref(),
-                Some("Click for more details")
+                Some("Click to open the Find Log")
             );
+            let before = opened.get();
             modeless::click_item(&native, &line, label);
-            assert!(window.get_show_details(), "{label} at {width}x{height}");
-            modeless::draw(&native, width, height, "find-error-details");
-            modeless::click(&native, "Back");
-            assert!(!window.get_show_details());
-            modeless::draw(&native, width, height, "find-error-back");
+            assert_eq!(opened.get(), before + 1, "{label} at {width}x{height}");
+            // The Find Log is a window of its own: the query stays as it is.
+            modeless::draw(&native, width, height, "find-error-log");
+            assert!(
+                modeless::accessible_item(&native, AccessibleRole::Button, "Back").is_none(),
+                "no details page to go back from"
+            );
         }
     }
     window.hide().unwrap();
@@ -799,6 +806,11 @@ fn escape_closes_an_open_overlay_first_and_focus_survives_it() {
 #[test]
 fn a_short_running_search_with_large_text_shows_its_status_under_the_results() {
     let (window, native) = open();
+    let opened = Rc::new(Cell::new(0));
+    window.on_show_log({
+        let opened = opened.clone();
+        move || opened.set(opened.get() + 1)
+    });
     window.invoke_apply_preferences(0, 0, "".into(), 24, 24);
     let progress = "Searching · 3 found · 120 examined";
     window.set_progress(progress.into());
@@ -812,7 +824,7 @@ fn a_short_running_search_with_large_text_shows_its_status_under_the_results() {
         "status line at {top}"
     );
     modeless::click_item(&native, &line, progress);
-    assert!(window.get_show_details());
+    assert_eq!(opened.get(), 1, "the status line opens the Find Log");
     window.hide().unwrap();
 }
 

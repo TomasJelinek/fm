@@ -6,8 +6,7 @@ import { Theme } from "theme.slint";
 // when that row is part of it, otherwise on the row alone. Up/Down choose an action,
 // Enter or Space runs it, Escape closes the menu.
 export component FindResultMenu inherits Rectangle {
-    // The row is a native regular file (View, Edit) / not an archive member (Open).
-    in property <bool> file;
+    // The row is not an archive member (View, Edit, Open; a folder shows in the panel).
     in property <bool> native;
     in property <bool> any-rows;
     // How many results the copy actions act on.
@@ -23,8 +22,7 @@ export component FindResultMenu inherits Rectangle {
     forward-focus: focus;
     init => { focus.focus(); }
     pure function enabled(index: int) -> bool {
-        return index == 1 || index == 2 ? root.file
-            : index == 3 ? root.native
+        return index >= 1 && index <= 3 ? root.native
             : index == 7 ? root.any-rows
             : true;
     }

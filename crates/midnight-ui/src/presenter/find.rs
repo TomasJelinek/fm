@@ -57,6 +57,9 @@ pub(crate) struct FindState {
     pub(crate) feeds: [Option<feed::FeedPane>; 2],
     pub(crate) feed_builds: [Option<super::find_feed_build::PendingFeedBuild>; 2],
     pub(crate) feed_focus: std::cell::Cell<Option<PaneId>>,
+    /// Go to file navigated this panel: the main window comes in front of the Find
+    /// window with that panel focused, once.
+    pub(crate) reveal_focus: std::cell::Cell<Option<PaneId>>,
     /// A viewer requested from search results in a panel, opened by the application.
     feed_viewer: Option<ViewerLaunch>,
     /// Identifies each delete captured from search results.
@@ -85,7 +88,14 @@ pub(crate) struct FindSession {
     pub duplicates: bool,
     pub progress: FindProgress,
     pub summary: Option<FindSummary>,
+    /// The failures the running search has reported (`FindUpdate::Issues`), at most
+    /// `MAX_FIND_DIAGNOSTICS`; once it finishes, its summary's diagnostics replace them.
+    pub issues: Vec<FsError>,
     pub error: String,
+    /// The Find Log window of this Find window is open.
+    pub(crate) log_open: bool,
+    /// The Find Log was asked for while open: it comes to the front, once.
+    pub(crate) log_raise: std::cell::Cell<bool>,
     /// The selected results, the cursor and the anchor, by result identity (slot = ID
     /// minus one). A new search clears it; streamed results and sorting keep it.
     pub selection: crate::list_selection::ListSelection,
@@ -99,6 +109,16 @@ pub(crate) struct FindSession {
     picker: Option<DesktopRequestId>,
     file_cancel: Cancellation,
     viewer: Option<ViewerLaunch>,
+}
+
+impl FindSession {
+    /// The failures to show: the finished search's diagnostics, else those reported
+    /// while it runs.
+    pub(crate) fn failures(&self) -> &[FsError] {
+        self.summary
+            .as_ref()
+            .map_or(&self.issues[..], |summary| &summary.diagnostics[..])
+    }
 }
 
 impl FindState {
@@ -130,6 +150,58 @@ impl FindState {
 }
 
 impl Presenter {
+    /// Open the Find Log of a Find window, or bring the open one to the front.
+    pub(crate) fn open_find_log(&mut self, id: FindSessionId) {
+        if let Some(s) = self.finds.session_mut(&id) {
+            s.log_open = true;
+            s.log_raise.set(true);
+        }
+    }
+
+    /// The Find Log closed; the search and its Find window go on.
+    pub(crate) fn close_find_log(&mut self, id: FindSessionId) {
+        if let Some(s) = self.finds.session_mut(&id) {
+            s.log_open = false;
+        }
+    }
+
+    /// Focus in the Find Log: the file or folder a message names, shown in the panel
+    /// that opened the Find (its folder opens with the cursor on it; a volume root
+    /// opens itself), and the main window comes to the front. Read-only navigation.
+    pub(crate) fn reveal_find_path(
+        &mut self,
+        id: FindSessionId,
+        path: &Path,
+        send: &dyn Fn(Command) -> bool,
+    ) -> bool {
+        let Some(s) = self.finds.sessions.get(&id) else {
+            return false;
+        };
+        if !path.is_absolute() {
+            return false;
+        }
+        let pane = s.origin;
+        let (folder, cursor) = match path.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => {
+                (parent.to_owned(), Some(path.to_owned()))
+            }
+            _ => (path.to_owned(), None),
+        };
+        if self.navigate(pane, folder, None, send) {
+            self.active = pane;
+            self.finds.reveal_focus.set(Some(pane));
+            if let Some(pending) = &mut self.panes[pane.index()].pending {
+                pending.wanted_cursor = cursor;
+            }
+            true
+        } else {
+            if let Some(s) = self.finds.session_mut(&id) {
+                s.error = "Panel navigation queue is busy. Try Focus again.".into();
+            }
+            false
+        }
+    }
+
     pub(crate) fn retire_find_order(&self, order: Arc<FindOrder>) {
         self.finds.retired_orders.borrow_mut().push(order);
     }
@@ -168,7 +240,10 @@ impl Presenter {
                 duplicates: false,
                 progress: FindProgress::default(),
                 summary: None,
+                issues: Vec::new(),
                 error: String::new(),
+                log_open: false,
+                log_raise: std::cell::Cell::new(false),
                 selection: Default::default(),
                 selection_revision: 0,
                 selection_bytes: 0,
@@ -242,6 +317,7 @@ impl Presenter {
         self.retired.push(Box::new(s.order.take()));
         self.retired.push(Box::new(mem::take(&mut s.results)));
         self.retired.push(Box::new(s.summary.take()));
+        self.retired.push(Box::new(mem::take(&mut s.issues)));
         self.remember_find_mask(&mask, send);
         true
     }
@@ -397,6 +473,7 @@ impl Presenter {
         // Navigation is read-only. This event is never used to execute, edit or delete a path.
         if self.navigate(pane, parent, None, send) {
             self.active = pane;
+            self.finds.reveal_focus.set(Some(pane));
             if let Some(pending) = &mut self.panes[pane.index()].pending {
                 pending.wanted_cursor = Some(entry.path.clone());
             }
@@ -423,6 +500,7 @@ impl Presenter {
             send,
         ) {
             self.active = pane;
+            self.finds.reveal_focus.set(Some(pane));
             let navigation = NavigationId(self.panes[pane.index()].generation);
             self.retired
                 .push(Box::new(self.finds.archive_cursor.replace((
@@ -497,6 +575,11 @@ impl Presenter {
                 self.retired.push(Box::new(batch));
             }
             FindUpdate::Progress(progress) => s.progress = progress,
+            FindUpdate::Issues(issues) => {
+                let room = MAX_FIND_DIAGNOSTICS.saturating_sub(s.issues.len());
+                s.issues.extend(issues.iter().take(room).cloned());
+                self.retired.push(Box::new(issues));
+            }
             FindUpdate::CurrentDirectory(path) => {
                 if s.running && !s.stopping {
                     self.retired
@@ -521,6 +604,7 @@ impl Presenter {
                 s.running = false;
                 s.stopping = false;
                 s.progress = summary.progress.clone();
+                self.retired.push(Box::new(mem::take(&mut s.issues)));
                 self.retired.push(Box::new(s.current_directory.take()));
                 self.retired.push(Box::new(s.summary.replace(summary)));
             }

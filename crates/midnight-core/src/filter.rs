@@ -152,6 +152,18 @@ impl FilterMasks {
         }
         Ok(Self { include, exclude })
     }
+
+    /// Find's rule for a mask typed as plain text: a mask without `*`, `?` and `.`
+    /// takes every name that contains it, as if written `*text*` (`report` finds
+    /// `Q3 report.pdf`). Included and excluded masks alike; other masks are unchanged.
+    pub fn containing_plain_text(mut self) -> Self {
+        for mask in self.include.iter_mut().chain(self.exclude.iter_mut()) {
+            if !mask.contains(['*', '?', '.']) {
+                *mask = format!("*{mask}*");
+            }
+        }
+        self
+    }
 }
 
 /// Keep the finished mask without its surrounding spaces, if anything is left.
@@ -195,6 +207,25 @@ mod tests {
         }
         let most = vec!["*.x"; MAX_FILTER_MASKS].join(";");
         assert_eq!(FilterMasks::parse(&most).unwrap().include.len(), 64);
+    }
+
+    #[test]
+    fn plain_text_masks_contain_their_text_and_wildcard_or_dotted_masks_stay() {
+        let parsed = FilterMasks::parse("report; *.rs ;a?c;notes.txt;semi;;colon|backup;~*")
+            .unwrap()
+            .containing_plain_text();
+        assert_eq!(
+            parsed,
+            masks(
+                &["*report*", "*.rs", "a?c", "notes.txt", "*semi;colon*"],
+                &["*backup*", "~*"]
+            )
+            .unwrap()
+        );
+        assert_eq!(
+            FilterMasks::parse("").unwrap().containing_plain_text(),
+            FilterMasks::default()
+        );
     }
 
     #[test]

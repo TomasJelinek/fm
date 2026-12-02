@@ -49,6 +49,15 @@ impl CompiledFilter {
             .map_err(String::from)
     }
 
+    /// Find's name matcher: `new`, except that in Masks mode a mask typed as plain text
+    /// (no `*`, `?` or `.`) takes every name containing it
+    /// (`FilterMasks::containing_plain_text`).
+    pub fn for_find(filter: &PanelFilter) -> Result<Self, String> {
+        FilterPlan::parse(filter, true)?
+            .compile(REGEX_BYTES)
+            .map_err(String::from)
+    }
+
     /// Whether Select or Deselect by mask, or Find by name, takes `name`. A name that is
     /// not valid Unicode is matched as its lossy text (each invalid byte sequence becomes
     /// U+FFFD), so `*.txt` takes `report\u{FFFD}.txt` and other masks do not take it, where
@@ -102,6 +111,11 @@ pub(crate) struct FilterPlan {
 
 impl FilterPlan {
     pub(crate) fn new(filter: &PanelFilter) -> Result<Self, String> {
+        Self::parse(filter, false)
+    }
+
+    /// `plain_text_contains`: Find's rule for masks without wildcards or a dot.
+    fn parse(filter: &PanelFilter, plain_text_contains: bool) -> Result<Self, String> {
         filter.validate_bounds().map_err(str::to_owned)?;
         if filter.mode == FilterMode::Expression {
             return Err("Metadata expressions require entry metadata; filename filters support Masks or Regex.".into());
@@ -116,7 +130,7 @@ impl FilterPlan {
         }
         let (include, exclude) = match filter.mode {
             FilterMode::Regex => (filter.expression.clone(), None),
-            FilterMode::Masks => masks(&filter.expression)?,
+            FilterMode::Masks => masks(&filter.expression, plain_text_contains)?,
             FilterMode::Expression => {
                 return Err("Metadata expressions require entry metadata.".into());
             }
@@ -215,9 +229,13 @@ impl CompiledPanelFilter {
 
 /// The include and exclude regexes of a Masks expression. The grammar is
 /// `FilterMasks`, which the Select by mask dialog checks too; without include
-/// masks every name is included.
-fn masks(expression: &str) -> Result<(String, Option<String>), String> {
-    let masks = FilterMasks::parse(expression).map_err(|error| error.message().to_owned())?;
+/// masks every name is included. `plain_text_contains` applies Find's rule
+/// (`FilterMasks::containing_plain_text`).
+fn masks(expression: &str, plain_text_contains: bool) -> Result<(String, Option<String>), String> {
+    let mut masks = FilterMasks::parse(expression).map_err(|error| error.message().to_owned())?;
+    if plain_text_contains {
+        masks = masks.containing_plain_text();
+    }
     let group = |list: &[String]| {
         let mut alternatives: Vec<String> =
             list.iter().map(String::as_str).map(mask_regex).collect();

@@ -28,7 +28,10 @@ pub const SIZE: (u32, u32) = (1300, 900);
 pub const MODES: [&str; 3] = ["Masks", "Regex", "Expression"];
 pub const UNITS: [&str; 3] = ["Minutes", "Hours", "Days"];
 /// The details page and error lines open on click; both say so.
-pub const MORE: &str = "Click for more details";
+pub const MORE: &str = "Click to open the Find Log";
+/// The Find Log's title and the size the scenarios give it.
+pub const LOG: &str = "Find Log · Midnight Explorer";
+pub const LOG_SIZE: (u32, u32) = (780, 440);
 const STATUSES: [&str; 10] = [
     "Ready ·",
     "Searching",
@@ -475,21 +478,63 @@ pub fn open_find(app: &mut App) -> Result<Tool, String> {
     open_on(app, PaneId::Left)
 }
 
-/// The texts of the details page the status line opens; Back returns to the query.
+/// The texts of the Find Log the status line opens (its messages, each one's details,
+/// the counts); the log closes again.
 pub fn details(app: &mut App, window: &Tool) -> Result<Vec<String>, String> {
     let line = status(window);
-    let item = tools::control(window.window(), AccessibleRole::Button, &line)?;
-    input::click_at(window.window(), inspect::center(&item));
-    app.settle();
-    if !tools::has(window.window(), AccessibleRole::Button, "Back") {
-        return Err(format!(
-            "clicking the status line {line:?} opened no details"
-        ));
-    }
-    let texts = inspect::visible_texts(window.window());
-    input::click_button(window.window(), "Back")?;
-    app.settle();
+    let log = open_log(app, window, &line)?;
+    let texts = log_texts(app, &log);
+    close_log(app, &log);
     Ok(texts)
+}
+
+/// Click the Find window's status or error line labelled `label` and wait for the Find
+/// Log, sized for the scenario.
+pub fn open_log(app: &mut App, window: &Tool, label: &str) -> Result<Tool, String> {
+    let item = tools::control(window.window(), AccessibleRole::Button, label)?;
+    input::click_at(window.window(), inspect::center(&item));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let log = loop {
+        app.settle();
+        if let Some(log) = tools::tool_titled(app, LOG) {
+            break log;
+        }
+        if Instant::now() >= deadline {
+            return Err(format!(
+                "clicking {label:?} opened no Find Log; tool windows {:?}",
+                tools::tool_titles(app)
+            ));
+        }
+        app.idle(Duration::from_millis(10));
+    };
+    app::layout_tool(&log, LOG_SIZE.0, LOG_SIZE.1);
+    app.settle();
+    Ok(log)
+}
+
+/// Every text the Find Log shows, with the details of each message in turn (Down moves
+/// to the next one).
+pub fn log_texts(app: &mut App, log: &Tool) -> Vec<String> {
+    let w = log.window();
+    let mut texts = inspect::visible_texts(w);
+    let count = inspect::find(w, AccessibleRole::List, "Messages")
+        .and_then(|item| tools::item_count(&item))
+        .unwrap_or(0);
+    for _ in 1..count.min(200) {
+        input::key(w, Key::DownArrow);
+        app.settle();
+        for text in inspect::visible_texts(w) {
+            if !texts.contains(&text) {
+                texts.push(text);
+            }
+        }
+    }
+    texts
+}
+
+/// Close the Find Log with Escape.
+pub fn close_log(app: &mut App, log: &Tool) {
+    tools::close_tool(app, log, "the Find Log");
 }
 
 /// Whether one of `texts` contains `needle`.

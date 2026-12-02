@@ -364,7 +364,9 @@ How to read it:
   (literal, or a regular expression within each line), files modified within a period
   and identical files, in several search folders and inside archives through the
   installed archive plugins. A search keeps at most 100,000 results. Results sort by
-  column and offer Go to file, View, Edit, Open and Feed to panel.
+  column and offer Go to file, View, Edit, Open and Feed to panel. A mask typed as
+  plain text finds the names that contain it. The Find Log window lists what failed
+  and the limits reached while the search runs, with Focus and Copy.
 - **Open:** Find cannot start in a panel that shows an archive, and an archive inside
   an archive is matched by name but not searched (FIND-01).
 - **Documents:** [Find contract](developer/find.md).

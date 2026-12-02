@@ -4,8 +4,8 @@
 //! shares its host coordinates. Recheck this contract when upgrading Slint or
 //! adding a backend with native popup windows. This observer never consumes input.
 use crate::{
-    ChecksumWindow, CommandOutputWindow, DecisionWindow, FindWindow, HelpWindow, JobProgressWindow,
-    JobsWindow, MainWindow, TooltipPlacement,
+    ChecksumWindow, CommandOutputWindow, DecisionWindow, FindLogWindow, FindWindow, HelpWindow,
+    JobProgressWindow, JobsWindow, MainWindow, TooltipPlacement,
 };
 #[cfg(test)]
 use i_slint_core::items::TooltipArea;
@@ -31,6 +31,7 @@ thread_local! { static REGISTRY: RefCell<Registry> = RefCell::default(); }
 enum Target {
     Main(slint::Weak<MainWindow>),
     Find(slint::Weak<FindWindow>),
+    FindLog(slint::Weak<FindLogWindow>),
     Checksum(slint::Weak<ChecksumWindow>),
     Help(slint::Weak<HelpWindow>),
     Jobs(slint::Weak<JobsWindow>),
@@ -41,6 +42,7 @@ enum Target {
 enum Host {
     Main(MainWindow),
     Find(FindWindow),
+    FindLog(FindLogWindow),
     Checksum(ChecksumWindow),
     Help(HelpWindow),
     Jobs(JobsWindow),
@@ -53,6 +55,7 @@ impl Target {
         match self {
             Self::Main(window) => window.upgrade().map(Host::Main),
             Self::Find(window) => window.upgrade().map(Host::Find),
+            Self::FindLog(window) => window.upgrade().map(Host::FindLog),
             Self::Checksum(window) => window.upgrade().map(Host::Checksum),
             Self::Help(window) => window.upgrade().map(Host::Help),
             Self::Jobs(window) => window.upgrade().map(Host::Jobs),
@@ -67,6 +70,7 @@ impl Host {
         match self {
             Self::Main(window) => window.window(),
             Self::Find(window) => window.window(),
+            Self::FindLog(window) => window.window(),
             Self::Checksum(window) => window.window(),
             Self::Help(window) => window.window(),
             Self::Jobs(window) => window.window(),
@@ -79,6 +83,7 @@ impl Host {
         match self {
             Self::Main(window) => window.global::<TooltipPlacement>(),
             Self::Find(window) => window.global::<TooltipPlacement>(),
+            Self::FindLog(window) => window.global::<TooltipPlacement>(),
             Self::Checksum(window) => window.global::<TooltipPlacement>(),
             Self::Help(window) => window.global::<TooltipPlacement>(),
             Self::Jobs(window) => window.global::<TooltipPlacement>(),
@@ -97,6 +102,9 @@ pub(crate) fn install(window: &MainWindow) -> Result<(), PlatformError> {
 }
 pub(crate) fn install_find(window: &FindWindow) -> Result<(), PlatformError> {
     register(Target::Find(window.as_weak()))
+}
+pub(crate) fn install_find_log(window: &FindLogWindow) -> Result<(), PlatformError> {
+    register(Target::FindLog(window.as_weak()))
 }
 pub(crate) fn install_checksum(window: &ChecksumWindow) -> Result<(), PlatformError> {
     register(Target::Checksum(window.as_weak()))

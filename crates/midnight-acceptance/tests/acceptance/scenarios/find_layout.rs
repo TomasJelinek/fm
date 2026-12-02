@@ -152,9 +152,9 @@ pub fn layout(context: &mut Context) -> Result<(), String> {
 /// More… when the footer is too narrow.
 const QUERY_ACTIONS: [&str; 6] = ["Find", "Go to file", "View", "Edit", "Open", "Copy details"];
 const QUERY_DROPS: [&str; 5] = ["Copy details", "Open", "Edit", "View", "Go to file"];
-/// The details page's.
-const DETAILS_ACTIONS: [&str; 3] = ["Find", "Copy", "Back"];
-const DETAILS_DROPS: [&str; 2] = ["Copy", "Find"];
+/// The Find Log's.
+const LOG_ACTIONS: [&str; 2] = ["Focus", "Copy"];
+const LOG_DROPS: [&str; 1] = ["Copy"];
 
 /// The fitted footer at `size`: the buttons and the actions in More… make up the page's
 /// whole set once each; the moved ones are the first of `drops`; every button (More…
@@ -405,26 +405,21 @@ fn footer_more(
             ));
         }
     }
-    // The details page keeps Back; Find and Copy move into More….
+    // The Find Log keeps Focus; Copy moves into More….
     app::layout_tool(window, find::SIZE.0, find::SIZE.1);
     app.settle();
     let line = find::status(window);
-    match tools::control(w, AccessibleRole::Button, &line) {
-        Ok(item) => {
-            input::click_at(w, inspect::center(&item));
-            app.settle();
-            let details = (&DETAILS_ACTIONS[..], &DETAILS_DROPS[..]);
-            match footer_fit(app, context, window, (320, 200), details, "details-320x200") {
-                Ok(footer) if !footer.labels().contains(&"Back".to_owned()) => problems.push(
-                    format!("the details page at 320×200 shows {:?}", footer.labels()),
+    match find::open_log(app, window, &line) {
+        Ok(log) => {
+            let actions = (&LOG_ACTIONS[..], &LOG_DROPS[..]);
+            match footer_fit(app, context, &log, (320, 200), actions, "log-320x200") {
+                Ok(footer) if !footer.labels().contains(&"Focus".to_owned()) => problems.push(
+                    format!("the Find Log at 320×200 shows {:?}", footer.labels()),
                 ),
                 Ok(_) => {}
                 Err(error) => problems.push(error),
             }
-            app::layout_tool(window, find::SIZE.0, find::SIZE.1);
-            app.settle();
-            input::click_button(w, "Back")?;
-            app.settle();
+            find::close_log(app, &log);
         }
         Err(error) => problems.push(format!("the status line: {error}")),
     }
@@ -435,10 +430,9 @@ fn footer_more(
     }
 }
 
-/// 32 px text at 320×200: the query page shows Find and More…, the details page Back and
-/// More…, each whole and 8 px apart (on Linux Back used to be cut there).
+/// 32 px text at 320×200: the query page shows Find and More…, the Find Log Focus and
+/// More…, each whole and 8 px apart (on Linux a button used to be cut there).
 fn footer_large_text(app: &mut App, context: &mut Context, window: &Tool) -> Result<(), String> {
-    let w = window.window();
     let text = find::run(app, window)?;
     if !text.starts_with("Completed") {
         return Err(format!("*.* ended {text:?}"));
@@ -462,28 +456,23 @@ fn footer_large_text(app: &mut App, context: &mut Context, window: &Tool) -> Res
     app::layout_tool(window, find::SIZE.0, find::SIZE.1);
     app.settle();
     let line = find::status(window);
-    let item = tools::control(w, AccessibleRole::Button, &line)?;
-    input::click_at(w, inspect::center(&item));
-    app.settle();
+    let log = find::open_log(app, window, &line)?;
     match footer_fit(
         app,
         context,
-        window,
+        &log,
         (320, 200),
-        (&DETAILS_ACTIONS[..], &DETAILS_DROPS[..]),
-        "large-text-details-320x200",
+        (&LOG_ACTIONS[..], &LOG_DROPS[..]),
+        "large-text-log-320x200",
     ) {
-        Ok(footer) if footer.labels() != ["Back"] => problems.push(format!(
-            "with 32 px text the details page at 320×200 shows {:?}",
+        Ok(footer) if footer.labels() != ["Focus"] => problems.push(format!(
+            "with 32 px text the Find Log at 320×200 shows {:?}",
             footer.labels()
         )),
         Ok(_) => {}
         Err(error) => problems.push(error),
     }
-    app::layout_tool(window, find::SIZE.0, find::SIZE.1);
-    app.settle();
-    input::click_button(w, "Back")?;
-    app.settle();
+    find::close_log(app, &log);
     if problems.is_empty() {
         Ok(())
     } else {

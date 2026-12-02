@@ -52,6 +52,11 @@ pub(super) fn search(
         work.budget(FindBudget::Depth);
         return true;
     }
+    // The archive's identity and revision are the opened file's own.
+    if let Err(error) = container.pin(work.cancel) {
+        work.error(error);
+        return !work.stopped();
+    }
     let archive = container.entry().clone();
     let opened = match archives.open(&archive, work.cancel) {
         None => return true,

@@ -79,6 +79,14 @@ impl PreparedContent {
     ) -> ContentMatch {
         self.matcher.reset();
         self.decoder.reset();
+        // The opened file's own size bounds the read, not a directory record's.
+        if let Err(error) = source.pin(cancel) {
+            return if cancel.is_cancelled() {
+                ContentMatch::Cancelled
+            } else {
+                ContentMatch::Failed(error)
+            };
+        }
         let path = source.entry().path.clone();
         let expected = source.entry().metadata.size;
         if expected.is_some_and(|size| size > limits.max_content_bytes_per_file as u64) {

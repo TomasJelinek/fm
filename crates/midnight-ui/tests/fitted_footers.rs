@@ -1,5 +1,5 @@
 //! Fitted dialog footers (`DialogFooter`'s `footer-actions`, laid out by `FooterActions`)
-//! in the windows that use them, Find and Checksums. At any width, font and density every
+//! in the windows that use them, Find, the Find Log and Checksums. At any width, font and density every
 //! offered action is a whole button inside the footer (and, from the windows' minimum
 //! width on, inside the window), 8 px from the next, or in More…, never both. The steps
 //! that narrow the row are taken in order, each only where the row does not fit without
@@ -14,7 +14,7 @@ use i_slint_core::{
     items::AccessibleRole,
 };
 use midnight_core::PreferenceTheme;
-use midnight_ui::{ChecksumWindow, FindRow, FindWindow};
+use midnight_ui::{ChecksumWindow, FindLogRow, FindLogWindow, FindRow, FindWindow};
 use slint::{
     ComponentHandle, ModelRc, VecModel,
     platform::{Key, WindowAdapter, WindowEvent, software_renderer::MinimalSoftwareWindow},
@@ -300,39 +300,46 @@ fn find_footers_fit_every_width_font_and_density_in_order() {
     window.show().unwrap();
     let native = windows.borrow()[0].clone();
     let query = |_: u32| vec!["Go to file", "View", "Edit", "Open", "Copy details"];
-    let details = |_: u32| vec!["Find", "Copy"];
-    let offers = [
-        (
-            false,
-            Offer {
-                name: "query",
-                rank0: &["Find"],
-                others: &query,
-            },
-        ),
-        (
-            true,
-            Offer {
-                name: "details",
-                rank0: &["Back"],
-                others: &details,
-            },
-        ),
-    ];
+    let find = Offer {
+        name: "query",
+        rank0: &["Find"],
+        others: &query,
+    };
+    // The Find Log's own window: Focus, then Copy; Close dismisses it.
+    let log = FindLogWindow::new().unwrap();
+    log.set_rows(ModelRc::new(VecModel::from(vec![FindLogRow {
+        kind: 0,
+        text: "Error reading directory: Access is denied.".into(),
+        path: "C:\\locked".into(),
+        details: "Access is denied.".into(),
+    }])));
+    log.set_current(0);
+    log.show().unwrap();
+    let log_native = windows.borrow()[1].clone();
+    let copy = |_: u32| vec!["Copy"];
+    let messages = Offer {
+        name: "log",
+        rank0: &["Focus"],
+        others: &copy,
+    };
     let mut seen = [false; 5];
     for (density, theme) in [(0, PreferenceTheme::Blue), (1, PreferenceTheme::Dark)] {
         for font in FONTS {
             window.invoke_apply_preferences(theme.index(), density, "".into(), font, font);
-            for (page, offer) in &offers {
-                window.set_show_details(*page);
-                let label = format!("Find density {density} font {font}");
-                let steps = sweep(&native, offer, &label, glyph(density), height(font));
+            log.invoke_apply_preferences(theme.index(), density, "".into(), font, font);
+            for (native, offer, name) in [
+                (&native, &find, "Find"),
+                (&log_native, &messages, "Find Log"),
+            ] {
+                let label = format!("{name} density {density} font {font}");
+                let steps = sweep(native, offer, &label, glyph(density), height(font));
                 for (step, reached) in steps.iter().enumerate() {
                     seen[step] |= reached;
                 }
             }
         }
     }
+    log.hide().unwrap();
     assert_eq!(
         [seen[0], seen[2], seen[3], seen[4]],
         [true; 4],

@@ -1478,7 +1478,17 @@ current keys. Terms such as [panel](glossary.md#panel), [tab](glossary.md#tab) a
   their full paths, names or row details, the status line counts them and their
   size, and Feed to panel brings them marked into the panel. A search keeps at most
   100,000 results. The filename field remembers the last 30 masks (Down lists them),
-  and Find remembers its window size and position (Wayland places windows itself). See
+  and Find remembers its window size and position (Wayland places windows itself).
+  In Masks mode a mask without `*`, `?` or a dot finds the names that contain it
+  (`report` finds `Q3 report.pdf`); the field keeps what you typed, and a note beside
+  Match name case says which asterisks were added. Go to file brings the main window
+  to the front with the result under the cursor, and View, Edit and Open on a folder
+  show it in the panel. What failed during a search (a folder that could not be read,
+  a file that could not be opened) and the limits it reached are in the **Find Log**, a
+  window of its own: the "!" beside Found: N, shown from the first message on while the
+  search runs, or a click on the status line opens it. It lists each message's type,
+  text and file or folder, shows the chosen one's full details, **Focus** shows its
+  file or folder in the panel and **Copy** copies them all. See
   [Find](developer/find.md).
 - Ctrl+F12 opens a saved per-panel file filter. Choose wildcard masks, a Rust
   regular expression, or the supported metadata expression language, with explicit

@@ -448,9 +448,7 @@ fn read_full(
 
 fn phase(work: &mut Work<'_>, phase: FindPhase) {
     work.progress.phase = phase;
-    if !(work.emit)(FindUpdate::Progress(work.progress.clone())) {
-        work.cancelled = true;
-    }
+    work.report_progress();
 }
 
 fn set_location(location: &CurrentDirectory, path: &Path, work: &mut Work<'_>) -> bool {

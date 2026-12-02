@@ -1,0 +1,228 @@
+import { ListView } from "vlist-view.slint";
+import { VScrollView } from "scroll-view.slint";
+import { HintedActionButton } from "hinted-inputs.slint";
+import { Tip } from "controls.slint";
+import { ErrorGlyph } from "error-notice.slint";
+import { Theme } from "theme.slint";
+import { ToolWindow } from "tool-window.slint";
+import { DialogFooter } from "dialog-footer.slint";
+import { FallbackIcons } from "action-icons.slint";
+
+// One message of a search: an error (kind 0) or a limit the search stopped at (kind 1).
+// `text` says what failed and why, `path` where (empty: no file or folder), `details`
+// everything known about it: the full system message, the path and the operation.
+export struct FindLogRow { kind: int, text: string, path: string, details: string }
+
+// The Find Log: the messages of one Find window's search, as they arrive. Its own
+// window, which closes on its own (Close, Escape, the title bar) and leaves the search
+// and the Find window as they are. Focus shows a message's file or folder in the panel
+// that opened the Find.
+export component FindLogWindow inherits ToolWindow {
+    title: "Find Log · Midnight Explorer";
+    preferred-width: max(780px, Theme.font-size * 54);
+    preferred-height: max(440px, Theme.font-size * 30);
+    in property <[FindLogRow]> rows;
+    // What the search went through: counts, skipped entries and limits, a line each.
+    in property <string> summary;
+    // The search is still running: more messages may come.
+    in property <bool> running;
+    in-out property <int> current: -1;
+    callback focus-row(int);
+    callback copy-all();
+    callback close-session();
+    request-close => { root.close-session(); }
+    public function apply-preferences(scheme: int, density: int, family: string, desktop: int, touch: int) {
+        root.apply-tool-theme(scheme, density, family, desktop, touch);
+    }
+    public function begin() {
+        if root.current < 0 && root.rows.length > 0 { root.current = 0; }
+        list-keys.focus();
+    }
+    private property <bool> has-current: root.current >= 0 && root.current < root.rows.length;
+    private property <bool> can-focus: root.has-current && root.rows[root.current].path != "";
+    private property <length> line-height: Theme.row-height;
+    private property <length> type-width: max(96px, Theme.font-size * 6.5);
+    // Text and File or Directory share the rest of a row, the text a little more.
+    private property <length> text-width: max(80px, (list.visible-width - root.type-width - 24px) * 0.5);
+    // A short window keeps the list and the footer: no heading, details or counts (Copy
+    // still has them all).
+    private property <bool> compact: root.height < max(320px, Theme.font-size * 22);
+    function choose(row: int) {
+        if root.rows.length == 0 { return; }
+        root.current = max(0, min(root.rows.length - 1, row));
+        let top = root.current * root.line-height;
+        if top < -list.viewport-y { list.viewport-y = -top; }
+        else if top + root.line-height > -list.viewport-y + list.visible-height {
+            list.viewport-y = min(0px, list.visible-height - top - root.line-height);
+        }
+    }
+    function focus-current() {
+        if root.can-focus { root.focus-row(root.current); }
+    }
+    VerticalLayout {
+        padding: root.compact ? 6px : 12px;
+        spacing: root.compact ? 4px : 8px;
+        if !root.compact : HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: "Messages generated during searching:";
+                color: Theme.strong-text; font-size: Theme.font-size;
+                horizontal-stretch: 1; overflow: elide; vertical-alignment: center;
+            }
+            if root.running : Text {
+                text: "Searching…"; color: Theme.secondary-text; font-size: Theme.small-font;
+                vertical-alignment: center; horizontal-stretch: 0;
+            }
+        }
+        Rectangle {
+            vertical-stretch: 1;
+            min-height: Theme.column-height + root.line-height * (root.compact ? 1 : 3);
+            background: Theme.pane-background; border-color: Theme.frame; border-width: 1px;
+            clip: true;
+            list-keys := FocusScope {
+                x: 1px; y: 1px; width: parent.width - 2px; height: parent.height - 2px;
+                accessible-role: AccessibleRole.list; accessible-label: "Messages"; accessible-item-count: root.rows.length;
+                key-pressed(event) => {
+                    if event.text == Key.UpArrow { root.choose(root.current - 1); return accept; }
+                    if event.text == Key.DownArrow { root.choose(root.current + 1); return accept; }
+                    if event.text == Key.Home { root.choose(0); return accept; }
+                    if event.text == Key.End { root.choose(root.rows.length - 1); return accept; }
+                    if event.text == Key.PageUp {
+                        root.choose(root.current - max(1, floor(list.visible-height / root.line-height)));
+                        return accept;
+                    }
+                    if event.text == Key.PageDown {
+                        root.choose(root.current + max(1, floor(list.visible-height / root.line-height)));
+                        return accept;
+                    }
+                    if event.text == Key.Return { root.focus-current(); return accept; }
+                    if event.modifiers.control && (event.text == "c" || event.text == "C") {
+                        root.copy-all(); return accept;
+                    }
+                    reject
+                }
+                VerticalLayout {
+                    Rectangle {
+                        height: Theme.column-height; background: Theme.header;
+                        HorizontalLayout {
+                            padding-left: 6px; padding-right: 6px; spacing: 12px;
+                            Text {
+                                text: "Type"; width: root.type-width; font-size: Theme.small-font;
+                                color: Theme.secondary-text; vertical-alignment: center;
+                            }
+                            Text {
+                                text: "Text"; width: root.text-width; font-size: Theme.small-font;
+                                color: Theme.secondary-text; vertical-alignment: center;
+                            }
+                            Text {
+                                text: "File or Directory"; horizontal-stretch: 1; min-width: 0px;
+                                font-size: Theme.small-font; color: Theme.secondary-text;
+                                vertical-alignment: center; overflow: elide;
+                            }
+                        }
+                    }
+                    list := ListView {
+                        accessible-role: none;
+                        for message[index] in root.rows : row := Rectangle {
+                            width: list.visible-width; height: root.line-height;
+                            background: index == root.current
+                                ? (list-keys.has-focus ? Theme.selection-background : Theme.inactive-selection-background)
+                                : area.has-hover ? Theme.hover : transparent;
+                            accessible-role: list-item;
+                            accessible-label: (message.kind == 0 ? "Error: " : "Limit: ") + message.text
+                                + (message.path != "" ? ", " + message.path : "");
+                            accessible-item-selectable: true;
+                            accessible-item-selected: index == root.current;
+                            accessible-item-index: index;
+                            private property <color> ink: index == root.current
+                                ? (list-keys.has-focus ? Theme.selection-text : Theme.inactive-selection-text)
+                                : Theme.text;
+                            HorizontalLayout {
+                                padding-left: 6px; padding-right: 6px; spacing: 12px;
+                                HorizontalLayout {
+                                    width: root.type-width; spacing: 6px;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        ErrorGlyph {
+                                            width: max(14px, Theme.font-size); height: self.width;
+                                            background: message.kind == 0 ? Theme.error-text : Theme.secondary-text;
+                                            accessible-role: none;
+                                        }
+                                    }
+                                    Text {
+                                        text: message.kind == 0 ? "Error" : "Limit";
+                                        color: row.ink; vertical-alignment: center;
+                                        horizontal-stretch: 1; overflow: elide;
+                                    }
+                                }
+                                Text {
+                                    text: message.text; width: root.text-width;
+                                    color: row.ink; vertical-alignment: center; overflow: elide;
+                                }
+                                Text {
+                                    text: message.path; horizontal-stretch: 1; min-width: 0px;
+                                    color: row.ink; vertical-alignment: center; overflow: elide;
+                                }
+                            }
+                            area := TouchArea {
+                                clicked => { list-keys.focus(); root.current = index; }
+                                double-clicked => { list-keys.focus(); root.current = index; root.focus-current(); }
+                            }
+                        }
+                    }
+                }
+                if root.rows.length == 0 : Text {
+                    y: Theme.column-height; height: parent.height - Theme.column-height;
+                    text: root.running ? "No messages yet" : "No messages";
+                    color: Theme.muted-text; horizontal-alignment: center; vertical-alignment: center;
+                }
+            }
+            // The keyboard focus in the list: a ring over its frame.
+            Rectangle {
+                visible: list-keys.has-focus;
+                border-width: 2px; border-color: Theme.active-frame;
+            }
+        }
+        // Everything known about the chosen message.
+        if !root.compact : Rectangle {
+            height: max(Theme.font-size * 5.5, 72px);
+            background: Theme.secondary-surface; border-color: Theme.frame; border-width: 1px;
+            border-radius: 3px;
+            VScrollView {
+                x: 1px; y: 1px; width: parent.width - 2px; height: parent.height - 2px;
+                VerticalLayout {
+                    padding: 6px;
+                    Text {
+                        text: root.has-current ? root.rows[root.current].details
+                            : "Choose a message to see what failed: the full system message, the path and the operation.";
+                        color: root.has-current ? Theme.text : Theme.secondary-text;
+                        wrap: word-wrap; font-size: Theme.small-font;
+                        accessible-role: text; accessible-label: self.text;
+                    }
+                }
+            }
+        }
+        if !root.compact : Text {
+            text: root.summary; color: Theme.secondary-text; font-size: Theme.small-font;
+            wrap: no-wrap; overflow: elide;
+        }
+        DialogFooter {
+            compact-height: root.compact;
+            compact-controls: true;
+            dismiss-text: "Close";
+            dismiss-hint: "Close the Find Log (Escape). The search goes on.";
+            dismiss => { root.close-session(); }
+            footer-actions: [
+                { text: "Focus", fallback-icon: FallbackIcons.open-path, shortcut: "Enter", primary: true, drop: 0,
+                    hint: "Show the message's file or folder in the panel that opened this Find (Enter).",
+                    enabled: root.can-focus, hidden: false },
+                { text: "Copy", fallback-icon: FallbackIcons.copy, shortcut: "Ctrl+C", primary: false, drop: 1,
+                    hint: "Copy the counts and every message, with its details and full path, to the clipboard (Ctrl+C).",
+                    enabled: true, hidden: false },
+            ];
+            footer-action(index) => {
+                if index == 0 { root.focus-current(); } else if index == 1 { root.copy-all(); }
+            }
+        }
+    }
+}

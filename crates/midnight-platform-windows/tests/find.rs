@@ -338,6 +338,12 @@ fn native_find_nested_child_capture_matches_untouched_absolute_reopen() {
         };
         ancestors.push(child);
     }
+    // A file child is described by its directory record until the search needs the
+    // object: pinning opens it, and from then on its facts are the opened file's.
+    let record = ancestors.last().unwrap().entry().clone();
+    assert_eq!(record.metadata.size, Some(2670));
+    assert_eq!(record.metadata.modified, Some(modified));
+    ancestors.last_mut().unwrap().pin(&cancel).unwrap();
     let captured = ancestors.last().unwrap().entry().clone();
     assert_eq!(captured.path, target);
     assert_eq!(captured.kind, EntryKind::File);

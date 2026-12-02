@@ -268,7 +268,6 @@ export component FindResults inherits FocusScope {
     // The context menu: the row it opened on, captured when it opens, so that rows
     // which change meanwhile cannot redirect its actions.
     private property <string> menu-token;
-    private property <bool> menu-file;
     private property <bool> menu-native;
     private property <length> menu-x;
     private property <length> menu-y;
@@ -279,7 +278,6 @@ export component FindResults inherits FocusScope {
         root.focus();
         root.menu-row(index);
         root.menu-token = root.rows[index].token;
-        root.menu-file = !root.rows[index].directory && !root.rows[index].in-archive;
         root.menu-native = !root.rows[index].in-archive;
         root.menu-x = x;
         root.menu-y = y;
@@ -408,7 +406,7 @@ export component FindResults inherits FocusScope {
         close-policy: close-on-click-outside;
         FindResultMenu {
             width: parent.width; height: parent.height;
-            file: root.menu-file; native: root.menu-native; any-rows: root.rows.length > 0;
+            native: root.menu-native; any-rows: root.rows.length > 0;
             count: root.selected-count; view-keys: root.view-keys; edit-keys: root.edit-keys;
             chosen(code) => { root.menu-chosen(code); }
             dismissed => { menu.close(); root.focus(); }

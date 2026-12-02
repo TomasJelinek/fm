@@ -13,6 +13,13 @@ Status: **PASS** (the check passed in the run named below), **FAIL** (a product 
 its finding), **PENDING** (not checked; the reason is given), **SKIP** (the environment
 cannot run it; the reason is given).
 
+Since 2 December a search's errors, the limits it reached and its counts are in the
+**Find Log**, a window of its own that the status and error lines open, not on a details
+page of the Find window: rows that name "the details" read them there
+([find.md](../find.md#find-log)). The Find scenarios were updated for it (the shared
+`find_support.rs` opens the Find Log, reads it and closes it) but have not been rerun
+since: every PASS below is from the runs named under Last runs, before the change.
+
 Run them with `bash scripts/acceptance.sh --only find`. `find_archives` and
 `find_viewers` stage the installed plugin packages (`MIDNIGHT_ACCEPTANCE_PLUGINS`, see
 acceptance.md); without them they fail at staging, not skip.
@@ -82,7 +89,7 @@ that verified it.
 | F-N09 | Expression: kind, size, size range, dates, `name like`, exact size | `tools_find_criteria` | exact result sets | PASS |
 | F-N10 | Expression: `kB`, `KiB` and `B`; `=~`; `not (…)`; a UTC offset at an inclusive and an exclusive bound; `present`/`missing` | `find_query_syntax` | exact result sets | PASS |
 | F-N11 | Expression attributes on Linux (none reported) | `tools_find_criteria` | no match; `missing(attributes)` matches all | PASS |
-| F-N12 | An invalid expression fails with its reason; the status line's tooltip and details | `tools_find_folders_help` | Failed, tooltip, details page with Back and Copy | PASS |
+| F-N12 | An invalid expression fails with its reason; the status line's tooltip and the Find Log | `tools_find_folders_help` | Failed, tooltip, the Find Log with Copy and Close | PENDING: changed on 2 December (the Find Log), scenario updated, not rerun |
 | F-N13 | Syntax help per mode, F1, an example fills the query without searching | `tools_find_folders_help` | titles, example text, status unchanged | PASS |
 
 ## Containing text
@@ -133,7 +140,7 @@ that verified it.
 
 | ID | Behavior | Scenario | Check | Status |
 | --- | --- | --- | --- | --- |
-| F-S01 | Status line, details page (Copy, Back), error lines that open the details | `tools_find_folders_help`, `find_query_syntax`, `find_budgets` | texts | PASS |
+| F-S01 | Status line, the Find Log (its own window: Copy, Close), error lines that open it | `tools_find_folders_help`, `find_query_syntax`, `find_budgets` | texts | PENDING: changed on 2 December (the Find Log), scenario updated, not rerun |
 | F-S02 | Every column sorted both ways with its arrow; folders first and missing extensions last under Extension; equal keys by path | `find_result_actions` | exact orders and header arrows | PASS |
 | F-S03 | A new search keeps the window's order | `find_result_actions` | exact order | PASS |
 | F-S04 | Name order equals the panels' collation | `find_result_actions` | same names, same order | PASS |
@@ -151,14 +158,14 @@ that verified it.
 | F-S16 | The View and Edit tooltips name their keys | `find_result_actions` | tooltip texts | PASS |
 | F-S17 | A new, shorter result list after scrolling a long one shows its rows | `find_result_actions` | rows shown after the new search | PASS |
 | F-S18 | The result columns agree with the disk (extension, size or <DIR>, modified) | `find_result_actions` | every row of a search | PASS |
-| F-S19 | Copy details in the footer and Copy on the details page put the search's status, errors and counts on the clipboard, the same text both times | `find_result_actions` › Copy details | the copied text starts with the status line and holds the details' counts line; both copies equal | PASS (SKIP before: the clipboard was not installed) |
+| F-S19 | Copy details in the footer puts the search's status, counts and Find Log messages on the clipboard; the Find Log's Copy puts its counts and messages there | `find_result_actions` › Copy details | the footer's copy starts with the status line and holds the counts line; the Find Log's starts with "Find Log" and holds the same counts line | PENDING: changed on 2 December (the Find Log), scenario updated, not rerun |
 | F-S20 | Several results selected: a click selects one, Ctrl+click toggles, Shift+click selects the range from the anchor (replacing), Ctrl+Shift+click adds the range; Up with Shift extends the range, Ctrl+Up moves the cursor alone; Space toggles the cursor's row, Insert toggles and moves down; Ctrl+A every result, Ctrl+D none (the cursor stays) | `find_result_actions` › several results selected | the selected rows (their accessible state) and the cursor's row (its drawn edge) after each step | PASS |
 | F-S21 | The status line counts the selection and sums its files: " · 1 selected · 10 B", " · 2 selected · 310 B", " · 2 selected · 1 B" with a folder; no " · … selected" without a selection | `find_result_actions` › several results selected | the status line's selection part | PASS |
 | F-S22 | Ctrl+C copies the selection's full paths, one per line in the order shown, when the cursor's row is in it, else the cursor's row alone (only that copy) | `find_result_actions` › several results selected | the in-process clipboard's text and its count of copies | PASS |
 | F-S23 | F3 with five results selected views the cursor's file only | `find_result_actions` › several results selected | the viewer request's file | PASS |
 | F-S24 | A re-sort keeps the selection (by Size and back to Name); a new search clears it | `find_result_actions` › several results selected | the selected names; the status line | PASS |
-| F-S25 | The context menu: Go to file, View, Edit, Open, Copy names, Copy full paths, Copy row details, Select all and Deselect all, the copies naming the count (" (2)") and the keys shown (Enter, F3, F4, Ctrl+C, Ctrl+A, Ctrl+D); it opens with Shift+F10, the Menu key and a right click; Escape closes only the menu; a right click on a selected row keeps the selection, on an unselected one selects it alone; on a folder View and Edit are disabled | `find_result_actions` › the results' context menu | the menu's entries, states and texts; the selection | PASS |
-| F-S26 | The menu's actions: Copy names, Copy full paths and Copy row details (name, extension, folder, size and modified, tab-separated) of the selection or of the row; View and Edit on its row; Select all, Deselect all; Go to file on a folder | `find_result_actions` › the results' context menu | the clipboard's text (one copy each), the viewer request, the editor's copy, the selection, the panel | PASS |
+| F-S25 | The context menu: Go to file, View, Edit, Open, Copy names, Copy full paths, Copy row details, Select all and Deselect all, the copies naming the count (" (2)") and the keys shown (Enter, F3, F4, Ctrl+C, Ctrl+A, Ctrl+D); it opens with Shift+F10, the Menu key and a right click; Escape closes only the menu; a right click on a selected row keeps the selection, on an unselected one selects it alone; on a folder every entry is enabled (View, Edit and Open show the folder in the panel; disabled before 2 December) | `find_result_actions` › the results' context menu | the menu's entries, states and texts; the selection | PENDING: changed on 2 December (the Find Log), scenario updated, not rerun |
+| F-S26 | The menu's actions: Copy names, Copy full paths and Copy row details (name, extension, folder, size and modified, tab-separated) of the selection or of the row; View and Edit on its row; Select all, Deselect all; View on a folder shows it in the panel | `find_result_actions` › the results' context menu | the clipboard's text (one copy each), the viewer request, the editor's copy, the selection, the panel | PASS |
 | F-S27 | View rebound in Options (O-X04, here Ctrl+Alt+V in the settings): in the results the new key views the cursor's file and F3 does nothing; the View tooltip and the context menu name the new key | `find_result_actions` › a rebound View key | tooltip; the menu's key text; the viewer requests after F3 on one result and the new key on another | PASS (O-X04) |
 
 ## Stop
@@ -242,9 +249,9 @@ that verified it.
 | F-L03 | Compact: the field is "Query"; a running search hides the query area; the idle status shows under the results | `find_layout` | label; field hidden; status under the results and in view | PASS (Blue compact) |
 | F-L04 | Compact with text over 20 px: the idle status moves into the query area and shows there | `find_layout` | status position; a status line in view after the search | PASS (Linux `20261122-100257`, `20261122-182452`; Windows `20261122-112449`, `20261122-165028`). Before: FAIL with FIND-COMPACT-STATUS-OVERLAP (Linux run `20261121-144246`, Touch 700×340), and earlier FIND-COMPACT-STATUS-HIDDEN (Windows run 20261121-042048, [windows.md](windows.md)) |
 | F-L05 | A shortened Path cell keeps the last folder, as the fed list's Folder cells and other shortened paths do | `find_layout` | every shortened Path cell at 560 px shows its `/folder` tail | PASS |
-| F-L06 | The fitted footer: the buttons and the More… entries are the page's whole set once each (Find, Go to file, View, Edit, Open, Copy details; on the details page Find, Copy, Back); the actions in More… are the first ones of the order Copy details, Open, Edit, View, Go to file (details: Copy, Find); every button, More… and Close included, is whole in the window and 8 px from the next. At 1000×620 every action is a button; at 560×420 some move; at 320×200 the query page shows Find and More…, the details page Back and More… | `find_layout` › the footer and More… | the footer's buttons, the menu's entries (also those its short list scrolls out of view), rectangles; layout findings naming them | PASS |
+| F-L06 | The fitted footer: the buttons and the More… entries are the window's whole set once each (Find, Go to file, View, Edit, Open, Copy details; in the Find Log Focus, Copy); the actions in More… are the first ones of the order Copy details, Open, Edit, View, Go to file (Find Log: Copy); every button, More… and Close included, is whole in the window and 8 px from the next. At 1000×620 every action is a button; at 560×420 some move; at 320×200 the Find window shows Find and More…, the Find Log Focus and More… | `find_layout` › the footer and More… | the footer's buttons, the menu's entries (also those its short list scrolls out of view), rectangles; layout findings naming them | PENDING: changed on 2 December (the Find Log), scenario updated, not rerun |
 | F-L07 | More… from the keyboard: Tab reaches it, Space opens it, Enter runs its first action (Go to file, with a result under the cursor), Escape closes only the menu | `find_layout` › the footer and More… | focus; the panel at the result; the menu and window state | PASS |
-| F-L08 | The largest text (32 px) at 320×200: the query page shows Find and More…, the details page Back and More…, each whole and 8 px apart (on Linux Back used to be cut there; fitted footers since be086db9) | `find_layout` › the footer with 32 px text at 320×200 | as F-L06 | PASS (with be086db9) |
+| F-L08 | The largest text (32 px) at 320×200: the Find window shows Find and More…, the Find Log Focus and More…, each whole and 8 px apart (on Linux the details page's Back used to be cut there; fitted footers since be086db9) | `find_layout` › the footer with 32 px text at 320×200 | as F-L06 | PENDING: changed on 2 December (the Find Log), scenario updated, not rerun |
 
 ## Not offered by Find
 

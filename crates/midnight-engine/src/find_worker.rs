@@ -156,6 +156,7 @@ fn search(
         progress: FindProgress::default(),
         budgets: Vec::new(),
         diagnostics: Vec::new(),
+        issues_reported: 0,
         retained: 0,
         batch: Vec::new(),
         cancelled: false,
@@ -212,6 +213,16 @@ fn search(
     }
     let mut candidates = duplicates::Candidates::default();
     let searched = searched_roots(&request.roots);
+    let admits = |entry: &FindEntry| {
+        filter.matches(entry)
+            && request.modified_within.is_none_or(|maximum| {
+                entry.metadata.modified.is_some_and(|modified| {
+                    accepted_at
+                        .duration_since(modified)
+                        .is_ok_and(|age| age <= maximum)
+                })
+            })
+    };
     'roots: for (root, searched) in request.roots.iter().zip(searched) {
         if work.stopped() {
             break;
@@ -319,20 +330,12 @@ fn search(
                     continue;
                 }
             }
-            let entry = source.entry();
-            let mut matches = filter.matches(entry)
-                && request.modified_within.is_none_or(|maximum| {
-                    entry.metadata.modified.is_some_and(|modified| {
-                        accepted_at
-                            .duration_since(modified)
-                            .is_ok_and(|age| age <= maximum)
-                    })
-                });
+            let mut matches = admits(source.entry());
             if request.duplicates {
-                matches &= entry.kind == EntryKind::File;
+                matches &= source.entry().kind == EntryKind::File;
             }
             if let Some(content) = &mut content {
-                matches &= entry.kind == EntryKind::File;
+                matches &= source.entry().kind == EntryKind::File;
                 if matches {
                     matches = match content.matches(
                         source.as_mut(),
@@ -360,6 +363,9 @@ fn search(
             }
             if matches {
                 match source.revalidate(cancel) {
+                    // A file the provider described by its directory record is opened
+                    // by this revalidation; its own facts must match too.
+                    Ok(()) if !admits(source.entry()) => {}
                     Ok(()) => {
                         if request.duplicates {
                             // Candidates stay unformatted; a published group formats
@@ -478,6 +484,8 @@ struct Work<'a> {
     progress: FindProgress,
     budgets: Vec<FindBudget>,
     diagnostics: Vec<FsError>,
+    /// How many of `diagnostics` an `Issues` update has published.
+    issues_reported: usize,
     retained: usize,
     batch: Vec<Arc<FindResult>>,
     cancelled: bool,
@@ -604,13 +612,30 @@ impl Work<'_> {
     }
     fn progress_if_due(&mut self) {
         if self.last_progress.elapsed() >= self.progress_interval {
-            // A partial batch follows the progress cadence, so a sparse search
-            // shows its matches while traversal continues.
-            if self.flush() && !(self.emit)(FindUpdate::Progress(self.progress.clone())) {
-                self.cancelled = true;
-            }
+            self.report_progress();
             self.last_progress = Instant::now();
         }
+    }
+    /// Publishes the partial batch (a sparse search shows its matches while traversal
+    /// continues), the failures sampled since the last report, then the counts. False,
+    /// with the search cancelled, when the receiver stopped.
+    fn report_progress(&mut self) -> bool {
+        if !self.flush() {
+            return false;
+        }
+        if self.issues_reported < self.diagnostics.len() {
+            let issues: Arc<[FsError]> = self.diagnostics[self.issues_reported..].into();
+            self.issues_reported = self.diagnostics.len();
+            if !(self.emit)(FindUpdate::Issues(issues)) {
+                self.cancelled = true;
+                return false;
+            }
+        }
+        if !(self.emit)(FindUpdate::Progress(self.progress.clone())) {
+            self.cancelled = true;
+            return false;
+        }
+        true
     }
     fn finish(mut self) -> FindSummary {
         self.stopped();

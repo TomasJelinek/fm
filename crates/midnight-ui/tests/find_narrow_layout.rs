@@ -165,7 +165,6 @@ fn find_footers_show_whole_evenly_spaced_actions_and_move_the_rest_into_more() {
     window.show().unwrap();
     let native = windows.borrow()[0].clone();
     let query = ["Find", "Go to file", "View", "Edit", "Open", "Copy details"];
-    let details = ["Find", "Copy", "Back"];
     let mut overflowed = false;
     for (theme, density, font, width, height) in [
         (PreferenceTheme::Dark, 1, 15, 320, 200),
@@ -177,69 +176,64 @@ fn find_footers_show_whole_evenly_spaced_actions_and_move_the_rest_into_more() {
         (PreferenceTheme::Dark, 1, 32, 320, 200),
     ] {
         window.invoke_apply_preferences(theme.index(), density, "".into(), font, font);
-        for (page, labels) in [(false, &query[..]), (true, &details[..])] {
-            window.set_show_details(page);
-            let case =
-                format!("{theme:?} density {density} font {font} {width}x{height} details {page}");
-            modeless::draw(&native, width, height, "find-footer-fit");
-            // Every footer button whole, 8 px from the next one, Close last.
-            let row = modeless::fitted_footer(&native, "Close", &case);
-            let names: Vec<&str> = row.iter().map(String::as_str).collect();
-            if !page && width == 320 {
-                assert_eq!(names, ["Find", "More…", "Close"], "{case}");
-            }
-            if !page && width == 1000 {
-                assert_eq!(names[..6], query, "{case}: {names:?}");
-            }
-            let more = names.contains(&"More…");
-            assert_eq!(
-                (
-                    window.get_footer_buttons(),
-                    window.get_footer_overflow() > 0
-                ),
-                (names.len() as i32 - 1 - i32::from(more), more),
-                "{case}: {names:?}"
-            );
-            // The buttons keep the actions' order.
-            let in_row: Vec<&str> = labels
-                .iter()
-                .copied()
-                .filter(|label| names.contains(label))
-                .collect();
-            assert_eq!(
-                in_row,
-                names[..names.len() - 1 - usize::from(more)],
-                "{case}"
-            );
-            if !more {
-                assert_eq!(in_row.len(), labels.len(), "{case}: {names:?}");
-                continue;
-            }
-            overflowed = true;
-            // Every other action is in the More… menu, and only there.
-            modeless::click(&native, "More…");
-            for label in labels {
-                let in_menu =
-                    modeless::accessible_popup_item(&native, AccessibleRole::Button, label)
-                        .is_some();
-                assert_ne!(
-                    in_menu,
-                    names.contains(label),
-                    "{case}: {label} must be a button or in More…, not both"
-                );
-            }
-            key(&native, Key::Escape);
-            let open = labels.iter().any(|label| {
-                modeless::accessible_popup_item(&native, AccessibleRole::Button, label).is_some()
-            });
-            assert!(!open, "{case}: Escape closes More…");
+        let labels = &query[..];
+        let case = format!("{theme:?} density {density} font {font} {width}x{height}");
+        modeless::draw(&native, width, height, "find-footer-fit");
+        // Every footer button whole, 8 px from the next one, Close last.
+        let row = modeless::fitted_footer(&native, "Close", &case);
+        let names: Vec<&str> = row.iter().map(String::as_str).collect();
+        if width == 320 {
+            assert_eq!(names, ["Find", "More…", "Close"], "{case}");
         }
+        if width == 1000 {
+            assert_eq!(names[..6], query, "{case}: {names:?}");
+        }
+        let more = names.contains(&"More…");
+        assert_eq!(
+            (
+                window.get_footer_buttons(),
+                window.get_footer_overflow() > 0
+            ),
+            (names.len() as i32 - 1 - i32::from(more), more),
+            "{case}: {names:?}"
+        );
+        // The buttons keep the actions' order.
+        let in_row: Vec<&str> = labels
+            .iter()
+            .copied()
+            .filter(|label| names.contains(label))
+            .collect();
+        assert_eq!(
+            in_row,
+            names[..names.len() - 1 - usize::from(more)],
+            "{case}"
+        );
+        if !more {
+            assert_eq!(in_row.len(), labels.len(), "{case}: {names:?}");
+            continue;
+        }
+        overflowed = true;
+        // Every other action is in the More… menu, and only there.
+        modeless::click(&native, "More…");
+        for label in labels {
+            let in_menu =
+                modeless::accessible_popup_item(&native, AccessibleRole::Button, label).is_some();
+            assert_ne!(
+                in_menu,
+                names.contains(label),
+                "{case}: {label} must be a button or in More…, not both"
+            );
+        }
+        key(&native, Key::Escape);
+        let open = labels.iter().any(|label| {
+            modeless::accessible_popup_item(&native, AccessibleRole::Button, label).is_some()
+        });
+        assert!(!open, "{case}: Escape closes More…");
     }
     assert!(overflowed, "the narrow cases move actions into More…");
 
     // At 320×200 the menu's actions run, by pointer and from the keyboard.
     window.invoke_apply_preferences(PreferenceTheme::Blue.index(), 0, "".into(), 12, 15);
-    window.set_show_details(false);
     modeless::draw(&native, 320, 200, "find-footer-fit-menu");
     chosen.borrow_mut().clear();
     modeless::click(&native, "More…");

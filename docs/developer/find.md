@@ -82,7 +82,13 @@ view. Remove removes the folder chosen by clicking its name in the dropdown. Unc
 lossy text editor, so names that cannot be typed keep their original native path. Masks and Regex use their existing filename compiler; Expression
 uses captured native name/kind/size/time/attribute facts and preserves unknown
 metadata semantics. A nonmatching directory is still traversed. Patterns are
-bounded non-executable input. Content is literal UTF-8 (optional BOM) or UTF-16
+bounded non-executable input. In Masks mode Find searches a mask typed as plain text,
+one without `*`, `?` and a dot, as `*text*` (`FilterMasks::containing_plain_text`,
+compiled by `CompiledFilter::for_find`): `report` finds `Q3 report.pdf`, included and
+excluded masks alike, while `*.rs`, `a?c` and `notes.txt` keep their exact meaning and
+panel filters and Select by mask never change. The field keeps what was typed; a note
+beside Match name case names what is searched ("Asterisks added: searches *dist*").
+Content is literal UTF-8 (optional BOM) or UTF-16
 little/big endian with a BOM, streamed through a 64 KiB read buffer with strict
 incremental decoding and KMP. The compiled query and read/decoder workspace are
 reused across files. Optional whole-word matching checks both surrounding word
@@ -220,8 +226,11 @@ Add entry, and only then the window.
 Go to file sends retained session/generation/result IDs, not authority reconstructed
 from displayed paths. The backend reopens and validates identity/revision. The UI
 checks the pending token/generation again and navigates the originating panel to
-the containing directory with a wanted cursor. This is read-only navigation; it
-does not execute or edit the found file. The separate View, Edit and Open controls
+the containing directory with a wanted cursor, and brings the main window in front of
+the Find window with that panel focused (`FindState::reveal_focus`, taken once by the
+window refresh; a Find window is a working tool that Windows does not keep above the
+main window). This is read-only navigation; it does not execute or edit the found
+file. The separate View, Edit and Open controls
 request `CaptureFindFile` with the retained session/generation/result IDs. The
 capture preserves the exact native result and provider, and rejects directories,
 changed identity/revision and obsolete sessions. A navigation validation receipt
@@ -232,9 +241,11 @@ View uses the configured `files.view` binding (F3 by default), with
 configured `files.edit` binding (F4). Hints and keyboard resolution use the current
 shortcut settings. These shortcuts operate while the result list has focus.
 Open is an explicit button and may execute a program through its system association.
-Enter and double-click retain Go to file behavior. Folder actions use Go to file;
-View/Edit buttons require a regular file. No Find action automatically deletes a
-file or interprets a displayed path as native authority.
+Enter and double-click retain Go to file behavior. View, Edit and Open of a folder
+show it in the panel, as Go to file does, so the buttons and the context menu offer
+them for folders too; archive members open from their archive (Go to file) only. No
+Find action automatically deletes a file or interprets a displayed path as native
+authority.
 
 The viewer backend validates the capability before and after capture through the
 installed native filesystem provider and matches its captured stable identity and
@@ -268,14 +279,25 @@ removed or renamed inside it meanwhile do not abort its enumeration, because a
 directory's revision carries no content state. Each result is still revalidated
 before publication.
 
+On Windows a file child is described from its directory record (name, size, times and
+attributes) and opened only when the search needs the object: a match to revalidate and
+publish, content to read, a duplicate candidate to hash. It is then opened as every
+child was before, relative to its pinned parent and without following a link; from then
+on its facts are the opened file's own, the query is checked against them again, and a
+file replaced since its folder was read by a folder, a link or an object on another
+volume is reported as changed. Files that do not match are never opened, so a name
+search costs about a directory read plus one open per result (a search for a name that
+matches nothing over 20,221 entries: 27 ms, 363 ms when every file was opened; see the
+[Find speed record](../verification/2026-12-02-find-speed.md)). Folders are still opened
+to be walked.
+
 Current scope is native Windows/Linux roots; archive members are searched only with
 Search inside archives (below). Other providers, legacy content encodings, BOM-less
 UTF-16, hex content queries and automatic file execution are not enabled. System file activation requires the explicit Open action. Unsupported content, access errors and reached budgets produce
-an explicit incomplete result, counts and details; no silent complete claim. An
+an explicit incomplete result, counts and the Find Log; no silent complete claim. An
 error appears as red text with an error icon, and the status line under the
-results summarizes progress; clicking either (tooltip "Click for more details")
-shows the full error, counts and diagnostics with Copy and Back. There is no
-separate Details button. A window shorter than 360 px with text larger than
+results summarizes progress ("Incomplete · click for Find Log"); clicking either opens
+the **Find Log** (below). There is no separate Details button. A window shorter than 360 px with text larger than
 20 px shows the status in the query area instead, pinned to its last line so that it
 is in view whatever the query area scrolls to, except while a search runs: the query
 area is then hidden, so the status stays under the results. The scrolled query form
@@ -285,13 +307,35 @@ no control of the form.
 The footer shows its actions through `DialogFooter`'s fitted actions (see the
 [dialog ergonomics](dialog-ergonomics.md)): every action that fits whole beside Close is a
 button, 8 px from the next, and the others are in a More… menu at the end of the row,
-with their captions, glyphs, shortcuts and enabled states. On the query page Copy
-details moves first, then Open, Edit, View and Go to file; Find or Stop stays. On
-the details page Copy moves first, then Find or Stop; Back stays. At 320×200 the
-query page shows Find and More…; at 1000 px every action is a button. Where even Find
-(or Back) and the More… glyph do not fit beside Close, as at 320×200 with a 32 px font on
-Linux, Find (or Back) shows its glyph alone, then Close does too, and in a footer too
-narrow even for that every action is in More… (the dialog ergonomics list the steps).
+with their captions, glyphs, shortcuts and enabled states. Copy details moves first,
+then Open, Edit, View and Go to file; Find or Stop stays. At 320×200 the window shows
+Find and More…; at 1000 px every action is a button. Where even Find and the More…
+glyph do not fit beside Close, as at 320×200 with a 32 px font on Linux, Find shows its
+glyph alone, then Close does too, and in a footer too narrow even for that every action
+is in More… (the dialog ergonomics list the steps). Copy details copies the status, the
+counts and the Find Log's messages with their details.
+
+### Find Log
+
+The Find Log is a window of its own (`ui/find-log-window.slint`, `src/find_log.rs`), one
+per Find window, opened from the status or error line or from the "!" icon that the
+status line shows beside "Found: N" from the first message on, while the search runs
+and after it. It closes on its own (Close, Escape, the title bar), which returns to its
+Find window and leaves the search as it is; closing the Find window closes it too.
+Under "Messages generated during searching:" it lists, in a Type, Text and File or
+Directory table, each failure the search reported (`FindUpdate::Issues` while it
+runs, the summary's diagnostics once it finishes, at most `MAX_FIND_DIAGNOSTICS` =
+100), a line for the errors counted beyond those, each limit reached and the window's
+own error. A failure reads as what failed and why ("Error reading directory: Access is
+denied. (os error 5)"); the box under the list shows the chosen message's full system
+message, path and operation, and a line the search's counts. **Focus** (Enter, double
+click) shows the message's file or folder in the panel that opened the Find
+(`Presenter::reveal_find_path`, read-only navigation to its folder with the cursor on
+it) and brings the main window to the front; **Copy** (Ctrl+C) copies the counts and
+every message with its details. The engine flushes the failures sampled since the last
+progress sample with each sample (at most every 250 ms), so the log fills while the
+search runs. Salamander's Ignore… (a list of paths a search skips) has no counterpart
+yet.
 
 Tests cover blocked I/O, sorting, Stop before a sort and header geometry, and
 software-window pointer, key and geometry checks on Windows and Linux (the mode
@@ -393,8 +437,8 @@ bounds: a 2 MiB compiled-program and lazy-DFA ceiling, nesting depth 64 and the
 4096-byte query limit; matching is linear in the searched text. The pattern is
 compiled once per search on the worker. An invalid pattern ends the search as
 Failed with "Invalid content regular expression: …" and the library's explanation
-(with a caret under the offending part) on the details page that the red status
-line opens.
+(with a caret under the offending part) in the Find Log that the red status line
+opens.
 
 The decoded text (UTF-8, BOM-marked UTF-16) is split into lines like grep: each line
 is matched on its own, a trailing carriage return is not part of the line, the empty

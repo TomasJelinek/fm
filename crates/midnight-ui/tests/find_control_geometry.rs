@@ -233,7 +233,6 @@ fn find_actions_match_normal_controls_and_preserve_scaled_content() {
         ] {
             let case = format!("{theme:?}, density={density}, fonts={desktop}/{touch}");
             window.invoke_apply_preferences(theme.index(), density, "".into(), desktop, touch);
-            window.set_show_details(false);
             draw(&native);
             // The query's controls share the stock field's height (at least the
             // density's control height): the polish gate's row alignment (U-K32).
@@ -311,9 +310,8 @@ fn find_actions_match_normal_controls_and_preserve_scaled_content() {
             };
             footer("Stop");
             window.set_running(false);
-            window.set_show_details(true);
             draw(&native);
-            for label in ["Copy", "Back", "Close"] {
+            for label in ["Find", "Close"] {
                 footer(label);
             }
         }

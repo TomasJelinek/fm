@@ -267,7 +267,7 @@ fn expect(
     let (text, rows) = search(app, window, inside(query))?;
     let found = relative(&rows, root);
     if !text.starts_with("Completed") || found != set(expected) {
-        let details = if text.contains("click for details") {
+        let details = if text.contains("click for Find Log") {
             match find::details(app, window) {
                 Ok(lines) => format!("\n{}", lines.join("\n")),
                 Err(error) => format!("\nCould not read Find details: {error}"),

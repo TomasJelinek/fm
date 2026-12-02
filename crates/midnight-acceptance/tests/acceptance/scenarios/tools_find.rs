@@ -407,29 +407,26 @@ pub fn find_criteria(context: &mut Context) -> Result<(), String> {
         },
     )?;
     let text = run(&mut app, &window)?;
-    if !text.starts_with("Failed · click for details") {
+    if !text.starts_with("Failed · click for Find Log") {
         return Err(format!("an invalid content regex ended {text:?}"));
     }
-    let line = tools::control(window.window(), AccessibleRole::Button, &text)?;
-    input::click_at(window.window(), inspect::center(&line));
-    app.settle();
-    if !inspect::visible_texts(window.window())
+    let log = find_support::open_log(&mut app, &window, &text)?;
+    let texts = find_support::log_texts(&mut app, &log);
+    if !texts
         .iter()
         .any(|shown| shown.contains("Invalid content regular expression"))
     {
         return Err(format!(
-            "the details of an invalid content regex: {:?}",
-            inspect::visible_texts(window.window())
+            "the Find Log of an invalid content regex: {texts:?}"
         ));
     }
     app.screenshot_window(
         context,
-        &window,
+        &log,
         "content-regex-error",
-        "An invalid content regular expression, explained in the details",
+        "An invalid content regular expression, explained in the Find Log",
     );
-    input::click_button(window.window(), "Back")?;
-    app.settle();
+    find_support::close_log(&mut app, &log);
 
     // Identical files: one group of the two equal .dat files; the same-sized
     // different file and the unique sizes are not listed.
@@ -756,19 +753,23 @@ pub fn find_folders_help_errors(context: &mut Context) -> Result<(), String> {
         AccessibleRole::Button,
         "Tick at least one search folder.",
     )?;
-    if tools::description(&error) != "Click for more details" {
+    if tools::description(&error) != find_support::MORE {
         return Err(format!(
             "the error line's description is {:?}",
             tools::description(&error)
         ));
     }
-    input::click_at(w, inspect::center(&error));
-    app.settle();
-    if !tools::has(w, AccessibleRole::Button, "Back") {
-        return Err("clicking the error line did not open its details".into());
+    let log = find_support::open_log(&mut app, &window, "Tick at least one search folder.")?;
+    let texts = find_support::log_texts(&mut app, &log);
+    find_support::close_log(&mut app, &log);
+    if !texts
+        .iter()
+        .any(|shown| shown.contains("Tick at least one search folder."))
+    {
+        return Err(format!(
+            "the Find Log does not show the error line's error: {texts:?}"
+        ));
     }
-    input::click_button(w, "Back")?;
-    app.settle();
     // Tick the panel folder again for the rest.
     input::click(w, AccessibleRole::Combobox, "Search folders")?;
     app.settle();
@@ -839,18 +840,21 @@ pub fn find_folders_help_errors(context: &mut Context) -> Result<(), String> {
         },
     )?;
     let text = run(&mut app, &window)?;
-    if !text.starts_with("Failed · click for details") {
+    if !text.starts_with("Failed · click for Find Log") {
         return Err(format!("an invalid expression ended {text:?}"));
     }
     let line = tools::control(w, AccessibleRole::Button, &text)?;
-    if tools::description(&line) != "Click for more details" {
+    if tools::description(&line) != find_support::MORE {
         return Err(format!(
             "the status line's description is {:?}",
             tools::description(&line)
         ));
     }
     let tooltip = tools::hover_tooltip(&mut app, w, &line);
-    if !tooltip.iter().any(|tip| tip == "Click for more details") {
+    if !tooltip
+        .iter()
+        .any(|tip| tip.ends_with("in the Find Log. Click to open it."))
+    {
         return Err(format!(
             "hovering the status line shows the tooltip {tooltip:?}"
         ));
@@ -862,32 +866,31 @@ pub fn find_folders_help_errors(context: &mut Context) -> Result<(), String> {
         "An invalid expression fails",
     );
     if tools::has(w, AccessibleRole::Button, "Details") {
-        return Err("a Details button exists although the line opens details".into());
+        return Err("a Details button exists although the line opens the Find Log".into());
     }
-    input::click_at(w, inspect::center(&line));
-    app.settle();
-    let details: Vec<String> = inspect::visible_texts(w);
+    let log = find_support::open_log(&mut app, &window, &text)?;
+    let details = find_support::log_texts(&mut app, &log);
+    let l = log.window();
     if !details
         .iter()
         .any(|text| text.contains("Operation: find files"))
-        || !tools::has(w, AccessibleRole::Button, "Back")
-        || !tools::has(w, AccessibleRole::Button, "Copy")
+        || !tools::has(l, AccessibleRole::Button, "Close")
+        || !tools::has(l, AccessibleRole::Button, "Copy")
     {
-        return Err(format!("the details page shows {details:?}"));
+        return Err(format!("the Find Log shows {details:?}"));
     }
     app.screenshot_window(
         context,
-        &window,
+        &log,
         "error-details",
-        "Details of the failed search",
+        "The Find Log of the failed search",
     );
-    input::click_button(w, "Back")?;
-    app.settle();
+    find_support::close_log(&mut app, &log);
     if !tools::has(w, AccessibleRole::TextInput, "File name masks") {
-        return Err("Back did not return to the query".into());
+        return Err("closing the Find Log changed the Find window".into());
     }
     tools::close_tool(&mut app, &window, "the Find window");
-    context.note("Search folders: Add (typed), Browse (scripted chooser, Directory kind), untick, Remove, nothing-ticked error with details; Masks/Regex/Expression help, example use, F1; invalid expression → Failed, tooltip and details page");
+    context.note("Search folders: Add (typed), Browse (scripted chooser, Directory kind), untick, Remove, nothing-ticked error with details; Masks/Regex/Expression help, example use, F1; invalid expression → Failed, tooltip and Find Log");
     app.shutdown()
 }
 
@@ -1032,7 +1035,6 @@ pub fn find_results(context: &mut Context) -> Result<(), String> {
 
     let mut app = App::start(Config::new(&limit, &busy));
     let window = open_find(&mut app)?;
-    let w = window.window();
     fill(&mut app, &window, BASE)?;
     let text = run(&mut app, &window)?;
     let rows = result_count(&window);
@@ -1050,7 +1052,7 @@ pub fn find_results(context: &mut Context) -> Result<(), String> {
             "100,050 files with {path_bytes}-byte paths gave {rows} rows: {text}"
         ));
     };
-    if !text.starts_with("Incomplete · click for details")
+    if !text.starts_with("Incomplete · click for Find Log")
         || tools::count_before(&text, " found") != Some(rows as u64)
     {
         return Err(format!("100,050 files gave {text:?} with {rows} rows"));
@@ -1071,21 +1073,20 @@ pub fn find_results(context: &mut Context) -> Result<(), String> {
         "limit",
         &format!("Find reached its {reached} limit at {rows} rows"),
     );
-    let line = tools::control(w, AccessibleRole::Button, &text)?;
-    input::click_at(w, inspect::center(&line));
-    app.settle();
+    let log = find_support::open_log(&mut app, &window, &text)?;
+    let texts = find_support::log_texts(&mut app, &log);
+    find_support::close_log(&mut app, &log);
     let expected_detail = format!("Reached limits: {reached}");
-    if !inspect::visible_texts(w)
+    let expected_message = format!("Limit reached: {reached}");
+    if !texts
         .iter()
         .any(|text| text.lines().any(|line| line == expected_detail))
+        || !texts.contains(&expected_message)
     {
         return Err(format!(
-            "the details do not name the {reached} limit: {:?}",
-            inspect::visible_texts(w)
+            "the Find Log does not name the {reached} limit: {texts:?}"
         ));
     }
-    input::click_button(w, "Back")?;
-    app.settle();
     tools::close_tool(&mut app, &window, "the Find window");
 
     // Stop a running content search.
@@ -1203,25 +1204,22 @@ fn feed_to_panel(context: &mut Context) -> Result<String, String> {
         },
     )?;
     let text = run(&mut app, &window)?;
-    if !text.starts_with("Incomplete · click for details") {
+    if !text.starts_with("Incomplete · click for Find Log") {
         return Err(format!(
             "Search inside archives without a provider ended {text:?}"
         ));
     }
-    let line = tools::control(w, AccessibleRole::Button, &text)?;
-    input::click_at(w, inspect::center(&line));
-    app.settle();
-    if !inspect::visible_texts(w)
+    let log = find_support::open_log(&mut app, &window, &text)?;
+    let texts = find_support::log_texts(&mut app, &log);
+    find_support::close_log(&mut app, &log);
+    if !texts
         .iter()
         .any(|shown| shown.contains("Search inside archives is unavailable"))
     {
         return Err(format!(
-            "the details do not explain the missing archive provider: {:?}",
-            inspect::visible_texts(w)
+            "the Find Log does not explain the missing archive provider: {texts:?}"
         ));
     }
-    input::click_button(w, "Back")?;
-    app.settle();
 
     let (text, rows) = search(
         &mut app,

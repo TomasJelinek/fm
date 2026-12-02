@@ -11,7 +11,10 @@ use i_slint_core::{
 };
 use midnight_ui::FindWindow;
 use slint::{ComponentHandle, platform::software_renderer::MinimalSoftwareWindow};
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 /// Window rectangle: left, top, width, height.
 type Rect = (f32, f32, f32, f32);
@@ -202,18 +205,21 @@ fn the_compact_status_line_covers_no_control_and_the_query_form_starts_at_the_to
 }
 
 #[test]
-fn the_compact_status_line_still_opens_the_details() {
+fn the_compact_status_line_still_opens_the_find_log() {
     let (window, native) = open();
+    let opened = Rc::new(Cell::new(0));
+    window.on_show_log({
+        let opened = opened.clone();
+        move || opened.set(opened.get() + 1)
+    });
     window.invoke_apply_preferences(1, 1, "".into(), 24, 24);
     window.set_progress(STATUS.into());
-    window.set_details("46 files · 3 folders".into());
-    modeless::draw(&native, 700, 340, "find-compact-status-details");
-    let line = modeless::accessible_item(&native, AccessibleRole::Button, STATUS)
-        .expect("the status line");
-    modeless::click_item(&native, &line, STATUS);
-    assert!(
-        window.get_show_details(),
-        "the status line opens the details"
-    );
+    window.set_log_count(2);
+    modeless::draw(&native, 700, 340, "find-compact-status-log");
+    let label = format!("{STATUS} · Find Log: 2 messages");
+    let line = modeless::accessible_item(&native, AccessibleRole::Button, &label)
+        .expect("the status line names the Find Log's messages");
+    modeless::click_item(&native, &line, &label);
+    assert_eq!(opened.get(), 1, "the status line opens the Find Log");
     window.hide().unwrap();
 }

@@ -486,8 +486,23 @@ fn modeless_find_streams_results_and_closes_independently_at_320_by_200() {
     draw(&first, 320, 200);
     let status = status_line(&first);
     click_footer_action(&first, 320, 200, &status, "find-busy", true);
-    draw(&first, 320, 200);
-    click_footer_action(&first, 320, 200, "Copy", "find-busy", true);
+    // The status line opens the Find Log, a window of its own; its Copy copies the
+    // window's error.
+    assert_eq!(windows.borrow().len(), 4, "the Find Log opens in a window");
+    let log = windows.borrow()[3].clone();
+    assert!(log.window().is_visible());
+    draw(&log, 320, 200);
+    click(&log, "Close");
+    assert!(!log.window().is_visible(), "Close closes the Find Log");
+    assert!(
+        first.window().is_visible(),
+        "and leaves its Find window open"
+    );
+    click_footer_action(&first, 320, 200, &status, "find-busy-again", true);
+    let log = windows.borrow().last().unwrap().clone();
+    assert!(log.window().is_visible(), "the status line opens it again");
+    draw(&log, 780, 440);
+    click(&log, "Copy");
     assert!(commands.borrow().iter().any(
         |c| matches!(c, Command::CopyText { text, .. } if text.contains("Request queue is busy"))
     ));
@@ -504,10 +519,15 @@ fn modeless_find_streams_results_and_closes_independently_at_320_by_200() {
         !second.window().is_visible(),
         "host shutdown must close its modeless windows"
     );
+    assert!(
+        !log.window().is_visible(),
+        "closing a Find closes its Find Log"
+    );
+    let opened = windows.borrow().len();
     midnight_ui::refresh(&main, &state.borrow());
     assert_eq!(
         windows.borrow().len(),
-        3,
+        opened,
         "late refresh must not resurrect closed host windows"
     );
     assert!(
@@ -521,12 +541,17 @@ fn modeless_find_streams_results_and_closes_independently_at_320_by_200() {
 }
 
 #[test]
-fn find_actions_and_details_remain_accessible_in_every_theme_and_density() {
+fn find_actions_and_the_find_log_remain_accessible_in_every_theme_and_density() {
     let windows = Rc::new(RefCell::new(Vec::new()));
     slint::platform::set_platform(Box::new(Windows(windows.clone()))).unwrap();
     let window = FindWindow::new().unwrap();
     let closed = Rc::new(Cell::new(0));
     let copies = Rc::new(Cell::new(0));
+    let logs = Rc::new(Cell::new(0));
+    window.on_show_log({
+        let logs = logs.clone();
+        move || logs.set(logs.get() + 1)
+    });
     window.on_close_session({
         let closed = closed.clone();
         move || closed.set(closed.get() + 1)
@@ -536,9 +561,8 @@ fn find_actions_and_details_remain_accessible_in_every_theme_and_density() {
         move || copies.set(copies.get() + 1)
     });
     window.set_error("Access denied\n\nFolder: C:\\Žluťoučký 日本語\\Long folder".into());
-    window.set_details("100 files · 12 folders\n1 access error\nNo partial content match was treated as a complete result.".into());
     window.set_attention(true);
-    let status = "Error · click for details · 0 found · 0 examined";
+    let status = "Error · click for Find Log · 0 found · 0 examined";
     window.set_progress(status.into());
     window.show().unwrap();
     let native = windows.borrow()[0].clone();
@@ -551,33 +575,31 @@ fn find_actions_and_details_remain_accessible_in_every_theme_and_density() {
             window.invoke_apply_preferences(scheme, density, "".into(), 11, 15);
             let case = format!("find-theme{scheme}-density{density}");
             for (width, height) in [(860, 620), (320, 200)] {
-                window.set_show_details(false);
                 modeless::draw_or_layout(&native, width, height, &case, render);
-                // The status line, not a footer button, opens the details.
+                // The status line, not a footer button, opens the Find Log.
+                let before = logs.get();
                 click_footer_action(&native, width, height, status, &case, render);
-                assert!(
-                    window.get_show_details(),
-                    "Details: theme={scheme}, density={density}, {width}x{height}"
+                assert_eq!(
+                    logs.get(),
+                    before + 1,
+                    "Find Log: theme={scheme}, density={density}, {width}x{height}"
                 );
-                let details = format!("{case}-details");
-                modeless::draw_or_layout(&native, width, height, &details, render);
-                click_footer_action(&native, width, height, "Copy", &details, render);
-                click_footer_action(&native, width, height, "Back", &details, render);
-                assert!(
-                    !window.get_show_details(),
-                    "Back: theme={scheme}, density={density}, {width}x{height}"
-                );
+                // Copy details is a button in the wide window (in More… at 320×200,
+                // which the narrow layout tests open).
+                if width > 320 {
+                    click_footer_action(&native, width, height, "Copy details", &case, render);
+                }
                 click_footer_action(&native, width, height, "Close", &case, render);
             }
         }
     }
     let cases = (PreferenceTheme::ALL.len() * 2 * 2) as i32;
     assert_eq!(closed.get(), cases);
-    assert_eq!(copies.get(), cases);
+    assert_eq!(copies.get(), cases / 2);
     window.hide().unwrap();
 }
 
-/// The label of the last line that opens Find details (the status under the results).
+/// The label of the last line that opens the Find Log (the status under the results).
 fn status_line(native: &MinimalSoftwareWindow) -> String {
     use i_slint_core::{
         accessibility::AccessibleStringProperty, item_tree::ItemRc, items::AccessibleRole,
@@ -587,7 +609,7 @@ fn status_line(native: &MinimalSoftwareWindow) -> String {
         if item.accessible_role() == AccessibleRole::Button
             && item
                 .accessible_string_property(AccessibleStringProperty::Description)
-                .is_some_and(|text| text == "Click for more details")
+                .is_some_and(|text| text == "Click to open the Find Log")
         {
             *found = item
                 .accessible_string_property(AccessibleStringProperty::Label)
