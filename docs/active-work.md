@@ -8,13 +8,19 @@ remain in the Git history (`git log -p -- docs/active-work.md`).
 
 ## Current checkpoint
 
-Main of 2 December 2026, after the [0.7.1 preview](releases/0.7.1.md), published on
+Main of 2 December 2026, after the [0.7.2 preview](releases/0.7.2.md), published on
+2 December from `67eaed43` (tag `v0.7.2`, with a signed `SHA256SUMS`;
+[release record](verification/2026-12-02-release-0.7.2.md)): a Find Log window,
+plain-word masks and faster name searches, Compare directories that shows its result
+without selecting and remembers its choices, an immediate restore of the minimized
+window, a copy's questions in front of its progress window, and fixes to dialogs that
+lost the keyboard and to Replace under endpoint protection; COMPARE-03 is a known issue.
+The [0.7.1 preview](releases/0.7.1.md) was published on
 1 December from `2d6f457f` (tag `v0.7.1`, with a signed `SHA256SUMS`;
 [release record](verification/2026-12-01-release-0.7.1.md)): on Windows the files of a
 folder opened with authorization can be viewed, Compare directories keeps its result and
 badges, and image and Hex comparisons no longer stop for a file whose change time alone
-moved. Main's version is 0.7.2, not yet published; its [notes](releases/0.7.2.md) list
-what main holds since 0.7.1. The
+moved. The
 [0.7.0 preview](releases/0.7.0.md) was published on 1 December
 from `c90ce904` (tag `v0.7.0`, with a signed `SHA256SUMS`;
 [release record](verification/2026-12-01-release-0.7.0.md)): Linux `.deb`, `.rpm` and
