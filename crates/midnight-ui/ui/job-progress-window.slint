@@ -75,6 +75,28 @@ export component JobProgressWindow inherits DialogWindow {
     changed copy-cancel-submitted => {
         if !root.copy-cancel-submitted { footer.focus-dismiss(); }
     }
+    // The footer action that has the keyboard: 1 Cancel operation (while asking), 2 Pause
+    // or Resume, 3 Jobs, 4 Copy details, 5 Resolve, 0 none of them. Each reports the
+    // keyboard as it comes and goes (`focus-moved`); one removed while it has it reports
+    // nothing. A new size takes Jobs and Copy details away (the inline room), the job's
+    // state any of them (Pause and Resolve when it ends, Jobs when Copy details comes).
+    // Slint 1.18.1 keeps the removed button as the window's focus and delivers no key to
+    // it, not even Escape, so the dismiss button takes the keyboard then.
+    private property <int> footer-keyboard;
+    function footer-keyboard-moved(action: int, gained: bool) {
+        if gained { root.footer-keyboard = action; }
+        else if root.footer-keyboard == action { root.footer-keyboard = 0; }
+    }
+    private property <bool> footer-keyboard-gone: root.footer-keyboard == 1 ? !root.cancel-confirmation
+        : root.footer-keyboard == 2 ? !(root.show-actions && root.job.pausable)
+        : root.footer-keyboard == 3 ? !root.offers-jobs
+        : root.footer-keyboard == 4 ? !root.offers-copy-details
+        : root.footer-keyboard == 5 && !(root.show-actions && root.job.attention);
+    changed footer-keyboard-gone => {
+        if !root.footer-keyboard-gone { return; }
+        root.footer-keyboard = 0;
+        footer.focus-dismiss();
+    }
     // The footer's captions in the actions' font, each rounded as its button rounds it.
     resume-caption := Text {
         x: 0px; y: 0px; visible: false; text: "Resume";
@@ -291,6 +313,7 @@ export component JobProgressWindow inherits DialogWindow {
                     hint: (root.glyph-actions ? "Cancel operation\n" : "")
                         + "Cancel this operation. Completed changes will remain.";
                     clicked => { root.confirm-cancel(self.occurrence); }
+                    focus-moved(gained) => { root.footer-keyboard-moved(1, gained); }
                 }
                 if root.show-actions && root.job.pausable : HintedActionButton {
                     private property <string> caption: root.job.pause-requested ? "Resume" : "Pause";
@@ -300,15 +323,18 @@ export component JobProgressWindow inherits DialogWindow {
                     hint: (root.glyph-actions ? self.caption + "\n" : "")
                         + "Pause or resume this operation at a safe file-operation checkpoint.";
                     clicked => { root.set-paused(!root.job.pause-requested); }
+                    focus-moved(gained) => { root.footer-keyboard-moved(2, gained); }
                 }
                 if root.offers-jobs : HintedActionButton {
                     text: "Jobs"; hint: "Open the session's job list, with each job's Copy details.";
                     clicked => { root.show-jobs(); }
+                    focus-moved(gained) => { root.footer-keyboard-moved(3, gained); }
                 }
                 if root.offers-copy-details : HintedActionButton {
                     text: "Copy details"; fallback-icon: FallbackIcons.copy;
                     hint: "Copy this operation's full details and retained errors.";
                     clicked => { root.copy-details(); }
+                    focus-moved(gained) => { root.footer-keyboard-moved(4, gained); }
                 }
                 if root.show-actions && root.job.attention : HintedActionButton {
                     text: root.glyph-actions ? "" : "Resolve";
@@ -318,6 +344,7 @@ export component JobProgressWindow inherits DialogWindow {
                     hint: (root.glyph-actions ? "Resolve\n" : "")
                         + "Review this operation's pending overwrite or error decision.";
                     clicked => { root.resolve(); }
+                    focus-moved(gained) => { root.footer-keyboard-moved(5, gained); }
                 }
             }
         }

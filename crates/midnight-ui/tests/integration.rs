@@ -105,6 +105,7 @@ mod information_window_lifetime;
 mod installation_notice;
 mod interaction_controls;
 mod interaction_performance;
+mod job_footer_focus;
 mod job_footer_glyphs;
 mod job_progress;
 mod jobs_dialog;

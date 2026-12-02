@@ -182,8 +182,13 @@ measurement.
   with a 2 px active-frame ring around it; only the frame changes, so the caption, the
   mark and the colour keep their contrast, and in every theme the active frame stands
   out from the surface at least as much as the resting one.
-- A job window's footer leaves out Copy details, then Jobs, when they would not fit
-  whole beside its dismiss button (Jobs offers Copy details too). It has no Details
+- A job window's footer leaves out Jobs, then Copy details, when they would not fit
+  whole beside its dismiss button (Jobs offers Copy details too). A footer action that
+  leaves while it has the keyboard (Jobs or Copy details at a new size; Pause or
+  Resume, Resolve or the question's Cancel operation when the job's state removes it)
+  hands the keyboard to the dismiss button, as fitted footers do (below); the window
+  tracks the focused action by `ActionButton`'s `focus-moved` (`footer-keyboard` in
+  `job-progress-window.slint`; integration tests `job_footer_focus`). It has no Details
   button: the job's whole details are what Copy details copies. Where the actions that
   stay (Pause or Resume, Resolve, or the question's Cancel operation) still cannot
   show their captions there, they show their glyphs only, as the Options footer's

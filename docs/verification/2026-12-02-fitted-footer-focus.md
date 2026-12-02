@@ -29,9 +29,20 @@ the Find Log and Checksums. The Checksums window still had the fault.
   only its footer and is removed. The Find window keeps its check for the status line,
   which moves between the query and the results at 360 px and is not part of the footer.
 
-Not changed: the job progress window drops Jobs and Copy details from its footer when it
-narrows (`offers-jobs`, `offers-copy-details`). That footer passes buttons as children
-rather than as fitted actions, so this change does not cover it.
+## Job progress window
+
+The job progress window's footer passes its buttons as children, not as fitted actions,
+and removes them itself: Jobs and Copy details when they no longer fit beside the dismiss
+button (`offers-jobs`, `offers-copy-details`; Jobs leaves first), Pause or Resume and
+Resolve when the job's state drops them (the job ends, its decision is resolved), the
+question's Cancel operation when the question ends. A focused one left the window
+without a keyboard in the same way. The window now tracks which of these has the
+keyboard (`footer-keyboard`, from each button's `focus-moved`) and, when that one
+leaves, gives the keyboard to the dismiss button (`footer.focus-dismiss()`).
+
+Still open: the Jobs dialog's Clear finished buttons move between the page and the
+footer at 350 px height (`compact`), and its footer's Resolve goes when the selected
+job's decision is resolved; neither hands the keyboard on first.
 
 ## Tests
 
@@ -46,12 +57,24 @@ New `midnight-ui` unit tests (`fitted_footer_focus_tests`), on the Checksums win
 
 The Find tests (`find_windows::focus_tests`) are unchanged and now use the same helpers.
 
+New `midnight-ui` integration tests (`job_footer_focus`), on a Copy job's window at
+640×400:
+
+- Running, 15 px text: Tab to Jobs, narrow to 320×400 (Jobs leaves): Cancel operation
+  has the keyboard, Escape asks to dismiss.
+- Ended, 18 px text: Tab to Jobs, narrow to 320×400: Close has the keyboard, Escape
+  asks to dismiss. (Copy details stayed at 320 px with every font tried, 12 to 24 px.)
+- Running, 12 px text: Tab to Pause, the job ends: Close has the keyboard.
+- Running, 15 px text: Tab to Pause, narrow to 320×360: Pause keeps the keyboard.
+
 | Check | Result |
 | --- | --- |
 | `cargo test -p midnight-ui --lib --locked -- focus_tests fitted_footer` | 6 passed |
 | The same, with `FooterActions` not calling `keyboard-left` (red) | 3 failed: both Checksums hand-offs and the Find Log's (focus `None` instead of "Messages"); the Find window's passes through its status-line check |
+| `cargo test -p midnight-ui --test integration --locked -- job_footer_focus` | 4 passed |
+| The same, with the job window not calling `focus-dismiss` (red) | 3 failed (both Jobs narrowings, Pause when the job ends); the button that stays passes |
 | `cargo test -p midnight-ui --lib --locked` | 1797 passed, 14 ignored |
-| `cargo test -p midnight-ui --test integration --locked` (with `fitted_footers`) | 1298 passed, 12 ignored |
+| `cargo test -p midnight-ui --test integration --locked` (with `fitted_footers` and `job_footer_focus`) | 1302 passed, 12 ignored |
 | `cargo clippy -p midnight-ui --all-targets --locked -- -D warnings` | clean |
 | `cargo fmt --all -- --check` | clean |
-| `pwsh scripts/check-source-size.ps1` | 3626 files, all within the limit |
+| `pwsh scripts/check-source-size.ps1` | 3627 files, all within the limit |
