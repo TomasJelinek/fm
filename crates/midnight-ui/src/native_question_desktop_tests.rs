@@ -1,6 +1,6 @@
 //! Opt-in native qualification of job questions on Windows: a question is owned by its
 //! job's progress window, comes to the front of it as the foreground window with the
-//! keyboard, also when it is asked in the refresh that opens that window, and Escape or
+//! keyboard, also when it is asked before Winit realized that window, and Escape or
 //! its × give the keyboard back to the progress window. No backend or file mutation.
 use super::*;
 use midnight_core::*;
@@ -244,11 +244,22 @@ fn native_question_comes_to_the_front_of_its_progress_window() {
                     phase = 3;
                 }
                 3 => {
-                    let Some(question) =
-                        question_in_front(owner, progress[0], "asked over its window")?
-                    else {
+                    if question_in_front(owner, progress[0], "asked over its window")?.is_none() {
                         return Ok(false);
+                    }
+                    // The user clicks the job's window: its question stays in front of it.
+                    // SAFETY: activates this test's own live HWND, by the foreground rules.
+                    unsafe { SetForegroundWindow(progress[0]) };
+                    phase = 30;
+                }
+                30 => {
+                    let Some(question) = owned_titled(progress[0], QUESTION, &[]) else {
+                        return Err("the question closed when its job's window was clicked".into());
                     };
+                    if !in_front(question, progress[0]) {
+                        return Err("the job's window, activated, covers its question".into());
+                    }
+                    println!("the job's window, activated, stays behind its question");
                     post_key(question, 0x1B, 0x01)?; // Escape: Decide later
                     phase = 4;
                 }
@@ -273,11 +284,13 @@ fn native_question_comes_to_the_front_of_its_progress_window() {
                         ));
                     }
                     println!("Escape answered the question; the keyboard went back to the job's window");
-                    // A second job asks in the refresh that opens its window, while the
-                    // main window has the keyboard.
+                    // A second job asks at once, while the main window has the keyboard: in
+                    // the refresh after the one that showed its window, before Winit realized
+                    // that window (Slint realizes the windows shown in one turn last first).
                     // SAFETY: activates this test's own live main HWND.
                     unsafe { SetForegroundWindow(owner) };
                     apply(accept(2, &path));
+                    crate::refresh(&main, &state.borrow());
                     apply(failure(last_copy().ok_or("No second copy")?));
                     crate::refresh(&main, &state.borrow());
                     phase = 5;
@@ -288,7 +301,7 @@ fn native_question_comes_to_the_front_of_its_progress_window() {
                     };
                     progress[1] = window;
                     let Some(question) =
-                        question_in_front(owner, window, "asked before its window opened")?
+                        question_in_front(owner, window, "asked before its window was realized")?
                     else {
                         return Ok(false);
                     };
@@ -312,7 +325,7 @@ fn native_question_comes_to_the_front_of_its_progress_window() {
                     }
                     println!(
                         "native questions: owned by their job's window, the foreground with the \
-                         keyboard and in front, also when asked before that window opened; \
+                         keyboard and in front, also when asked before that window was realized; \
                          Escape and × give the keyboard back to the job's window"
                     );
                     return Ok(true);

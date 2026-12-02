@@ -7,20 +7,26 @@ now is described in [Job questions](../developer/dialog-ergonomics.md#job-questi
 
 ## Cause
 
-Two parts, both in `crates/midnight-ui`:
+Reproduced on Windows 11 at 4ad7e82e with the desktop probe below (software renderer,
+twice, the same each time). Two parts, both in `crates/midnight-ui`:
 
 - **Owner.** Every question window (`decision_windows.rs`) was a native dialog of the
   main window, like the progress window itself (`job_progress_windows.rs`). Windows
   keeps an owned window in front of its owner only; two windows of one owner are
-  ordered by activation and creation, so the progress window could stand in front of
-  the question. A progress window that opened by itself in the refresh that also
-  showed its job's question only asked to activate the question before either window
-  was realized, which did nothing (`DialogHost::activate` needs a realized window).
+  ordered by activation and creation. A job asks at once (a single file copied onto an
+  existing name) in the refresh after the one that showed its progress window, before
+  Winit realized that window. Slint realizes the windows shown in one event-loop turn
+  last first, so the question was created first and the progress window after it, and
+  the progress window, created active, came up in front of the question and took the
+  keyboard. The probe: question owned by the main window, foreground and keyboard
+  focus on the progress window, the question behind it. The progress window's own
+  attempt to activate its job's question when it opened did nothing: that question was
+  not realized yet (`DialogHost::activate` needs a realized window).
 - **Activation.** A dialog was created active only while its owner had the keyboard
   (`with_active(owner.has_focus())` in the creation hook). The owner was the main
   window, so a question that a job asked while the user worked in the progress window
-  (which has the keyboard after it opens over the main window) was shown inactive:
-  Winit shows it with `SW_SHOWNOACTIVATE`, without the keyboard, and nothing raised it.
+  was shown inactive (Winit's `SW_SHOWNOACTIVATE`): in front, but the foreground and
+  the keyboard stayed with the progress window. The probe showed exactly that.
 
 ## Change
 
@@ -42,16 +48,30 @@ creation attribute activates it once.
 
 ## Tests
 
+The desktop probe is `native_question_comes_to_the_front_of_its_progress_window`
+(`native_question_desktop_tests.rs`, opt-in, run alone with `--ignored
+--test-threads=1`): a copy's progress window opens and gets the keyboard, its job asks;
+the user clicks the progress window; Escape answers; a second job asks in the refresh
+after the one that showed its window, while the main window has the keyboard; × answers.
+It reads the question's owner, the foreground and focus windows and the Z order of the
+real windows. For the "before" runs it was built on 4ad7e82e with its checks turned
+into printed findings (worktree `question-focus-repro`, not committed).
+
 | Check | Result |
 | --- | --- |
-| `midnight-ui` unit tests `decision_windows::owner_tests` (5; software windows: owner and activation requests) | 5 passed (Windows 11) |
+| desktop probe at 4ad7e82e (before), 2 runs | both cases wrong each time: asked over its window, the question (owner: main window) has neither the foreground nor the keyboard; asked before its window was realized, the question is behind the progress window, which has the foreground and the keyboard; after ×, the keyboard goes to the main window, not the job's window |
+| desktop probe with the change, 3 runs | 3 passed: owned by its job's window, foreground, keyboard focus and in front of both windows in both cases; clicking the progress window keeps it behind its question; Escape and × give the keyboard back to the job's window |
+| `native_jobs_close_preserves_work_and_background_decision_preserves_foreground`, `native_owned_dialog_has_no_separate_taskbar_button`, `embedded_operation_keeps_main_enabled_and_native_close_cancels_without_mutation` (opt-in desktop tests) | passed; a question asked while another application has the foreground leaves it there |
+| `midnight-ui` unit tests `decision_windows::owner_tests` (5; software windows: owner and activation requests) | 5 passed |
 | the same with the former owner (main window) and activation (owner's keyboard) | 4 of 5 failed: the question is not a dialog of the progress window (4); the 5th (a minimized progress window) holds either way |
 | the same with the new owner but the former activation | 2 of 5 failed: "the progress window opened after the question does not keep the keyboard", "the question takes the keyboard wherever the user works in the application" |
-| `cargo test -p midnight-ui --lib` | 1799 passed, 15 ignored (Windows 11) |
+| `cargo test -p midnight-ui --lib` | 1799 passed, 15 ignored |
+| acceptance `files_question_focus` (`scripts\acceptance.ps1 --only … --test-binary … --offline`) | PASS in run `20261202-163146` (1.0 s); run `20261202-162746` failed only on the scenario's own cleanup (Escape does not close a finished job's window; it uses Close now) |
+| acceptance `files_conflicts`, `files_delete`, `files_transfer_jobs`, `files_transfer_errors`, `tools_jobs_copy`, `journeys_filtered_conflicts`, `journeys_concurrent_jobs`, `journeys_keyboard_only` | 8 of 8 PASS in run `20261202-163203` |
+| `cargo clippy -p midnight-ui -p midnight-acceptance --all-targets --features midnight-acceptance/acceptance -- -D warnings`, and `-p midnight-ui` alone; `cargo fmt --check`; source size | clean |
 
-Pending (the shared desktop was held by the 0.7.2 release acceptance on 2 December):
-the opt-in desktop tests `native_question_comes_to_the_front_of_its_progress_window`
-(new) and `native_jobs_close_preserves_work_and_background_decision_preserves_foreground`
-(now finds the question under the copy's window) on Windows, before and after the
-change; the acceptance scenario `files_question_focus` on Windows and Linux; and the
-question's focus and stacking on Linux X11 and Wayland (WSLg).
+All on Windows 11 Enterprise (10.0.26300), debug builds, 2 December 17:18–17:33 local
+time; run folders (named in UTC) below `_build\acceptance-qf\` in the worktree.
+
+Not run: the acceptance scenario against the former code (the unit tests' red runs
+cover the same owner and activation requests).

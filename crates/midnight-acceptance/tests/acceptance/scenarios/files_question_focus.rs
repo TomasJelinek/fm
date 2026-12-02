@@ -186,8 +186,11 @@ pub fn question_focus(context: &mut Context) -> Result<(), String> {
                 fs::read_to_string(target.join(name)).ok()
             ));
         }
+        // A finished job's window closes with its Close button.
         if progress.window().is_visible() {
-            tools::close_tool(&mut app, &progress, &format!("{title}: the job's window"));
+            tools::click_last(progress.window(), "Close")
+                .map_err(|error| format!("{title}: the job's window: {error}"))?;
+            app.settle();
         }
         seams::focus(&app.window, true);
         support::dismiss_all(&mut app);

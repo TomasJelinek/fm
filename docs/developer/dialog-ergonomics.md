@@ -442,7 +442,8 @@ it behind the job's progress window.
 - **Moving between owners.** Windows cannot transfer an owned window to another owner,
   so a question whose owner changes is closed and asked again over the new one (its
   answer is still pending; only a typed alternate name is lost). A progress window that
-  opens while its job's question is shown (one refresh can show both, or Jobs → Open)
+  opens while its job's question is shown (a job can ask before its window is
+  realized: Slint realizes the windows shown in one turn last first; or Jobs → Open)
   takes the question once that window is realized: `DialogHost::when_realized` calls
   back from the realization, and the question waits for the window until then instead
   of opening behind it. A progress window that closes hands its question to the main
@@ -455,8 +456,9 @@ it behind the job's progress window.
 - **Verification.** Unit tests `decision_windows::owner_tests` (software windows, red
   on the former main-window owner and owner-focus activation); the opt-in Windows
   desktop test `native_question_comes_to_the_front_of_its_progress_window` (owner,
-  foreground, keyboard focus and Z order of real windows, also for a question asked in
-  the refresh that opens its progress window; Escape and × return the keyboard); the
+  foreground, keyboard focus and Z order of real windows, also for a question asked
+  right after its progress window was shown, before Winit realized it, which before
+  this change opened behind that window; Escape and × return the keyboard); the
   acceptance scenario `files_question_focus`, which reads the owner and activation
   requests through `midnight_ui::acceptance_seams::{shown_over, activation_requested}`.
 
