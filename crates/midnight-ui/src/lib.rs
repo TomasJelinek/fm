@@ -54,6 +54,8 @@ mod file_keys;
 mod file_list_windows;
 mod filename_colors;
 mod find_windows;
+#[cfg(test)]
+mod fitted_footer_focus_tests;
 mod font_model;
 mod history_models;
 mod host_appearance;

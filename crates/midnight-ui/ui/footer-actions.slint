@@ -47,6 +47,30 @@ export component FooterActions inherits Rectangle {
     in property <bool> compact-controls;
     // An action was chosen, by its index in `actions`.
     callback activated(int);
+    // The control of the row that had the keyboard left it: a new size moved the focused
+    // button into More… or took More… away once every action fit, or the dialog's state
+    // hid the focused action. Slint 1.18.1 keeps such a removed item as the window's focus
+    // and delivers no key to it, not even Escape, so the owner gives the keyboard to a
+    // control that stays (`DialogFooter`: its dismiss button).
+    callback keyboard-left();
+    // The row's control that has the keyboard: an action's slot, 8 for More… and its menu,
+    // -1 for none. The buttons report each change as it happens; a removed button reports
+    // nothing, so its slot stays here until the check below hands the keyboard on.
+    private property <int> keyboard-slot: -1;
+    function keyboard-moved(slot: int, gained: bool) {
+        if gained { root.keyboard-slot = slot; }
+        else if root.keyboard-slot == slot { root.keyboard-slot = -1; }
+    }
+    private property <bool> keyboard-gone: root.keyboard-slot == 8 ? root.overflow == 0
+        : root.keyboard-slot >= 0 && !root.kept(root.keyboard-slot, root.moved);
+    changed keyboard-gone => {
+        if !root.keyboard-gone { return; }
+        // Closing a menu that is still open returns the keyboard to More… while it exists,
+        // which then reports it away to the control below.
+        menu.close();
+        root.keyboard-slot = -1;
+        root.keyboard-left();
+    }
     // How many actions show as buttons, and how many are in the More… menu.
     out property <int> shown: root.count-kept(root.moved);
     out property <int> overflow: root.count-kept(-1) - root.shown;
@@ -173,6 +197,7 @@ export component FooterActions inherits Rectangle {
                 accessible-description: root.actions[index].hint;
                 enabled: root.actions[index].enabled; primary: root.actions[index].primary;
                 clicked => { root.activated(index); }
+                focus-moved(gained) => { root.keyboard-moved(index, gained); }
             }
         }
         if root.overflow > 0: HorizontalLayout {
@@ -187,6 +212,7 @@ export component FooterActions inherits Rectangle {
                 accessible-description: "Actions that do not fit here (Space or Enter opens them).";
                 hint: "More… Actions that do not fit here (Space or Enter opens them).";
                 clicked => { menu.show(); }
+                focus-moved(gained) => { root.keyboard-moved(8, gained); }
             }
         }
     }
@@ -214,6 +240,10 @@ export component FooterActions inherits Rectangle {
             }
             keys := FocusScope {
                 init => { self.focus(); }
+                // The open menu has More…'s keyboard: once every action fits, closing it
+                // would return the keyboard to a removed More….
+                focus-gained(reason) => { root.keyboard-moved(8, true); }
+                focus-lost(reason) => { root.keyboard-moved(8, false); }
                 key-pressed(event) => {
                     if event.text == Key.Escape { menu.close(); return accept; }
                     if event.text == Key.Return || event.text == Key.Space { panel.choose(panel.current); return accept; }

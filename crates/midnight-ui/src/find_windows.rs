@@ -1008,12 +1008,13 @@ fn shortcut_suffix(keys: &str) -> String {
     }
 }
 
-/// The handler of a Find or Find Log window's `resized`. A new size can take away the
-/// control that has the keyboard (a footer button that moves into More…, More… itself,
-/// the Find window's status line). Slint keeps that removed or hidden item as the
-/// window's focus and delivers no key to it, not even Escape, so once the new layout
-/// exists, `home` gives the keyboard to a control that stays. Resizes in one pass of the
-/// event loop share one check.
+/// The handler of the Find window's `resized`. A new size can take away the control
+/// that has the keyboard: the status line, which moves between the query and the
+/// results. Slint keeps that removed or hidden item as the window's focus and delivers no
+/// key to it, not even Escape, so once the new layout exists, `home` gives the keyboard
+/// to a control that stays. (The footer hands on the keyboard of its own controls
+/// itself: `DialogFooter`'s `keyboard-left`.) Resizes in one pass of the event loop share
+/// one check.
 fn keyboard_keeper<C: ComponentHandle + 'static>(
     component: &C,
     home: fn(&C),

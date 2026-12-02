@@ -250,6 +250,9 @@ export component ActionButton inherits Rectangle {
     out property <bool> pressed: root.enabled && pointer.pressed;
     private property <bool> hovered: root.enabled && pointer.has-hover;
     callback clicked();
+    // The keyboard came (true) or went (false), as it happens. A button that is removed
+    // while it has the keyboard reports nothing (see `FooterActions`).
+    callback focus-moved(bool);
     min-width: max(32px, content.min-width);
     min-height: max(root.minimum-control-height, root.control-height, content.min-height);
     horizontal-stretch: 0; vertical-stretch: 0;
@@ -289,6 +292,8 @@ export component ActionButton inherits Rectangle {
         x: 0px; y: 0px;
         width: 0px; height: root.height;
         enabled: root.enabled && root.focusable;
+        focus-gained(reason) => { root.focus-moved(true); }
+        focus-lost(reason) => { root.focus-moved(false); }
         key-pressed(event) => {
             if event.text == Key.Space || event.text == Key.Return { root.activate(); return accept; }
             reject

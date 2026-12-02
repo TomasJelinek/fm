@@ -38,13 +38,6 @@ export component FindLogWindow inherits ToolWindow {
         if root.current < 0 && root.rows.length > 0 { root.current = 0; }
         list-keys.focus();
     }
-    // A new size can move the footer button that has the keyboard into More…, which
-    // leaves the window without focus (see `FindWindow.resized`): the host then gives the
-    // keyboard to the messages.
-    callback resized();
-    changed width => { root.resized(); }
-    changed height => { root.resized(); }
-    public function keep-keyboard() { list-keys.focus(); }
     private property <bool> has-current: root.current >= 0 && root.current < root.rows.length;
     private property <bool> can-focus: root.has-current && root.rows[root.current].path != "";
     private property <length> line-height: Theme.row-height;
@@ -219,6 +212,9 @@ export component FindLogWindow inherits ToolWindow {
             dismiss-text: "Close";
             dismiss-hint: "Close the Find Log (Escape). The search goes on.";
             dismiss => { root.close-session(); }
+            // A new size or state took the footer control that had the keyboard out of the
+            // row (a button into More…, or More… itself): the messages take it.
+            keyboard-left => { list-keys.focus(); }
             footer-actions: [
                 { text: "Focus", fallback-icon: FallbackIcons.open-path, shortcut: "Enter", primary: true, drop: 0,
                     hint: "Show the message's file or folder in the panel that opened this Find (Enter).",

@@ -58,6 +58,13 @@ export component DialogFooter inherits Rectangle {
     out property <length> measured-width: measure.preferred-width;
     callback dismiss <=> dismiss-button.clicked;
     public function focus-dismiss() { dismiss-button.focus(); }
+    // A fitted action or More… that had the keyboard left the row (`FooterActions`
+    // `keyboard-left`): a new size moved it into More… or took More… away, or the dialog
+    // hid it. Slint 1.18.1 would leave the window without focus, where no key arrives,
+    // not even Escape, so the dismiss button takes the keyboard. A dialog with a better
+    // home for it (its results, say) sets this handler instead.
+    callback keyboard-left();
+    keyboard-left => { dismiss-button.focus(); }
     measure := Text {
         visible: false; text: root.measure-text;
         font-family: Theme.effective-font-family; font-size: Theme.font-size;
@@ -115,6 +122,7 @@ export component DialogFooter inherits Rectangle {
         width: self.preferred-width;
         height: root.control-height;
         activated(index) => { root.footer-action(index); }
+        keyboard-left => { root.keyboard-left(); }
     }
     dismiss-button := HintedActionButton {
         minimum-control-height: root.compact-controls ? 0px : 32px;

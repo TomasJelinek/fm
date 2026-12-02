@@ -215,10 +215,27 @@ measurement.
   and never puts one outside the window; it exposes `shown-actions` and
   `overflow-actions`. `tests/fitted_footers.rs` checks each step, and that it was needed,
   from the buttons' real widths in Find's and Checksums' footers at widths from 2400
-  down to 120 px, fonts from 12 to 48 px and both densities. Up to eight actions. Find
-  and Checksums use it for their footers; footers that pass buttons as children are
-  unchanged. In the
-  `footer-actions` literal, read no glyph (or string property) twice where one read is a
+  down to 120 px, fonts from 12 to 48 px and both densities. Up to eight actions. Find,
+  the Find Log and Checksums use it for their footers; footers that pass buttons as
+  children are unchanged. The fitted row never loses the keyboard with a control: when
+  the control that has it leaves the row (a new size takes More… away once every action
+  fits, or moves the focused button into More…; the dialog's state hides the focused
+  action; the open More… menu loses More…), the footer hands the keyboard on
+  (`keyboard-left`), by default to its dismiss button. Slint 1.18.1 would keep the
+  removed button as the window's focus and deliver no key to it, not even Escape, until
+  a click. Each button reports the keyboard as it comes and goes (`ActionButton`'s
+  `focus-moved`, from its focus scope's `focus-gained` and `focus-lost`), so the footer
+  knows which control has it and that a removed one did; a control that gave the
+  keyboard away before it left changes nothing. Checksums keeps the default (Close); the
+  Find window gives the keyboard to its results and the Find Log to its messages. (The
+  Find window's own check after a resize, `keyboard_keeper` in `find_windows.rs`, now
+  covers only its status line, which moves between the query and the results.) The
+  `midnight-ui` tests `fitted_footer_focus_tests` check Checksums both ways (Tab to More…
+  at 320 px and widen; Tab to Calculate and narrow to 120 px, where it moves into
+  More…), with Escape closing the window after each, and that More… keeps the keyboard
+  while it stays; `find_windows::focus_tests` check the Find window and the Find Log
+  ([verification](../verification/2026-12-02-fitted-footer-focus.md)).
+  In the `footer-actions` literal, read no glyph (or string property) twice where one read is a
   branch of `?:`: Slint 1.18.1's generator then fails with E0382 in the generated Rust.
   Bind each glyph to its own property and read it once; `dialog-footer.slint` shows the
   pattern and the workaround.

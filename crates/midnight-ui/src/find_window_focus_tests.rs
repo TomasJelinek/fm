@@ -1,60 +1,14 @@
 //! A new size that takes away the Find window's focused control hands the keyboard to
 //! a control that stays: Slint would leave the window without focus, where no key
-//! arrives and Escape no longer closes it.
-use crate::test_harness::Harness;
-use i_slint_core::{
-    accessibility::AccessibleStringProperty,
-    item_tree::{ItemRc, ParentItemTraversalMode},
-    window::WindowInner,
+//! arrives and Escape no longer closes it. The footer hands on the keyboard of its own
+//! controls (`DialogFooter`'s `keyboard-left`, see `fitted_footer_focus_tests`); these
+//! tests check where the Find window and the Find Log give it.
+use crate::{
+    fitted_footer_focus_tests::{focus, focused_label, key, resize},
+    test_harness::Harness,
 };
 use midnight_core::{PaneId, UserPreferences};
-use slint::{
-    SharedString,
-    platform::{Key, WindowAdapter, WindowEvent, software_renderer::MinimalSoftwareWindow},
-};
-
-fn resize(h: &mut Harness, window: &MinimalSoftwareWindow, width: u32, height: u32) {
-    window.set_size(slint::PhysicalSize::new(width, height));
-    window.window().dispatch_event(WindowEvent::Resized {
-        size: slint::LogicalSize::new(width as f32, height as f32),
-    });
-    // The new layout's controls, as the next frame builds them.
-    WindowInner::from_pub(window.window()).ensure_tree_instantiated();
-    h.settle();
-}
-
-fn key(h: &mut Harness, window: &MinimalSoftwareWindow, key: Key) {
-    let text = SharedString::from(key);
-    window
-        .window()
-        .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
-    window
-        .window()
-        .dispatch_event(WindowEvent::KeyReleased { text });
-    h.settle();
-}
-
-fn focus(window: &MinimalSoftwareWindow) -> Option<ItemRc> {
-    WindowInner::from_pub(window.window())
-        .focus_item
-        .borrow()
-        .upgrade()
-}
-
-/// The label of the focused control: the focused item's or its nearest labelled
-/// ancestor's.
-fn focused_label(window: &MinimalSoftwareWindow) -> Option<String> {
-    let mut item = focus(window)?;
-    loop {
-        if let Some(label) = item
-            .accessible_string_property(AccessibleStringProperty::Label)
-            .filter(|label| !label.is_empty())
-        {
-            return Some(label.to_string());
-        }
-        item = item.parent_item(ParentItemTraversalMode::StopAtPopups)?;
-    }
-}
+use slint::platform::{Key, WindowAdapter};
 
 #[test]
 fn widening_away_the_focused_more_button_keeps_escape_closing_the_window() {

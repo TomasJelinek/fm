@@ -177,11 +177,11 @@ export component FindWindow inherits ToolWindow {
     out property <int> footer-overflow: find-footer.overflow-actions;
     callback copy-details();
     public function begin() { masks.focus-line(); }
-    // A new size can take away the control that has the keyboard: a footer button that
-    // moves into More…, More… itself, the status line that moves between the query and
-    // the results. Slint then leaves the window without focus, where no key arrives, not
-    // even Escape. The host checks after each change (`resized`) and gives the keyboard
-    // to the results (`keep-keyboard`).
+    // A new size can take away the control that has the keyboard: the status line that
+    // moves between the query and the results. Slint then leaves the window without
+    // focus, where no key arrives, not even Escape. The host checks after each change
+    // (`resized`) and gives the keyboard to the results (`keep-keyboard`). The footer
+    // hands on the keyboard of its own controls itself (`keyboard-left` below).
     callback resized();
     changed width => { root.resized(); }
     changed height => { root.resized(); }
@@ -560,6 +560,9 @@ export component FindWindow inherits ToolWindow {
                 dismiss-text: "Close";
                 dismiss-hint: "Close this Find window and cancel its search (Escape).";
                 dismiss => { root.close-session(); }
+                // A new size or state took the footer control that had the keyboard out of
+                // the row (a button into More…, or More… itself): the results take it.
+                keyboard-left => { root.keep-keyboard(); }
                 // The query's actions; the error and status lines open the Find Log in its
                 // own window. Actions that do not fit whole beside Close move into More…,
                 // by their `drop` rank: Copy details, Open, Edit, View, then Go to file.
