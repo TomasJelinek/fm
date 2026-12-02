@@ -1085,17 +1085,15 @@ fn go_to(app: &mut App, context: &mut Context, setup: &Setup) -> Result<(), Stri
         LogicalPosition::new(x + width.min(160.0) / 2.0, y + height / 2.0),
     );
     find::wait_cursor(app, PaneId::Left, &setup.act, "gamma.md");
-    // The button on a folder; Open on a folder goes there too.
+    // On a folder View, Edit and Open are enabled and, like Go to file, show the folder in
+    // the panel (View here; Open below, on another folder).
     select_result(app, &window, "zfolder.d", None)?;
-    for (button, enabled) in [("View", false), ("Edit", false), ("Open", true)] {
-        if find::button_enabled(&window, button)? != enabled {
-            return Err(format!(
-                "with a folder selected, {button} is enabled={}",
-                !enabled
-            ));
+    for button in ["View", "Edit", "Open"] {
+        if !find::button_enabled(&window, button)? {
+            return Err(format!("with a folder selected, {button} is disabled"));
         }
     }
-    tools::click_last(w, "Go to file")?;
+    tools::click_last(w, "View")?;
     find::wait_cursor(app, PaneId::Left, &setup.act, "zfolder.d");
     panel::focus_list(app, PaneId::Left)?;
     panel::enter(app, PaneId::Left, "sub")?;

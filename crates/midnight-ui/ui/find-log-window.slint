@@ -38,6 +38,13 @@ export component FindLogWindow inherits ToolWindow {
         if root.current < 0 && root.rows.length > 0 { root.current = 0; }
         list-keys.focus();
     }
+    // A new size can move the footer button that has the keyboard into More…, which
+    // leaves the window without focus (see `FindWindow.resized`): the host then gives the
+    // keyboard to the messages.
+    callback resized();
+    changed width => { root.resized(); }
+    changed height => { root.resized(); }
+    public function keep-keyboard() { list-keys.focus(); }
     private property <bool> has-current: root.current >= 0 && root.current < root.rows.length;
     private property <bool> can-focus: root.has-current && root.rows[root.current].path != "";
     private property <length> line-height: Theme.row-height;

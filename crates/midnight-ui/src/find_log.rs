@@ -339,6 +339,10 @@ fn create(
             }
         });
     }
+    window.on_resized(super::keyboard_keeper(
+        &window,
+        FindLogWindow::invoke_keep_keyboard,
+    ));
     let weak = window.as_weak();
     window.window().on_close_requested(move || {
         if let Some(window) = weak.upgrade() {

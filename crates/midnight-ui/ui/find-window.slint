@@ -177,6 +177,15 @@ export component FindWindow inherits ToolWindow {
     out property <int> footer-overflow: find-footer.overflow-actions;
     callback copy-details();
     public function begin() { masks.focus-line(); }
+    // A new size can take away the control that has the keyboard: a footer button that
+    // moves into More…, More… itself, the status line that moves between the query and
+    // the results. Slint then leaves the window without focus, where no key arrives, not
+    // even Escape. The host checks after each change (`resized`) and gives the keyboard
+    // to the results (`keep-keyboard`).
+    callback resized();
+    changed width => { root.resized(); }
+    changed height => { root.resized(); }
+    public function keep-keyboard() { results.focus(); }
     public function start-adding() {
         // The entry is created empty and focuses itself.
         root.new-root-text = "";

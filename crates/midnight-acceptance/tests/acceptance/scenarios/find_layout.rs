@@ -251,7 +251,8 @@ fn footer_fit(
 /// The footer fits its actions: every one a button at 1000 px, some in More… at 560 px,
 /// only Find and More… at 320×200, whole and 8 px apart; More… opens from the keyboard
 /// (Tab to it, Space) and Enter runs its first action (Go to file), Escape closes it, a
-/// click on an entry runs it (Copy details); the details page keeps Back.
+/// click on an entry runs it (Copy details); widened, the window keeps a keyboard focus
+/// although More…, which had it, goes; the Find Log keeps Focus.
 fn footer_more(
     app: &mut App,
     context: &mut Context,
@@ -405,9 +406,14 @@ fn footer_more(
             ));
         }
     }
-    // The Find Log keeps Focus; Copy moves into More….
+    // Wider, every action is a button and More… goes. It had the keyboard, which a
+    // control that stays takes over: without a focus no key arrives, Escape included.
     app::layout_tool(window, find::SIZE.0, find::SIZE.1);
     app.settle();
+    if tools::focused_rect(w).is_none() {
+        problems.push("widened after More…, the Find window has no keyboard focus".into());
+    }
+    // The Find Log keeps Focus; Copy moves into More….
     let line = find::status(window);
     match find::open_log(app, window, &line) {
         Ok(log) => {

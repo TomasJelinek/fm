@@ -19,6 +19,9 @@ use std::{
 };
 #[path = "find_feed.rs"]
 pub(crate) mod feed;
+#[cfg(test)]
+#[path = "find_window_focus_tests.rs"]
+mod focus_tests;
 #[path = "find_window_geometry.rs"]
 mod geometry;
 #[path = "find_log.rs"]
@@ -657,6 +660,7 @@ fn create(
         p.open_find_log(id);
     });
     window.on_mask_note(|text| shown_text(&plain_mask_note(&text)));
+    window.on_resized(keyboard_keeper(&window, FindWindow::invoke_keep_keyboard));
     callback!(on_feed_panel, |p, send| {
         p.request_feed_find_results(id, send);
     });
@@ -1002,4 +1006,50 @@ fn shortcut_suffix(keys: &str) -> String {
     } else {
         format!(" ({keys})")
     }
+}
+
+/// The handler of a Find or Find Log window's `resized`. A new size can take away the
+/// control that has the keyboard (a footer button that moves into More…, More… itself,
+/// the Find window's status line). Slint keeps that removed or hidden item as the
+/// window's focus and delivers no key to it, not even Escape, so once the new layout
+/// exists, `home` gives the keyboard to a control that stays. Resizes in one pass of the
+/// event loop share one check.
+fn keyboard_keeper<C: ComponentHandle + 'static>(
+    component: &C,
+    home: fn(&C),
+) -> impl Fn() + 'static {
+    let weak = component.as_weak();
+    let pending = Rc::new(Cell::new(false));
+    move || {
+        if pending.replace(true) {
+            return;
+        }
+        let weak = weak.clone();
+        let pending = pending.clone();
+        slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+            pending.set(false);
+            if let Some(component) = weak.upgrade()
+                && keyboard_lost(component.window())
+            {
+                home(&component);
+            }
+        });
+    }
+}
+
+/// Whether a shown window's focus is gone: no item, or one removed or hidden, which
+/// Slint drops at the next key.
+fn keyboard_lost(window: &slint::Window) -> bool {
+    use i_slint_core::window::WindowInner;
+    if !window.is_visible() {
+        return false;
+    }
+    let inner = WindowInner::from_pub(window);
+    // The conditional controls of the new layout, so that a removed one is gone.
+    inner.ensure_tree_instantiated();
+    inner
+        .focus_item
+        .borrow()
+        .upgrade()
+        .is_none_or(|item| !item.is_visible())
 }
