@@ -13,6 +13,7 @@ mod native_events;
 mod pulse;
 #[cfg(test)]
 mod resident_test_runtime;
+mod restore_probe;
 mod retry_pass;
 mod shutdown;
 mod shutdown_preferences;

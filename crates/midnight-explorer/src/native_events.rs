@@ -1,7 +1,8 @@
 //! The explorer's winit application handler. It sees every event before Slint and never
 //! changes its dispatch. It observes main-window geometry and visibility, applies the first
-//! Windows taskbar icon and counts wakeups when the idle probe is enabled.
-use crate::idle_probe::Probe;
+//! Windows taskbar icon, counts wakeups when the idle probe is enabled and times restores
+//! of the main window when the restore probe is enabled.
+use crate::{idle_probe::Probe, restore_probe};
 use midnight_ui::MainWindow;
 use slint::{
     ComponentHandle,
@@ -17,6 +18,7 @@ use slint::{
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
+    time::Instant,
 };
 
 type Wake = RefCell<Option<Box<dyn Fn()>>>;
@@ -53,10 +55,13 @@ impl MainWindowEvents {
         self.window.borrow().as_ref().and_then(slint::Weak::upgrade)
     }
 
-    fn geometry_changed(&self, window: &slint::Window) {
-        if self
-            .main()
+    fn is_main(&self, window: &slint::Window) -> bool {
+        self.main()
             .is_some_and(|main| std::ptr::eq(main.window(), window))
+    }
+
+    fn geometry_changed(&self, window: &slint::Window) {
+        if self.is_main(window)
             && let Some(wake) = self.geometry.borrow().as_ref()
         {
             wake();
@@ -78,6 +83,7 @@ impl MainWindowEvents {
 
 pub(crate) struct Observer {
     probe: Option<Probe>,
+    restore: Option<restore_probe::Probe>,
     main: Rc<MainWindowEvents>,
     presentation: midnight_ui_input::NativePresentation,
     #[cfg(windows)]
@@ -86,8 +92,18 @@ pub(crate) struct Observer {
 
 impl Observer {
     pub(crate) fn new(probe: Option<Probe>, main: Rc<MainWindowEvents>) -> Self {
+        Self::with_restore_probe(probe, restore_probe::from_env(), main)
+    }
+
+    /// `restore` measures each restore of the main window (`restore_probe`).
+    pub(crate) fn with_restore_probe(
+        probe: Option<Probe>,
+        restore: Option<restore_probe::Probe>,
+        main: Rc<MainWindowEvents>,
+    ) -> Self {
         Self {
             probe,
+            restore,
             main,
             presentation: Default::default(),
             #[cfg(windows)]
@@ -100,6 +116,9 @@ impl CustomApplicationHandler for Observer {
     fn new_events(&mut self, _: &ActiveEventLoop, cause: StartCause) -> EventResult {
         if let Some(probe) = &self.probe {
             probe.wakeup(cause);
+        }
+        if let Some(restore) = &mut self.restore {
+            restore.callback(Instant::now());
         }
         EventResult::Propagate
     }
@@ -114,6 +133,16 @@ impl CustomApplicationHandler for Observer {
     ) -> EventResult {
         // Input to any window postpones building the next viewer's component.
         midnight_viewer_ui::note_user_input_event(event);
+        if let Some(restore) = &mut self.restore {
+            match window.filter(|window| self.main.is_main(window)) {
+                Some(_) => restore.main_event(
+                    Instant::now(),
+                    native.and_then(Window::is_minimized),
+                    matches!(event, WindowEvent::RedrawRequested),
+                ),
+                None => restore.callback(Instant::now()),
+            }
+        }
         self.presentation.observe(id, native, window, event);
         #[cfg(windows)]
         self.taskbar_icons
@@ -131,6 +160,9 @@ impl CustomApplicationHandler for Observer {
     }
 
     fn about_to_wait(&mut self, _: &ActiveEventLoop) -> EventResult {
+        if let Some(restore) = &mut self.restore {
+            restore.callback(Instant::now());
+        }
         self.main.loop_turn_ended();
         if let Some(probe) = &mut self.probe {
             probe.arm();

@@ -1,5 +1,9 @@
 // Copyright © SixtyFPS GmbH <info@slint.dev>
 // SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
+// Modified by the Midnight Explorer project on 2026-12-02: a minimized window's frame is
+// skipped without touching its surface and redrawn when the window is restored (the
+// "Midnight Explorer patch" comment in `render_transformed_with_post_callback`;
+// vendor/README.md).
 
 #![doc = include_str!("README.md")]
 #![doc(html_logo_url = "https://slint.dev/logo/slint-logo-square-light.svg")]
@@ -534,6 +538,21 @@ impl<B: GraphicsBackend> FemtoVGRendererExt for FemtoVGRenderer<B> {
         surface_size: i_slint_core::api::PhysicalSize,
         post_render_cb: Option<&dyn Fn(&mut dyn ItemRenderer)>,
     ) -> Result<DrawOutcome, i_slint_core::platform::PlatformError> {
+        // Midnight Explorer patch: a minimized window shows nothing, so its frame is not
+        // drawn and its surface is left alone. While a Windows window is minimized its Vulkan
+        // surface has no extent: each acquire was suboptimal, the adapter reconfigured the
+        // swap chain and reported the frame occluded, and the winit backend re-arms a redraw
+        // for every occluded frame. One redraw request while minimized (a folder change, the
+        // focus leaving on minimize) thus reconfigured the swap chain at the display's
+        // refresh rate until the restore, which waited for the reconfiguration in progress.
+        // The skipped frame depends on the minimized state alone, so leaving that state
+        // requests the frame. `take_snapshot` renders through `render` and is not affected.
+        let window_adapter = self.window_adapter()?;
+        let window = window_adapter.window();
+        if window.is_minimized() {
+            WindowInner::from_pub(window).draw_contents(|_, _| window.is_minimized());
+            return Ok(DrawOutcome::Success);
+        }
         self.internal_render_with_post_callback(
             rotation_angle_degrees,
             translation,

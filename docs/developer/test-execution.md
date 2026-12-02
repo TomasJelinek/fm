@@ -756,6 +756,7 @@ a test runs in its package's folder.
 | `MIDNIGHT_UI_RENDER_DIR` | a folder | `midnight-ui` tests | Writes software-render snapshots there; the targeted runner never passes it ([Targeted test execution](#targeted-test-execution)). |
 | `MIDNIGHT_UI_RENDER_FILTER` | text | `midnight-ui` tests | Writes only snapshots whose names contain it. |
 | `MIDNIGHT_IDLE_WAKEUP_PROBE` | `<warmup_s>:<seconds>[:thumbnails]`, for example `5:30` | `midnight-explorer` | Measures idle event-loop wakeups and quits. |
+| `MIDNIGHT_RESTORE_PROBE` | `1` | `midnight-explorer` | Prints the time from each restore of the minimized main window to its first frame, and the draws while it was minimized ([Window restore](window-restore.md#measuring-a-restore)). |
 | `MIDNIGHT_COPY_SEAL_TEST_CHILD` | a test name | the `midnight-engine` library test executable | Set by a Copy seal test for the child it starts, which then runs the test body. |
 | `MIDNIGHT_DND_TEST_ISOLATED` | `1` | `midnight-platform-linux` `file_drag_drop::` tests | Opts in on a private Xvfb display ([Isolated X11 tests](#isolated-x11-tests)). |
 | `MIDNIGHT_CLIPBOARD_TEST_ISOLATED` | `1` | `midnight-platform-linux` clipboard tests | The same for the clipboard tests. |

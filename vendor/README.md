@@ -232,8 +232,8 @@ source, Slint's FemtoVG renderer crate.
   platform. The local manifest marker keeps the crate in license inventories and release
   notices; it is the only manifest change.
 
-**What changed.** Two source changes are in `wgpu.rs` and one in `itemrenderer.rs`, each
-marked "Midnight Explorer patch", with the dated modification notice in the file header
+**What changed.** Two source changes are in `wgpu.rs`, one in `itemrenderer.rs` and one in
+`lib.rs`, each marked "Midnight Explorer patch", with the dated modification notice in the file header
 that GPL-3.0 section 5 asks for. The first is a present-mode hook; the others follow below.
 - Upstream configures every window surface with `AutoVsync` (FIFO). The patch adds
   `set_present_mode_selector`, a process-wide function that chooses a surface's present
@@ -268,3 +268,22 @@ is resampled, so every text and icon inside it is blurred (seen in the installat
 and error notices). `visit_clip` now aligns the layer's origin to the device pixel grid with
 the adapter's own `pixel_align_origin`, as upstream already does for opacity layers in
 `render_and_blend_layer`; the shape moves with it by less than half a pixel.
+
+**Fourth change (2 December 2026).** `lib.rs` does not draw a minimized window
+(`render_transformed_with_post_callback`, the entry point the winit backend draws windows
+through).
+- Why: on Windows a minimized window's Vulkan surface has no extent. Each acquire then
+  reported the surface suboptimal, `wgpu.rs` reconfigured the swap chain (10–20 ms) and
+  reported the frame occluded, and Slint 1.18.1's winit backend requests another redraw for
+  every occluded frame. One redraw request while minimized (a changed folder in a panel,
+  the focus leaving the window as it is minimized) therefore reconfigured the swap chain
+  at the display's refresh rate until the window was restored: 80–95% of the UI thread,
+  and a restore that waited for the reconfiguration in progress
+  ([measurements](../docs/verification/2026-12-02-window-restore.md)).
+- What it does: while Slint's `minimized` window property is set, the renderer leaves the
+  surface alone and reports the frame drawn. It reads that property inside the window's
+  redraw tracker, so the skipped frame depends on it alone: leaving the minimized state
+  requests the frame, and nothing else does until then.
+- Not affected: `take_snapshot` renders through `render`, so a snapshot of a minimized
+  window is still drawn. A platform that never reports a window minimized (Wayland) keeps
+  upstream behavior.

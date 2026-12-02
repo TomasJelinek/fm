@@ -109,6 +109,7 @@ application services remain separate from independently developed plugin APIs.
 | [Metadata filters](metadata-filters.md) | Panel metadata expressions: syntax and limits. |
 | [Filename colors](filename-color-options.md) | Filename color rules and their priority editor. |
 | [Native icons](native-icons.md) | How icons are drawn at device-pixel sizes on Windows and Linux. |
+| [Window restore](window-restore.md) | Why a minimized window draws nothing and its restore draws at once; the restore probe and its test. |
 | [Pixel scrolling](scrolling.md) | Pixel scrolling of panels and text views, and the prepared text window. |
 | [Viewer scrolling](viewer-scrolling.md) | Viewer pointer feedback, position queues and latency measurement. |
 | [Viewer presentation](viewer-presentation.md) | Source and Markdown presentation: line numbers, fonts, Find and refills. |
