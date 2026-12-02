@@ -313,11 +313,15 @@ pub fn main_idle(app: &App) -> bool {
 }
 
 /// Close whatever a failed step left open (decision windows with Decide later,
-/// dialogs with Escape) so the next step starts from the main window.
+/// dialogs with Escape) so the next step starts from the main window. Escape goes only
+/// to a window that is still shown: one window's Escape may close another listed with
+/// it, and a closed window has no item tree to deliver a key to (Slint panics).
 pub fn dismiss_all(app: &mut App) {
     for _ in 0..4 {
         for window in app.tool_windows() {
-            input::key(window.window(), Key::Escape);
+            if app::shown(&window) {
+                input::key(window.window(), Key::Escape);
+            }
         }
         if !main_idle(app) {
             input::key(app.slint(), Key::Escape);

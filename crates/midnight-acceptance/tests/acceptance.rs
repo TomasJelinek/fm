@@ -287,7 +287,8 @@ fn main() -> std::process::ExitCode {
         return code;
     }
     // One line per panic on the console; the full message (with the harness's
-    // diagnostics) goes to the scenario's result and the report.
+    // diagnostics) goes to the scenario's result and the report. With RUST_BACKTRACE
+    // set, the backtrace follows, to find a panic inside a dependency.
     std::panic::set_hook(Box::new(|info| {
         let message = info
             .payload()
@@ -303,6 +304,10 @@ fn main() -> std::process::ExitCode {
                 .map_or_else(String::new, ToString::to_string),
             message.lines().next().unwrap_or_default()
         );
+        let backtrace = std::backtrace::Backtrace::capture();
+        if backtrace.status() == std::backtrace::BacktraceStatus::Captured {
+            eprintln!("{backtrace}");
+        }
     }));
     let options = match options() {
         Ok(options) => Arc::new(options),

@@ -474,8 +474,11 @@ fn isolated(app: &mut App, context: &mut Context, prefix: &str, name: &str, step
     });
     context.note(format!("{prefix} {name} failed: {error}"));
     for _ in 0..3 {
+        // Only to a window still shown: a closed one has no item tree for the key.
         for window in app.tool_windows() {
-            input::key(window.window(), Key::Escape);
+            if super::app::shown(&window) {
+                input::key(window.window(), Key::Escape);
+            }
         }
         input::key(app.slint(), Key::Escape);
         app.idle(Duration::from_millis(100));

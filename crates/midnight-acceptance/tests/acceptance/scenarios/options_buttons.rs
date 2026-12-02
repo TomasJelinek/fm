@@ -189,9 +189,12 @@ fn close_everything(app: &mut App) {
         {
             return;
         }
+        // layout_tool is false for a window that another one's Escape closed: a closed
+        // window has no item tree for the key.
         for window in app.tool_windows() {
-            crate::app::layout_tool(&window, 900, 640);
-            input::key(window.window(), Key::Escape);
+            if crate::app::layout_tool(&window, 900, 640) {
+                input::key(window.window(), Key::Escape);
+            }
         }
         input::key(app.slint(), Key::Escape);
         app.idle(Duration::from_millis(80));
