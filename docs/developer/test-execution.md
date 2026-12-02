@@ -685,7 +685,9 @@ On Windows, the engine's Copy/Move qualification tests (for example
 File List output tests) need exact native lookup keys for the temporary folders they
 create. The platform reports those keys only on an NTFS volume whose persistent 8.3
 short-name creation is disabled ([Windows namespace pins](transfers.md#windows-namespace-pins)).
-Elsewhere these tests fail; each failing `copy_planning_tests` case (and each scheduler
+CI's `private-test-installation` action disables 8.3 name creation on the volume of the
+jobs' `TEMP` (`fsutil 8dot3name set`, then `query` to prove it), as hosted Windows runners
+differ in that setting. Elsewhere these tests fail; each failing `copy_planning_tests` case (and each scheduler
 test that runs two jobs side by side) then reports first that its fixture "requires a
 supported local lookup domain". The application itself is unaffected: Copy/Move on such
 a volume takes the opaque lane, the path of a job whose native footprint is unknown

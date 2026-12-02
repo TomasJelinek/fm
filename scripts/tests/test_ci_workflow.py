@@ -258,6 +258,11 @@ class WorkflowTests(unittest.TestCase):
         # The early action creates only the protected root; plugin-packages installs into it.
         early = action("private-test-installation")
         self.assertIn("HOST_TEST_INSTALL_ROOT=", early)
+        # Windows runners differ in 8.3 name creation on TEMP's volume, which the engine's
+        # native qualification tests need disabled: the action disables it and proves it.
+        self.assertIn("fsutil 8dot3name set $volume 1", early)
+        self.assertIn("fsutil 8dot3name query $volume", early)
+        self.assertLess(early.index("TEMP=$temporaryDirectory"), early.index("fsutil 8dot3name set"))
         self.assertNotIn("_build/viewer-packages", early)
         installing = action("plugin-packages")
         for variable in ("HOST_TEST_PLUGIN", "MIDNIGHT_VIEWER_TEST_INSTALL", "MIDNIGHT_NATIVE_TEST_INSTALLATION",

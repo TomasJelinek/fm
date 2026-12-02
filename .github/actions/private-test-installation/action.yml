@@ -14,6 +14,17 @@ runs:
         @("TEMP=$temporaryDirectory", "TMP=$temporaryDirectory", "TMPDIR=$temporaryDirectory") |
           Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
         if ($IsWindows) {
+          # The engine's native qualification tests need TEMP on an NTFS volume whose
+          # persistent 8.3 short-name creation is disabled (docs/developer/test-execution.md).
+          # Runners differ in that volume flag, so set it on TEMP's volume and prove it.
+          $volume = [IO.Path]::GetPathRoot((Resolve-Path -LiteralPath $temporaryDirectory).Path).TrimEnd('\')
+          fsutil 8dot3name set $volume 1
+          if ($LASTEXITCODE -ne 0) { throw "Cannot disable 8.3 name creation on $volume" }
+          $state = fsutil 8dot3name query $volume | Out-String
+          Write-Output $state
+          if ($LASTEXITCODE -ne 0 -or $state -notmatch 'volume state is:\s*1\b') {
+            throw "8.3 name creation is still enabled on $volume"
+          }
           $testRoot = Join-Path $env:USERPROFILE ('MidnightViewerTests-' + [guid]::NewGuid().ToString('N'))
           New-Item -ItemType Directory -Path $testRoot | Out-Null
           $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
