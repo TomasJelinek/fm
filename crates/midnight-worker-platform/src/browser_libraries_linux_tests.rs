@@ -126,6 +126,26 @@ fn object_at(path: &Path, spec: Spec<'_>) -> PathBuf {
     write(path, &elf(spec))
 }
 
+/// Run `command`, whose program this test has just written. Another test of this process
+/// that starts a child between [`write`]'s open and close hands the child a copy of the
+/// write descriptor, which it holds until its own `exec` (close-on-exec ends it only
+/// there). Until then Linux refuses to run the file with `ETXTBSY` ("Text file busy");
+/// the copy goes within moments, so the start is tried again, for at most five seconds.
+fn status_of_fresh_program(command: &mut Command) -> std::process::ExitStatus {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        match command.status() {
+            Err(error)
+                if error.kind() == io::ErrorKind::ExecutableFileBusy
+                    && std::time::Instant::now() < deadline =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            result => return result.unwrap(),
+        }
+    }
+}
+
 /// A system whose only default folders are `defaults`, without a cache.
 fn system(defaults: &[&Path]) -> System {
     System {
@@ -589,14 +609,14 @@ fn the_loader_stops_a_program_without_its_library_and_the_diagnosis_names_it() {
         },
     );
     // Run it as the browser runs: no environment, the root as working folder.
-    let status = Command::new(&program)
-        .env_clear()
-        .current_dir("/")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .unwrap();
+    let status = status_of_fresh_program(
+        Command::new(&program)
+            .env_clear()
+            .current_dir("/")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null()),
+    );
     assert_eq!(status.code(), Some(127), "the loader's status: {status:?}");
     let error = diagnose(status, &program).expect("a diagnosis");
     assert_eq!(error.kind(), io::ErrorKind::NotFound);

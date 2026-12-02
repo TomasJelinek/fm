@@ -191,6 +191,22 @@ fn lock_released(path: &Path) -> Option<bool> {
 mod tests {
     use super::*;
 
+    /// [`lock_released`] once a dropped profile's lock is free. Another test of this process
+    /// that started a child while the profile was open handed the child a copy of the lock's
+    /// descriptor, which holds the lock until the child's `exec` closes it (close-on-exec);
+    /// the dropped profile's own descriptor is closed, so no later child gets one. Waits for
+    /// those copies to go, for at most five seconds.
+    fn released_after_inherited_copies(path: &Path) -> Option<bool> {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let released = lock_released(path);
+            if released != Some(false) || std::time::Instant::now() >= deadline {
+                return released;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
     #[test]
     fn session_names_are_parsed_strictly() {
         assert_eq!(session_pid("session-42-1700000000-7"), Some(42));
@@ -311,7 +327,7 @@ mod tests {
         fs::write(path.join("Cookies"), b"in use").unwrap();
         drop(surviving);
         assert_eq!(fs::read(path.join("Cookies")).unwrap(), b"in use");
-        assert_eq!(lock_released(&lock_path), Some(true));
+        assert_eq!(released_after_inherited_copies(&lock_path), Some(true));
         // Set only after the profile was dropped: too late, the profile stays.
         flag.set();
         assert!(path.exists());
