@@ -457,7 +457,7 @@ How to read it:
   file's change time moves, after every byte range they already read is read again
   and found unchanged; before, image and byte comparisons reported such a file as
   changed ([record](verification/2026-12-01-compare-change-time.md)).
-- **Windows and Linux, after 0.7.2 (unit- and window-tested; acceptance pending):**
+- **Windows and Linux, after 0.7.2 (unit- and window-tested; `tools_compare_dirs` passed on Windows, Linux not run):**
   Compare directories selects nothing and keeps the user's selection; a line below
   each panel gives that panel's differences and a **Select differences** button
   selects them; the dialog remembers its choices across sessions (settings schema

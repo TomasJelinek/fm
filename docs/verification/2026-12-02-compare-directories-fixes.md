@@ -98,10 +98,19 @@ exponentially distributed size (mean 2.2 GiB / 7,983, at most 64 MiB) round-robi
 the folders, every file's time 1,700,000,000 s plus its index; of 420 differing files,
 a third change one byte, a third grow by one byte, a third are five hours newer.
 
+## Acceptance
+
+`pwsh -File scriptscceptance.ps1 release --only tools_compare_dirs` (run
+`20261202-163753`, Windows 11, debug test binary, the native filesystem package of the
+same commit): PASS in 14.3 s, 14 screenshots. The scenario now checks after every
+comparison that both panels' selections are as before, that a result line shows below
+each panel, presses Select differences below each panel that has differences and checks
+every verdict against what it selects, and checks the lines' counts against it. The long
+content comparison ended after Cancel in 11.7 ms, Escape in 10.9 ms and Alt+C in
+12.8 ms, selecting nothing. Its `running-progress` screenshot shows the progress dialog
+about 185 px tall at 1340 × 820 and 12 px.
+
 ## Not run
 
-- The `tools_compare_dirs` acceptance scenario, updated for the new behavior (it
-  presses Select differences below each panel and checks that the comparison selected
-  nothing), waits for the shared desktop.
 - Linux: the changes are in shared code (presenter, Slint, settings); no Linux build or
   test was run.
