@@ -55,7 +55,8 @@ runs:
     # which the application rightly refuses as not private ("Cache directory is not
     # private"), and a leftover per-process root then fails a test whose process ID
     # matches it. Every run starts with an empty temporary folder; TEMP set earlier
-    # still names it.
+    # still names it, unless the work drive is not local fixed NTFS and
+    # private-test-installation put TEMP on the system drive.
     - if: inputs.build-cache == 'true'
       name: Empty the restored temporary folder
       shell: pwsh

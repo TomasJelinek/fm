@@ -10,6 +10,17 @@ runs:
       shell: pwsh
       run: |
         $temporaryDirectory = Join-Path $env:GITHUB_WORKSPACE '_build/tmp'
+        if ($IsWindows) {
+          # The engine's native Copy/Move qualification tests need TEMP on local fixed NTFS
+          # (docs/developer/test-execution.md). Some hosted runners format the work drive
+          # otherwise (ReFS, a Dev Drive); there TEMP goes to the system drive.
+          $work = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($env:GITHUB_WORKSPACE))
+          Write-Output "Work drive $($work.Name): $($work.DriveFormat), $($work.DriveType)"
+          if ($work.DriveFormat -ne 'NTFS' -or $work.DriveType -ne [IO.DriveType]::Fixed) {
+            $temporaryDirectory = Join-Path $env:USERPROFILE 'midnight-build-tmp'
+            Write-Output "TEMP is $temporaryDirectory instead: the work drive is not local fixed NTFS"
+          }
+        }
         New-Item -ItemType Directory -Path $temporaryDirectory -Force | Out-Null
         @("TEMP=$temporaryDirectory", "TMP=$temporaryDirectory", "TMPDIR=$temporaryDirectory") |
           Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append

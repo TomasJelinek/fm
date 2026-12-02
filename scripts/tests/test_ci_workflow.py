@@ -263,6 +263,11 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("fsutil 8dot3name set $volume 1", early)
         self.assertIn("fsutil 8dot3name query $volume", early)
         self.assertLess(early.index("TEMP=$temporaryDirectory"), early.index("fsutil 8dot3name set"))
+        # A work drive that is not local fixed NTFS (ReFS, a Dev Drive) never qualifies:
+        # TEMP then goes to the system drive, chosen before TEMP is written.
+        self.assertIn("$work.DriveFormat -ne 'NTFS' -or $work.DriveType -ne [IO.DriveType]::Fixed", early)
+        self.assertLess(early.index("$work.DriveFormat"), early.index("TEMP=$temporaryDirectory"))
+        self.assertIn("$temporaryDirectory = Join-Path $env:USERPROFILE 'midnight-build-tmp'", early)
         self.assertNotIn("_build/viewer-packages", early)
         installing = action("plugin-packages")
         for variable in ("HOST_TEST_PLUGIN", "MIDNIGHT_VIEWER_TEST_INSTALL", "MIDNIGHT_NATIVE_TEST_INSTALLATION",
