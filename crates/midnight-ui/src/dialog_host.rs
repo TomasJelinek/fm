@@ -47,6 +47,17 @@ pub(crate) enum CloseDisposition {
     Hide,
 }
 
+/// When a new dialog is shown active: it takes the keyboard and comes to the front.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) enum Activation {
+    /// While its owner has the keyboard: a window the user opened from its owner.
+    WithOwner,
+    /// While any window of the application has the keyboard: a question that a job
+    /// asks, wherever the user works in the application. Another application's
+    /// foreground is never taken.
+    WithApplication,
+}
+
 type WindowAccess = dyn Fn(&mut dyn FnMut(&slint::Window));
 type InputGate = Rc<dyn Fn(bool)>;
 struct OwnerState {
@@ -54,9 +65,16 @@ struct OwnerState {
     leases: Cell<usize>,
     input_gate: RefCell<Option<InputGate>>,
     focus_fallback: RefCell<Option<Rc<dyn Fn()>>>,
+    /// The window this one was shown as a dialog of, when it is one.
+    #[cfg(any(test, feature = "acceptance-seams"))]
+    parent: RefCell<Weak<OwnerState>>,
 }
 thread_local! {
     static OWNERS: RefCell<Vec<Weak<OwnerState>>> = RefCell::default();
+    /// The window the application last asked the platform to activate, as tests and
+    /// the acceptance harness (whose software windows have no platform) observe it.
+    #[cfg(any(test, feature = "acceptance-seams"))]
+    static ACTIVATION_REQUEST: RefCell<Weak<OwnerState>> = RefCell::default();
 }
 
 /// Weak component access, shared modal counts, and an optional Slint input gate.
@@ -77,9 +95,22 @@ impl DialogOwner {
             leases: Cell::new(0),
             input_gate: RefCell::new(None),
             focus_fallback: RefCell::new(None),
+            #[cfg(any(test, feature = "acceptance-seams"))]
+            parent: RefCell::default(),
         });
         OWNERS.with(|owners| owners.borrow_mut().push(Rc::downgrade(&state)));
         Self(state)
+    }
+
+    /// Whether both handles name the same window.
+    pub(crate) fn same(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+
+    /// Whether the window is minimized; a dialog of a minimized window would be hidden
+    /// with it.
+    pub(crate) fn is_minimized(&self) -> bool {
+        self.with_window(slint::Window::is_minimized) == Some(true)
     }
 
     pub(crate) fn with_window<T>(&self, f: impl FnOnce(&slint::Window) -> T) -> Option<T> {
@@ -165,6 +196,53 @@ pub(crate) fn dialog_input_blocked(window: &slint::Window) -> bool {
     find_owner(window).is_some_and(|owner| owner.leases.get() > 0)
 }
 
+/// Whether a window of this application has the keyboard: the main window or any
+/// window shown through a [`DialogHost`].
+pub(crate) fn application_has_focus() -> bool {
+    let owners: Vec<_> =
+        OWNERS.with(|owners| owners.borrow().iter().filter_map(Weak::upgrade).collect());
+    owners.iter().any(|owner| {
+        let mut focused = false;
+        (owner.access)(&mut |window| {
+            focused = window.is_visible() && dialog_native::has_focus(window);
+        });
+        focused
+    })
+}
+
+/// Ask the platform to activate `window`, and note the request for observers.
+fn request_activation(window: &slint::Window) -> bool {
+    #[cfg(any(test, feature = "acceptance-seams"))]
+    note_activation_request(window);
+    dialog_native::activate(window)
+}
+
+#[cfg(any(test, feature = "acceptance-seams"))]
+fn note_activation_request(window: &slint::Window) {
+    let requested = find_owner(window)
+        .as_ref()
+        .map(Rc::downgrade)
+        .unwrap_or_default();
+    ACTIVATION_REQUEST.with(|slot| *slot.borrow_mut() = requested);
+}
+
+/// Whether `window` is the window the application last asked to activate.
+#[cfg(any(test, feature = "acceptance-seams"))]
+pub(crate) fn activation_requested(window: &slint::Window) -> bool {
+    let requested = ACTIVATION_REQUEST.with(|slot| slot.borrow().upgrade());
+    requested.is_some_and(|requested| {
+        find_owner(window).is_some_and(|owner| Rc::ptr_eq(&owner, &requested))
+    })
+}
+
+/// Whether `dialog` was shown as a dialog of `owner`, which keeps it in front of
+/// `owner` (Windows' owned windows, X11's transient windows).
+#[cfg(any(test, feature = "acceptance-seams"))]
+pub(crate) fn shown_over(dialog: &slint::Window, owner: &slint::Window) -> bool {
+    let parent = find_owner(dialog).and_then(|dialog| dialog.parent.borrow().upgrade());
+    parent.is_some_and(|parent| find_owner(owner).is_some_and(|owner| Rc::ptr_eq(&owner, &parent)))
+}
+
 pub(crate) struct DialogHost {
     session: DialogSession,
     owner: DialogOwner,
@@ -173,6 +251,8 @@ pub(crate) struct DialogHost {
     life: Rc<DialogLife>,
     focus: FocusReturn,
     role: dialog_native::WindowRole,
+    /// Shown active (decided at creation; see [`Activation`]).
+    active: bool,
     owner_window_id: Option<slint::winit_030::winit::window::WindowId>,
 }
 
@@ -182,6 +262,8 @@ struct DialogLife {
     leased: Cell<bool>,
     realized: Cell<bool>,
     readiness: slint::Timer,
+    /// Called once when a later event-loop turn realizes the window.
+    on_realized: RefCell<Option<Box<dyn FnOnce()>>>,
 }
 
 #[derive(Clone, Copy)]
@@ -226,6 +308,24 @@ impl DialogHost {
             owner,
             modality,
             dialog_native::WindowRole::Dialog,
+            Activation::WithOwner,
+            create,
+        )
+    }
+
+    /// A modeless question that a job asks: a dialog of `owner`, in front of it, that
+    /// takes the keyboard while the application has it ([`Activation::WithApplication`]).
+    pub(crate) fn create_question<C: ComponentHandle + 'static>(
+        session: DialogSession,
+        owner: DialogOwner,
+        create: impl FnOnce() -> Result<C, PlatformError>,
+    ) -> Result<(C, Self), PlatformError> {
+        Self::create_with_role(
+            session,
+            owner,
+            DialogModality::Modeless,
+            dialog_native::WindowRole::Dialog,
+            Activation::WithApplication,
             create,
         )
     }
@@ -241,6 +341,7 @@ impl DialogHost {
             owner,
             DialogModality::Modeless,
             dialog_native::WindowRole::WorkingTool,
+            Activation::WithOwner,
             create,
         )
     }
@@ -250,6 +351,7 @@ impl DialogHost {
         owner: DialogOwner,
         modality: DialogModality,
         role: dialog_native::WindowRole,
+        activation: Activation,
         create: impl FnOnce() -> Result<C, PlatformError>,
     ) -> Result<(C, Self), PlatformError> {
         if !owner.is_ready() {
@@ -259,8 +361,17 @@ impl DialogHost {
         let owner_window_id = owner
             .with_window(|window| window.with_winit_window(|native| native.id()))
             .flatten();
+        let active = match activation {
+            Activation::WithOwner => owner.with_window(dialog_native::has_focus) == Some(true),
+            Activation::WithApplication => application_has_focus(),
+        };
+        let creation = dialog_native::Creation {
+            owner: owner.clone(),
+            role,
+            active,
+        };
         // Slint snapshots the attributes during adapter construction, before later realization.
-        let _scope = dialog_native::CreationScope::enter(owner.clone(), role);
+        let _scope = dialog_native::CreationScope::enter(creation);
         let component = create()?;
         if let Some(child) = WindowInner::from_pub(component.window()).window_item() {
             // The owner's Slint icon already tracks startup, preview and rollback. Read it
@@ -275,10 +386,15 @@ impl DialogHost {
             });
         }
         midnight_ui_input::install_native_scroll(&component, dialog_input_blocked);
+        let child = DialogOwner::new(&component);
+        #[cfg(any(test, feature = "acceptance-seams"))]
+        {
+            *child.0.parent.borrow_mut() = Rc::downgrade(&owner.0);
+        }
         let host = Self {
             session,
             owner,
-            child: DialogOwner::new(&component),
+            child,
             modality,
             life: Rc::new(DialogLife {
                 open: Cell::new(true),
@@ -286,12 +402,25 @@ impl DialogHost {
                 leased: Cell::new(false),
                 realized: Cell::new(false),
                 readiness: slint::Timer::default(),
+                on_realized: RefCell::default(),
             }),
             focus,
             role,
+            active,
             owner_window_id,
         };
         Ok((component, host))
+    }
+
+    /// This window as the owner of its own dialogs.
+    pub(crate) fn as_owner(&self) -> DialogOwner {
+        self.child.clone()
+    }
+
+    /// Call `realized` once when a later event-loop turn realizes the window. A window
+    /// that [`Self::show`] realizes at once does not call it: the caller already knows.
+    pub(crate) fn when_realized(&self, realized: impl FnOnce() + 'static) {
+        *self.life.on_realized.borrow_mut() = Some(Box::new(realized));
     }
 
     pub(crate) fn show(&self, child: &slint::Window) -> Result<(), PlatformError> {
@@ -313,12 +442,20 @@ impl DialogHost {
             child,
             complete: false,
         };
-        let _scope = dialog_native::CreationScope::enter(self.owner.clone(), self.role);
+        let _scope = dialog_native::CreationScope::enter(dialog_native::Creation {
+            owner: self.owner.clone(),
+            role: self.role,
+            active: self.active,
+        });
         self.owner
             .with_window(|owner| dialog_native::place_initial(owner, child));
         if let Err(error) = child.show() {
             self.close(child);
             return Err(error);
+        }
+        #[cfg(any(test, feature = "acceptance-seams"))]
+        if self.active {
+            note_activation_request(child);
         }
         if self.modality == DialogModality::OwnerModal {
             let first_lease = self.owner.acquire()?;
@@ -335,7 +472,12 @@ impl DialogHost {
 
     fn finish_or_schedule_realization(&self, child: &slint::Window) {
         let initial_geometry = InitialGeometry::capture(child);
-        if finish_realization(&self.life, &self.owner, child, self.role, initial_geometry) {
+        let shown = Shown {
+            role: self.role,
+            active: self.active,
+            initial_geometry,
+        };
+        if finish_realization(&self.life, &self.owner, child, shown) {
             return;
         }
         let weak_life = Rc::downgrade(&self.life);
@@ -367,7 +509,7 @@ impl DialogHost {
                         if !valid || !window.is_visible() {
                             close_presentation(&life, &owner, window);
                         } else {
-                            finish_realization(&life, &owner, window, role, initial_geometry);
+                            finish_realization(&life, &owner, window, shown);
                         }
                     })
                     .is_none()
@@ -377,6 +519,13 @@ impl DialogHost {
                     life.shown.set(false);
                     if life.leased.replace(false) {
                         owner.release();
+                    }
+                }
+                // Outside the component borrow: the callback may open other windows.
+                if life.realized.get() {
+                    let realized = life.on_realized.borrow_mut().take();
+                    if let Some(realized) = realized {
+                        realized();
                     }
                 }
             },
@@ -394,7 +543,7 @@ impl DialogHost {
             && self.life.shown.get()
             && child.is_visible()
             && !dialog_input_blocked(child)
-            && dialog_native::activate(child)
+            && request_activation(child)
     }
 
     pub(crate) fn request_close(
@@ -411,7 +560,7 @@ impl DialogHost {
             if focused && self.owner.0.leases.get() == 0 {
                 self.owner.with_window(|owner| {
                     if owner.is_visible() {
-                        dialog_native::activate(owner);
+                        request_activation(owner);
                         if !self.focus.restore(owner) {
                             let fallback = self.owner.0.focus_fallback.borrow().clone();
                             if let Some(fallback) = fallback {
@@ -434,12 +583,23 @@ impl DialogHost {
     }
 }
 
+/// How a window was shown, for the realization that completes it.
+#[derive(Clone, Copy)]
+struct Shown {
+    role: dialog_native::WindowRole,
+    active: bool,
+    initial_geometry: InitialGeometry,
+}
+
 fn finish_realization(
     life: &DialogLife,
     owner: &DialogOwner,
     child: &slint::Window,
-    role: dialog_native::WindowRole,
-    initial_geometry: InitialGeometry,
+    Shown {
+        role,
+        active,
+        initial_geometry,
+    }: Shown,
 ) -> bool {
     if life.realized.get() {
         return true;
@@ -463,6 +623,9 @@ fn finish_realization(
             dialog_native::set_enabled(native, !dialog_input_blocked(owner));
         });
     });
+    if active {
+        dialog_native::activate_shown(child);
+    }
     true
 }
 

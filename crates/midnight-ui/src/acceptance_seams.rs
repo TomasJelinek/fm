@@ -178,6 +178,21 @@ pub fn focus(window: &MainWindow, focused: bool) -> Option<()> {
     Some(())
 }
 
+/// Whether the application showed `dialog` as a dialog of `owner`: a native owned
+/// window on Windows, a transient window on X11, which the platform keeps in front of
+/// `owner`. The software windows have no platform to stack them; this is the request.
+/// See docs/developer/dialog-ergonomics.md ("Job questions").
+pub fn shown_over(dialog: &slint::Window, owner: &slint::Window) -> bool {
+    crate::dialog_host::shown_over(dialog, owner)
+}
+
+/// Whether `window` is the window the application last asked the platform to make
+/// the active one (shown active, or activated): the window that gets the keyboard
+/// when the platform grants it.
+pub fn activation_requested(window: &slint::Window) -> bool {
+    crate::dialog_host::activation_requested(window)
+}
+
 /// Frames keep following native input this long after the last seam event: longer
 /// than the 200 ms wheel glide of scrollbars and the command strip, which do not mark
 /// scroll interaction.

@@ -121,7 +121,11 @@ desktop automounting does; this is not yet verified on a live mount. See
 Copy/Move pauses for supported Retry/Skip/Cancel decisions on I/O errors, including
 an unavailable destination or a full disk. Retry preserves the verification policy
 captured when the job started; **Skip all errors of this kind** applies only to the same error type and
-phase in that job. Decide later keeps the pending decision available from Jobs. On
+phase in that job. Decide later keeps the pending decision available from Jobs. A
+question opens in front of the job's progress window and takes the keyboard while you
+work in Midnight Explorer (while you work in another application it waits in front of
+the job's window without taking the keyboard); Enter or Escape decides later, and the
+keyboard goes back to the job's window. On
 Linux and Windows, a file or folder inside a copied folder that cannot be opened (for
 example one you may not read) pauses on its own: Retry opens it again, and Skip leaves
 out only that item while the rest of the folder is still copied. Likewise, one of

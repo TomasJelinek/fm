@@ -61,11 +61,30 @@ struct Context {
     progress: Rc<progress::Windows>,
 }
 
+/// The progress windows that a job's questions are dialogs of.
+#[derive(Clone)]
+pub(crate) struct JobWindows(std::rc::Weak<progress::Windows>);
+impl JobWindows {
+    /// The open progress window of `job`, as the owner of the job's questions. It may
+    /// not be realized yet: the question waits for it ([`DialogOwner::is_ready`]), and
+    /// its realization refreshes the questions.
+    pub(crate) fn owner(&self, job: crate::job_row_cache::Key) -> Option<DialogOwner> {
+        self.0.upgrade()?.owner(job)
+    }
+
+    /// No progress windows: every question is a dialog of the main window.
+    #[cfg(test)]
+    pub(crate) fn none() -> Self {
+        Self(std::rc::Weak::new())
+    }
+}
+
+/// Install the Jobs and progress windows; returns where job questions belong.
 pub(crate) fn install(
     main: &MainWindow,
     state: Rc<RefCell<Presenter>>,
     send: Rc<dyn Fn(Command) -> bool>,
-) {
+) -> JobWindows {
     let closing = Rc::new(Cell::new(false));
     // This reporter only shows a bounded owned notice. Job/decision authority
     // remains pending; reporting must not submit a cancellation or retry.
@@ -90,6 +109,7 @@ pub(crate) fn install(
             closing: false,
         }),
     });
+    let job_windows = JobWindows(Rc::downgrade(&ctx.progress));
     let context = ctx.clone();
     main.on_refresh_jobs_window(move |activate| {
         let (Some(main), Some(state)) = (context.main.upgrade(), context.state.upgrade()) else {
@@ -114,6 +134,7 @@ pub(crate) fn install(
         };
         close(record, false);
     });
+    job_windows
 }
 fn synchronize(
     ctx: &Rc<Context>,

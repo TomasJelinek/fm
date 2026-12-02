@@ -44,7 +44,8 @@ measurement.
   Times / Case. They add no taskbar buttons or system frames. No native host is
   owner-modal. Native
   modeless hosts (Help, Jobs, job progress and operation decisions) set ownership
-  before first show and retain normal title bars and resizing. Independent working
+  before first show and retain normal title bars and resizing. A job's question is
+  owned by the job's progress window, not the main window ([Job questions](#job-questions)). Independent working
   windows (Find, Checksums, viewers and comparators) keep taskbar and Alt+Tab
   access, with the same application identity for system grouping. Help remains an
   ordinary dialog even when modeless.
@@ -411,6 +412,53 @@ operations and copy actions (Copy details,
   presenter keeps that exact instant, so an unedited row applies it, sub-seconds
   included, and nothing is re-read at review or Apply. A clean Apply closes
   without a result notice.
+
+## Job questions
+
+A question that a job asks (a Copy or Move name conflict or error, a Delete failure,
+a Rename's or a Properties edit's name conflict; `decision_windows.rs`) opens in front
+of the window that shows the job and takes the keyboard, so the user never has to find
+it behind the job's progress window.
+
+- **Owner.** The question is a native dialog of the job's progress window while one
+  is open (`jobs_windows::JobWindows`, keyed by the job as `job_row_cache::Key`), or
+  of the main window while the job has none or it is minimized (a dialog of a
+  minimized window would be hidden with it). On Windows it is an owned window of that
+  window (the owner given at creation, no taskbar entry), which Windows always
+  stacks in front of its owner; on X11 it is a transient window of it, which the
+  window manager keeps in front. Each Slint window shows through
+  `DialogHost::create_question`.
+- **Activation.** The question is created active while any window of the application
+  has the keyboard (`dialog_host::application_has_focus`, `Activation::WithApplication`;
+  the hook gives Winit `with_active`, and Windows shows it with `SW_SHOW`): it becomes
+  the foreground window with the keyboard on its focused Decide later. While another
+  application has the keyboard it is shown inactive, still in front of its owner, and
+  never takes that application's foreground. Other dialogs keep
+  `Activation::WithOwner`: active only while their owner has the keyboard. Winit's X11
+  backend ignores `with_active`, so on X11 the realized question asks for the focus
+  once (`_NET_ACTIVE_WINDOW` through `focus_window`); the window manager keeps the
+  final say. Wayland gives neither a parent nor activation through public Winit: the
+  compositor places and focuses the question.
+- **Moving between owners.** Windows cannot transfer an owned window to another owner,
+  so a question whose owner changes is closed and asked again over the new one (its
+  answer is still pending; only a typed alternate name is lost). A progress window that
+  opens while its job's question is shown (one refresh can show both, or Jobs → Open)
+  takes the question once that window is realized: `DialogHost::when_realized` calls
+  back from the realization, and the question waits for the window until then instead
+  of opening behind it. A progress window that closes hands its question to the main
+  window first, while the native owner still exists (an owner takes its owned windows
+  with it). Shutdown closes the questions before the progress windows.
+- **Answering.** Enter takes the focused Decide later, Escape and the window's × defer
+  like it, and every other answer is a button. The closing question gives the keyboard
+  back to its owner (`DialogHost::request_close`): the progress window, or the main
+  window when the job has no progress window.
+- **Verification.** Unit tests `decision_windows::owner_tests` (software windows, red
+  on the former main-window owner and owner-focus activation); the opt-in Windows
+  desktop test `native_question_comes_to_the_front_of_its_progress_window` (owner,
+  foreground, keyboard focus and Z order of real windows, also for a question asked in
+  the refresh that opens its progress window; Escape and × return the keyboard); the
+  acceptance scenario `files_question_focus`, which reads the owner and activation
+  requests through `midnight_ui::acceptance_seams::{shown_over, activation_requested}`.
 
 ## Command-line insertion
 

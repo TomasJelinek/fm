@@ -1198,8 +1198,9 @@ pub fn close_tool_windows(window: &MainWindow) {
     window.global::<CommandOutputHub>().invoke_close_all();
     window.invoke_close_file_list_window();
     window.invoke_close_operation_windows();
-    window.invoke_close_jobs_window();
+    // A job's question is a dialog of its progress window: close it first.
     window.invoke_close_decision_windows();
+    window.invoke_close_jobs_window();
     window.invoke_close_panel_filter_window();
     window.invoke_close_hot_paths_window();
     window.invoke_close_information_windows();
@@ -1297,8 +1298,8 @@ pub fn install_with_owned(
     }
     shell_bridge::install(window, presenter.clone(), send.clone(), begin_owned.clone());
     operation_windows::install(window, presenter.clone(), send.clone(), begin_owned.clone());
-    jobs_windows::install(window, presenter.clone(), send.clone());
-    decision_windows::install(window, presenter.clone(), send.clone());
+    let job_windows = jobs_windows::install(window, presenter.clone(), send.clone());
+    decision_windows::install(window, presenter.clone(), send.clone(), job_windows);
     drag_bridge::install(window, presenter.clone(), send.clone(), begin_owned.clone());
     selection_bridge::install(window, presenter.clone(), send.clone());
     window.set_font_choices(Rc::new(font_model::FontRows::new(presenter.clone())).into());

@@ -20,6 +20,7 @@ pub mod files_links;
 pub mod files_links_volumes;
 pub mod files_options;
 pub mod files_panels;
+pub mod files_question_focus;
 pub mod files_rename;
 pub mod files_selection;
 pub mod files_transfers;
@@ -233,6 +234,14 @@ pub fn all() -> &'static [Scenario] {
                 summary: "Copy/Move onto existing names: Replace (original recovered), Skip, Copy as, Replace all, Skip all, Merge, Cancel job midway, same-folder copy, folder into itself refused.",
                 run: files_conflicts::conflicts,
                 timeout: minutes(10),
+            },
+            Scenario {
+                name: "files_question_focus",
+                isolation: crate::Isolation::Parallel,
+                area: "transfers",
+                summary: "A Copy's and a Move's name conflict: the question is a dialog of the job's progress window and is shown active, with a focused control; Enter (Decide later) and Escape answer it and the keyboard goes back to the progress window; Resolve there asks again the same way; Skip ends the job.",
+                run: files_question_focus::question_focus,
+                timeout: minutes(5),
             },
             Scenario {
                 name: "files_links",

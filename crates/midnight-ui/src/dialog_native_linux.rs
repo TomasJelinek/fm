@@ -42,6 +42,16 @@ pub(super) fn activate(window: &Window) -> bool {
     xlib_handles(window).is_some()
 }
 
+/// Winit's X11 backend ignores the `active` creation attribute, so the window manager
+/// alone would decide whether a newly mapped window takes the focus. Ask for it once, as
+/// the application that has the focus (`_NET_ACTIVE_WINDOW`); the window manager keeps
+/// the final say. Public Winit cannot request Wayland activation.
+pub(super) fn activate_shown(window: &Window) {
+    if xlib_handles(window).is_some() {
+        window.focus_window();
+    }
+}
+
 fn xlib_handles(window: &Window) -> Option<(*mut xlib::Display, c_ulong)> {
     match (
         window.display_handle().ok()?.as_raw(),

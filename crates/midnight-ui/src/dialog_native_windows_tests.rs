@@ -287,3 +287,6 @@ mod operation_adapters;
 
 #[path = "native_jobs_desktop_tests.rs"]
 mod job_adapters;
+
+#[path = "native_question_desktop_tests.rs"]
+mod question_adapters;

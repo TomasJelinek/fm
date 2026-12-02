@@ -303,6 +303,9 @@ Other submission routes default to Immediate.
 
 `WaitForEarlier` atomically captures earlier unfinished Copy/Move admissions,
 excluding self and future jobs. Paused/decision-waiting predecessors are unfinished.
+A job's question is a dialog of the job's progress window, in front of it with the
+keyboard, and answering it gives the keyboard back to that window
+([Job questions](dialog-ergonomics.md#job-questions)).
 Escape and X on a decision window defer it like Decide later, so a deferred decision
 keeps its job unfinished until Jobs → Resolve answers it: a Copy/Move decision holds
 later destructive mutations behind the predecessor fence, and a Rename or metadata

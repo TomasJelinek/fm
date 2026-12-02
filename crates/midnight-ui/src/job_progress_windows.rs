@@ -233,6 +233,21 @@ impl Windows {
             .collect();
         p.operations.progress_windows.set(jobs);
     }
+    /// The open progress window of `job`, as the owner of the job's questions.
+    pub(super) fn owner(&self, job: crate::job_row_cache::Key) -> Option<DialogOwner> {
+        self.records
+            .borrow()
+            .values()
+            .find(|record| record.job == Some(job) && record.host.is_current(record.session))
+            .map(|record| record.host.as_owner())
+    }
+    /// The job questions follow their owners: a question moves onto the progress window
+    /// that opened (or was realized) for its job, and off one that is about to close.
+    fn refresh_questions(&self) {
+        if let Some(main) = self.main.upgrade() {
+            main.invoke_refresh_decision_windows();
+        }
+    }
     /// [`Self::publish_open_jobs`] after a window closed outside a refresh. Only an
     /// event being applied holds the presenter; the next refresh then publishes.
     fn publish_open_jobs_now(&self) {
@@ -254,13 +269,8 @@ impl Windows {
             return;
         }
         self.seen.borrow_mut().insert(row.identity.clone());
-        let waiting = automatic && row.attention;
         if let Err(error) = self.create(p, row, automatic) {
             self.failures.record(0, format!("Unable to open operation progress: {error}. The operation remains in Jobs; choose Open to retry."));
-        } else if waiting && let Some(main) = self.main.upgrade() {
-            // A window that opens by itself never covers the question its job waits for:
-            // the progress window is centred over the main window, as the question is.
-            main.invoke_open_decision_window(false, true);
         }
     }
     fn create(
@@ -345,10 +355,19 @@ impl Windows {
             }
             slint::CloseRequestResponse::KeepWindowShown
         });
+        // A question the job asks is a dialog of this window, so it can open only once
+        // this window is realized; a window realized at once refreshes them below.
+        let weak = Rc::downgrade(self);
+        host.when_realized(move || {
+            if let Some(context) = weak.upgrade() {
+                context.refresh_questions();
+            }
+        });
         host.show(window.window())?;
         if !automatic {
             host.activate(window.window());
         }
+        let realized = host.is_realized();
         let copy_id = row
             .identity
             .strip_prefix("copy-job:")
@@ -382,6 +401,9 @@ impl Windows {
             },
         );
         self.publish_open_jobs(p);
+        if realized {
+            self.refresh_questions();
+        }
         Ok(())
     }
     fn request_close(&self, id: &SharedString, session: DialogSession) {
@@ -609,6 +631,9 @@ impl Windows {
         }
         let record = self.records.borrow_mut().remove(id);
         if let Some(record) = record {
+            // Its job's question moves to the main window while this one still exists:
+            // a native owner takes its owned windows with it.
+            self.refresh_questions();
             record.host.close(record.window.window());
             self.publish_open_jobs_now();
         }
@@ -616,6 +641,9 @@ impl Windows {
     pub(super) fn close_all(&self) {
         self.closing.set(true);
         let records = std::mem::take(&mut *self.records.borrow_mut());
+        if !records.is_empty() {
+            self.refresh_questions();
+        }
         for record in records.into_values() {
             record.host.close(record.window.window());
         }

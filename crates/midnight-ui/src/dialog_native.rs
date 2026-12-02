@@ -14,8 +14,17 @@ mod platform;
 #[path = "dialog_native_tests.rs"]
 mod tests;
 
+/// What the window being created needs from the native hook.
+#[derive(Clone)]
+pub(crate) struct Creation {
+    pub(crate) owner: DialogOwner,
+    pub(crate) role: WindowRole,
+    /// Show the window active: it takes the keyboard and comes to the front.
+    pub(crate) active: bool,
+}
+
 thread_local! {
-    static CREATION_OWNER: RefCell<Option<(DialogOwner, WindowRole)>> = const { RefCell::new(None) };
+    static CREATION_OWNER: RefCell<Option<Creation>> = const { RefCell::new(None) };
     static NATIVE_HOOK_USED: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -25,10 +34,10 @@ pub(crate) enum WindowRole {
     WorkingTool,
 }
 
-pub(crate) struct CreationScope(Option<(DialogOwner, WindowRole)>);
+pub(crate) struct CreationScope(Option<Creation>);
 impl CreationScope {
-    pub(crate) fn enter(owner: DialogOwner, role: WindowRole) -> Self {
-        Self(CREATION_OWNER.with(|slot| slot.replace(Some((owner, role)))))
+    pub(crate) fn enter(creation: Creation) -> Self {
+        Self(CREATION_OWNER.with(|slot| slot.replace(Some(creation))))
     }
 }
 impl Drop for CreationScope {
@@ -44,19 +53,29 @@ pub(crate) fn uses_native_hook() -> bool {
 /// Compose with the application's existing Winit hook. Non-dialog attributes pass through.
 pub fn configure_dialog_window_attributes(attributes: WindowAttributes) -> WindowAttributes {
     NATIVE_HOOK_USED.with(|used| used.set(true));
-    let owner = CREATION_OWNER.with(|slot| slot.borrow().clone());
-    let Some((owner, role)) = owner else {
+    let creation = CREATION_OWNER.with(|slot| slot.borrow().clone());
+    let Some(Creation {
+        owner,
+        role,
+        active,
+    }) = creation
+    else {
         return attributes;
     };
     owner
         .with_window(|owner| {
             owner.with_winit_window(|native| {
-                platform::configure(attributes.clone(), native, role)
-                    .with_active(native.has_focus())
+                platform::configure(attributes.clone(), native, role).with_active(active)
             })
         })
         .flatten()
         .unwrap_or(attributes)
+}
+
+/// The platform's part of showing a newly realized window active, where creating it
+/// active is not enough (X11 window managers decide focus on their own).
+pub(crate) fn activate_shown(window: &slint::Window) {
+    window.with_winit_window(platform::activate_shown);
 }
 
 pub(crate) use platform::set_enabled;

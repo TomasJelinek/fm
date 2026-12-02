@@ -144,7 +144,11 @@ fn native_jobs_close_preserves_work_and_background_decision_preserves_foreground
                     phase = 4;
                 }
                 4 => {
-                    let Some(decision) = modeless_child(owner, "Operation error")? else {
+                    // The question is a dialog of the copy's own window, opened with the job.
+                    let Some(progress) = modeless_child(owner, "Copy")? else {
+                        return Ok(false);
+                    };
+                    let Some(decision) = modeless_child(progress, "Operation error")? else {
                         return Ok(false);
                     };
                     // SAFETY: scalar query; no input sent to any user application.
@@ -155,7 +159,8 @@ fn native_jobs_close_preserves_work_and_background_decision_preserves_foreground
                     phase = 5;
                 }
                 5 => {
-                    if modeless_child(owner, "Operation error")?.is_some() { return Ok(false) }
+                    let progress = modeless_child(owner, "Copy")?.ok_or("The copy's window closed")?;
+                    if modeless_child(progress, "Operation error")?.is_some() { return Ok(false) }
                     if sent.borrow().iter().any(|command| {
                         matches!(command, Command::DecideCopy(_) | Command::CancelCopy(_))
                     }) {

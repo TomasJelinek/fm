@@ -79,6 +79,10 @@ pub(super) fn activate(window: &Window) -> bool {
     }
 }
 
+/// Nothing more: Winit showed a window created active with `SW_SHOW`, which activated
+/// it and brought it to the front of its owner's windows.
+pub(super) fn activate_shown(_window: &Window) {}
+
 pub(super) fn work_area(window: &Window) -> Option<(i32, i32, u32, u32)> {
     let monitor = window
         .current_monitor()

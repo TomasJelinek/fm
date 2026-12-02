@@ -2,13 +2,12 @@
 use crate::tool_window_failure::Failures;
 use crate::{
     DecisionWindow, MainWindow, Presenter,
-    dialog_host::{
-        CloseDisposition, DialogHost, DialogModality, DialogOwner, DialogSession, DialogSessions,
-    },
+    dialog_host::{CloseDisposition, DialogHost, DialogOwner, DialogSession, DialogSessions},
     dialog_presentation::{self, DialogThemeTarget},
-    jobs_windows::{ThemeRevision, theme},
+    job_row_cache,
+    jobs_windows::{JobWindows, ThemeRevision, theme},
 };
-use midnight_core::Command;
+use midnight_core::{Command, OperationId};
 use slint::{ComponentHandle, PlatformError, SharedString};
 use std::{
     cell::{Cell, RefCell},
@@ -23,6 +22,17 @@ struct Key {
 impl Key {
     fn index(&self) -> usize {
         usize::from(self.metadata)
+    }
+    /// The job that asks this question, from its token (`copy:`, `copy-error:`,
+    /// `rename:`, `delete-error:` or `metadata:`, then the job number).
+    fn job(&self) -> Option<job_row_cache::Key> {
+        let (kind, rest) = self.token.split_once(':')?;
+        let id = OperationId(rest.split(':').next()?.parse().ok()?);
+        match kind {
+            "copy" | "copy-error" => Some(job_row_cache::Key::Copy(id)),
+            "rename" | "delete-error" | "metadata" => Some(job_row_cache::Key::Mutation(id)),
+            _ => None,
+        }
     }
     fn current(&self, p: &Presenter) -> bool {
         if p.operations.closing {
@@ -53,6 +63,8 @@ impl Key {
 }
 struct Record {
     key: Key,
+    /// The window this question is a dialog of (see [`owner_for`]).
+    owner: DialogOwner,
     session: DialogSession,
     window: DecisionWindow,
     host: DialogHost,
@@ -71,6 +83,7 @@ struct Context {
     state: std::rc::Weak<RefCell<Presenter>>,
     send: Rc<dyn Fn(Command) -> bool>,
     owner: DialogOwner,
+    jobs: JobWindows,
     windows: RefCell<Windows>,
     closing: Rc<Cell<bool>>,
     failures: Failures<u8>,
@@ -91,6 +104,7 @@ fn context(
     main: &MainWindow,
     state: &Rc<RefCell<Presenter>>,
     send: Rc<dyn Fn(Command) -> bool>,
+    jobs: JobWindows,
 ) -> Rc<Context> {
     let closing = Rc::new(Cell::new(false));
     // This reporter only shows a bounded owned notice. Job/decision authority
@@ -110,15 +124,40 @@ fn context(
         failures,
         send,
         owner: DialogOwner::new(main),
+        jobs,
         windows: RefCell::new(Windows::default()),
     })
+}
+/// The window a question is a dialog of, which keeps it in front of that window: the
+/// progress window of the job that asks it, so it never opens behind that window, or
+/// the main window while the job has none (or it is minimized, which would hide the
+/// question with it).
+fn owner_for(ctx: &Context, key: &Key) -> DialogOwner {
+    key.job()
+        .and_then(|job| ctx.jobs.owner(job))
+        .filter(|owner| !owner.is_minimized())
+        .unwrap_or_else(|| ctx.owner.clone())
+}
+/// Whether an open question is still a dialog of the right window. One over the main
+/// window moves onto a progress window that opened for its job; one over a progress
+/// window moves off it before it closes. Minimizing a progress window takes its
+/// question along, as with any owned window, and moves nothing.
+fn placed(ctx: &Context, record: &Record) -> bool {
+    match record.key.job().and_then(|job| ctx.jobs.owner(job)) {
+        Some(progress) => {
+            record.owner.same(&progress)
+                || (record.owner.same(&ctx.owner) && progress.is_minimized())
+        }
+        None => record.owner.same(&ctx.owner),
+    }
 }
 pub(crate) fn install(
     main: &MainWindow,
     state: Rc<RefCell<Presenter>>,
     send: Rc<dyn Fn(Command) -> bool>,
+    jobs: JobWindows,
 ) {
-    let ctx = context(main, &state, send);
+    let ctx = context(main, &state, send, jobs);
     let context = ctx.clone();
     main.on_open_decision_window(move |metadata, explicit| {
         let (Some(main), Some(state)) = (context.main.upgrade(), context.state.upgrade()) else {
@@ -162,7 +201,12 @@ pub(crate) fn install(
         let (Some(main), Some(state)) = (context.main.upgrade(), context.state.upgrade()) else {
             return;
         };
-        synchronize(&context, &main, &state.borrow());
+        // A progress window can ask while an event is applied; the refresh after it
+        // realizes the questions then.
+        let Ok(p) = state.try_borrow() else {
+            return;
+        };
+        synchronize(&context, &main, &p);
     });
     let context = ctx.clone();
     main.on_close_decision_window(move |metadata| {
@@ -194,6 +238,7 @@ fn synchronize(ctx: &Rc<Context>, main: &MainWindow, p: &Presenter) {
             if windows.closing
                 || windows.records[index].as_ref().is_some_and(|record| {
                     !record.key.current(p)
+                        || !placed(ctx, record)
                         || windows.wanted[index]
                             .as_ref()
                             .is_some_and(|wanted| wanted != &record.key && wanted.current(p))
@@ -225,10 +270,12 @@ fn synchronize(ctx: &Rc<Context>, main: &MainWindow, p: &Presenter) {
         let Some(key) = key else {
             continue;
         };
-        if !ctx.owner.is_ready() {
+        // A progress window that is not realized yet calls back once it is.
+        let owner = owner_for(ctx, &key);
+        if !owner.is_ready() {
             continue;
         }
-        match open(ctx, main, p, key.clone()) {
+        match open(ctx, main, p, key.clone(), owner) {
             Ok(record) => ctx.windows.borrow_mut().records[index] = Some(Rc::new(record)),
             Err(error) => {
                 ctx.windows.borrow_mut().failed[index] = Some(key);
@@ -248,14 +295,10 @@ fn open(
     main: &MainWindow,
     p: &Presenter,
     key: Key,
+    owner: DialogOwner,
 ) -> Result<Record, PlatformError> {
     let session = ctx.windows.borrow_mut().sessions.allocate()?;
-    let (window, host) = DialogHost::create(
-        session,
-        ctx.owner.clone(),
-        DialogModality::Modeless,
-        DecisionWindow::new,
-    )?;
+    let (window, host) = DialogHost::create_question(session, owner.clone(), DecisionWindow::new)?;
     crate::tooltip::install_decision(&window)?;
     dialog_presentation::apply(&window, p);
     window.set_token(key.token.as_str().into());
@@ -340,6 +383,7 @@ fn open(
     host.show(window.window())?;
     Ok(Record {
         key,
+        owner,
         session,
         window,
         host,
@@ -422,6 +466,10 @@ fn close(record: Option<Rc<Record>>, explicit: bool) {
 }
 
 #[cfg(test)]
+#[path = "decision_owner_tests.rs"]
+mod owner_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use midnight_core::{
@@ -475,7 +523,7 @@ mod tests {
                 can_skip: true,
             })))
         };
-        let ctx = context(&harness.window, &state, send.clone());
+        let ctx = context(&harness.window, &state, send.clone(), JobWindows::none());
         let open = |version: u64| {
             ctx.windows.borrow_mut().wanted[0] = Some(Key {
                 metadata: false,
