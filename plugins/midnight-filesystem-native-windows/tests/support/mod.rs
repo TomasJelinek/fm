@@ -217,7 +217,7 @@ impl Temp {
 /// volume (Rename recovery and other native checks need one); otherwise a folder in the
 /// user profile on the system drive, as a CI runner whose work drive is formatted
 /// otherwise needs. Chosen once per test process.
-fn fixture_base() -> PathBuf {
+pub fn fixture_base() -> PathBuf {
     static BASE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     BASE.get_or_init(|| {
         let repository = Path::new(env!("CARGO_MANIFEST_DIR"))

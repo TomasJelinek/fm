@@ -1136,7 +1136,8 @@ impl Drop for TestMetadataAccess {
     }
 }
 
-/// Temporarily deny file-content/listing access to one owned _build fixture.
+/// Temporarily deny file-content/listing access to one owned test fixture (under the
+/// fixture base of `test_support`: the repository's `_build`, or its profile fallback).
 /// The retained restore handle never requests either content or list rights.
 #[cfg(test)]
 pub(super) fn test_metadata_only(path: &Path) -> io::Result<TestMetadataAccess> {
@@ -1144,18 +1145,14 @@ pub(super) fn test_metadata_only(path: &Path) -> io::Result<TestMetadataAccess> 
         Wdk::Storage::FileSystem::NtSetSecurityObject,
         Win32::Security::{DACL_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION},
     };
-    let repository = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .and_then(Path::parent)
-        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
-    let fixture_root = repository.join("_build").canonicalize()?;
+    let fixture_root = crate::test_support::fixture_base().canonicalize()?;
     let literal =
         crate::path::literal(path).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
     let parent = literal.parent().ok_or_else(invalid_name)?.canonicalize()?;
     if !parent.starts_with(&fixture_root) {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            "ACL qualification is restricted to owned _build fixtures.",
+            "ACL qualification is restricted to owned test fixtures.",
         ));
     }
     counted_name(literal.file_name().ok_or_else(invalid_name)?)?;
@@ -1217,7 +1214,7 @@ pub(super) fn test_metadata_only(path: &Path) -> io::Result<TestMetadataAccess> 
     if !initialized {
         return Err(io::Error::last_os_error());
     }
-    // SAFETY: only this _build fixture's retained WRITE_DAC handle is changed.
+    // SAFETY: only this owned fixture's retained WRITE_DAC handle is changed.
     // Descriptor storage outlives the synchronous native assignment; saved
     // restoration state and all allocations exist before the ACL is restricted.
     let status = unsafe {
