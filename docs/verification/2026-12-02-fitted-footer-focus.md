@@ -95,3 +95,17 @@ running and a finished job at 900×600:
 | `cargo clippy -p midnight-ui --all-targets --locked -- -D warnings` | clean |
 | `cargo fmt --all -- --check` | clean |
 | `pwsh scripts/check-source-size.ps1` | 3628 files, all within the limit |
+
+Acceptance on Windows 11 at bfa971eb, run `20261202-144818` (debug, full scale,
+`pwsh -File scriptscceptance.ps1 --only find_layout,checksums,tools_checksum_algorithms,tools_notices_jobs`,
+without plugin packages):
+
+| Scenario | Result |
+| --- | --- |
+| `find_layout` (the fitted footer and More…, the focus check after the widening) | PASS, 7.4 s |
+| `checksums` | PASS, 3.4 s |
+| `tools_checksum_algorithms` (O-T17, the Checksums footer below 460 px) | PASS, 4.8 s |
+| `tools_notices_jobs` (the Jobs window) | PASS, 9.9 s |
+| `journeys_find_to_checksums` (matched by `--only`) | SKIP: needs plugin packages |
+
+Not run: the Linux acceptance runs of these scenarios.
