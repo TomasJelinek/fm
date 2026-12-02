@@ -218,7 +218,7 @@ or remove that assignment in Options › Keyboard to free the number.
 | 1…9/0, Ctrl+1…9/0 or Shift+1…9/0 | Open the numbered Hot Path in the focused panel |
 | Ctrl+Alt+number or Alt+Shift+number | Open the numbered Hot Path in the other panel |
 | Ctrl+Shift+Plus or Ctrl+Shift+Equal | Add the current folder once, using the first free numbered slot |
-| Ctrl+Enter in files or command editor | Append the focused basename to the end of the command draft and focus the command editor |
+| Ctrl+Enter in files or command editor | Append the focused basename and focus the command editor. Linux adds `./` and a trailing space. A Find results panel uses the focused result's absolute path |
 | Ctrl+Shift+P in files or command editor | Append the focused native item's complete path, including filename, and focus the command editor; no added quotes or spaces |
 | Ctrl+P in files or command editor | Insert the active panel path, ending in a native path separator, at the command selection |
 | Ctrl+[ / Ctrl+], also Ctrl+Shift+[ / Ctrl+Shift+] | Insert the left / right panel path, ending in a native path separator, at the command selection |
@@ -250,13 +250,12 @@ layout produces, as in other text fields, so on layouts without Latin letters (f
 example Russian or Greek) paste a path with Shift+Insert or the context menu and copy
 a checksum with Shift+F10 or the context menu.
 
-Inserted paths and names are raw text: no generated quotes, escaping or separator
-spaces. A folder insertion appends a native path separator only when one is missing;
-a filename is inserted unchanged, with its own spaces and quotes. Insertion never
-submits a command; the draft is shell syntax only on an explicit Enter or Run. A name
-with control characters or bytes that cannot be shown exactly is refused rather than
-inserted with replacements. Word deletion and ordinary text editing keep their
-standard behavior. The file context menu and drop-down choosers support arrows, Enter
+Insertion preserves the original spaces and quotes in paths and names. A directory
+path shortcut appends a native path separator only when one is missing. Insertion
+never submits a command. The draft is shell syntax only on an explicit Enter or Run.
+Names with control characters or bytes that cannot be shown exactly are refused.
+Word deletion and ordinary text editing keep their standard behavior. The file
+context menu and drop-down choosers support arrows, Enter
 and Escape. In the F9 User menu and the F10 Main menu, Tab and Shift+Tab move between
 items, Enter or Space activates the focused item and Escape closes the menu; Up/Down
 in the Main menu's category chooser change the category. Unclear controls have

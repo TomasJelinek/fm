@@ -533,12 +533,13 @@ inspected as possibly holding the item; neither is described as unneeded.
 - The command editor is a separate explicit shell action. Only submitting Enter
   starts the configured system terminal on a backend worker, using the active
   panel's captured working directory. At the user's explicit request, path/name
-  shortcuts insert raw text with no generated quotes, escaping or separator
-  spaces. Actual filename spaces and shell characters are preserved. This is
-  editor insertion, not a shell-literal guarantee: the whole draft is intentional
-  shell syntax only when explicitly submitted. Names that cannot be represented
-  exactly or contain control characters are rejected unchanged. Command text
-  is not logged. Editing never launches a terminal.
+  shortcuts preserve the raw path or name, including spaces and shell characters,
+  with no generated quotes or escaping. On Linux, basename insertion adds `./`
+  before the name and a space after it. The shell interprets the entire draft,
+  including inserted text, only when the user explicitly submits it. Names that
+  cannot be represented exactly or contain control characters are rejected and
+  the draft stays as it was. Command text is not logged. Editing never launches
+  a terminal.
   A late preference load preserves a nonempty draft's shell. An explicit shell
   selection changes the interpreter and keeps the text until Run or Enter.
   Inside archives, the working directory comes from the native container's

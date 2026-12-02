@@ -222,12 +222,20 @@ fn control_enter_appends_literal_basename_and_control_p_uses_active_panel() {
     });
     window.invoke_row_click(0, 0, false, false);
     commands.borrow_mut().clear();
-    window.invoke_set_command("echo prefix".into(), 0);
+    let token = if cfg!(target_os = "linux") {
+        format!("./{name} ")
+    } else {
+        name.to_owned()
+    };
     control(&window, Key::Return);
-    assert_eq!(
-        window.get_command_text().as_str(),
-        format!("echo prefix{name}")
-    );
+    assert_eq!(window.get_command_text().as_str(), token);
+    assert_eq!(window.get_command_cursor() as usize, token.len());
+
+    window.invoke_set_command("echo ".into(), 0);
+    control(&window, Key::Return);
+    let expected = format!("echo {token}");
+    assert_eq!(window.get_command_text().as_str(), expected);
+    assert_eq!(window.get_command_cursor() as usize, expected.len());
     assert!(window.get_command_focused());
     assert!(
         commands.borrow().is_empty(),
@@ -300,7 +308,7 @@ fn control_enter_appends_literal_basename_and_control_p_uses_active_panel() {
     assert_eq!(
         window.get_command_text().as_str(),
         format!(
-            "echo {}{}{name}",
+            "echo {}{}{token}",
             left.to_str().unwrap(),
             std::path::MAIN_SEPARATOR
         )

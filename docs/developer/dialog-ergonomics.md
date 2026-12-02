@@ -388,12 +388,12 @@ operations and copy actions (Copy details,
 
 ## Command-line insertion
 
-Ctrl+Enter appends the focused filename and focuses the command line.
+Ctrl+Enter appends the focused filename and focuses the command line. On Linux,
+it inserts `./` before the basename and a space after it. A Find results panel
+supplies the focused result's absolute path.
 Ctrl+P and the left/right path shortcuts insert the path at the caret or replace
 the selection. Directory paths end with the native path separator (`\` on Windows,
-`/` on Linux/macOS), preserving an existing separator without doubling it. This
-allows Ctrl+Enter to append a filename directly after an inserted directory.
-These actions add **no quoting, escaping or separator spaces**.
+`/` on Linux/macOS), preserving an existing separator without doubling it.
 Spaces and quotes that belong to the actual name are preserved. Insertion can
 occur inside text or quotes the user has already typed, and never executes it.
 The resulting editor text is intentionally shell syntax when explicitly run.

@@ -487,7 +487,14 @@ fn native_token(h: &Harness, pane: PaneId, row: TreeRowId, insertion: Insertion)
     let entry = &view.rows[view.index.row_positions[&row]].entry;
     let path = entry.native_path().unwrap();
     match insertion {
-        Insertion::Name => path.file_name().unwrap().to_str().unwrap().to_owned(),
+        Insertion::Name => {
+            let name = path.file_name().unwrap().to_str().unwrap();
+            if cfg!(target_os = "linux") {
+                format!("./{name} ")
+            } else {
+                name.to_owned()
+            }
+        }
         Insertion::FullPath => path.to_str().unwrap().to_owned(),
         Insertion::PaneRoot => panic!("pane-root insertion does not use a descendant path"),
     }
@@ -661,7 +668,12 @@ fn virtual_and_control_names_do_not_insert_or_execute_and_parent_keeps_name_only
         }
         h.stage(pane, None, SourceFocus::Files, true);
         Insertion::Name.default_key(&h.ui.window);
-        let expected = format!("{DRAFT}..");
+        let parent = if cfg!(target_os = "linux") {
+            "./.. "
+        } else {
+            ".."
+        };
+        let expected = format!("{DRAFT}{parent}");
         h.assert_inserted(&expected, expected.len());
         h.stage(pane, None, SourceFocus::Files, true);
         Insertion::FullPath.default_key(&h.ui.window);

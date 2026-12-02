@@ -1829,19 +1829,19 @@ pub fn install_with_owned(
         // correctly from the command bar's current working directory.
         if p.feed(p.active).is_some() {
             if let Some(path) = p.focused_full_path(p.active) {
-                insert_literal(&w, p, &path, CommandInsertion::Filename);
+                insert_literal(&w, p, &path, CommandInsertion::FullPath);
             }
             return;
         }
         let active = p.active;
         if let Some(name) = p.panel_command(active, s, |p| p.focused_name(active)) {
-            insert_literal(&w, p, &name, CommandInsertion::Filename);
+            insert_literal(&w, p, &name, CommandInsertion::Basename);
         }
     });
     callback!(on_insert_full_path, |w, p, s| {
         let active = p.active;
         if let Some(path) = p.panel_command(active, s, |p| p.focused_full_path(active)) {
-            insert_literal(&w, p, &path, CommandInsertion::Filename);
+            insert_literal(&w, p, &path, CommandInsertion::FullPath);
         }
     });
     callback!(on_drive_info, |w, p, s, id| {
@@ -2089,7 +2089,8 @@ pub fn install_with_owned(
 
 enum CommandInsertion {
     Directory,
-    Filename,
+    Basename,
+    FullPath,
 }
 
 fn insert_literal(
@@ -2101,7 +2102,9 @@ fn insert_literal(
     window.invoke_focus_command();
     presenter.track_draft(!window.get_command_text().is_empty());
     let draft = window.get_command_text().to_string();
-    let (anchor, cursor) = if matches!(insertion, CommandInsertion::Filename) {
+    let (anchor, cursor) = if matches!(insertion, CommandInsertion::Directory) {
+        (window.get_command_anchor(), window.get_command_cursor())
+    } else {
         let Ok(end) = i32::try_from(draft.len()) else {
             presenter
                 .desktop
@@ -2109,12 +2112,15 @@ fn insert_literal(
             return;
         };
         (end, end)
-    } else {
-        (window.get_command_anchor(), window.get_command_cursor())
     };
     let token = match insertion {
         CommandInsertion::Directory => command_directory_text(path),
-        CommandInsertion::Filename => command_path_text(path).map(std::borrow::Cow::Borrowed),
+        CommandInsertion::Basename if cfg!(target_os = "linux") => {
+            command_path_text(path).map(|name| std::borrow::Cow::Owned(format!("./{name} ")))
+        }
+        CommandInsertion::Basename | CommandInsertion::FullPath => {
+            command_path_text(path).map(std::borrow::Cow::Borrowed)
+        }
     };
     match token {
         Ok(token) => {

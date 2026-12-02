@@ -1143,6 +1143,9 @@ fn probe_for(id: &str, paths: &Paths) -> Option<Probe> {
         | "command.insert-right-path" => {
             let separator = std::path::MAIN_SEPARATOR;
             let wanted = match id {
+                #[cfg(target_os = "linux")]
+                "command.insert-name" => "./alpha.txt ".to_owned(),
+                #[cfg(not(target_os = "linux"))]
                 "command.insert-name" => "alpha.txt".to_owned(),
                 "command.insert-full-path" => left.join("alpha.txt").display().to_string(),
                 "command.insert-right-path" => format!("{}{separator}", right.display()),
