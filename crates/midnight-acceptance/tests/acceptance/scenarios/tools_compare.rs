@@ -2,9 +2,10 @@
 //! dialog on identical, asymmetric, nested and unreadable trees, contents and
 //! subfolders included. A metadata comparison closes the dialog at once; one with
 //! contents or subfolders keeps the dialog open with "Comparing … with …", its counts,
-//! a progress bar and Cancel, then closes it. The differences become each panel's
-//! selection (a differing folder in both panels), one line below the active panel
-//! reports the result, and no line appears at the bottom of the window. With
+//! a progress bar and Cancel, then closes it. The comparison selects nothing: one line
+//! below each panel reports what differs there, and its Select differences selects
+//! that panel's differences (a differing folder in both panels); no line appears at
+//! the bottom of the window. With
 //! subfolders every compared row shows whether it matches, also inside an expanded
 //! folder. Invalid options are reported in the dialog, which stays open. A long
 //! content comparison (two 8 GiB sparse files, deleted afterwards) is cancelled by
@@ -174,6 +175,50 @@ fn result_line(app: &App) -> String {
     app.window.get_left_watch_status().to_string()
 }
 
+/// "12 differences here", "1 difference here".
+fn here(count: usize) -> String {
+    format!(
+        "{count} {} here",
+        if count == 1 {
+            "difference"
+        } else {
+            "differences"
+        }
+    )
+}
+
+/// Select differences below each panel that has any, left first: the button of the
+/// left panel's line lies left of the window's middle. Returns both selections.
+fn select_differences(app: &mut App) -> Result<[BTreeSet<String>; 2], String> {
+    let main = app.main.clone();
+    let middle = main
+        .window()
+        .size()
+        .to_logical(main.window().scale_factor())
+        .width
+        / 2.0;
+    let mut buttons: Vec<_> =
+        inspect::find_all(main.window(), AccessibleRole::Button, "Select differences")
+            .into_iter()
+            .map(|button| inspect::center(&button))
+            .collect();
+    buttons.sort_by(|a, b| a.x.total_cmp(&b.x));
+    for position in buttons {
+        let pane = if position.x < middle {
+            PaneId::Left
+        } else {
+            PaneId::Right
+        };
+        input::click_at(main.window(), position);
+        app.until(
+            &format!("Select differences in the {pane:?} panel"),
+            |app| !selected(app, pane).is_empty(),
+        );
+    }
+    app.settle();
+    Ok([selected(app, PaneId::Left), selected(app, PaneId::Right)])
+}
+
 /// No line at the bottom of the window reports a comparison (the owner's report).
 fn no_bottom_line(app: &App) -> Result<(), String> {
     let status = app.window.get_desktop_status().to_string();
@@ -187,11 +232,14 @@ fn no_bottom_line(app: &App) -> Result<(), String> {
     Ok(())
 }
 
-/// Compare with `options` and return both panels' selections. A metadata comparison
-/// closes the dialog at the click; one with contents or subfolders keeps it open with
-/// its progress until it ends. No notice or other window reports the result: one line
-/// below the left panel does.
+/// Compare with `options` and return what Select differences selects in each panel. A
+/// metadata comparison closes the dialog at the click; one with contents or subfolders
+/// keeps it open with its progress until it ends. The comparison itself selects nothing
+/// and no notice or other window reports the result: one line below each panel does,
+/// with that panel's count of differences, and a Select differences button where it has
+/// any.
 fn compare(app: &mut App, options: Options) -> Result<[BTreeSet<String>; 2], String> {
+    let before = [selected(app, PaneId::Left), selected(app, PaneId::Right)];
     open_dialog(app)?;
     set_options(app, options)?;
     let tools_before = app.tool_windows().len();
@@ -229,29 +277,56 @@ fn compare(app: &mut App, options: Options) -> Result<[BTreeSet<String>; 2], Str
         ));
     }
     no_bottom_line(app)?;
-    let both = [selected(app, PaneId::Left), selected(app, PaneId::Right)];
-    let line = result_line(app);
-    let wanted = if both[0].is_empty() && both[1].is_empty() {
-        "Compared: The files in the two folders".to_owned()
-    } else {
-        format!(
-            "Compared: {} selected here, {} in the right panel",
-            both[0].len(),
-            both[1].len()
-        )
-    };
-    if !line.starts_with(&wanted) {
+    let after = [selected(app, PaneId::Left), selected(app, PaneId::Right)];
+    if after != before {
         return Err(format!(
-            "below the left panel: {line:?}; the panels show {} and {} selected; below the \
-             right panel: {:?}\n{}",
-            both[0].len(),
-            both[1].len(),
-            app.window.get_right_watch_status(),
-            app.presenter.borrow().comparison_line_state()
+            "the comparison changed the selection from {before:?} to {after:?}"
         ));
     }
-    if !inspect::visible_texts(app.slint()).contains(&line) {
-        return Err(format!("the result line {line:?} is not shown"));
+    let lines = [
+        result_line(app),
+        app.window.get_right_watch_status().to_string(),
+    ];
+    let shown = inspect::visible_texts(app.slint());
+    for line in &lines {
+        if !line.starts_with("Compared: ") || !shown.contains(line) {
+            return Err(format!(
+                "the result lines {lines:?} are not both shown\n{}",
+                app.presenter.borrow().comparison_line_state()
+            ));
+        }
+    }
+    let both = select_differences(app)?;
+    let wanted = if both[0].is_empty() && both[1].is_empty() {
+        [
+            "Compared: The files in the two folders".to_owned(),
+            "Compared: The files in the two folders".to_owned(),
+        ]
+    } else {
+        [
+            format!(
+                "Compared: {}, {} in the right panel",
+                here(both[0].len()),
+                both[1].len()
+            ),
+            format!(
+                "Compared: {}, {} in the left panel",
+                here(both[1].len()),
+                both[0].len()
+            ),
+        ]
+    };
+    let lines = [
+        result_line(app),
+        app.window.get_right_watch_status().to_string(),
+    ];
+    if !lines[0].starts_with(&wanted[0]) || !lines[1].starts_with(&wanted[1]) {
+        return Err(format!(
+            "below the panels: {lines:?}; Select differences selected {} and {}\n{}",
+            both[0].len(),
+            both[1].len(),
+            app.presenter.borrow().comparison_line_state()
+        ));
     }
     Ok(both)
 }
@@ -410,8 +485,8 @@ fn hover_through_reread(app: &mut App, name: &str) -> Result<(), String> {
 
 /// The owner's two questions after a subfolder comparison: pointing at a badge says
 /// what differs for that row, and Clear comparison (the × at the end of the result
-/// line, Escape in the panel, Ctrl+Shift+F11) removes both panels' badges and the
-/// line and keeps the selection.
+/// line, Escape in the panel, Ctrl+Shift+F11) removes both panels' badges and lines
+/// and keeps the selection.
 fn badges_explain_and_clear(app: &mut App, context: &mut Context) -> Result<(), String> {
     let words = |app: &App, pane: PaneId, name: &str| {
         app.rows(pane)
@@ -486,11 +561,7 @@ fn badges_explain_and_clear(app: &mut App, context: &mut Context) -> Result<(), 
     app.wait_ui(Duration::from_millis(300));
 
     let line = result_line(app);
-    // An automatic reread or expanded tree can replace the selection counts
-    // with the badge legend. Both lines must still identify the clear action.
-    if !(line.contains("clears the marks")
-        || (line.starts_with("Comparison marks:") && line.ends_with("× clears them")))
-    {
+    if !line.contains("clears the marks") {
         return Err(format!(
             "the result line does not say how to clear: {line:?}"
         ));
@@ -515,8 +586,12 @@ fn badges_explain_and_clear(app: &mut App, context: &mut Context) -> Result<(), 
     )?;
     input::click_at(main.window(), inspect::center(&button));
     app.until("the cleared badges", |app| marks(app) == 0);
-    if !result_line(app).is_empty() {
-        return Err(format!("the line stayed: {:?}", result_line(app)));
+    if !result_line(app).is_empty() || !app.window.get_right_watch_status().is_empty() {
+        return Err(format!(
+            "a line stayed: {:?}, {:?}",
+            result_line(app),
+            app.window.get_right_watch_status()
+        ));
     }
     let after = [selected(app, PaneId::Left), selected(app, PaneId::Right)];
     if after != before {
@@ -715,7 +790,7 @@ fn compare_all(context: &mut Context, root: &Path) -> Result<(), String> {
     app.screenshot(
         context,
         "asymmetric-default",
-        "Differences selected in both panels (size, time, exact case); the result below the active panel",
+        "Select differences in both panels (size, time, exact case); a result line below each panel",
     );
     expect("defaults", &both, &default_left, &default_right)?;
     let status = app.window.get_left_status().to_string();
@@ -1053,7 +1128,7 @@ fn compare_all(context: &mut Context, root: &Path) -> Result<(), String> {
     unreadable(context, root)?;
     running(context, root)?;
     context.note(
-        "identical, asymmetric (size, time, tolerance 0/1/2, case, one-sided folders, contents, subfolders with marks, expanded marks), nested and unreadable trees; invalid tolerances stay in the dialog; no bottom status line; results below the active panel",
+        "identical, asymmetric (size, time, tolerance 0/1/2, case, one-sided folders, contents, subfolders with marks, expanded marks), nested and unreadable trees; invalid tolerances stay in the dialog; no bottom status line; nothing selected by the comparison; a result line below each panel and its Select differences",
     );
     Ok(())
 }

@@ -10,6 +10,9 @@ export global CompareBadges {
     // while it shows it): a Clear comparison button ends it.
     in property <string> left-note;
     in property <string> right-note;
+    // The rows each panel's Select differences selects; 0 shows no such button.
+    in property <int> left-differences;
+    in property <int> right-differences;
     // Marks or a result line are shown: Clear comparison has something to clear.
     in property <bool> shown;
     // The Clear comparison button's tooltip, with its current keys.
@@ -17,8 +20,14 @@ export global CompareBadges {
     // Clear comparison: the marks leave both panels, the line its panel; the
     // selection stays. False when nothing was shown.
     callback clear() -> bool;
+    // Select differences below panel 0 (left) or 1 (right): its selection becomes the
+    // rows the comparison found different there.
+    callback select-differences(int);
     pure public function note(pane: int) -> string {
         return pane == 0 ? root.left-note : root.right-note;
+    }
+    pure public function differences(pane: int) -> int {
+        return pane == 0 ? root.left-differences : root.right-differences;
     }
     pure public function glyph(mark: int) -> string {
         return mark == 1 ? "=" : mark == 2 ? "≠" : mark == 3 ? "+" : mark == 4 ? "?" : "";

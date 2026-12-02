@@ -119,6 +119,13 @@ fn early_theme_preview_defers_saving_and_preserves_every_untouched_loaded_field(
             pattern: "*.log;文档*".into(),
             folders: true,
         },
+        compare_directories: midnight_core::CompareDirectoriesPreferences {
+            by_content: true,
+            recursive: true,
+            ignore_folders: true,
+            ignore_folders_masks: ".git; 文档".into(),
+            ..Default::default()
+        },
         size_display: SizeDisplay::Bytes,
         remember_command_history: true,
         command_history: vec![CommandHistoryEntry {

@@ -613,6 +613,8 @@ pub struct UserPreferences {
     pub show_hidden_files: bool,
     /// The last Select/Deselect by mask choices, reused by the next dialog.
     pub mask_selection: crate::MaskSelectionPreferences,
+    /// The Compare directories dialog's last choices, reused by the next comparison.
+    pub compare_directories: crate::CompareDirectoriesPreferences,
     pub size_display: SizeDisplay,
     pub disk_io_concurrency: DiskIoConcurrency,
     pub remember_command_history: bool,
@@ -716,6 +718,7 @@ impl Default for UserPreferences {
             quick_search_filter: false,
             show_hidden_files: true,
             mask_selection: crate::MaskSelectionPreferences::default(),
+            compare_directories: crate::CompareDirectoriesPreferences::default(),
             size_display: SizeDisplay::default(),
             disk_io_concurrency: DiskIoConcurrency::default(),
             remember_command_history: true,
@@ -874,6 +877,9 @@ impl UserPreferences {
             }
         }
         if let Err(error) = self.mask_selection.validate() {
+            message = Some(error);
+        }
+        if let Err(error) = self.compare_directories.validate() {
             message = Some(error);
         }
         if let Err(error) = crate::validate_filename_colors(&self.filename_colors) {

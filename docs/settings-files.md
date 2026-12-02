@@ -30,9 +30,11 @@ A settings file is a complete snapshot of everything Midnight Explorer saves:
   and custom archive extensions;
 - the state saved outside Options: tabs of both panels, Hot Paths, window placement
   and the panel split, panel view modes, panel filters and filter history, the last
-  Select or Deselect by mask pattern and its **Include folders** choice, viewer
-  window settings, the terminal choice, checksum algorithm choices, and Make File
-  List templates and output path;
+  Select or Deselect by mask pattern and its **Include folders** choice, the
+  Compare directories dialog's last choices (its check boxes, the time tolerance and
+  the ignore masks, also those typed while their box is off), viewer window settings,
+  the terminal choice, checksum algorithm choices, and Make File List templates and
+  output path;
 - the command history. It is written only when **Remember command history after
   restart** is on. Commands run while it was off are never written.
 
@@ -210,7 +212,7 @@ saves to the current location; it never changes the old file.
   at most 4 MiB. A leading UTF-8 byte order mark, as some text editors add, is
   ignored.
 - `version` is the number of the settings schema. This version reads schema
-  versions 1 to 45. Saves and exports use the lowest version that can hold the
+  versions 1 to 46. Saves and exports use the lowest version that can hold the
   settings, at least 10.
 - The other top-level fields belong to that schema version
   ([Top-level fields](#top-level-fields)). A field that the version does not define
@@ -223,9 +225,9 @@ folder ([update-state.json](developer/updates.md#update-statejson)).
 
 ### Recent schema versions
 
-Historical schemas 34 through 44 require at least one of the fields each introduced,
-because a save uses such a schema only for those fields. Schema 45 requires both theme
-choices. A file without a field that the table names, including every file of an
+Historical schemas 34 through 44 and schema 46 require at least one of the fields each
+introduced, because a save uses such a schema only for those fields. Schema 45 requires
+both theme choices, and schema 46 keeps them. A file without a field that the table names, including every file of an
 earlier schema, reads as its default.
 
 | Schema | Field it adds | Value | Written only when | Default |
@@ -245,6 +247,7 @@ earlier schema, reads as its default.
 | 43 | `copy_preserve_metadata` | Options › General › File operations › **Preserve times and attributes in Copy and Move** (a boolean): how the Copy/Move dialog's option starts | it is off | `true`; existing explicit `true` and `false` choices are kept |
 | 44 | `app_icon` | **Options › Appearance › Application icon** accepts `"origami-trail"`, `"interleave"`, `"charcoal"` or `"porcelain"` | an alternate icon is selected | Harvest Navigator by default. Existing `"harvest-navigator"` and legacy `"moon"` values both load as Harvest Navigator. |
 | 45 | `dark_theme`, `light_theme` (replacing `theme`) | the palettes for dark and light appearance, for example `"blue"`, `"light"` | a custom dark or light palette is chosen; both are then saved | Dark for dark appearance and Light for light appearance |
+| 46 | `compare_directories` | the Compare directories dialog's last choices: `{"size", "time", "tolerance_seconds", "ignore_daylight_saving", "attributes", "content", "subfolders", "folder_attributes", "one_sided_folders", "exact_case", "ignore_files", "ignore_files_masks", "ignore_folders", "ignore_folders_masks"}`, every field required; booleans, the tolerance a number from 0 to 86400, each masks text at most 1024 bytes without control characters (kept while its box is off) | they are not the defaults; Compare saves them when they changed | Size and Date and time on, tolerance 2 s, the rest off, Match exact case off on Windows and on elsewhere, no masks; so every earlier file opens the dialog with these |
 
 The former per-dialog "Preserve exact modified time" choice was never saved, so
 schema 43 migrates nothing else ([transfer options](developer/transfer-options.md)).
@@ -260,11 +263,11 @@ explicit choices keep them, including Pencil Lead and Letterhead.
 
 | Field | JSON type | Since | Presence | Meaning |
 | --- | --- | --- | --- | --- |
-| `version` | number | 1 | required | Settings schema, 1 to 45. |
+| `version` | number | 1 | required | Settings schema, 1 to 46. |
 | `density` | string | 1 | required | Spacing: `"desktop"` or `"touch"`. |
 | `windows_shell` | string | 1 | optional | Windows terminal shell: `"powershell"` (default) or `"cmd"`. |
-| `theme` | string | 1 | required in 1 to 44, absent in 45 | The single palette of earlier schemas; written as `"blue"`. It reads as the default palettes. |
-| `dark_theme`, `light_theme` | string | 45 | required in 45 | Palettes for dark and light appearance. |
+| `theme` | string | 1 | required in 1 to 44, absent from 45 | The single palette of earlier schemas; written as `"blue"`. It reads as the default palettes. |
+| `dark_theme`, `light_theme` | string | 45 | required from 45 | Palettes for dark and light appearance. |
 | `font_family` | string | 2 | required | Font name; empty selects the system default. Never a path. |
 | `desktop_font_size`, `touch_font_size` | number | 2 | required | Font sizes for desktop and touch spacing. |
 | `bookmarks` | array of [Hot Path records](#hot-path-records) | 3 | required | The Hot Paths, at most 64, including those of another system. |
@@ -293,7 +296,7 @@ explicit choices keep them, including Pencil Lead and Letterhead.
 | `copy_checksum_verification` | boolean | 28 | required | `true`: full SHA-256 copy verification (default); `false`: length and three 64 KiB samples. |
 | `panel_filter_history` | array of [filter records](#filter-records) | 30 | required | Up to 100 applied filters, newest first. |
 | `disk_io_concurrency` | `{"mode": "automatic"}` or `{"mode": "manual", "limit": <number>}` | 31 | required from 32 | Disk I/O concurrency. |
-| fields of schemas 33 to 45 | | 33 | see [Recent schema versions](#recent-schema-versions) | |
+| fields of schemas 33 to 46 | | 33 | see [Recent schema versions](#recent-schema-versions) | |
 
 ### Paths
 

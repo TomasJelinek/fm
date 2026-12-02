@@ -96,6 +96,55 @@ export component CompareDirectoriesDialog inherits Rectangle {
     private property <bool> narrow: root.width < Theme.font-size * 34;
     private property <length> field-height: max(Theme.control-height, Theme.font-size + 12px);
     private property <bool> running: root.model.running;
+    // The height that shows the running comparison's progress without scrolling or an
+    // empty band, which `CompareDirectoriesDialog`'s frame asks for while it runs:
+    // the padding, header and gaps of the regular layout, the error at the top, the
+    // folder pair, the bar with the counts and the bytes read (wrapped at the regular
+    // width), and the footer's row. Where that is under 280 px the dialog takes its
+    // compact layout, so the same blocks are counted with the compact metrics. It
+    // depends only on the width and the texts, never on the height it decides.
+    out property <length> natural-height: root.regular-progress >= 280px ? root.regular-progress
+        : root.compact-progress;
+    private property <length> error-height: root.model.error == "" ? 0px
+        : max(100px, Theme.font-size * 4);
+    // The folder pair (two lines, 2 px apart), the progress block and the gaps around
+    // it: 8 px before it and 8 px after it, before the hidden options.
+    private property <length> pair-height: 2 * line-measure.preferred-height + 2px;
+    private property <length> regular-progress: 2 * 16px + header.regular-height + 10px
+        + (root.error-height > 0 ? root.error-height + 10px : 0px)
+        + root.pair-height + 8px + 8px + 6px + counts-measure.preferred-height
+        + (root.model.progress-detail != "" ? 6px + detail-measure.preferred-height : 0px)
+        + 8px + 10px + footer.row-height;
+    private property <length> compact-progress: 2 * 8px + header.compact-height + 4px
+        + (root.error-height > 0 ? root.error-height + 4px : 0px)
+        + root.pair-height + 8px + 8px + 6px + compact-counts-measure.preferred-height
+        + (root.model.progress-detail != "" ? 6px + compact-detail-measure.preferred-height : 0px)
+        + 8px + 4px + footer.row-height;
+    // The texts' width in the scrolled content: the padding and the scroll bar's column.
+    line-measure := Text {
+        visible: false; accessible-role: none;
+        text: "Comparing"; font-size: Theme.font-size;
+    }
+    counts-measure := Text {
+        visible: false; accessible-role: none;
+        width: max(1px, root.width - 2 * 16px - 14px);
+        text: root.model.progress-counts; wrap: word-wrap; font-size: Theme.font-size;
+    }
+    detail-measure := Text {
+        visible: false; accessible-role: none;
+        width: max(1px, root.width - 2 * 16px - 14px);
+        text: root.model.progress-detail; wrap: word-wrap; font-size: Theme.small-font;
+    }
+    compact-counts-measure := Text {
+        visible: false; accessible-role: none;
+        width: max(1px, root.width - 2 * 8px - 14px);
+        text: root.model.progress-counts; wrap: word-wrap; font-size: Theme.font-size;
+    }
+    compact-detail-measure := Text {
+        visible: false; accessible-role: none;
+        width: max(1px, root.width - 2 * 8px - 14px);
+        text: root.model.progress-detail; wrap: word-wrap; font-size: Theme.small-font;
+    }
     // Cancel takes the keyboard while a comparison runs; the options get it back after.
     changed running => {
         if root.running { footer.focus-dismiss(); } else if !root.compact { sizes.focus(); }
@@ -182,11 +231,14 @@ export component CompareDirectoriesDialog inherits Rectangle {
         }
         VerticalLayout {
             padding: root.height < 280px ? 8px : 16px; spacing: root.height < 280px ? 4px : 10px;
-            DialogHeader { title: root.running ? "Comparing directories" : "Compare directories";
+            header := DialogHeader { title: root.running ? "Comparing directories" : "Compare directories";
                 compact: root.height < 280px;
                 fallback-icon: FallbackIcons.compare-directories;
                 close => { root.cancel(); }
                 dragged(dx, dy) => { root.move-dialog(dx, dy); } }
+            // Why Compare did nothing ("Both panels show the same folder") or why the
+            // comparison stopped: at the top, in view at any size, not below the options.
+            if root.model.error != "": ErrorNotice { text: root.model.error; }
             // Enter in an option compares, as other dialogs confirm from their options
             // (Space toggles one); the fields compare on their own Enter, so their input
             // methods keep the key.
@@ -362,7 +414,6 @@ export component CompareDirectoriesDialog inherits Rectangle {
                                 }
                             }
                         }
-                        if root.model.error != "": ErrorNotice { text: root.model.error; }
                         if root.model.summary != "" && !root.running: Text {
                             text: root.model.summary; color: Theme.text; font-size: Theme.font-size; wrap: word-wrap;
                         }

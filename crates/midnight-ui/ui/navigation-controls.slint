@@ -22,6 +22,8 @@ export component NavigationButton inherits Rectangle {
     // Actions show the shared tinted glyph; a program's own artwork (a shell) keeps its colors.
     in property <bool> action-glyph: true;
     in property <string> label;
+    // The label's font size: a status line's button uses the small font.
+    in property <length> label-size: Theme.font-size;
     in property <string> hint;
     in property <string> identity;
     in property <int> model-revision;
@@ -60,7 +62,7 @@ export component NavigationButton inherits Rectangle {
         x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
     }
     Text {
-        visible: root.label != ""; text: root.label; font-size: Theme.font-size;
+        visible: root.label != ""; text: root.label; font-size: root.label-size;
         color: root.enabled ? Theme.text : Theme.muted-text;
         horizontal-alignment: center; vertical-alignment: center; overflow: elide;
     }

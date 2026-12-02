@@ -74,6 +74,9 @@ export component DialogFooter inherits Rectangle {
     private property <bool> stacked: !root.compact-height && actions.preferred-width > root.inline-room;
     private property <length> control-height: max(Theme.control-height,
         dismiss-button.preferred-height, actions.preferred-height);
+    // One row of the buttons, neither stacked nor scrolled: a dialog that sizes itself
+    // from its content reads this instead of `height`, which follows `compact-height`.
+    out property <length> row-height: root.control-height;
     private property <bool> overflowing: actions.min-width > action-scroll.width;
     private property <length> action-height: root.control-height + (root.overflowing ? FluentScrollMetrics.overlay-size : 0px);
     min-width: 0px; preferred-width: 0px; horizontal-stretch: 1;

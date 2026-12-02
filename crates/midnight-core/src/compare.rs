@@ -100,6 +100,115 @@ impl CompareOptions {
     }
 }
 
+/// The Compare directories dialog's last choices, kept in the settings for the next
+/// comparison and the next session. Unlike `CompareOptions`, an ignore field keeps
+/// its masks while its box is off, as the dialog shows them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CompareDirectoriesPreferences {
+    pub by_size: bool,
+    pub by_modified: bool,
+    pub by_attributes: bool,
+    pub by_content: bool,
+    pub recursive: bool,
+    pub subfolder_attributes: bool,
+    pub unmatched_directories: bool,
+    pub case_sensitive: bool,
+    pub time_tolerance_seconds: u32,
+    pub ignore_dst_shifts: bool,
+    pub ignore_files: bool,
+    pub ignore_files_masks: String,
+    pub ignore_folders: bool,
+    pub ignore_folders_masks: String,
+}
+
+impl Default for CompareDirectoriesPreferences {
+    /// Open Salamander's defaults (`CompareOptions::default`), no masks.
+    fn default() -> Self {
+        let options = CompareOptions::default();
+        Self {
+            by_size: options.by_size,
+            by_modified: options.by_modified,
+            by_attributes: options.by_attributes,
+            by_content: options.by_content,
+            recursive: options.recursive,
+            subfolder_attributes: options.subfolder_attributes,
+            unmatched_directories: options.unmatched_directories,
+            case_sensitive: options.case_sensitive,
+            time_tolerance_seconds: options.time_tolerance_seconds,
+            ignore_dst_shifts: options.ignore_dst_shifts,
+            ignore_files: false,
+            ignore_files_masks: String::new(),
+            ignore_folders: false,
+            ignore_folders_masks: String::new(),
+        }
+    }
+}
+
+impl From<CompareOptions> for CompareDirectoriesPreferences {
+    /// The choices that compare with `options`: an ignore field is on when it has masks.
+    fn from(options: CompareOptions) -> Self {
+        Self {
+            by_size: options.by_size,
+            by_modified: options.by_modified,
+            by_attributes: options.by_attributes,
+            by_content: options.by_content,
+            recursive: options.recursive,
+            subfolder_attributes: options.subfolder_attributes,
+            unmatched_directories: options.unmatched_directories,
+            case_sensitive: options.case_sensitive,
+            time_tolerance_seconds: options.time_tolerance_seconds,
+            ignore_dst_shifts: options.ignore_dst_shifts,
+            ignore_files: options.ignore_files.is_some(),
+            ignore_files_masks: options.ignore_files.unwrap_or_default(),
+            ignore_folders: options.ignore_folders.is_some(),
+            ignore_folders_masks: options.ignore_folders.unwrap_or_default(),
+        }
+    }
+}
+
+impl CompareDirectoriesPreferences {
+    /// Storage bounds only, so remembered choices never make saved settings
+    /// unreadable: the tolerance's range, and masks of at most
+    /// `MAX_COMPARE_MASK_BYTES` without control characters. The masks' grammar is
+    /// checked when a comparison uses them (`CompareOptions::validate`).
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.time_tolerance_seconds > MAX_COMPARE_TOLERANCE_SECONDS {
+            return Err("The time tolerance must be a whole number from 0 to 86400 seconds.");
+        }
+        for masks in [&self.ignore_files_masks, &self.ignore_folders_masks] {
+            if masks.len() > MAX_COMPARE_MASK_BYTES || masks.chars().any(char::is_control) {
+                return Err(
+                    "Ignore masks may contain at most 1024 bytes and no control characters.",
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// The options of a comparison with these choices: an ignore field counts only
+    /// while its box is on and it holds masks.
+    pub fn options(&self) -> CompareOptions {
+        let masks = |enabled: bool, masks: &str| {
+            let masks = masks.trim();
+            (enabled && !masks.is_empty()).then(|| masks.to_owned())
+        };
+        CompareOptions {
+            by_size: self.by_size,
+            by_modified: self.by_modified,
+            by_attributes: self.by_attributes,
+            by_content: self.by_content,
+            recursive: self.recursive,
+            subfolder_attributes: self.recursive && self.subfolder_attributes,
+            unmatched_directories: self.unmatched_directories,
+            case_sensitive: self.case_sensitive,
+            time_tolerance_seconds: self.time_tolerance_seconds,
+            ignore_dst_shifts: self.ignore_dst_shifts,
+            ignore_files: masks(self.ignore_files, &self.ignore_files_masks),
+            ignore_folders: masks(self.ignore_folders, &self.ignore_folders_masks),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct CompareSide {
     pub source: VisibleDirectory,

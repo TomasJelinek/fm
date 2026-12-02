@@ -171,6 +171,19 @@ measurement.
   Move dialogs print no path: the first line names items, the source folder is its
   tooltip, and the destination is the editable field, whose text is never shortened
   (`copy_and_move_print_no_path_and_keep_the_typed_destination_whole`).
+- Compare directories keeps the options' height (640 px, or 32 lines) until Compare
+  starts a comparison with contents or subfolders; its progress view then asks for its
+  own height (`CompareDirectoriesDialog.natural-height`): the padding, the header, an
+  error notice, the folder pair, the bar, the counts and the bytes read measured at the
+  scrolled content's width (wrapped at narrow widths and large fonts), and the
+  footer's row (`DialogFooter.row-height`). Under 280 px the dialog is compact, so the
+  measure then uses the compact padding, gaps and header (`DialogHeader.compact-height`);
+  it never reads the dialog's own height, which it decides. A refusal or failure is an
+  error notice under the title, outside the scrolled options.
+  `tests/commander_dialogs.rs` checks that Cancel follows the last progress line by the
+  layout's gaps only, at fonts 8, 12 and 32 in both densities and at widths 1340, 480
+  and 320 px, and that a refusal shows above the first option at 1040 × 820 and
+  320 × 200.
 - Compare directories compares on Enter from an option or its tolerance field, as
   other dialogs confirm from their options; Space ticks an option, and a held Enter or
   one during a comparison does nothing. In Checksums, Enter in the results or on the
