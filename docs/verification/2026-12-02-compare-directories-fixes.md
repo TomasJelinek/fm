@@ -16,7 +16,7 @@ evidence.
 | Show the result in both panels with a button that selects the differences | A line below each panel ("Compared: 12 differences here, 7 in the right panel") with **Select differences** and the ×; the button selects that panel's differences only. |
 | The options dialog forgets its choices | Settings schema 46, `compare_directories`; older files read as the defaults. |
 | "Both panels show the same folder" is not at the top | Refusals and failures are an error notice under the title, outside the scrolled options. |
-| Resources run out after a full comparison with subfolders | Not reproduced; see [Resources](#resources). |
+| Resources run out after a full comparison with subfolders | Not reproduced; logged as known issue COMPARE-03 with the direct cause unknown; see [Resources](#resources). |
 
 ## Tests
 
@@ -85,10 +85,40 @@ menu (the Apps key) with the 16 folders still selected showed no error; Properti
 its property sheet (GDI 86 → 116, USER 86 → 137), as expected for a native window.
 
 No handle, thread, GDI or USER object accumulates per comparison, so this reproduction
-does not show the reported exhaustion. The exact message the owner saw has been asked
-for; Windows' "used all of its system allowance of handles for Window Manager objects"
-(USER objects) and the application's "Filesystem resource budget is exhausted." point to
-different causes. Until it is reproduced, no change is made for it.
+does not show the reported exhaustion.
+
+**The message.** The owner recalled the context menu's notice as "Not enough quota is
+available to process this command." and Ctrl+Shift+C as doing nothing, without a notice.
+A throwaway process on the hidden desktop, each until Windows refused:
+
+| Limit | Refused after | Error |
+| --- | --- | --- |
+| Popup menus (`CreatePopupMenu`) | 9,997 (10,000 USER objects) | 1158, "The current process has used all of its system allowance of handles for Window Manager objects" |
+| Windows (`CreateWindowExW`) | 9,996 (10,000 USER objects) | 1158, the same |
+| Messages posted to a thread that does not read its queue (`PostMessageW`) | 9,998 | 1816, "Not enough quota is available to process this command" |
+
+So the reported error is a full posted-message queue, not exhausted objects, which agrees
+with the flat counts above.
+
+**Further runs on the unmodified application.**
+
+- The two reported git working trees (3,650 folders, 15,224 files and 2.1 GiB against
+  3,914 folders, 15,720 files and 2.4 GiB, `.git` folders included), read only: "Compared: 28 selected here, 16 in the right panel · 16 of 16 folders differ" in
+  11 s; then a right click on two of the selected folders (posted mouse input): each time
+  the Windows context menu opened (a `#32768` popup menu window) and no notice appeared;
+  USER objects 83 → 110 with the menu open, 105 after.
+- The generated tree, then three right clicks on selected folders: the same.
+- A window test: after a comparison with subfolders and contents started by Ctrl+F10 and
+  Alt+S, Alt+C, Alt+R ends, the keyboard is back in the panel's list and Ctrl+Shift+C
+  reaches File compare.
+
+The reported comparison ran from disk for minutes; every reproduction here read cached
+files in about 11 s. The context menu posts one message per request, to the Shell menu
+worker's thread, which reads its queue between requests; the Shell can also return 1816
+from inside `QueryContextMenu`. Which thread's queue was full is not known, and no change
+is made for it: it is the known issue COMPARE-03 in the
+[implementation backlog](../implementation-backlog.md), with what to capture at the next
+occurrence.
 
 ### Fixture
 

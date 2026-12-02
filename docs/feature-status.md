@@ -464,6 +464,10 @@ How to read it:
   46); "Both panels show the same folder" and other refusals show at the dialog's top;
   the running comparison's dialog is as tall as its progress
   ([record](verification/2026-12-02-compare-directories-fixes.md)).
+- **Known issue (COMPARE-03, cause unknown):** once reported after a long comparison of
+  two git working trees on Windows, the context menu said "Not enough quota is available
+  to process this command." and Ctrl+Shift+C did nothing until a restart; not
+  reproduced ([backlog](implementation-backlog.md)).
 - **Open:** the time to the first frame is not measured on Linux (COMPARE-01).
 - **Documents:** [file comparison](developer/file-comparison.md),
   [compare directories](developer/compare-directories.md).

@@ -471,10 +471,10 @@ fn the_progress_dialog_fits_its_contents_without_an_empty_band() {
                     busy: true,
                     running: true,
                     left_path:
-                        r"D:\dev\ov-physics-trunk\ovphysx\ovruntime\data\usd\tests\Physics\Visual"
+                        r"D:\work\project-trunk\engine\runtime\data\scenes\tests\Physics\Visual"
                             .into(),
-                    right_path:
-                        r"D:\dev\ov-physics\ovphysx\ovruntime\data\usd\tests\Physics\Visual".into(),
+                    right_path: r"D:\work\project\engine\runtime\data\scenes\tests\Physics\Visual"
+                        .into(),
                     progress_counts: counts.into(),
                     progress_detail: detail.into(),
                     fraction: 0.75,
