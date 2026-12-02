@@ -41,7 +41,7 @@ fn start_tree_comparison() -> (Presenter, Arc<CompareRequest>) {
     let mut p = loaded_comparison();
     let commands = RefCell::new(Vec::new());
     p.open_comparison();
-    p.submit_comparison(CompareOptions::default(), Default::default(), &|command| {
+    p.submit_comparison(CompareDirectoriesPreferences::default(), &|command| {
         commands.borrow_mut().push(command);
         true
     });
@@ -99,31 +99,9 @@ fn compared(request: Arc<CompareRequest>) -> Event {
     }
 }
 
-#[test]
-fn tree_comparison_selection_is_immediate_and_waits_for_worker_acknowledgement() {
-    let (mut p, request) = start_tree_comparison();
-    p.apply(compared(request));
-    let view = p.panes[0].tree_view().cloned().unwrap();
-    assert_eq!(
-        p.panes[0].tree_selection_visible(&view.rows[0].entry),
-        Some(true)
-    );
-    assert_eq!(
-        p.panes[0].tree_selection_visible(&view.rows[1].entry),
-        Some(false)
-    );
-    assert_eq!(p.panes[1].selected.len(), 1);
-    assert!(
-        p.comparison.busy,
-        "pending backend selection is not reported as finished"
-    );
-    let commands = RefCell::new(Vec::new());
-    p.flush_selection(&|command| {
-        commands.borrow_mut().push(command);
-        true
-    });
-    let selection = commands
-        .into_inner()
+/// The tree's selection request that `send` received.
+fn tree_selection(commands: Vec<Command>) -> TreeSelectionRequest {
+    commands
         .into_iter()
         .find_map(|command| match command {
             Command::Tree(command) => match *command {
@@ -132,8 +110,42 @@ fn tree_comparison_selection_is_immediate_and_waits_for_worker_acknowledgement()
             },
             _ => None,
         })
-        .expect("typed tree selection request");
-    assert!(matches!(selection.action, TreeSelectionAction::Replace(_)));
+        .expect("typed tree selection request")
+}
+
+#[test]
+fn a_tree_comparison_selects_nothing_until_select_differences() {
+    let (mut p, request) = start_tree_comparison();
+    p.apply(compared(request));
+    let view = p.panes[0].tree_view().cloned().unwrap();
+    assert!(p.panes[0].tree.preview.is_empty(), "nothing is selected");
+    assert!(p.panes[1].selected.is_empty());
+    assert!(!p.comparison.busy, "the comparison is over");
+    assert!(p.comparison_note(PaneId::Left).is_some());
+    assert!(p.comparison_note(PaneId::Right).is_some());
+    let commands = RefCell::new(Vec::new());
+    assert!(p.select_comparison_differences(PaneId::Left, &|command| {
+        commands.borrow_mut().push(command);
+        true
+    }));
+    // Shown at once, acknowledged by the tree's worker.
+    assert_eq!(
+        p.panes[0].tree_selection_visible(&view.rows[0].entry),
+        Some(true)
+    );
+    assert_eq!(
+        p.panes[0].tree_selection_visible(&view.rows[1].entry),
+        Some(false)
+    );
+    assert!(p.panes[1].selected.is_empty(), "only below the left panel");
+    let selection = tree_selection(commands.into_inner());
+    let TreeSelectionAction::Replace(replacement) = &selection.action else {
+        panic!("a replacement");
+    };
+    assert!(
+        replacement.matches_origin(&view),
+        "the compared rows as they are"
+    );
     p.apply_with_sender(
         Event::Tree(Box::new(TreeEvent::SelectionChanged {
             view: view.clone(),
@@ -142,16 +154,53 @@ fn tree_comparison_selection_is_immediate_and_waits_for_worker_acknowledgement()
         })),
         &|_| true,
     );
-    assert!(!p.comparison.busy);
     assert!(p.comparison.error.is_empty());
+    assert!(p.comparison_note(PaneId::Left).is_some(), "the line stays");
 }
 
 #[test]
-fn changed_tree_or_selection_discards_comparison_before_either_side_is_updated() {
+fn select_differences_follows_a_tree_expanded_since_the_comparison() {
+    let (mut p, request) = start_tree_comparison();
+    let compared_view = request.sides[0].tree.clone().unwrap();
+    p.apply(compared(request));
+    // The tree publishes anew (a folder expanded): the same rows, another projection.
+    p.apply_with_sender(
+        Event::Tree(Box::new(TreeEvent::Published(super::tree::publication(
+            compared_view.root.clone(),
+            compared_view.stamp.revision.0 + 1,
+            true,
+            false,
+        )))),
+        &|_| true,
+    );
+    let view = p.panes[0].tree_view().cloned().unwrap();
+    assert!(!Arc::ptr_eq(&view, &compared_view));
+    assert!(p.comparison_note(PaneId::Left).is_some());
+    let commands = RefCell::new(Vec::new());
+    assert!(p.select_comparison_differences(PaneId::Left, &|command| {
+        commands.borrow_mut().push(command);
+        true
+    }));
+    let selection = tree_selection(commands.into_inner());
+    let TreeSelectionAction::Replace(replacement) = &selection.action else {
+        panic!("a replacement");
+    };
+    assert!(
+        replacement.matches_origin(&view),
+        "built on the rows shown now"
+    );
+    assert_eq!(
+        p.panes[0].tree_selection_visible(&view.rows[0].entry),
+        Some(true)
+    );
+}
+
+#[test]
+fn changed_tree_discards_the_comparison_and_selects_nothing() {
     for change in 0..2 {
         let (mut p, request) = start_tree_comparison();
         if change == 0 {
-            p.panes[0].tree.revision.0 += 1;
+            p.panes[0].tree.publication = None;
         } else {
             p.panes[1].generation += 1;
             p.panes[1].successful_generation = None;
@@ -170,43 +219,14 @@ fn changed_tree_or_selection_discards_comparison_before_either_side_is_updated()
 }
 
 #[test]
-fn rejected_tree_comparison_selection_reports_failure_without_success_claim() {
+fn a_tree_selection_edit_during_the_comparison_keeps_its_result() {
     let (mut p, request) = start_tree_comparison();
+    // The comparison never selects, so the user's selection may change meanwhile.
+    p.panes[0].tree.revision.0 += 1;
     p.apply(compared(request));
-    let stamp = p.panes[0].tree_view().unwrap().stamp;
-    let revision = p.panes[0].tree.revision;
-    p.flush_selection(&|_| true);
-    p.apply_with_sender(
-        Event::Tree(Box::new(TreeEvent::SelectionFailed {
-            stamp,
-            revision,
-            error: TreeDiagnostic::new("stale capture"),
-        })),
-        &|_| true,
-    );
-    assert!(!p.comparison.busy);
-    assert!(
-        p.desktop
-            .notice
-            .as_ref()
-            .is_some_and(|(_, body)| body.contains("Compare again"))
-    );
-    assert!(
-        p.comparison_note(p.active).is_none(),
-        "no status line claims the selection that was not applied"
-    );
-    let commands = RefCell::new(Vec::new());
-    p.submit_comparison(CompareOptions::default(), Default::default(), &|command| {
-        commands.borrow_mut().push(command);
-        true
-    });
-    assert!(
-        commands
-            .borrow()
-            .iter()
-            .any(|command| matches!(command, Command::CompareDirectories(_))),
-        "a rejected selection must allow an immediate comparison retry"
-    );
+    assert!(p.comparison.error.is_empty() && p.desktop.notice.is_none());
+    assert!(p.comparison_note(PaneId::Left).is_some());
+    assert!(!p.comparison.busy, "the comparison is over");
 }
 
 #[test]
@@ -246,7 +266,7 @@ fn waiting_comparison_dispatches_on_the_last_tree_selection_receipt() {
     assert!(p.bulk_selection(PaneId::Left, SelectionOperation::All, &|_| true));
     let view = p.panes[0].tree_view().cloned().unwrap();
     let revision = p.panes[0].tree.revision;
-    p.submit_comparison(CompareOptions::default(), Default::default(), &|command| {
+    p.submit_comparison(CompareDirectoriesPreferences::default(), &|command| {
         assert!(!matches!(command, Command::CompareDirectories(_)));
         true
     });
@@ -314,7 +334,7 @@ fn waiting_comparison_dispatches_when_tree_search_clear_is_acknowledged() {
         })
         .expect("tree search request");
     p.apply_with_sender(reprojected(request), &|_| true);
-    p.submit_comparison(CompareOptions::default(), Default::default(), &send);
+    p.submit_comparison(CompareDirectoriesPreferences::default(), &send);
     let commands = sent.replace(Vec::new());
     assert!(
         !commands

@@ -283,6 +283,23 @@ impl SelectionSnapshot {
             file_bytes,
         })
     }
+    /// The same rows, by path, in another listing of the folder (a re-read's index);
+    /// rows that listing lacks are left out. Linear in that listing.
+    pub fn carried_to(&self, basis: Arc<DirectoryIndex>) -> Result<Self, &'static str> {
+        let mut bits = vec![0_u64; basis.by_id.len().div_ceil(64)];
+        if !self.is_empty() {
+            for (path, id) in &basis.by_path {
+                if let Some(&position) = basis.by_id.get(id)
+                    && self.contains_path(path)
+                    && let Some(word) = bits.get_mut(position / 64)
+                {
+                    *word |= 1 << (position % 64);
+                }
+            }
+        }
+        Self::from_bits(basis, bits)
+    }
+
     pub fn contains_path(&self, path: &Path) -> bool {
         self.basis
             .by_path
@@ -509,5 +526,38 @@ mod tests {
             assert_eq!(exhausted.by_ref().count(), snapshot.len());
             assert_eq!(exhausted.next(), None);
         }
+    }
+
+    #[test]
+    fn a_selection_is_carried_to_a_re_read_by_path() {
+        let entry = |id: u64, name: &str| {
+            Entry::new(
+                EntryId(id),
+                PathBuf::from(format!("/d/{name}")),
+                EntryKind::File,
+            )
+        };
+        let before = [entry(1, "a"), entry(2, "b"), entry(3, "c")];
+        // The re-read lists them in another order, with new identities, one gone
+        // and one new.
+        let after = [entry(7, "d"), entry(8, "c"), entry(9, "a")];
+        let selected = SelectionSnapshot::from_bits(
+            Arc::new(DirectoryIndex::from_entries(&before)),
+            vec![0b101],
+        )
+        .unwrap();
+        let carried = selected
+            .carried_to(Arc::new(DirectoryIndex::from_entries(&after)))
+            .unwrap();
+        assert_eq!(carried.len(), 2);
+        assert!(carried.contains_path(Path::new("/d/a")));
+        assert!(carried.contains_path(Path::new("/d/c")));
+        assert!(!carried.contains_path(Path::new("/d/d")));
+        let none = selected
+            .with_bits(vec![0])
+            .unwrap()
+            .carried_to(Arc::new(DirectoryIndex::from_entries(&after)))
+            .unwrap();
+        assert!(none.is_empty());
     }
 }

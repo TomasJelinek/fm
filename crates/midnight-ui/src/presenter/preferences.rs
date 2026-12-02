@@ -76,6 +76,7 @@ pub(super) struct EditedFields {
     pub(super) quick_search_filter: bool,
     pub(super) show_hidden_files: bool,
     pub(super) mask_selection: bool,
+    pub(super) compare_directories: bool,
     pub(super) size_display: bool,
     pub(super) remember_command_history: bool,
     pub(super) copy_checksum_verification: bool,
@@ -391,6 +392,9 @@ impl Presenter {
                 }
                 if edited.mask_selection {
                     loaded.mask_selection = local.mask_selection.clone();
+                }
+                if edited.compare_directories {
+                    loaded.compare_directories = local.compare_directories.clone();
                 }
                 if edited.size_display {
                     loaded.size_display = local.size_display;
@@ -987,6 +991,8 @@ impl Presenter {
         let hidden_changed = preferences.show_hidden_files != previous.show_hidden_files;
         edited.show_hidden_files |= hidden_changed;
         edited.mask_selection |= preferences.mask_selection != previous.mask_selection;
+        edited.compare_directories |=
+            preferences.compare_directories != previous.compare_directories;
         edited.panel_filter_history |=
             preferences.panel_filter_history != previous.panel_filter_history;
         edited.size_display |= preferences.size_display != previous.size_display;

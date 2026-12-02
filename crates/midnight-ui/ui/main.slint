@@ -1469,10 +1469,13 @@ export component MainWindow inherits Window {
         close-policy: no-auto-close;
         x: 0px; y: 0px; width: root.width; height: root.height;
         comparison-popup-frame := DialogFrame {
-            desired-width: max(720px, Theme.font-size * 30); desired-height: max(640px, Theme.font-size * 32);
+            desired-width: max(720px, Theme.font-size * 30);
+            // The options' height, or while a comparison runs, its progress' own height.
+            desired-height: root.comparison-view.running ? comparison-body.natural-height
+                : max(640px, Theme.font-size * 32);
             dismiss-on-outside: false;
             dismiss => { root.cancel-comparison(); }
-            CompareDirectoriesDialog {
+            comparison-body := CompareDirectoriesDialog {
                 move-dialog(dx, dy) => { comparison-popup-frame.move-by(dx, dy); }
                 model: root.comparison-view;
                 private property <bool> opened: self.model.open;

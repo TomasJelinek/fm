@@ -290,3 +290,6 @@ mod deep_tests;
 
 #[cfg(test)]
 mod native_bench_tests;
+
+#[cfg(all(test, windows))]
+mod leak_probe_tests;

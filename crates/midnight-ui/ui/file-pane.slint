@@ -886,12 +886,24 @@ export component FilePane inherits Rectangle {
         // Non-modal and not an error: the watch status of the pane's current
         // flat or tree view, or what the held pane waits for (the main window's
         // `hold-status`, shown instead while it lasts).
-        if root.watch-status != "" : Rectangle {
-            // A directory comparison's line ends with a square × that closes it and
-            // clears the comparison's marks in both panels.
+        if root.watch-status != "" : status-line := Rectangle {
+            // A directory comparison's line ends with Select differences, where this
+            // panel has any, and a square × that closes the line in both panels and
+            // clears the comparison's marks.
             property <bool> comparison: root.watch-status == CompareBadges.note(root.pane-id);
             property <length> close-edge: min(self.height - 1px, max(12px, self.height - 5px));
             property <length> clear-width: self.comparison ? self.close-edge + 4px : 0px;
+            // The button's caption: whole where the line keeps at least 120 px of text,
+            // "Select" where it keeps 60 px, otherwise no button (a very narrow panel).
+            property <length> line-room: self.width - 16px - self.clear-width;
+            property <bool> differences: self.comparison && CompareBadges.differences(root.pane-id) > 0;
+            property <string> select-label: !self.differences ? ""
+                : self.line-room - select-full.preferred-width - 16px >= 120px ? select-full.text
+                : self.line-room - select-short.preferred-width - 16px >= 60px ? select-short.text : "";
+            property <length> select-width: self.select-label == "" ? 0px
+                : (self.select-label == select-full.text ? select-full.preferred-width : select-short.preferred-width) + 12px;
+            select-full := Text { visible: false; text: "Select differences"; font-size: Theme.small-font; }
+            select-short := Text { visible: false; text: "Select"; font-size: Theme.small-font; }
             height: root.minimal ? Theme.small-font + 4px : Theme.status-height;
             background: Theme.secondary-surface;
             accessible-role: text;
@@ -899,7 +911,7 @@ export component FilePane inherits Rectangle {
             accessible-description: root.watch-details;
             Rectangle { x: 0px; y: 0px; width: parent.width; height: 1px; background: Theme.frame; }
             Text {
-                x: 8px; width: max(0px, parent.width - 16px - parent.clear-width);
+                x: 8px; width: max(0px, parent.line-room - (parent.select-width > 0 ? parent.select-width + 4px : 0px));
                 height: parent.height;
                 text: root.watch-status; font-size: Theme.small-font; color: Theme.secondary-text;
                 vertical-alignment: center; overflow: elide;
@@ -907,6 +919,19 @@ export component FilePane inherits Rectangle {
             }
             Tip {
                 text: root.watch-status + (root.watch-details == "" ? "" : "\n\n" + root.watch-details);
+            }
+            // Beside the ×, as tall, centred below the 1px rule.
+            if status-line.select-width > 0 : NavigationButton {
+                width: parent.select-width; height: parent.close-edge;
+                x: parent.width - 8px - parent.clear-width - self.width; y: 1px + (parent.height - 1px - self.height) / 2;
+                label: parent.select-label; label-size: Theme.small-font;
+                accessible-label: "Select differences";
+                rest-border: Theme.frame;
+                context: root.controls-context;
+                press-context: root.controls-press-context;
+                press-cancelled: root.controls-press-cancelled;
+                hint: "Select the rows this comparison found different in this panel: of a pair of files, the larger or newer one, or both when their contents or attributes differ; entries in this panel only. The comparison itself selects nothing.";
+                clicked => { root.activate(); CompareBadges.select-differences(root.pane-id); root.focus-list(); }
             }
             // Square, centred below the 1px rule, flush with the text's right edge.
             if root.watch-status == CompareBadges.note(root.pane-id) : NavigationButton {

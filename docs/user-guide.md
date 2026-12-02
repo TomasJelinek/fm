@@ -1438,33 +1438,38 @@ current keys. Terms such as [panel](glossary.md#panel), [tab](glossary.md#tab) a
 ### Compare directories, Find and the panel filter
 
 - Ctrl+F10 or **Compare directories** in the shared top toolbar compares the
-  two displayed native directories on the backend as Open Salamander does, and
-  selects the differences in both panels: files present in one panel only, and of
+  two displayed native directories on the backend by Open Salamander's rules. It
+  selects nothing and leaves your selection as it is: badges on the rows and a line
+  below each panel show the result. **Select differences** at the end of a panel's
+  line selects that panel's differences: files present in one panel only, and of
   same-named files the larger (**Size**) or newer (**Date and time**) one, or both
   when **Attributes** or **Content** differ. Size and time are on by default; time
   differences up to 2 seconds are ignored (the tolerance is the small field beside
   the time option), and differences of exactly one or two hours (daylight saving)
   can be ignored too. Matching metadata does **not** verify file contents: **Content**
   reads same-sized files byte by byte. **Compare subfolders** compares same-named
-  folders with everything inside them and selects a folder that differs anywhere
-  inside in both panels. After every comparison, each compared row shows a badge at the
+  folders with everything inside them; a folder that differs anywhere inside counts
+  as a difference in both panels. After every comparison, each compared row shows a badge at the
   end of its name: **=** matches, **≠** differs, **+** exists in this panel only, **?**
   could not be compared; with Compare subfolders, expand a folder to see which
   subfolders and files differ. Point at a
   badge to see what differs for that row ("Newer here: … vs … (2 d)", "Larger here:
   … vs … bytes", "Differs inside: 3 files and 1 folder differ, 2 only here", "Not
   verified: …"). The badges stay until you clear them: the × at the right end of
-  the result line closes it and removes the badges from both panels; Escape in the
+  a result line closes the lines below both panels and removes the badges; Escape in the
   panel (after any filename search), Ctrl+Shift+F11 or **Clear comparison marks** in
   the menu do the same. The selection stays as it is; opening another folder,
   refreshing a panel, a compared file that changes or a new comparison clears them too
   (when a folder changes only in what was not compared, such as a folder's own time
   without **Compare subfolders**, they stay). Folders in
   one panel only can be selected without comparing subfolders, and files or folders
-  can be ignored by masks. While contents or subfolders are compared, the dialog shows
-  "Comparing … with …", the counts and a progress bar; Cancel, Escape or Alt+C stops
-  it and leaves the panels unchanged. The result is a line below the active panel; it
-  stays while both panels show what was compared and the selection it made.
+  can be ignored by masks. The dialog keeps its choices for the next comparison, also
+  after a restart. If Compare cannot run (for example, both panels show the same
+  folder), the reason appears at the top of the dialog. While contents or subfolders
+  are compared, the dialog shrinks to its progress: "Comparing … with …", the counts
+  and a progress bar; Cancel, Escape or Alt+C stops it and leaves the panels
+  unchanged. Each result line ("Compared: 12 differences here, 7 in the right panel")
+  stays while both panels show what was compared, whatever you select.
   See [Compare directories](developer/compare-directories.md).
 - Ctrl+F or Alt+F7 **Find** searches names (masks, regular expressions or metadata
   expressions), sizes, dates and contents; the content query can be a regular

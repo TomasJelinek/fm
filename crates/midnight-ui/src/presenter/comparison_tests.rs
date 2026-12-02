@@ -24,7 +24,7 @@ fn loaded() -> Presenter {
 fn start_with(p: &mut Presenter, options: CompareOptions) -> Arc<CompareRequest> {
     let commands = RefCell::new(Vec::new());
     p.open_comparison();
-    p.submit_comparison(options, IgnoreChoices::default(), &|command| {
+    p.submit_comparison(options.into(), &|command| {
         commands.borrow_mut().push(command);
         true
     });
@@ -95,7 +95,7 @@ fn a_quick_comparison_closes_the_dialog_at_once_and_a_long_one_shows_its_progres
     let request = start(&mut p);
     assert!(
         !p.comparison.open,
-        "metadata only: the selection is the result"
+        "metadata only: the marks and the lines are the result"
     );
     assert!(p.comparison.busy, "closing is not cancelling");
     assert!(!p.comparison.running());
@@ -136,11 +136,23 @@ fn cancel_closes_the_dialog_stops_the_backend_and_leaves_the_panels_unchanged() 
 }
 
 #[test]
-fn comparison_publishes_both_and_next_toggle_carries_authoritative_seed() {
+fn the_result_selects_nothing_and_select_differences_seeds_the_selection() {
     let mut p = loaded();
     let request = start(&mut p);
     p.apply(result(request));
-    assert_eq!(p.panes.each_ref().map(|pane| pane.selected.len()), [1, 1]);
+    assert_eq!(
+        p.panes.each_ref().map(|pane| pane.selected.len()),
+        [0, 0],
+        "the comparison selects nothing"
+    );
+    assert!(p.comparison.seeds.iter().all(Option::is_none));
+    // Select differences below the left panel selects there only.
+    assert!(p.select_comparison_differences(PaneId::Left, &|_| true));
+    assert_eq!(p.panes.each_ref().map(|pane| pane.selected.len()), [1, 0]);
+    assert!(
+        p.comparison_note(PaneId::Left).is_some(),
+        "the line stays after Select differences"
+    );
     let commands = RefCell::new(Vec::new());
     p.send_selection(
         PaneId::Left,
@@ -171,6 +183,47 @@ fn comparison_publishes_both_and_next_toggle_carries_authoritative_seed() {
         p.comparison.seeds[0].is_none(),
         "acknowledged source index must not remain pinned by the seed"
     );
+    // Selecting the differences again takes a newer seed: the worker adopts each once.
+    assert!(p.select_comparison_differences(PaneId::Left, &|_| true));
+    assert_eq!(p.comparison.seeds[0].as_ref().unwrap().id, 2);
+    assert_eq!(p.panes[0].selected.len(), 1);
+}
+
+#[test]
+fn select_differences_carries_them_to_a_silent_re_read_by_path() {
+    let mut p = loaded();
+    let request = start(&mut p);
+    p.apply(result(request));
+    // A re-read lists the row anew (another identity) beside a new one; the result
+    // still describes the panel (`carry_compared_rows` keeps the listing).
+    let pane = &mut p.panes[0];
+    pane.entries = vec![
+        Entry::new(EntryId(8), pane.path.join("new"), EntryKind::File),
+        Entry::new(EntryId(9), pane.path.join("one"), EntryKind::File),
+    ]
+    .into();
+    pane.index = Arc::new(DirectoryIndex::from_entries(&pane.entries));
+    assert!(p.select_comparison_differences(PaneId::Left, &|_| true));
+    let selected = &p.panes[0].selected;
+    assert_eq!(selected.len(), 1);
+    assert!(selected.contains_path(Path::new("left/one")));
+    assert!(Arc::ptr_eq(selected.basis(), p.panes[0].display_index()));
+}
+
+#[test]
+fn select_differences_is_nothing_without_differences_or_a_shown_result() {
+    let mut p = loaded();
+    assert!(!p.select_comparison_differences(PaneId::Left, &|_| true));
+    let request = start(&mut p);
+    p.apply(result_with(request, 0));
+    assert!(!p.select_comparison_differences(PaneId::Right, &|_| true));
+    assert!(p.panes.iter().all(|pane| pane.selected.is_empty()));
+    let request = start(&mut p);
+    p.apply(result(request));
+    // Another listing ends the result: nothing is selected from it.
+    p.panes[1].generation = 9;
+    assert!(!p.select_comparison_differences(PaneId::Right, &|_| true));
+    assert!(p.panes[1].selected.is_empty());
 }
 
 #[test]
@@ -178,6 +231,7 @@ fn comparison_stamp_is_carried_across_navigation_revision_reset() {
     let mut p = loaded();
     let request = start(&mut p);
     p.apply(result(request));
+    assert!(p.select_comparison_differences(PaneId::Left, &|_| true));
     p.selection_navigation_accepted(PaneId::Left, NavigationId(2), Path::new("left"));
     p.panes[0].generation = 2;
     let commands = RefCell::new(Vec::new());
@@ -196,18 +250,84 @@ fn comparison_stamp_is_carried_across_navigation_revision_reset() {
 }
 
 #[test]
-fn selection_edit_navigation_or_cancel_rejects_both_comparison_results() {
+fn navigation_or_cancel_rejects_the_result_but_a_selection_edit_does_not() {
     for change in 0..3 {
         let mut p = loaded();
         let request = start(&mut p);
         match change {
+            // The comparison selects nothing, so the user's selection may change.
             0 => p.panes[1].selection_revision.0 += 1,
             1 => p.panes[0].successful_generation = Some(NavigationId(2)),
             _ => p.cancel_comparison(&|_| true),
         }
+        p.flush_comparison(&|_| true);
         p.apply(result(request));
         assert!(p.panes.iter().all(|pane| pane.selected.is_empty()));
+        assert_eq!(
+            p.comparison_note(PaneId::Left).is_some(),
+            change == 0,
+            "change {change}"
+        );
     }
+}
+
+#[test]
+fn the_dialogs_choices_are_remembered_in_the_settings() {
+    let mut p = loaded();
+    let sent = RefCell::new(Vec::new());
+    let send = |command| {
+        sent.borrow_mut().push(command);
+        true
+    };
+    let choices = CompareDirectoriesPreferences {
+        by_content: true,
+        ignore_files: false,
+        ignore_files_masks: "*.tmp".into(),
+        time_tolerance_seconds: 5,
+        ..Default::default()
+    };
+    p.open_comparison();
+    p.submit_comparison(choices.clone(), &send);
+    assert_eq!(p.preferences.values.compare_directories, choices);
+    assert!(p.preferences.edited.compare_directories);
+    let request = sent
+        .borrow()
+        .iter()
+        .find_map(|command| match command {
+            Command::CompareDirectories(request) => Some(request.options.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert!(request.by_content);
+    assert_eq!(request.time_tolerance_seconds, 5);
+    assert_eq!(
+        request.ignore_files, None,
+        "a box that is off ignores nothing"
+    );
+    // Invalid choices are neither remembered nor compared.
+    p.cancel_comparison(&send);
+    p.open_comparison();
+    p.submit_comparison(
+        CompareDirectoriesPreferences {
+            ignore_folders: true,
+            ignore_folders_masks: "x".repeat(2000),
+            ..Default::default()
+        },
+        &send,
+    );
+    assert!(!p.comparison.error.is_empty());
+    assert_eq!(p.preferences.values.compare_directories, choices);
+    // Choices the panels refuse (the same folder) are still remembered.
+    p.cancel_comparison(&send);
+    p.panes[1].path = p.panes[0].path.clone();
+    p.open_comparison();
+    let same = CompareDirectoriesPreferences {
+        recursive: true,
+        ..choices.clone()
+    };
+    p.submit_comparison(same.clone(), &send);
+    assert!(p.comparison.error.contains("same folder"));
+    assert_eq!(p.preferences.values.compare_directories, same);
 }
 
 #[test]
@@ -261,8 +381,8 @@ fn a_long_comparison_refuses_panel_changes_that_could_show_only_after_it() {
         CompareOptions {
             by_content: true,
             ..CompareOptions::default()
-        },
-        IgnoreChoices::default(),
+        }
+        .into(),
         &send,
     );
     assert!(p.comparison.in_progress());
@@ -288,8 +408,8 @@ fn a_comparison_the_panels_cancel_is_reported_although_its_dialog_closed() {
     let mut p = loaded();
     let request = start(&mut p);
     assert!(p.desktop.notice.is_none());
-    // The panels stay live while the comparison runs; a selection change cancels it.
-    p.panes[1].selection_revision.0 += 1;
+    // The panels stay live while the comparison runs; another listing cancels it.
+    p.panes[1].successful_generation = Some(NavigationId(2));
     p.flush_comparison(&|_| true);
     let (title, body) = p
         .desktop
@@ -297,7 +417,7 @@ fn a_comparison_the_panels_cancel_is_reported_although_its_dialog_closed() {
         .clone()
         .expect("the cancellation is reported");
     assert_eq!(title, "Directory comparison cancelled");
-    assert!(body.contains("a panel or selection changed"), "{body}");
+    assert!(body.contains("changed"), "{body}");
     // Its late result changes nothing and reports nothing more.
     let generation = p.desktop.notice_generation;
     p.apply(result(request));
@@ -336,24 +456,27 @@ fn a_failed_comparison_is_reported_and_an_open_dialog_shows_it_itself() {
 }
 
 #[test]
-fn the_result_is_a_line_below_the_active_panel_while_the_panels_show_its_selection() {
+fn the_result_is_a_line_below_both_panels_while_they_show_the_compared_listings() {
     let mut p = loaded();
     p.active = PaneId::Right;
     let request = start(&mut p);
     p.apply(result(request));
     assert!(p.desktop.notice.is_none(), "no window reports the result");
-    assert!(
-        p.comparison_note(PaneId::Left).is_none(),
-        "only below the active panel"
-    );
     let (line, details) = p.comparison_note(PaneId::Right).unwrap();
-    assert_eq!(line, "Compared: 1 selected here, 1 in the left panel");
-    assert!(details.contains("Selected: 1 in the left panel, 1 in the right panel."));
-    // Once a panel's selection changes, the line no longer describes it.
+    assert_eq!(line, "Compared: 1 difference here, 1 in the left panel");
+    assert!(details.contains("Differences: 1 in the left panel, 1 in the right panel."));
+    assert_eq!(
+        p.comparison_note(PaneId::Left).unwrap().0,
+        "Compared: 1 difference here, 1 in the right panel"
+    );
+    // A selection change keeps the line: the comparison never made the selection.
     p.panes[0].selected = Arc::new(SelectionSnapshot::default());
-    assert!(p.comparison_note(PaneId::Right).is_none());
     p.flush_comparison(&|_| true);
-    assert!(p.comparison.reported.is_none(), "the line ends");
+    assert!(p.comparison_note(PaneId::Right).is_some());
+    // Another listing of either panel ends it.
+    p.panes[0].generation = 7;
+    assert!(p.comparison_note(PaneId::Right).is_none());
+    assert!(p.comparison_note(PaneId::Left).is_none());
 
     let mut p = loaded();
     let request = start(&mut p);
@@ -475,7 +598,7 @@ fn problems_keep_the_dialog_open_with_the_summary_and_marks_follow_the_listings(
     }
     let (line, _) = p.comparison_note(PaneId::Left).unwrap();
     for part in [
-        "Compared: 1 selected here, 1 in the right panel",
+        "Compared: 1 difference here, 1 in the right panel",
         "2 of 3 folders differ",
         "1 with different contents",
         "2 one- or two-hour time differences",

@@ -356,7 +356,7 @@ fn compared(p: &mut Presenter, bits: u64, marks: CompareMarks) {
 fn compared_with(p: &mut Presenter, bits: u64, marks: CompareMarks, options: CompareOptions) {
     let commands = RefCell::new(Vec::new());
     p.open_comparison();
-    p.submit_comparison(options, IgnoreChoices::default(), &|command| {
+    p.submit_comparison(options.into(), &|command| {
         commands.borrow_mut().push(command);
         true
     });
@@ -524,17 +524,17 @@ fn rebase(p: &mut Presenter, pane: PaneId, bits: u64) {
 
 /// A folder watch re-reads a compared folder right after the comparison: the line
 /// stays while the re-read runs, after it commits the same rows, and after the
-/// selection is rebased onto the new index. A re-read that changes a compared row,
-/// or another selection, ends it.
+/// selection is rebased onto the new index. Another selection keeps it too (the
+/// comparison selects nothing); a re-read that changes a compared row ends it.
 #[test]
-fn the_result_line_survives_silent_rereads_and_their_rebase() {
+fn the_result_line_survives_silent_rereads_and_selection_changes() {
     let unchanged = |_: &mut [Entry]| {};
     let entries = [("f", EntryKind::File, 200_000), ("g", EntryKind::File, 1)];
     let mut p = listed(&entries);
     compared(&mut p, 1, marks_with_newer_left());
     let line = compared_line(&p).unwrap();
     assert!(
-        line.starts_with("Compared: 1 selected here, 1 in the right panel"),
+        line.starts_with("Compared: 1 difference here, 1 in the right panel"),
         "{line}"
     );
     for pane in [PaneId::Right, PaneId::Left] {
@@ -547,10 +547,9 @@ fn the_result_line_survives_silent_rereads_and_their_rebase() {
             "rebased, the same rows"
         );
     }
-    // A rebase that selects another row: the counts no longer apply.
+    // Another selection: the line still describes the compared rows.
     rebase(&mut p, PaneId::Right, 2);
-    assert!(p.comparison.reported.is_none());
-    assert!(!compared_line(&p).is_some_and(|line| line.starts_with("Compared: ")));
+    assert_eq!(compared_line(&p).as_ref(), Some(&line), "another selection");
 
     // A re-read that changes a compared row ends the line with the marks.
     let mut p = listed(&entries);
@@ -589,7 +588,7 @@ fn a_folders_new_time_keeps_a_comparison_without_subfolders() {
     compared_with(&mut p, 2, marks_with_newer_left(), top_level.clone());
     let line = compared_line(&p).unwrap();
     assert!(
-        line.starts_with("Compared: 1 selected here, 1 in the right panel"),
+        line.starts_with("Compared: 1 difference here, 1 in the right panel"),
         "{line}"
     );
     reread(&mut p, PaneId::Right, touch(0));
@@ -607,22 +606,27 @@ fn a_folders_new_time_keeps_a_comparison_without_subfolders() {
 }
 
 #[test]
-fn clear_comparison_removes_both_panels_marks_and_the_line_but_keeps_the_selection() {
+fn clear_comparison_removes_both_panels_marks_and_lines_but_keeps_the_selection() {
     let mut p = listed(&[("f", EntryKind::File, 200_000)]);
     compared(&mut p, 1, marks_with_newer_left());
-    let (line, details) = p.comparison_note(PaneId::Left).unwrap();
-    assert!(
-        line.ends_with(" · × clears the marks") || line.contains(" or × clears the marks"),
-        "{line}"
-    );
-    assert!(
-        details.contains("closes it and clears the marks"),
-        "{details}"
-    );
+    for pane in [PaneId::Left, PaneId::Right] {
+        let (line, details) = p.comparison_note(pane).unwrap();
+        assert!(
+            line.ends_with(" · × clears the marks") || line.contains(" or × clears the marks"),
+            "{line}"
+        );
+        assert!(
+            details.contains("closes it in both panels and clears the marks"),
+            "{details}"
+        );
+        assert!(details.contains("Point at a mark"), "{details}");
+    }
     assert!(p.comparison_shown());
+    assert!(p.panes.iter().all(|pane| pane.selected.is_empty()));
+    assert!(p.select_comparison_differences(PaneId::Left, &|_| true));
     let selected = [0, 1].map(|slot| p.panes[slot].selected.clone());
     let revisions = [0, 1].map(|slot| p.panes[slot].selection_revision);
-    assert!(p.panes[0].selected.len() == 1 && p.panes[1].selected.len() == 1);
+    assert!(p.panes[0].selected.len() == 1 && p.panes[1].selected.is_empty());
     let entries = [0, 1].map(|slot| p.panes[slot].entries[0].clone());
     assert_eq!(p.comparison_mark(PaneId::Left, &entries[0]), 2);
     assert_eq!(p.comparison_mark(PaneId::Right, &entries[1]), 2);
@@ -631,6 +635,7 @@ fn clear_comparison_removes_both_panels_marks_and_the_line_but_keeps_the_selecti
     assert_eq!(p.comparison_mark(PaneId::Left, &entries[0]), 0);
     assert_eq!(p.comparison_mark(PaneId::Right, &entries[1]), 0);
     assert!(p.comparison_note(PaneId::Left).is_none());
+    assert!(p.comparison_note(PaneId::Right).is_none());
     assert!(!p.comparison_shown());
     for slot in 0..2 {
         assert!(
@@ -640,22 +645,28 @@ fn clear_comparison_removes_both_panels_marks_and_the_line_but_keeps_the_selecti
         assert_eq!(p.panes[slot].selection_revision, revisions[slot]);
     }
     assert!(!p.clear_comparison(), "nothing more to clear");
+    assert!(
+        !p.select_comparison_differences(PaneId::Left, &|_| true),
+        "nothing left to select"
+    );
 }
 
 #[test]
-fn marks_outlive_the_result_line_with_a_line_of_their_own() {
-    let mut p = listed(&[("f", EntryKind::File, 200_000)]);
-    compared(&mut p, 1, marks_with_newer_left());
-    // The user selects something else: the counts no longer apply, the marks do.
-    p.panes[0].selected = Arc::new(SelectionSnapshot::default());
-    let (line, details) = p.comparison_note(PaneId::Left).unwrap();
+fn the_line_below_each_panel_counts_its_own_differences() {
+    let mut p = listed(&[("f", EntryKind::File, 200_000), ("g", EntryKind::File, 1)]);
+    compared(&mut p, 0b11, marks_with_newer_left());
+    let right = p.comparison_note(PaneId::Right).unwrap().0.to_owned();
     assert!(
-        line.starts_with("Comparison marks: = matches, ≠ differs"),
-        "{line}"
+        right.starts_with("Compared: 2 differences here, 2 in the left panel"),
+        "{right}"
     );
-    assert!(line.contains("× clears them"), "{line}");
-    assert!(details.contains("Point at a mark"), "{details}");
-    assert!(p.comparison_note(PaneId::Right).is_none());
-    assert!(p.clear_comparison());
-    assert!(p.comparison_note(PaneId::Left).is_none());
+    assert_eq!(
+        p.shown_comparison()
+            .map(|reported| [PaneId::Left, PaneId::Right].map(|pane| reported.differences(pane))),
+        Some([2, 2])
+    );
+    // The user selects something else: both lines stay.
+    p.panes[0].selected = Arc::new(SelectionSnapshot::default());
+    assert_eq!(p.comparison_note(PaneId::Right).unwrap().0, right);
+    assert!(p.comparison_note(PaneId::Left).is_some());
 }

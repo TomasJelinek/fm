@@ -2,7 +2,9 @@
 //! shows the shared tooltip with what differs, its accessible description says the
 //! same, and Clear comparison (the × at the end of the result line, Escape in an idle
 //! panel, Ctrl+Shift+F11 and the main menu) clears both panels' marks without
-//! touching the selection. Layout at fonts 8, 12 and 32, Desktop and Touch.
+//! touching the selection. The comparison selects nothing; Select differences on a
+//! panel's result line selects what differs there. Layout at fonts 8, 12 and 32,
+//! Desktop and Touch.
 use crate::{CompareBadges, file_keys::FileKey, test_harness::Harness};
 use i_slint_core::{
     accessibility::AccessibleStringProperty,
@@ -121,8 +123,8 @@ fn marks() -> CompareMarks {
     marks
 }
 
-/// A comparison with subfolders and contents that selects the folder and newer.txt
-/// in both panels and leaves its marks.
+/// A comparison with subfolders and contents that finds the folder and newer.txt
+/// different in both panels and leaves its marks.
 fn compare(h: &mut Harness) {
     let commands = RefCell::new(Vec::new());
     {
@@ -133,7 +135,7 @@ fn compare(h: &mut Harness) {
             by_content: true,
             ..CompareOptions::default()
         };
-        p.submit_comparison(options, Default::default(), &|command| {
+        p.submit_comparison(options.into(), &|command| {
             commands.borrow_mut().push(command);
             true
         });
@@ -331,14 +333,25 @@ fn clear_comparison_by_button_keys_and_menu_keeps_the_selection() {
     let line = h.window.get_left_watch_status().to_string();
     assert!(line.contains("clears the marks"), "{line}");
     assert!(h.window.global::<CompareBadges>().get_shown());
+    assert!(
+        h.window
+            .get_right_watch_status()
+            .starts_with("Compared: 2 differences here"),
+        "the line is below both panels"
+    );
+    assert_eq!(selected(&h).map(|selection| selection.len()), [0, 0]);
+    // Select differences on the left panel's line selects there only.
+    h.click("Select differences", AccessibleRole::Button);
     let before = selected(&h);
-    assert_eq!(before[0].len(), 2);
+    assert_eq!(before.each_ref().map(|selection| selection.len()), [2, 0]);
+    assert_eq!(marked(&h), 6, "the marks stay");
     h.click(
         "Close comparison result and clear marks",
         AccessibleRole::Button,
     );
     assert_eq!(marked(&h), 0, "both panels' marks are gone");
-    assert!(h.window.get_left_watch_status().is_empty(), "and the line");
+    assert!(h.window.get_left_watch_status().is_empty(), "and the lines");
+    assert!(h.window.get_right_watch_status().is_empty());
     assert!(!h.window.global::<CompareBadges>().get_shown());
     let after = selected(&h);
     for slot in 0..2 {
@@ -381,13 +394,17 @@ fn clear_comparison_by_button_keys_and_menu_keeps_the_selection() {
     h.settle();
     assert_eq!(marked(&h), 0);
     let after = selected(&h);
-    assert_eq!(after[0].len(), 2, "the comparison's selection stays");
+    assert_eq!(
+        after[0].len(),
+        2,
+        "the selection Select differences made stays"
+    );
 }
 
-/// The badge stays inside its row and the × inside the result line at fonts 8, 12
-/// and 32, with Desktop and Touch density.
+/// The badge stays inside its row, and Select differences and the × inside the
+/// result line at fonts 8, 12 and 32, with Desktop and Touch density.
 #[test]
-fn badge_and_clear_button_fit_at_every_font_and_density() {
+fn badge_and_line_buttons_fit_at_every_font_and_density() {
     let mut h = harness(UserPreferences::default());
     compare(&mut h);
     for density in [UiDensity::Desktop, UiDensity::Touch] {
@@ -423,7 +440,7 @@ fn badge_and_clear_button_fit_at_every_font_and_density() {
                 .find(|item| {
                     item.accessible_role() == AccessibleRole::Text
                         && string(item, AccessibleStringProperty::Label)
-                            .starts_with("Compared: 2 selected")
+                            .starts_with("Compared: 2 differences")
                 })
                 .unwrap_or_else(|| panic!("{case}: no result line"));
             let button = h.item(
@@ -446,6 +463,20 @@ fn badge_and_clear_button_fit_at_every_font_and_density() {
                     && c_origin.y + c.size.height <= l_origin.y + l.size.height + 0.01,
                 "{case}: × {c_origin:?} {:?} in the line {l_origin:?} {:?}",
                 c.size,
+                l.size
+            );
+            // Select differences: as tall as the ×, 4px before it, inside the line,
+            // leaving the text room.
+            let select = h.item("Select differences", AccessibleRole::Button);
+            let g = select.geometry();
+            let s_origin = select.map_to_native_window(g.origin);
+            assert!(
+                (g.size.height - c.size.height).abs() < 0.5
+                    && (s_origin.y - c_origin.y).abs() < 0.5
+                    && (s_origin.x + g.size.width + 4.0 - c_origin.x).abs() < 0.5
+                    && s_origin.x >= l_origin.x + 8.0 + 60.0 - 0.5,
+                "{case}: Select differences {s_origin:?} {:?} beside × {c_origin:?} in the line {l_origin:?} {:?}",
+                g.size,
                 l.size
             );
         }

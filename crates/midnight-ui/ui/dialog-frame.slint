@@ -180,6 +180,8 @@ export component DialogHeader inherits Rectangle {
     // The height when not compact. A dialog that sizes its host from its content reads
     // this instead of `height`: `compact` usually follows the dialog's own height.
     out property <length> regular-height: max(36px, root.text-size + 6px, Theme.font-size + 8px) + 10px;
+    // The height when compact, read the same way.
+    out property <length> compact-height: max(28px, root.text-size + 6px, Theme.font-size + 8px) + 5px;
     height: root.heading-height + (root.compact ? 5px : 10px);
     min-width: 0px;
     HorizontalLayout {

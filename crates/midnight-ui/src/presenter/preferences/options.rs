@@ -133,6 +133,8 @@ pub(super) fn restore_session_fields(to: &mut UserPreferences, from: &UserPrefer
         panel_filter_history,
         // The Select/Deselect by mask dialog remembers its last pattern itself.
         mask_selection,
+        // Compare directories remembers its last choices itself.
+        compare_directories,
     } = from;
     to.file_list
         .template_history
@@ -159,6 +161,7 @@ pub(super) fn restore_session_fields(to: &mut UserPreferences, from: &UserPrefer
     to.panel_filters.clone_from(panel_filters);
     to.panel_filter_history.clone_from(panel_filter_history);
     to.mask_selection.clone_from(mask_selection);
+    to.compare_directories.clone_from(compare_directories);
 }
 
 impl PreferencesState {

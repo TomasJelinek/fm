@@ -42,6 +42,8 @@ mod app_icon_tests;
 #[cfg(test)]
 mod archives_tests;
 #[cfg(test)]
+mod compare_directories_tests;
+#[cfg(test)]
 mod copy_metadata_tests;
 #[cfg(test)]
 mod document_layout_tests;
@@ -66,12 +68,20 @@ mod wheel_speed_tests;
 
 /// An aggregate storage bound, never a native path length restriction.
 pub const MAX_PREFERENCES_BYTES: usize = 4 * 1024 * 1024;
-const CURRENT_PREFERENCES_VERSION: u32 = 45;
+const CURRENT_PREFERENCES_VERSION: u32 = 46;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct StoredPreferences {
     version: u32,
+    /// Schema 46: the Compare directories dialog's last choices, written only when
+    /// they differ from the defaults.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    compare_directories: Option<StoredCompareDirectories>,
     /// Schema 44: application icon, omitted for the default Harvest Navigator artwork.
     #[serde(
         default,
@@ -284,6 +294,68 @@ struct StoredPreferences {
         skip_serializing_if = "Option::is_none"
     )]
     panel_filter_history: Option<Vec<StoredPanelFilter>>,
+}
+
+/// Schema 46: the Compare directories dialog's choices, by the dialog's names.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredCompareDirectories {
+    size: bool,
+    time: bool,
+    tolerance_seconds: u32,
+    ignore_daylight_saving: bool,
+    attributes: bool,
+    content: bool,
+    subfolders: bool,
+    folder_attributes: bool,
+    one_sided_folders: bool,
+    exact_case: bool,
+    ignore_files: bool,
+    ignore_files_masks: String,
+    ignore_folders: bool,
+    ignore_folders_masks: String,
+}
+
+impl From<&midnight_core::CompareDirectoriesPreferences> for StoredCompareDirectories {
+    fn from(choices: &midnight_core::CompareDirectoriesPreferences) -> Self {
+        Self {
+            size: choices.by_size,
+            time: choices.by_modified,
+            tolerance_seconds: choices.time_tolerance_seconds,
+            ignore_daylight_saving: choices.ignore_dst_shifts,
+            attributes: choices.by_attributes,
+            content: choices.by_content,
+            subfolders: choices.recursive,
+            folder_attributes: choices.subfolder_attributes,
+            one_sided_folders: choices.unmatched_directories,
+            exact_case: choices.case_sensitive,
+            ignore_files: choices.ignore_files,
+            ignore_files_masks: choices.ignore_files_masks.clone(),
+            ignore_folders: choices.ignore_folders,
+            ignore_folders_masks: choices.ignore_folders_masks.clone(),
+        }
+    }
+}
+
+impl From<StoredCompareDirectories> for midnight_core::CompareDirectoriesPreferences {
+    fn from(stored: StoredCompareDirectories) -> Self {
+        Self {
+            by_size: stored.size,
+            by_modified: stored.time,
+            time_tolerance_seconds: stored.tolerance_seconds,
+            ignore_dst_shifts: stored.ignore_daylight_saving,
+            by_attributes: stored.attributes,
+            by_content: stored.content,
+            recursive: stored.subfolders,
+            subfolder_attributes: stored.folder_attributes,
+            unmatched_directories: stored.one_sided_folders,
+            case_sensitive: stored.exact_case,
+            ignore_files: stored.ignore_files,
+            ignore_files_masks: stored.ignore_files_masks,
+            ignore_folders: stored.ignore_folders,
+            ignore_folders_masks: stored.ignore_folders_masks,
+        }
+    }
 }
 
 /// Schema 35: the last Select/Deselect by mask choices.
@@ -677,6 +749,16 @@ fn decode_preferences_impl(
             folders: mask.folders,
         },
         _ => return Err(invalid("unexpected selection mask preference")),
+    };
+    // Older files read as the dialog's defaults. Version 46 is written only for
+    // these choices.
+    let compare_directories = match (stored.version, stored.compare_directories) {
+        (46, None) => return Err(invalid("missing schema 46 preferences")),
+        (1..=CURRENT_PREFERENCES_VERSION, None) => {
+            midnight_core::CompareDirectoriesPreferences::default()
+        }
+        (46..=CURRENT_PREFERENCES_VERSION, Some(choices)) => choices.into(),
+        _ => return Err(invalid("unexpected Compare directories preference")),
     };
     let thumbnail_size = match (stored.version, stored.thumbnail_size) {
         (1..=24, None) => midnight_core::DEFAULT_THUMBNAIL_SIZE,
@@ -1139,6 +1221,7 @@ fn decode_preferences_impl(
         quick_search_filter,
         show_hidden_files,
         mask_selection,
+        compare_directories,
         size_display,
         remember_command_history,
         command_history,
@@ -1285,6 +1368,10 @@ fn encode_preferences_impl(preferences: UserPreferences) -> io::Result<Vec<u8>> 
     let icon_choice = preferences.app_icon != AppIcon::default();
     let theme_choices = preferences.dark_theme != PreferenceTheme::DEFAULT_DARK
         || preferences.light_theme != PreferenceTheme::DEFAULT_LIGHT;
+    // Schema 46: Compare directories' choices (written only when not the defaults).
+    let compare_choices =
+        preferences.compare_directories != midnight_core::CompareDirectoriesPreferences::default();
+    let theme_fields = theme_choices || compare_choices;
     // Later schemas keep the required comparator fields introduced in version 33.
     let comparator_fields = comparator_choices
         || thumbnailer_choices
@@ -1299,7 +1386,8 @@ fn encode_preferences_impl(preferences: UserPreferences) -> io::Result<Vec<u8>> 
         || nested_archive_choices
         || preserve_choices
         || icon_choice
-        || theme_choices;
+        || theme_choices
+        || compare_choices;
     // Newer schemas still include the required rule/history fields introduced in version 30.
     let rule_choices = disk_choices
         || archive_preview_choices
@@ -1375,6 +1463,8 @@ fn encode_preferences_impl(preferences: UserPreferences) -> io::Result<Vec<u8>> 
         &foreign_settings,
     )?;
     let stored = StoredPreferences {
+        compare_directories: compare_choices
+            .then(|| StoredCompareDirectories::from(&preferences.compare_directories)),
         app_icon: icon_choice.then(|| preferences.app_icon.storage_name().to_owned()),
         scroll_glide: glide_choices.then_some(preferences.scroll_glide.percent()),
         wheel_speed: speed_choices.then_some(preferences.wheel_speed.percent()),
@@ -1440,7 +1530,9 @@ fn encode_preferences_impl(preferences: UserPreferences) -> io::Result<Vec<u8>> 
         viewer: viewer_choices
             .then(|| viewers::StoredViewerPreferences::try_from(&preferences.viewer))
             .transpose()?,
-        version: if theme_choices {
+        version: if compare_choices {
+            46
+        } else if theme_choices {
             45
         } else if icon_choice {
             44
@@ -1630,9 +1722,10 @@ fn encode_preferences_impl(preferences: UserPreferences) -> io::Result<Vec<u8>> 
         font_family: Some(preferences.font_family),
         desktop_font_size: Some(preferences.desktop_font_size),
         touch_font_size: Some(preferences.touch_font_size),
-        theme: (!theme_choices).then(|| PreferenceTheme::Blue.storage_name().into()),
-        dark_theme: theme_choices.then(|| preferences.dark_theme.storage_name().into()),
-        light_theme: theme_choices.then(|| preferences.light_theme.storage_name().into()),
+        // Schema 45 and later name both appearance themes.
+        theme: (!theme_fields).then(|| PreferenceTheme::Blue.storage_name().into()),
+        dark_theme: theme_fields.then(|| preferences.dark_theme.storage_name().into()),
+        light_theme: theme_fields.then(|| preferences.light_theme.storage_name().into()),
         windows_shell: match preferences.windows_shell {
             WindowsShell::PowerShell => "powershell",
             WindowsShell::Cmd => "cmd",

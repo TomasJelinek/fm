@@ -1,6 +1,5 @@
 //! Small UI bindings for worker-owned directory comparison and panel filtering.
 use super::*;
-use crate::presenter::comparison::IgnoreChoices;
 
 pub(super) fn bind(
     window: &MainWindow,
@@ -34,8 +33,8 @@ pub(super) fn bind(
         p.cancel_comparison(s);
     });
     callback!(on_submit_comparison, |p, s, choices| {
-        match comparison_options(&choices) {
-            Ok((options, ignore)) => p.submit_comparison(options, ignore, s),
+        match comparison_choices(&choices) {
+            Ok(choices) => p.submit_comparison(choices, s),
             Err(error) => p.comparison.error = error.into(),
         }
     });
@@ -59,6 +58,31 @@ pub(super) fn bind(
             cleared
         });
     }
+    // Select differences below a panel: its selection becomes the rows the
+    // comparison found different there.
+    {
+        let state = state.clone();
+        let send = send.clone();
+        let weak = window.as_weak();
+        window
+            .global::<CompareBadges>()
+            .on_select_differences(move |id| {
+                let Some(window) = weak.upgrade() else {
+                    return;
+                };
+                let pane = match id {
+                    0 => PaneId::Left,
+                    1 => PaneId::Right,
+                    _ => return,
+                };
+                let Ok(mut presenter) = state.try_borrow_mut() else {
+                    return;
+                };
+                presenter.select_comparison_differences(pane, send.as_ref());
+                drop(presenter);
+                crate::refresh(&window, &state.borrow());
+            });
+    }
     callback!(on_open_panel_filter, |p, _s, id| {
         if let Some(pane) = match id {
             0 => Some(PaneId::Left),
@@ -79,10 +103,10 @@ pub(super) fn bind(
     });
 }
 
-/// The dialog's choices as options, and the ignore fields as typed.
-fn comparison_options(
+/// The dialog's choices, the ignore fields as typed (trimmed).
+fn comparison_choices(
     choices: &ComparisonChoices,
-) -> Result<(CompareOptions, IgnoreChoices), &'static str> {
+) -> Result<CompareDirectoriesPreferences, &'static str> {
     let seconds = choices
         .tolerance_seconds
         .trim()
@@ -90,34 +114,28 @@ fn comparison_options(
         .ok()
         .filter(|seconds| *seconds <= MAX_COMPARE_TOLERANCE_SECONDS)
         .ok_or("Enter a whole number of seconds from 0 to 86400 for the time tolerance.")?;
-    let ignore = IgnoreChoices {
-        files: choices.ignore_files,
-        files_masks: choices.ignore_files_masks.trim().to_owned(),
-        folders: choices.ignore_folders,
-        folders_masks: choices.ignore_folders_masks.trim().to_owned(),
-    };
-    let masks =
-        |enabled: bool, masks: &str| (enabled && !masks.is_empty()).then(|| masks.to_owned());
-    let options = CompareOptions {
+    Ok(CompareDirectoriesPreferences {
         by_size: choices.by_size,
         by_modified: choices.by_modified,
         by_attributes: choices.by_attributes,
         by_content: choices.by_content,
         recursive: choices.recursive,
-        subfolder_attributes: choices.recursive && choices.subfolder_attributes,
+        subfolder_attributes: choices.subfolder_attributes,
         unmatched_directories: choices.unmatched_directories,
         case_sensitive: choices.case_sensitive,
         time_tolerance_seconds: seconds,
         ignore_dst_shifts: choices.ignore_dst,
-        ignore_files: masks(ignore.files, &ignore.files_masks),
-        ignore_folders: masks(ignore.folders, &ignore.folders_masks),
-    };
-    Ok((options, ignore))
+        ignore_files: choices.ignore_files,
+        ignore_files_masks: choices.ignore_files_masks.trim().to_owned(),
+        ignore_folders: choices.ignore_folders,
+        ignore_folders_masks: choices.ignore_folders_masks.trim().to_owned(),
+    })
 }
 
 pub(super) fn refresh(window: &MainWindow, presenter: &Presenter) {
     let state = &presenter.comparison;
-    let options = &state.options;
+    // The dialog shows the last choices, as the settings keep them.
+    let choices = &presenter.preferences.values.compare_directories;
     let running = state.running();
     let (progress_counts, progress_detail, fraction) = if running {
         crate::presenter::comparison::progress_texts(
@@ -152,20 +170,20 @@ pub(super) fn refresh(window: &MainWindow, presenter: &Presenter) {
         right_path,
         right_tail,
         choices: ComparisonChoices {
-            by_size: options.by_size,
-            by_modified: options.by_modified,
-            by_attributes: options.by_attributes,
-            by_content: options.by_content,
-            recursive: options.recursive,
-            subfolder_attributes: options.subfolder_attributes,
-            unmatched_directories: options.unmatched_directories,
-            case_sensitive: options.case_sensitive,
-            tolerance_seconds: options.time_tolerance_seconds.to_string().into(),
-            ignore_dst: options.ignore_dst_shifts,
-            ignore_files: state.ignore.files,
-            ignore_files_masks: state.ignore.files_masks.as_str().into(),
-            ignore_folders: state.ignore.folders,
-            ignore_folders_masks: state.ignore.folders_masks.as_str().into(),
+            by_size: choices.by_size,
+            by_modified: choices.by_modified,
+            by_attributes: choices.by_attributes,
+            by_content: choices.by_content,
+            recursive: choices.recursive,
+            subfolder_attributes: choices.subfolder_attributes,
+            unmatched_directories: choices.unmatched_directories,
+            case_sensitive: choices.case_sensitive,
+            tolerance_seconds: choices.time_tolerance_seconds.to_string().into(),
+            ignore_dst: choices.ignore_dst_shifts,
+            ignore_files: choices.ignore_files,
+            ignore_files_masks: choices.ignore_files_masks.as_str().into(),
+            ignore_folders: choices.ignore_folders,
+            ignore_folders_masks: choices.ignore_folders_masks.as_str().into(),
         },
         current_left,
         current_left_tail,
@@ -183,11 +201,18 @@ pub(super) fn refresh(window: &MainWindow, presenter: &Presenter) {
     };
     badges.set_left_note(note(PaneId::Left));
     badges.set_right_note(note(PaneId::Right));
+    let differences = |pane| {
+        presenter.shown_comparison().map_or(0, |reported| {
+            i32::try_from(reported.differences(pane)).unwrap_or(i32::MAX)
+        })
+    };
+    badges.set_left_differences(differences(PaneId::Left));
+    badges.set_right_differences(differences(PaneId::Right));
     badges.set_shown(presenter.comparison_shown());
     let keys = presenter.shortcut_hint("panel.compare-clear");
     badges.set_clear_hint(
         format!(
-            "Close comparison result and clear marks{}\nThe =, ≠, + and ? marks leave both panels; the selection stays.",
+            "Close comparison result and clear marks{}\nThe line below both panels closes and the =, ≠, + and ? marks leave them; the selection stays.",
             if keys.is_empty() {
                 String::new()
             } else {

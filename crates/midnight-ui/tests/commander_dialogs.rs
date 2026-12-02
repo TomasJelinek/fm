@@ -439,3 +439,120 @@ fn comparison_dialog_and_progress_in_every_theme() {
         settle(&mut test);
     }
 }
+
+/// A visible item of the open dialog with this accessible label and role: its top
+/// and bottom edges in the window.
+fn edges(window: &midnight_ui::MainWindow, label: &str, role: AccessibleRole) -> (f32, f32) {
+    let item = ui::popup_item(window, label, role);
+    let bounds = item.geometry();
+    let origin = item.map_to_native_window(bounds.origin);
+    (origin.y, origin.y + bounds.height())
+}
+
+/// The running comparison's dialog is as tall as its progress (the user's report,
+/// 2 December 2026: a 640 px dialog with a large empty band above Cancel): the footer
+/// follows the last progress line by the layout's gaps only, nothing is cut, at fonts
+/// 8, 12 and 32 in both densities and at widths from 320 px, where the counts wrap.
+/// Where the window is too small for it, the dialog takes the window's room and
+/// Cancel stays in view.
+#[test]
+fn the_progress_dialog_fits_its_contents_without_an_empty_band() {
+    let counts = "Folder 13 of 16 · 2,683 folders and 7,983 files compared · 419 differences found";
+    let detail = "Contents: 7,605 of 7,672 file pairs read · 2.2 GiB of 2.2 GiB";
+    let mut test = ui::TestUi::new();
+    for (width, height) in [(1340, 820), (480, 820), (320, 820), (320, 200)] {
+        test.resize(width, height);
+        for density in [0, 1] {
+            for font in [8, 12, 32] {
+                test.window.invoke_apply_fonts("".into(), font, font);
+                test.window.invoke_apply_preferences(0, density);
+                test.window.set_comparison_view(ComparisonView {
+                    open: true,
+                    busy: true,
+                    running: true,
+                    left_path:
+                        r"D:\dev\ov-physics-trunk\ovphysx\ovruntime\data\usd\tests\Physics\Visual"
+                            .into(),
+                    right_path:
+                        r"D:\dev\ov-physics\ovphysx\ovruntime\data\usd\tests\Physics\Visual".into(),
+                    progress_counts: counts.into(),
+                    progress_detail: detail.into(),
+                    fraction: 0.75,
+                    ..Default::default()
+                });
+                settle(&mut test);
+                let case = format!("{width}x{height}, density {density}, font {font}");
+                let (dialog_top, dialog_bottom) = edges(
+                    &test.window,
+                    "Comparing directories",
+                    AccessibleRole::Groupbox,
+                );
+                let (cancel_top, cancel_bottom) =
+                    edges(&test.window, "Cancel", AccessibleRole::Button);
+                let (counts_top, counts_bottom) = edges(&test.window, counts, AccessibleRole::Text);
+                let (_, detail_bottom) = edges(&test.window, detail, AccessibleRole::Text);
+                assert!(
+                    cancel_top >= 0.0 && cancel_bottom <= height as f32 + 0.5,
+                    "{case}: Cancel in view"
+                );
+                let fills_window = dialog_bottom - dialog_top >= height as f32 - 2.0 * 12.0 - 0.5;
+                if fills_window {
+                    // Too small a window: the content scrolls above Cancel.
+                    continue;
+                }
+                assert!(
+                    counts_top > dialog_top && detail_bottom > counts_bottom,
+                    "{case}: the counts, then the bytes read"
+                );
+                // The bytes read, the 8 px after the progress, the gap before the footer.
+                let compact = dialog_bottom - dialog_top < 280.0;
+                let gap = cancel_top - detail_bottom;
+                let expected = if compact { 8.0 + 4.0 } else { 8.0 + 10.0 };
+                assert!(
+                    (gap - expected).abs() <= 1.0,
+                    "{case}: {gap} px between the progress and Cancel, not {expected}"
+                );
+                let padding = if compact { 8.0 } else { 16.0 };
+                assert!(
+                    (dialog_bottom - cancel_bottom - padding).abs() <= 1.5,
+                    "{case}: Cancel {cancel_bottom} at the bottom of the dialog {dialog_bottom}"
+                );
+            }
+        }
+    }
+}
+
+/// Compare refused because both panels show the same folder says so at the top of
+/// the dialog, under its title, not below the options where it was out of view.
+#[test]
+fn a_refusal_shows_at_the_top_of_the_dialog() {
+    let mut test = ui::TestUi::new();
+    for (width, height) in [(1040, 820), (320, 200)] {
+        test.resize(width, height);
+        let error = "Both panels show the same folder. Open another folder in one of them.";
+        test.window.set_comparison_view(ComparisonView {
+            open: true,
+            error: error.into(),
+            choices: ComparisonChoices {
+                by_size: true,
+                by_modified: true,
+                tolerance_seconds: "2".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        settle(&mut test);
+        assert!(
+            popup_texts(&test.window).iter().any(|text| text == error),
+            "{width}x{height}: the refusal is shown"
+        );
+        let (option_top, _) = edges(&test.window, "Compare file size", AccessibleRole::Checkbox);
+        let notice = ui::popup_item(&test.window, error, AccessibleRole::Text);
+        let bounds = notice.geometry();
+        let top = notice.map_to_native_window(bounds.origin).y;
+        assert!(
+            top < option_top && top >= 0.0 && top + bounds.height() <= height as f32,
+            "{width}x{height}: the refusal ({top}) above the first option ({option_top}), in view"
+        );
+    }
+}
