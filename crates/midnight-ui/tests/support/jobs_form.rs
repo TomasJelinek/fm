@@ -57,6 +57,7 @@ impl TestUi {
         );
     }
     /// Keep this frame as an artifact; without a render directory only lay it out.
+    #[allow(dead_code)] // Used by jobs_dialog; jobs_dialog_focus takes no snapshots.
     pub fn snapshot(&self, name: &str) {
         let (width, height) = (self.width as u32, self.height as u32);
         if modeless::bitmap::enabled(&format!("{name}-{width}x{height}")) {

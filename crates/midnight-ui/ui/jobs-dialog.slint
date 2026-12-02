@@ -111,6 +111,8 @@ component FinishedJobButton inherits HintedActionButton {
 component FinishedJobActions inherits HScrollView {
     in property <[OperationRow]> rows;
     callback clear-finished(bool);
+    // Either button's `focus-moved`.
+    callback focus-moved(bool);
     min-width: 0px;
     height: max(Theme.control-height, clear-all.preferred-height) + 12px;
     horizontal-scrollbar-policy: as-needed;
@@ -119,10 +121,12 @@ component FinishedJobActions inherits HScrollView {
         clear-all := FinishedJobButton {
             rows: root.rows;
             clear-finished(value) => { root.clear-finished(value); }
+            focus-moved(gained) => { root.focus-moved(gained); }
         }
         FinishedJobButton {
             rows: root.rows; without-errors: true;
             clear-finished(value) => { root.clear-finished(value); }
+            focus-moved(gained) => { root.focus-moved(gained); }
         }
     }
 }
@@ -148,6 +152,26 @@ export component OperationsBody inherits Rectangle {
     changed requested-identity => { root.select-job(root.requested-identity); }
     init => {
         root.selected-identity = root.requested-identity;
+        list-focus.focus();
+    }
+    // The removable action that has the keyboard: 1 a Clear finished button on the page,
+    // 2 one in the footer (the two move between the page and the footer as `compact`
+    // changes), 3 Resolve (it goes once the selected job needs no decision), 0 none of
+    // them. Each reports the keyboard as it comes and goes (`focus-moved`); one removed
+    // while it has it reports nothing. Slint 1.18.1 keeps the removed button as the
+    // window's focus and delivers no key to it, Escape included, so the list takes the
+    // keyboard then.
+    private property <int> action-keyboard;
+    function action-keyboard-moved(action: int, gained: bool) {
+        if gained { root.action-keyboard = action; }
+        else if root.action-keyboard == action { root.action-keyboard = 0; }
+    }
+    private property <bool> action-keyboard-gone: root.action-keyboard == 1 ? root.compact
+        : root.action-keyboard == 2 ? !root.compact
+        : root.action-keyboard == 3 && !root.selected.attention;
+    changed action-keyboard-gone => {
+        if !root.action-keyboard-gone { return; }
+        root.action-keyboard = 0;
         list-focus.focus();
     }
     background: Theme.surface;
@@ -214,6 +238,7 @@ export component OperationsBody inherits Rectangle {
             if !root.compact : FinishedJobActions {
                 rows: root.rows;
                 clear-finished(without-errors) => { root.clear-finished(without-errors); }
+                focus-moved(gained) => { root.action-keyboard-moved(1, gained); }
             }
             footer := DialogFooter {
                 compact-height: root.compact;
@@ -243,10 +268,12 @@ export component OperationsBody inherits Rectangle {
                     FinishedJobButton {
                         rows: root.rows;
                         clear-finished(value) => { root.clear-finished(value); }
+                        focus-moved(gained) => { root.action-keyboard-moved(2, gained); }
                     }
                     FinishedJobButton {
                         rows: root.rows; without-errors: true;
                         clear-finished(value) => { root.clear-finished(value); }
+                        focus-moved(gained) => { root.action-keyboard-moved(2, gained); }
                     }
                 }
                 if root.selected.attention : HintedActionButton {
@@ -254,6 +281,7 @@ export component OperationsBody inherits Rectangle {
                     text: "Resolve"; fallback-icon: FallbackIcons.edit;
                     hint: "Review the decision needed by this job.";
                     clicked => { root.resolve(root.selected.identity); }
+                    focus-moved(gained) => { root.action-keyboard-moved(3, gained); }
                 }
             }
         }

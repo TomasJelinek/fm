@@ -109,6 +109,7 @@ mod job_footer_focus;
 mod job_footer_glyphs;
 mod job_progress;
 mod jobs_dialog;
+mod jobs_dialog_focus;
 mod keyboard_options;
 mod list_scroll;
 mod main_menu;

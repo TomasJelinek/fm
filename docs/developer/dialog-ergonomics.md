@@ -188,7 +188,11 @@ measurement.
   Resume, Resolve or the question's Cancel operation when the job's state removes it)
   hands the keyboard to the dismiss button, as fitted footers do (below); the window
   tracks the focused action by `ActionButton`'s `focus-moved` (`footer-keyboard` in
-  `job-progress-window.slint`; integration tests `job_footer_focus`). It has no Details
+  `job-progress-window.slint`; integration tests `job_footer_focus`). The Jobs window
+  does the same for its actions that move or go: its Clear finished buttons move between
+  the page and the footer at 350 px height, and Resolve goes once the selected job needs
+  no decision; the keyboard then goes to the job list, the window's keyboard home
+  (`action-keyboard` in `jobs-dialog.slint`; `jobs_dialog_focus`). It has no Details
   button: the job's whole details are what Copy details copies. Where the actions that
   stay (Pause or Resume, Resolve, or the question's Cancel operation) still cannot
   show their captions there, they show their glyphs only, as the Options footer's

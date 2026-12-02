@@ -40,9 +40,15 @@ without a keyboard in the same way. The window now tracks which of these has the
 keyboard (`footer-keyboard`, from each button's `focus-moved`) and, when that one
 leaves, gives the keyboard to the dismiss button (`footer.focus-dismiss()`).
 
-Still open: the Jobs dialog's Clear finished buttons move between the page and the
-footer at 350 px height (`compact`), and its footer's Resolve goes when the selected
-job's decision is resolved; neither hands the keyboard on first.
+## Jobs window
+
+The Jobs window's Clear finished buttons move between the page (from 350 px height) and
+the footer (below it, `compact`), and its footer's Resolve goes once the selected job
+needs no decision. A focused one left the window without a keyboard; the window catches
+Escape at its body (`capture-key-pressed`), which a removed focus never reaches either.
+The window now tracks which of these has the keyboard (`action-keyboard`: the page's
+pair, the footer's pair, Resolve) and, when that one leaves, gives the keyboard to the
+job list, where it starts and where `select-job` puts it.
 
 ## Tests
 
@@ -67,14 +73,25 @@ New `midnight-ui` integration tests (`job_footer_focus`), on a Copy job's window
 - Running, 12 px text: Tab to Pause, the job ends: Close has the keyboard.
 - Running, 15 px text: Tab to Pause, narrow to 320×360: Pause keeps the keyboard.
 
+New `midnight-ui` integration tests (`jobs_dialog_focus`), on a Jobs window with a
+running and a finished job at 900×600:
+
+- Tab to Clear all finished on the page, shorten to 900×300 (it moves into the footer):
+  the list has the keyboard, Escape closes the window.
+- The reverse: at 900×300 Tab to it in the footer, heighten to 900×600: the same.
+- A job that needs a decision: Tab to Resolve, the job's decision is made: the same.
+- Tab to Clear all finished, resize to 800×500: it keeps the keyboard.
+
 | Check | Result |
 | --- | --- |
 | `cargo test -p midnight-ui --lib --locked -- focus_tests fitted_footer` | 6 passed |
 | The same, with `FooterActions` not calling `keyboard-left` (red) | 3 failed: both Checksums hand-offs and the Find Log's (focus `None` instead of "Messages"); the Find window's passes through its status-line check |
 | `cargo test -p midnight-ui --test integration --locked -- job_footer_focus` | 4 passed |
 | The same, with the job window not calling `focus-dismiss` (red) | 3 failed (both Jobs narrowings, Pause when the job ends); the button that stays passes |
+| `cargo test -p midnight-ui --test integration --locked -- jobs_dialog_focus` | 4 passed |
+| The same, with the Jobs window not focusing the list (red) | 3 failed (no focus after each removal); the button that stays passes |
 | `cargo test -p midnight-ui --lib --locked` | 1797 passed, 14 ignored |
-| `cargo test -p midnight-ui --test integration --locked` (with `fitted_footers` and `job_footer_focus`) | 1302 passed, 12 ignored |
+| `cargo test -p midnight-ui --test integration --locked` (with `fitted_footers`, `job_footer_focus` and `jobs_dialog_focus`) | 1306 passed, 12 ignored |
 | `cargo clippy -p midnight-ui --all-targets --locked -- -D warnings` | clean |
 | `cargo fmt --all -- --check` | clean |
-| `pwsh scripts/check-source-size.ps1` | 3627 files, all within the limit |
+| `pwsh scripts/check-source-size.ps1` | 3628 files, all within the limit |
