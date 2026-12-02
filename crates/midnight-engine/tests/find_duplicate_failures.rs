@@ -6,6 +6,7 @@ mod qa_fixture;
 use midnight_core::*;
 use midnight_platform::LocalFileSystem;
 use std::{
+    cell::OnceCell,
     fs, io,
     path::Path,
     sync::{
@@ -53,8 +54,10 @@ impl FindService for Service {
             entry.revision.0[0] = entry.revision.0[0].wrapping_add(1);
         }
         Ok(Box::new(Source {
+            basis: inner.entry().clone(),
             inner,
             entry,
+            opened: OnceCell::new(),
             failure: self.failure,
             read_bytes: self.read_bytes.clone(),
             unequal: matches!(self.failure, Failure::UnequalCompareStream) && opened == 5,
@@ -64,16 +67,41 @@ impl FindService for Service {
 struct Source {
     inner: Box<dyn FindSource>,
     entry: FindEntry,
+    /// The inner entry that `entry` was made from.
+    basis: FindEntry,
+    /// The inner source's own facts once it opened a file that it described by its
+    /// directory record (Windows), with this source's injected change.
+    opened: OnceCell<FindEntry>,
     failure: Failure,
     read_bytes: Arc<AtomicU64>,
     unequal: bool,
 }
+impl Source {
+    /// Takes the inner source's facts once it opened its file (`pin`, `revalidate`),
+    /// as a provider's own source does.
+    fn refresh(&self) {
+        if self.opened.get().is_none() && !self.inner.entry().matches_capture(&self.basis) {
+            let mut entry = self.inner.entry().clone();
+            if matches!(self.failure, Failure::UnknownModified) {
+                entry.metadata.modified = None;
+            }
+            let _ = self.opened.set(entry);
+        }
+    }
+}
 impl FindSource for Source {
     fn entry(&self) -> &FindEntry {
-        &self.entry
+        self.opened.get().unwrap_or(&self.entry)
+    }
+    fn pin(&mut self, cancel: &Cancellation) -> Result<(), FsError> {
+        self.inner.pin(cancel)?;
+        self.refresh();
+        Ok(())
     }
     fn revalidate(&self, cancel: &Cancellation) -> Result<(), FsError> {
-        self.inner.revalidate(cancel)
+        self.inner.revalidate(cancel)?;
+        self.refresh();
+        Ok(())
     }
     fn next_child(&mut self, cancel: &Cancellation) -> Result<Option<FindChild>, FsError> {
         Ok(self.inner.next_child(cancel)?.map(|child| match child {
@@ -84,7 +112,9 @@ impl FindSource for Source {
                 }
                 FindChild::Entry(Box::new(Source {
                     entry,
+                    basis: inner.entry().clone(),
                     inner,
+                    opened: OnceCell::new(),
                     failure: self.failure,
                     read_bytes: self.read_bytes.clone(),
                     unequal: false,
