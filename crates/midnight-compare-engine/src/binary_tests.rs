@@ -351,19 +351,45 @@ fn difference_keys_visit_each_region_row_and_wait_for_regions_not_scanned_yet() 
             turn => break turn,
         }
     };
+    // A region is shown a third down the view: the first byte of its row starts the row
+    // that many rows below the top (or the top itself near the start).
+    let placed = |bytes: &BinaryComparison, start: u64| {
+        (start / bytes.row_bytes)
+            .saturating_sub(bytes.page_rows / 3)
+            .min(bytes.last_row())
+            * bytes.row_bytes
+    };
+    let last = (length as u64 - 1) / 16 * 16;
+    // The paint that follows a jump places the region.
+    let painted = |bytes: &mut BinaryComparison| {
+        paint(bytes, &sources, 1600);
+        bytes.top
+    };
     // The first turn scans the first block only.
     assert_eq!(step(&mut bytes), IdentityTurn::Advanced);
     bytes.difference(false);
-    assert_eq!(bytes.top, 64, "regions 64 and 70 share the row at 0x40");
+    assert_eq!(
+        painted(&mut bytes),
+        placed(&bytes, 64),
+        "regions 64 and 70 share the row at 0x40"
+    );
     bytes.difference(false);
-    assert_eq!(bytes.top, 1600);
+    assert_eq!(painted(&mut bytes), placed(&bytes, 1600));
+    assert!(
+        bytes.top < 1600,
+        "rows before the region show above it, a third of the view"
+    );
     bytes.difference(false);
-    assert_eq!(bytes.top, 1600, "the next region is not scanned yet");
+    assert_eq!(
+        painted(&mut bytes),
+        placed(&bytes, 1600),
+        "the next region is not scanned yet"
+    );
     assert!(bytes.pending.is_some());
     assert!(!bytes.resolve_pending());
     assert_eq!(step(&mut bytes), IdentityTurn::Advanced);
     assert!(bytes.resolve_pending());
-    assert_eq!(bytes.top, SCAN_BYTES as u64 + 32);
+    assert_eq!(painted(&mut bytes), placed(&bytes, SCAN_BYTES as u64 + 32));
     bytes.difference_edge(true);
     assert!(
         bytes.pending.is_some(),
@@ -371,19 +397,23 @@ fn difference_keys_visit_each_region_row_and_wait_for_regions_not_scanned_yet() 
     );
     assert!(matches!(step(&mut bytes), IdentityTurn::Complete(_)));
     assert!(bytes.resolve_pending());
-    assert_eq!(bytes.top, (length as u64 - 1) / 16 * 16);
+    assert_eq!(painted(&mut bytes), placed(&bytes, last));
     bytes.difference(false);
     assert_eq!(
-        bytes.top,
-        (length as u64 - 1) / 16 * 16,
+        painted(&mut bytes),
+        placed(&bytes, last),
         "Next stops at the last"
     );
     bytes.difference(true);
-    assert_eq!(bytes.top, SCAN_BYTES as u64 + 32);
+    assert_eq!(painted(&mut bytes), placed(&bytes, SCAN_BYTES as u64 + 32));
     bytes.difference_edge(false);
-    assert_eq!(bytes.top, 64);
+    assert_eq!(painted(&mut bytes), placed(&bytes, 64));
     bytes.difference(true);
-    assert_eq!(bytes.top, 64, "Previous stops at the first");
+    assert_eq!(
+        painted(&mut bytes),
+        placed(&bytes, 64),
+        "Previous stops at the first"
+    );
     // Scrolling cancels a waiting jump.
     let sources = pair(vec![0; length], vec![0; length]);
     let mut identical = comparison(&sources);

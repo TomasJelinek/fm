@@ -329,6 +329,12 @@ pub(crate) struct BinaryComparison {
     scale: f32,
     /// A jump to a difference the scan has not reached yet.
     pending: Option<Jump>,
+    /// The start of the region last jumped to: Next and Previous go on from it while it
+    /// is in view.
+    current: Option<u64>,
+    /// The next paint places `current` a third down the view, once the row width and the
+    /// page are known.
+    reveal: bool,
     window: Window,
     /// The advance of one character for a family, size and scale.
     advance: Option<(String, u32, u32, f32)>,
@@ -350,6 +356,8 @@ impl BinaryComparison {
             page_rows: 1,
             scale: 1.0,
             pending: None,
+            current: None,
+            reveal: false,
             window: Window::default(),
             advance: None,
         }
@@ -368,8 +376,27 @@ impl BinaryComparison {
         self.fraction = 0.0;
     }
 
+    /// Go to the region that starts at `start`; the next paint shows it a third down the
+    /// view, as text comparison shows a difference: the rows before it give it context.
+    fn jump_to(&mut self, start: u64) {
+        self.current = Some(start);
+        self.reveal = true;
+        self.show_row(self.row(start));
+    }
+
+    /// The row Next and Previous start from: the region last jumped to while it is in
+    /// view, else the first visible row.
+    fn reference_row(&self) -> u64 {
+        let top = self.row(self.top);
+        self.current
+            .map(|start| self.row(start))
+            .filter(|&row| row >= top && row < top.saturating_add(self.page_rows.max(1)))
+            .unwrap_or(top)
+    }
+
     pub fn scroll(&mut self, rows: i64) {
         self.pending = None;
+        self.reveal = false;
         let row = self.row(self.top).saturating_add_signed(rows);
         self.top = row.min(self.last_row()) * self.row_bytes;
         if self.row(self.top) == self.last_row() {
@@ -381,6 +408,7 @@ impl BinaryComparison {
     /// comparison.
     pub fn scroll_pixels(&mut self, pixels: f32) {
         self.pending = None;
+        self.reveal = false;
         let (row, fraction) = scroll_view::scroll_rows(
             self.row(self.top),
             self.fraction,
@@ -408,6 +436,7 @@ impl BinaryComparison {
     pub fn seek(&mut self, amount: f64) {
         if amount.is_finite() {
             self.pending = None;
+            self.reveal = false;
             let (row, fraction) = scroll_view::seek_rows(amount, self.last_row());
             self.top = row * self.row_bytes;
             self.fraction = fraction;
@@ -417,7 +446,7 @@ impl BinaryComparison {
     /// The next (or previous) region on another row, stopping at the first and last one
     /// like text comparison. A region the scan has not reached yet is shown once found.
     pub fn difference(&mut self, backwards: bool) {
-        let top = self.row(self.top);
+        let top = self.reference_row();
         let stops = &self.scan.stops.starts;
         let target = if backwards {
             let before = stops.partition_point(|&start| start / self.row_bytes < top);
@@ -438,7 +467,7 @@ impl BinaryComparison {
         };
         self.pending = None;
         if let Some(start) = target {
-            self.show_row(self.row(start));
+            self.jump_to(start);
         }
     }
 
@@ -467,7 +496,7 @@ impl BinaryComparison {
         };
         if let Some(start) = target {
             self.pending = None;
-            self.show_row(self.row(start));
+            self.jump_to(start);
             return true;
         }
         if self.scan.complete {
@@ -568,6 +597,13 @@ impl BinaryComparison {
             .find(|&bytes| (line_chars(digits, bytes) + 1) as f32 * advance <= pane)
             .unwrap_or(ROW_BYTES[ROW_BYTES.len() - 1]);
         self.row_bytes = row_bytes;
+        if self.reveal
+            && let Some(start) = self.current
+        {
+            self.top = self.row(start).saturating_sub(self.page_rows / 3) * row_bytes;
+            self.fraction = 0.0;
+        }
+        self.reveal = false;
         // Keep the wheel's fractional row: only align and clamp the first row.
         self.top = self.row(self.top).min(self.last_row()) * row_bytes;
         if self.row(self.top) == self.last_row() {

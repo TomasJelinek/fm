@@ -171,8 +171,12 @@ pub(crate) struct TextComparison {
     lines: [TextLines; 2],
     rows: Vec<Row>,
     differences: Vec<usize>,
-    /// On opening or jumping, bring the first edited column into view once its font is known.
+    /// On opening or jumping, place the difference a third down the view and bring its
+    /// first edited column into view, once the page and the font are known.
     reveal_difference: bool,
+    /// The difference group (an index into `differences`) last opened or jumped to.
+    /// Next and Previous go on from it while it is in view.
+    current_difference: Option<usize>,
     renderer: TextRenderer,
     pub typeface: Typeface,
     pub top: usize,
@@ -367,6 +371,7 @@ impl TextComparison {
             lines,
             rows,
             reveal_difference: !differences.is_empty(),
+            current_difference: (!differences.is_empty()).then_some(0),
             differences,
             renderer: TextRenderer::default(),
             typeface: Typeface::default(),
@@ -463,7 +468,31 @@ impl TextComparison {
             self.fraction = fraction;
         }
     }
+    /// The group last jumped to, while its first row is in view (or partly scrolled
+    /// off at the top).
+    fn current_in_view(&self) -> Option<usize> {
+        self.current_difference.filter(|&group| {
+            let start = self.differences[group];
+            start >= self.top && start < self.top.saturating_add(self.page_rows.max(1))
+        })
+    }
+
     fn difference_position(&self) -> DifferencePosition {
+        if let Some(group) = self.current_in_view() {
+            let start = self.differences[group];
+            return DifferencePosition {
+                // Partly scrolled off at the top, Previous shows it whole again.
+                previous_row: if start == self.top && self.fraction > 0.0 {
+                    Some(start)
+                } else {
+                    group
+                        .checked_sub(1)
+                        .map(|previous| self.differences[previous])
+                },
+                next_row: self.differences.get(group + 1).copied(),
+                current_group: Some(group + 1),
+            };
+        }
         let after = self.differences.partition_point(|&start| start <= self.top);
         let (through_top, below) = self.differences.split_at(after);
         // A partly scrolled-off group start is reachable with Previous. When it is
@@ -493,22 +522,26 @@ impl TextComparison {
             position.next_row
         };
         if let Some(target) = target {
-            self.top = target;
-            self.fraction = 0.0;
-            self.reveal_difference = true;
+            self.jump(target);
         }
     }
 
     pub fn difference_edge(&mut self, last: bool) {
-        if let Some(target) = if last {
+        if let Some(&target) = if last {
             self.differences.last()
         } else {
             self.differences.first()
         } {
-            self.top = *target;
-            self.fraction = 0.0;
-            self.reveal_difference = true;
+            self.jump(target);
         }
+    }
+
+    /// Go to the difference group that starts at `row`; the next paint places it.
+    fn jump(&mut self, row: usize) {
+        self.current_difference = self.differences.binary_search(&row).ok();
+        self.top = row;
+        self.fraction = 0.0;
+        self.reveal_difference = true;
     }
 
     pub fn paint(
@@ -557,8 +590,18 @@ impl TextComparison {
                     ((bounds[0] + bounds[1] - f64::from(pane_width)) / 2.0).max(0.0) as f32;
             }
             self.find.reveal = false;
-        } else if self.reveal_difference {
-            self.reveal_changed_column(width, &options)?;
+            // Next and Previous go on from the Find result's place in the view.
+            self.current_difference = None;
+        } else if self.reveal_difference
+            && let Some(group) = self.current_difference
+        {
+            // A third down the view, as Find shows a result in its middle: the lines
+            // before the difference give it context, and the rest of the page shows it
+            // (the edited column leaves room in the same proportion).
+            let row = self.differences[group];
+            self.top = row.saturating_sub(self.page_rows / 3);
+            self.fraction = 0.0;
+            self.reveal_changed_column(row, width, &options)?;
         }
         self.reveal_difference = false;
         self.painted_width = width;
@@ -713,10 +756,11 @@ impl TextComparison {
 
     fn reveal_changed_column(
         &mut self,
+        row: usize,
         width: u32,
         options: &TextOptions<'_>,
     ) -> Result<(), String> {
-        let row = self.rows[self.top];
+        let row = self.rows[row];
         if row.left().is_none() || row.right().is_none() {
             // The entire line was inserted or removed.
             self.horizontal = 0.0;

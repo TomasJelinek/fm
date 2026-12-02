@@ -113,16 +113,18 @@ fn a_text_pair_shows_its_bytes_on_request_navigates_them_and_returns_to_text() {
     });
     assert!(!hex.bytes_only, "a text pair can return to its text");
     assert!(hex.accessible_text.starts_with("0000  73 61 6D 65"));
-    // The region starts at offset 100; the first row then holds "line" and "LINE".
+    // The region starts at offset 100, on the row of "line" and "LINE", which shows a
+    // third down the view (200 px of 23 px rows: 8 rows, two of them before it).
     session
         .send(Input::Difference { backwards: false })
         .unwrap();
-    let moved = frame_where(&session, |frame| {
-        frame.accessible_text.lines().next().is_some_and(|row| {
-            row.split_once('\t').is_some_and(|(left, right)| {
-                left.contains("6C 69 6E 65") && right.contains("4C 49 4E 45")
-            })
+    let edited = |row: &str| {
+        row.split_once('\t').is_some_and(|(left, right)| {
+            left.contains("6C 69 6E 65") && right.contains("4C 49 4E 45")
         })
+    };
+    let moved = frame_where(&session, |frame| {
+        frame.accessible_text.lines().position(edited) == Some(2)
     });
     assert!(moved.bytes && moved.status.contains("first difference at 0x0064 (100)"));
     session.send(Input::Bytes(false)).unwrap();

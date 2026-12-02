@@ -172,11 +172,24 @@ fn first_row(window: &ComparatorWindow) -> String {
         .to_owned()
 }
 
-fn wait_row(window: &ComparatorWindow, offset: &str) {
-    wait_for(window, &format!("show the row at {offset}"), || {
-        first_row(window).starts_with(offset)
-    });
-    let row = first_row(window);
+/// The line of the view that shows the row at `offset`.
+fn line_of(window: &ComparatorWindow, offset: &str) -> Option<usize> {
+    window
+        .get_accessible_text()
+        .lines()
+        .position(|line| line.starts_with(offset))
+}
+
+/// Wait until the row at `offset` shows on line `at`: a jump shows a region a third down
+/// the view, the rows before it above it.
+fn wait_row(window: &ComparatorWindow, offset: &str, at: usize) {
+    wait_for(
+        window,
+        &format!("show the row at {offset} on line {at}"),
+        || line_of(window, offset) == Some(at),
+    );
+    let text = window.get_accessible_text();
+    let row = text.lines().nth(at).unwrap_or_default();
     let (left, right) = row.split_once('\t').unwrap();
     assert!(
         right.starts_with(offset),
@@ -229,17 +242,25 @@ fn a_binary_pair_is_compared_as_bytes_and_keys_and_buttons_visit_each_region() {
     // An 800-pixel window shows eight bytes per row.
     window.invoke_focus_content();
     chord(&window, None, "n".into());
-    wait_row(&window, "0060");
+    // The first view already shows the row lower down; the jump moves it to the line a
+    // third down the view.
+    let third = || window.get_accessible_text().lines().count() / 3;
+    wait_for(&window, "show the first region a third down", || {
+        line_of(&window, "0060") == Some(third())
+    });
+    let at = third();
+    assert!(at > 0, "the view shows rows before the region");
+    wait_row(&window, "0060", at);
     chord(&window, None, Key::F7.into());
-    wait_row(&window, "0FA0");
+    wait_row(&window, "0FA0", at);
     chord(&window, Some(Key::Alt), Key::End.into());
-    wait_row(&window, "1F40");
+    wait_row(&window, "1F40", at);
     chord(&window, Some(Key::Alt), Key::Home.into());
-    wait_row(&window, "0060");
+    wait_row(&window, "0060", at);
     click(&native, &window, "Next difference");
-    wait_row(&window, "0FA0");
+    wait_row(&window, "0FA0", at);
     chord(&window, None, "p".into());
-    wait_row(&window, "0060");
+    wait_row(&window, "0060", at);
     chord(&window, None, Key::PageDown.into());
     wait_for(&window, "page down", || {
         !first_row(&window).starts_with("0060")

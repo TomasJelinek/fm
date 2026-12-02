@@ -246,6 +246,19 @@ viewer windows do. One screen per notch moves 87.5 % of the content's height
 difference navigation jump, as before; the position bar lands on its share of the
 rows to the pixel, not on a whole row.
 
+A difference that the comparison opens on or jumps to shows **a third down the view**,
+its first row `page_rows / 3` rows below the top (at the top only near the beginning of
+the files), so the lines before it give it context; Find centres its match, and the
+edited column of a long line leaves a third of the pane before it in the same way. The
+paint places it, once the page's rows (and, for bytes, the row width) are known
+(`TextComparison::jump`, `BinaryComparison::jump_to`). Next and Previous go on from the
+difference last jumped to while its first row is in view, so a short scroll does not
+bring it back; scrolled out of view, they start from the view's first row as before.
+Tests: `a_difference_shows_a_third_down_the_view_and_navigation_goes_on_from_it`
+(`text_tests.rs`), `difference_keys_visit_each_region_row_and_wait_for_regions_not_scanned_yet`
+(`binary_tests.rs`), and the comparator's `difference_navigation` and `hex_comparison`
+tests.
+
 The worker paints a **surface** larger than the view: one view height above and below
 and 256 logical pixels beside each pane's view (at most half the pane), cut at the
 content's edges, at 768 rows and at 8 megapixels (`midnight-compare-engine`
@@ -344,7 +357,7 @@ and as many again before and after: at most 768 rows of 16 bytes, three times ov
 Difference navigation uses the keys and buttons of text comparison: Next and Previous
 difference (F7, N, Alt+Down or Alt+Right; Shift+F7, P, Alt+Up or Alt+Left) move to the
 next or previous row that starts a region and stop at the first and last one; Alt+Home
-and Alt+End go to the first and last region. A region the scan has not reached yet is
+and Alt+End go to the first and last region, each shown a third down the view. A region the scan has not reached yet is
 shown as soon as it is found (*finding the next difference…*), and Alt+End waits for the
 end of the scan. Arrows, Page Up/Down, Ctrl+Home/End, the position bar and the wheel or
 touchpad scroll by pixels, as text does ([Scrolling text and bytes](#scrolling-text-and-bytes)). The hex view has no

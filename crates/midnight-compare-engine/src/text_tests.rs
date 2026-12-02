@@ -555,3 +555,66 @@ fn a_fifty_mib_file_is_compared_as_text() {
     assert!(diff.rows.iter().all(|row| !row.changed));
     assert!(!diff.approximate);
 }
+
+/// A difference shows a third down the view, with the lines before it above it, as Find
+/// shows a result in the middle. Next and Previous go on from it while it is in view,
+/// also after a short scroll; scrolled out of view, they start from the view again.
+#[test]
+fn a_difference_shows_a_third_down_the_view_and_navigation_goes_on_from_it() {
+    let cancel = AtomicBool::new(false);
+    let text = |edited: &str| {
+        (0..100)
+            .map(|line| match line {
+                1 | 20 | 40 | 60 => format!("{edited} {line}\n"),
+                _ => format!("same {line}\n"),
+            })
+            .collect::<String>()
+    };
+    let mut diff = TextComparison::new(text("old"), text("new"), &cancel).unwrap();
+    let appearance = appearance(14.0);
+    // 230 px of 23 px rows: ten rows, a difference three rows below the top.
+    let paint = |diff: &mut TextComparison| {
+        diff.paint(
+            ViewerGeometry {
+                width: 600,
+                height: 230,
+                scale: 1.0,
+            },
+            &appearance,
+            Palette::from(&appearance),
+            &cancel,
+        )
+        .unwrap()
+    };
+    // The first difference is in the first lines: the view starts at the top.
+    assert!(paint(&mut diff).status.starts_with("Difference 1 of 4"));
+    assert_eq!(diff.top, 0);
+    diff.difference(false);
+    assert!(paint(&mut diff).status.starts_with("Difference 2 of 4"));
+    assert_eq!(diff.top, 17, "row 20 is a third down a page of ten rows");
+    diff.difference(false);
+    paint(&mut diff);
+    assert_eq!(diff.top, 37);
+    // A short scroll keeps the difference in view: Next goes to the following one.
+    diff.scroll(2);
+    paint(&mut diff);
+    diff.difference(false);
+    assert!(paint(&mut diff).status.starts_with("Difference 4 of 4"));
+    assert_eq!(diff.top, 57);
+    diff.difference(true);
+    paint(&mut diff);
+    assert_eq!(diff.top, 37);
+    // Scrolled away, Next goes to the first difference below the view's top.
+    diff.scroll(-30);
+    paint(&mut diff);
+    assert_eq!(diff.top, 7);
+    diff.difference(false);
+    paint(&mut diff);
+    assert_eq!(diff.top, 17, "row 20 is the first difference below row 7");
+    diff.difference_edge(true);
+    paint(&mut diff);
+    assert_eq!(diff.top, 57);
+    diff.difference_edge(false);
+    paint(&mut diff);
+    assert_eq!(diff.top, 0);
+}

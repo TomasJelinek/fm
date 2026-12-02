@@ -307,9 +307,18 @@ fn run(context: &mut Context) -> Result<(), String> {
                 STEP,
                 |window| {
                     window.get_status().contains("Difference 1 of 2")
-                        && top_shows(window, "00002048 ", "00002048 FIRST CHANGE")
+                        && shows_difference(window, "00002048 ", "00002048 FIRST CHANGE")
                 },
             )?;
+            // In the middle of the logs the view is full: the change shows a third down
+            // it, with the lines before it above it.
+            let rows = comparing.window.get_accessible_text().lines().count();
+            let line = line_showing(&comparing.window, "00002048 ", "00002048 FIRST CHANGE");
+            if line != Some(rows / 3) {
+                return Err(format!(
+                    "the first change shows on line {line:?} of {rows}, not a third down"
+                ));
+            }
             app.screenshot_window(
                 context,
                 &comparing.software,
@@ -320,7 +329,7 @@ fn run(context: &mut Context) -> Result<(), String> {
             input::key(comparing.slint(), Key::F7);
             comparing.wait(&mut app, "F7 to reach the other change", STEP, |window| {
                 window.get_status().contains("Difference 2 of 2")
-                    && top_shows(window, "", "LAST CHANGE")
+                    && shows_difference(window, "", "LAST CHANGE")
             })?;
             comparing.close(&mut app, false)
         }),
@@ -857,12 +866,27 @@ fn top_shows(window: &ComparatorWindow, left: &str, right: &str) -> bool {
         .is_some_and(|(a, b)| a.contains(left) && b.contains(right))
 }
 
+/// The line of the view whose aligned row contains each side's expected text.
+fn line_showing(window: &ComparatorWindow, left: &str, right: &str) -> Option<usize> {
+    window.get_accessible_text().lines().position(|row| {
+        row.split_once('\t')
+            .is_some_and(|(a, b)| a.contains(left) && b.contains(right))
+    })
+}
+
+/// A difference that a jump shows: in view, with lines before it above it (a third down
+/// the view), unless the view starts at the beginning of the files.
+fn shows_difference(window: &ComparatorWindow, left: &str, right: &str) -> bool {
+    line_showing(window, left, right).is_some_and(|line| line > 0 || window.get_position() == 0.0)
+}
+
 fn differences(app: &mut App, context: &mut Context, comparing: Comparing) -> Result<(), String> {
     let window = comparing.window.clone_strong();
     let changed = "010 this line differs in right.txt";
     let inserted = "inserted line only in right.txt";
     comparing.wait(app, "the opening difference", STEP, |window| {
-        window.get_status().contains("Difference 1 of 3") && top_shows(window, "010 ", changed)
+        window.get_status().contains("Difference 1 of 3")
+            && shows_difference(window, "010 ", changed)
     })?;
     let shot = app.screenshot_window(
         context,
@@ -880,7 +904,7 @@ fn differences(app: &mut App, context: &mut Context, comparing: Comparing) -> Re
     input::key(comparing.slint(), Key::F7);
     comparing.wait(app, "F7 to reach the inserted line", STEP, |window| {
         window.get_status().contains("Difference 2 of 3")
-            && top_shows(window, "", inserted)
+            && shows_difference(window, "", inserted)
             && window.get_position() > first
     })?;
     app.screenshot_window(
@@ -890,7 +914,8 @@ fn differences(app: &mut App, context: &mut Context, comparing: Comparing) -> Re
         "F7: the second difference (a line only in right.txt)",
     );
     // A changed visible row count confirms the worker painted the new geometry.
-    // Each resize must keep the second difference where the user navigated.
+    // Each resize must keep the second difference in view, where the user navigated: it
+    // is a third down, so half the height still shows it.
     let size = comparing.slint().size();
     let mut previous_rows = window.get_accessible_text().lines().count();
     for height in [size.height / 2, size.height] {
@@ -898,10 +923,7 @@ fn differences(app: &mut App, context: &mut Context, comparing: Comparing) -> Re
         comparing.wait(app, "resized second difference", STEP, |window| {
             let text = window.get_accessible_text();
             text.lines().count() != previous_rows
-                && text
-                    .lines()
-                    .next()
-                    .is_some_and(|row| row.contains(inserted))
+                && text.lines().any(|row| row.contains(inserted))
                 && window.get_status().contains("Difference 2 of 3")
         })?;
         previous_rows = window.get_accessible_text().lines().count();
@@ -928,11 +950,11 @@ fn differences(app: &mut App, context: &mut Context, comparing: Comparing) -> Re
     )?;
     input::key(comparing.slint(), "n");
     comparing.wait(app, "N to reach the inserted line", STEP, |window| {
-        top_shows(window, "", inserted)
+        shows_difference(window, "", inserted)
     })?;
     input::key(comparing.slint(), "p");
     comparing.wait(app, "P to reach the changed line", STEP, |window| {
-        top_shows(window, "010 ", changed)
+        shows_difference(window, "010 ", changed)
     })?;
     input::click_button(comparing.slint(), "Next difference")?;
     comparing.wait(app, "the Next difference button", STEP, |window| {
@@ -1067,10 +1089,22 @@ fn first_row(window: &ComparatorWindow) -> Option<(u64, u64)> {
     Some((u64::from_str_radix(offset, 16).ok()?, bytes))
 }
 
-/// The first visible row holds the byte at `offset`.
+/// A row of the view holds the byte at `offset`, with rows before it above it (a jump
+/// shows a region a third down the view), unless the view starts at the first byte.
 fn shows(offset: u64) -> impl Fn(&ComparatorWindow) -> bool {
     move |window| {
-        first_row(window).is_some_and(|(start, bytes)| start <= offset && offset < start + bytes)
+        let text = window.get_accessible_text();
+        let rows: Vec<_> = text
+            .lines()
+            .filter_map(|line| {
+                let (start, cells) = line.split('\t').next()?.split_once("  ")?;
+                let bytes = cells.split('│').next()?.split_whitespace().count() as u64;
+                Some((u64::from_str_radix(start, 16).ok()?, bytes))
+            })
+            .collect();
+        rows.iter()
+            .position(|(start, bytes)| *start <= offset && offset < start + bytes)
+            .is_some_and(|line| line > 0 || rows.first().is_some_and(|(start, _)| *start == 0))
     }
 }
 
@@ -1145,14 +1179,16 @@ fn over_former_limit(
     }
     comparing.wait(
         app,
-        "the opening view to show the lines only over-limit.log has",
+        "the opening view to show the lines only over-limit.log has, a third down",
         STEP,
         |window| {
-            window
-                .get_accessible_text()
-                .lines()
-                .next()
-                .is_some_and(|row| row.starts_with('\t') && row.len() > 1)
+            // The appended lines start in the middle of the files, so the view is full:
+            // the first of them is a third down, the shared lines before it above it.
+            let text = window.get_accessible_text();
+            let rows = text.lines().count();
+            text.lines()
+                .position(|row| row.starts_with('\t') && row.len() > 1)
+                .is_some_and(|line| line > 0 && line == rows / 3)
         },
     )?;
     app.screenshot_window(

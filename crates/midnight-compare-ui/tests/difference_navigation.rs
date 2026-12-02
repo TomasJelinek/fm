@@ -94,7 +94,20 @@ fn real_keys_jump_both_sides_without_wrapping_losing_repeats_or_bypassing_overri
         window.get_status().contains("Difference 1 of 3")
     });
     window.invoke_focus_content();
-    assert_group(&window, 35);
+    // Every jump shows its difference on the same line, a third down the view: the lines
+    // before it give it context, as Find shows a result in the middle.
+    let text = window.get_accessible_text();
+    let shown = text.lines().count();
+    let at = text
+        .lines()
+        .position(|line| line.contains("OLD-35"))
+        .expect("the first difference is in view");
+    assert!(
+        at > 0 && at == shown / 3,
+        "the first difference is line {at} of {shown}"
+    );
+    let wait_group = |window: &ComparatorWindow, row: usize| wait_group(window, row, at);
+    assert_group(&window, 35, at);
     chord(&window, Some(Key::Alt), Key::DownArrow.into());
     wait_group(&window, 50);
     chord(&window, Some(Key::Alt), Key::End.into());
@@ -116,13 +129,15 @@ fn real_keys_jump_both_sides_without_wrapping_losing_repeats_or_bypassing_overri
     chord(&window, Some(Key::Shift), Key::F7.into());
     chord(&window, Some(Key::Shift), Key::F7.into());
     wait_group(&window, 35);
+    // One row down, the difference is still in view: Next goes to the following one.
     chord(&window, None, Key::DownArrow.into());
+    let second = format!("shared-{}", 35 - at + 1);
     wait_for(&window, "scroll one row", || {
         window
             .get_accessible_text()
             .lines()
             .next()
-            .is_some_and(|line| line.contains("shared-36"))
+            .is_some_and(|line| line.contains(&second))
     });
     chord(&window, Some(Key::Alt), Key::DownArrow.into());
     wait_group(&window, 50);
@@ -163,21 +178,22 @@ fn chord(window: &ComparatorWindow, modifier: Option<Key>, text: slint::SharedSt
         });
     }
 }
-fn wait_group(window: &ComparatorWindow, row: usize) {
+/// Wait until difference `row` shows on line `at` of the view.
+fn wait_group(window: &ComparatorWindow, row: usize, at: usize) {
     wait_for(window, &format!("present difference OLD-{row}"), || {
         window
             .get_accessible_text()
             .lines()
-            .next()
+            .nth(at)
             .is_some_and(|line| line.contains(&format!("OLD-{row}")))
     });
-    assert_group(window, row);
+    assert_group(window, row, at);
 }
-fn assert_group(window: &ComparatorWindow, row: usize) {
+fn assert_group(window: &ComparatorWindow, row: usize, at: usize) {
     assert_eq!(window.get_has_previous_difference(), row != 35);
     assert_eq!(window.get_has_next_difference(), row != 100);
     let text = window.get_accessible_text();
-    let line = text.lines().next().unwrap();
+    let line = text.lines().nth(at).unwrap();
     let (left, right) = line.split_once('\t').unwrap();
     assert!(
         left.ends_with(&format!("OLD-{row}")),
