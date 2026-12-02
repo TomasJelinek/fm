@@ -7,7 +7,9 @@ use std::{
     ptr,
 };
 use windows_sys::{
-    Wdk::Storage::FileSystem::{FILE_EA_INFORMATION, FileEaInformation, NtQueryInformationFile},
+    Wdk::Storage::FileSystem::{
+        FILE_EA_INFORMATION, FileEaInformation, NtQueryEaFile, NtQueryInformationFile,
+    },
     Win32::{
         Foundation::RtlNtStatusToDosError,
         Security::*,
@@ -110,7 +112,7 @@ impl Snapshot {
             ));
         }
         require_single_stream(&file, &path)?;
-        require_no_extended_attributes(&file, &path)?;
+        require_no_extended_attributes(&file, &path, directory, name)?;
         let snapshot = Self {
             security: security(&file, &path)?,
             attributes: basic.FileAttributes,
@@ -430,29 +432,72 @@ fn require_single_stream(file: &File, path: &Path) -> Result<(), FsError> {
             "Cannot inspect every existing output stream; replacement refused.",
         ));
     }
-    // SAFETY: Windows initialized at least one stream header on successful regular-file query.
-    let header = unsafe { &*storage.as_ptr().cast::<FILE_STREAM_INFO>() };
-    let expected: Vec<_> = "::$DATA"
-        .encode_utf16()
-        .flat_map(u16::to_ne_bytes)
-        .collect();
-    let start = offset_of!(FILE_STREAM_INFO, StreamName);
     // SAFETY: byte view covers exactly the initialized, aligned allocation.
     let bytes =
         unsafe { std::slice::from_raw_parts(storage.as_ptr().cast::<u8>(), storage.len() * 8) };
-    if header.NextEntryOffset != 0
-        || bytes.get(start..start.saturating_add(header.StreamNameLength as usize))
-            != Some(expected.as_slice())
-    {
-        return Err(unsupported(
+    match stream_names(bytes) {
+        Some(names)
+            if names.iter().any(|name| name == "::$DATA")
+                && names
+                    .iter()
+                    .all(|name| name == "::$DATA" || is_scan_verdict(name)) =>
+        {
+            Ok(())
+        }
+        _ => Err(unsupported(
             path,
             "Existing output has alternate data streams; replacement would lose them and was refused.",
-        ));
+        )),
     }
-    Ok(())
 }
 
-fn require_no_extended_attributes(file: &File, path: &Path) -> Result<(), FsError> {
+/// Whether a named stream is Microsoft Defender for Endpoint DLP's verdict on the
+/// contents (`:sec.endpointdlp:$DATA`), which it adds to scanned file types (settings
+/// exports' `.json` among them) seconds after they are written. It describes the
+/// original's contents, so a replacement must not carry it over: Endpoint DLP scans the
+/// new file and writes its own.
+fn is_scan_verdict(name: &str) -> bool {
+    name.eq_ignore_ascii_case(":sec.endpointdlp:$DATA")
+}
+
+/// The stream names of a `FILE_STREAM_INFO` list (`::$DATA`, `:name:$DATA`); None when
+/// an entry does not fit the buffer or its chain does not move forward.
+fn stream_names(buffer: &[u8]) -> Option<Vec<String>> {
+    let start = offset_of!(FILE_STREAM_INFO, StreamName);
+    let mut names = Vec::new();
+    let mut offset = 0_usize;
+    loop {
+        let header = buffer.get(offset..offset.checked_add(start)?)?;
+        let next = u32::from_ne_bytes(header[0..4].try_into().ok()?) as usize;
+        let length = u32::from_ne_bytes(header[4..8].try_into().ok()?) as usize;
+        let name_start = offset + start;
+        let name = buffer.get(name_start..name_start.checked_add(length)?)?;
+        let (pairs, rest) = name.as_chunks::<2>();
+        if !rest.is_empty() {
+            return None;
+        }
+        let units: Vec<u16> = pairs.iter().map(|pair| u16::from_ne_bytes(*pair)).collect();
+        names.push(String::from_utf16(&units).ok()?);
+        if next == 0 {
+            return Some(names);
+        }
+        if next < start {
+            return None;
+        }
+        offset = offset.checked_add(next)?;
+    }
+}
+
+/// Refuses an original with extended attributes, which its replacement would lose, except
+/// the ones security software keeps about its contents ([`is_content_verdict`]). Their
+/// names are read only when the original has any, through a second handle with
+/// `FILE_READ_EA` on the same file.
+fn require_no_extended_attributes(
+    file: &File,
+    path: &Path,
+    directory: &Directory,
+    name: &OsStr,
+) -> Result<(), FsError> {
     let mut attributes = FILE_EA_INFORMATION::default();
     let mut status = IO_STATUS_BLOCK::default();
     // SAFETY: synchronous query into the exact writable native structure of a live handle.
@@ -472,11 +517,218 @@ fn require_no_extended_attributes(file: &File, path: &Path) -> Result<(), FsErro
             io::Error::from_raw_os_error(unsafe { RtlNtStatusToDosError(code) } as i32),
         ));
     }
-    if attributes.EaSize != 0 {
-        return Err(unsupported(
+    if attributes.EaSize == 0 {
+        return Ok(());
+    }
+    let refused = || {
+        unsupported(
             path,
             "Existing output has extended attributes that cannot be preserved; replacement refused.",
+        )
+    };
+    let reader = native::open_relative(
+        &directory.file,
+        name,
+        FILE_READ_EA | SYNCHRONIZE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        FILE_OPEN,
+        FILE_NON_DIRECTORY_FILE,
+    )
+    .map_err(|e| error(path, e))?;
+    if identity(&reader, path)? != identity(file, path)? {
+        return Err(invalid(
+            path,
+            "existing output changed before metadata capture",
         ));
     }
-    Ok(())
+    // An EA set is at most 64 KiB in either format; the slack covers the alignment of
+    // the full format's entries.
+    let mut buffer = vec![0_u64; (attributes.EaSize as usize + 1024).min(70 * 1024) / 8];
+    let mut status = IO_STATUS_BLOCK::default();
+    // SAFETY: synchronous query of a live handle into a writable, 8-byte aligned buffer of
+    // the length given; no EA list or index is passed, and the scan restarts.
+    let code = unsafe {
+        NtQueryEaFile(
+            reader.as_raw_handle(),
+            &mut status,
+            buffer.as_mut_ptr().cast(),
+            (buffer.len() * 8) as u32,
+            false,
+            ptr::null(),
+            0,
+            ptr::null(),
+            true,
+        )
+    };
+    if code < 0 {
+        return Err(refused());
+    }
+    // SAFETY: byte view of the initialized, aligned allocation, cut to what was returned.
+    let bytes =
+        unsafe { std::slice::from_raw_parts(buffer.as_ptr().cast::<u8>(), buffer.len() * 8) };
+    let returned = &bytes[..(status.Information).min(bytes.len())];
+    match ea_names(returned) {
+        Some(names) if !names.is_empty() && names.iter().all(|name| is_content_verdict(name)) => {
+            Ok(())
+        }
+        _ => Err(refused()),
+    }
+}
+
+/// Whether an EA is one that security software keeps about the file's contents, which a
+/// replacement must not carry over and could not (only the kernel sets `$KERNEL.` EAs):
+/// - a kernel-purge cache (`$KERNEL.PURGE.*`, such as `$KERNEL.PURGE.SEC.FILEHASH`),
+///   which NTFS deletes when the data changes;
+/// - Microsoft Defender for Endpoint DLP's verdict (`$KERNEL.SEC.ENDPOINTDLP`, kept with
+///   the `sec.endpointdlp` stream, [`is_scan_verdict`]), which it writes anew for the new
+///   file.
+///
+/// Security software adds them to files seconds after they are written. Any other EA,
+/// `$KERNEL.` ones included (an origin claim, for example), is kept by refusing.
+fn is_content_verdict(name: &[u8]) -> bool {
+    const PURGE: &[u8] = b"$KERNEL.PURGE.";
+    (name.len() > PURGE.len() && name[..PURGE.len()].eq_ignore_ascii_case(PURGE))
+        || name.eq_ignore_ascii_case(b"$KERNEL.SEC.ENDPOINTDLP")
+}
+
+/// The names in a `FILE_FULL_EA_INFORMATION` list as `NtQueryEaFile` returns it; None
+/// when an entry does not fit the buffer or its chain does not move forward.
+fn ea_names(buffer: &[u8]) -> Option<Vec<&[u8]>> {
+    let mut names = Vec::new();
+    let mut offset = 0_usize;
+    loop {
+        let header = buffer.get(offset..offset.checked_add(8)?)?;
+        let next = u32::from_le_bytes(header[0..4].try_into().ok()?) as usize;
+        let name_length = usize::from(header[5]);
+        let start = offset + 8;
+        names.push(buffer.get(start..start.checked_add(name_length)?)?);
+        if next == 0 {
+            return Some(names);
+        }
+        if next < 8 {
+            return None;
+        }
+        offset = offset.checked_add(next)?;
+    }
+}
+
+#[cfg(test)]
+mod stream_tests {
+    use super::{FILE_STREAM_INFO, is_scan_verdict, offset_of, stream_names};
+
+    /// One `FILE_STREAM_INFO` entry, padded to 8 bytes when another follows.
+    fn entry(name: &str, last: bool) -> Vec<u8> {
+        let start = offset_of!(FILE_STREAM_INFO, StreamName);
+        let units: Vec<u8> = name.encode_utf16().flat_map(u16::to_ne_bytes).collect();
+        let mut bytes = vec![0; start];
+        bytes[4..8].copy_from_slice(&(units.len() as u32).to_ne_bytes());
+        bytes.extend(units);
+        if !last {
+            while !bytes.len().is_multiple_of(8) {
+                bytes.push(0);
+            }
+            let next = bytes.len() as u32;
+            bytes[0..4].copy_from_slice(&next.to_ne_bytes());
+        }
+        bytes
+    }
+
+    #[test]
+    fn every_stream_name_is_read_in_order() {
+        let mut list = entry("::$DATA", false);
+        list.extend(entry(":sec.endpointdlp:$DATA", true));
+        assert_eq!(
+            stream_names(&list).unwrap(),
+            ["::$DATA", ":sec.endpointdlp:$DATA"]
+        );
+    }
+
+    #[test]
+    fn only_the_endpoint_dlp_verdict_may_be_dropped() {
+        assert!(is_scan_verdict(":sec.endpointdlp:$DATA"));
+        assert!(is_scan_verdict(":SEC.EndpointDLP:$DATA"));
+        for name in [
+            "::$DATA",
+            ":Zone.Identifier:$DATA",
+            ":sec.endpointdlp.notes:$DATA",
+            ":user:$DATA",
+        ] {
+            assert!(!is_scan_verdict(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_truncated_or_looping_list_is_refused() {
+        let whole = entry("::$DATA", true);
+        assert!(stream_names(&whole[..whole.len() - 2]).is_none());
+        let mut looping = entry("::$DATA", true);
+        looping[0..4].copy_from_slice(&4_u32.to_ne_bytes());
+        assert!(stream_names(&looping).is_none());
+        assert!(stream_names(&[]).is_none());
+    }
+}
+
+#[cfg(test)]
+mod ea_tests {
+    use super::{ea_names, is_content_verdict};
+
+    /// One `FILE_FULL_EA_INFORMATION` entry, padded to 4 bytes when another follows.
+    fn entry(name: &[u8], value: &[u8], last: bool) -> Vec<u8> {
+        let mut bytes = vec![0; 8];
+        bytes[5] = name.len() as u8;
+        bytes[6..8].copy_from_slice(&(value.len() as u16).to_le_bytes());
+        bytes.extend_from_slice(name);
+        bytes.push(0);
+        bytes.extend_from_slice(value);
+        if !last {
+            while !bytes.len().is_multiple_of(4) {
+                bytes.push(0);
+            }
+            let next = bytes.len() as u32;
+            bytes[0..4].copy_from_slice(&next.to_le_bytes());
+        }
+        bytes
+    }
+
+    #[test]
+    fn the_names_of_an_ea_list_are_read_in_order() {
+        let mut list = entry(b"$KERNEL.PURGE.SEC.FILEHASH", &[3; 94], false);
+        list.extend(entry(b"USER.NOTE", b"kept", true));
+        let names = ea_names(&list).unwrap();
+        assert_eq!(
+            names,
+            [b"$KERNEL.PURGE.SEC.FILEHASH".as_slice(), b"USER.NOTE"]
+        );
+    }
+
+    #[test]
+    fn only_content_verdicts_may_be_dropped() {
+        for name in [
+            &b"$KERNEL.PURGE.SEC.FILEHASH"[..],
+            b"$Kernel.Purge.ESBCache",
+            b"$KERNEL.SEC.ENDPOINTDLP",
+            b"$kernel.sec.endpointdlp",
+        ] {
+            assert!(is_content_verdict(name), "{name:?}");
+        }
+        for name in [
+            &b"$KERNEL.PURGE."[..],
+            b"$KERNEL.SMARTLOCKER.ORIGINCLAIM",
+            b"$KERNEL.SEC.ENDPOINTDLP.EXTRA",
+            b"USER.NOTE",
+            b"",
+        ] {
+            assert!(!is_content_verdict(name), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn a_truncated_or_looping_list_is_refused() {
+        let whole = entry(b"$KERNEL.PURGE.SEC.FILEHASH", &[1; 10], true);
+        assert!(ea_names(&whole[..12]).is_none());
+        let mut looping = entry(b"A", b"", true);
+        looping[0..4].copy_from_slice(&4_u32.to_le_bytes());
+        assert!(ea_names(&looping).is_none());
+        assert!(ea_names(&[]).is_none());
+    }
 }

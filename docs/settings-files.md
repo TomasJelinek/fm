@@ -76,7 +76,10 @@ such as checksum files and Make File List output. These files are not replaced a
 stay unchanged; choose another name instead:
 
 - a folder, a link or a special file;
-- on Windows, a file that has alternate data streams or extended attributes, or whose
+- on Windows, a file that has alternate data streams or extended attributes (other than
+  what security software keeps about the file's contents: the `$KERNEL.PURGE.` caches,
+  which Windows deletes itself when the file changes, and Microsoft Defender for
+  Endpoint DLP's `sec.endpointdlp` verdict, which it writes anew for the new file), or whose
   contents may not be on this computer (an offline or cloud file). A read-only,
   hidden, compressed or encrypted file is replaced and keeps those attributes; a file
   whose encryption cannot be kept is not replaced

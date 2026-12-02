@@ -66,8 +66,19 @@ unsupported metadata form produces an error. No content-only fallback may weaken
 the existing output's access controls. Ordinary transfer behavior is unchanged.
 Windows preserves owner, group, effective DACL and supported integrity labels;
 the replacement protects the captured DACL from later parent inheritance. Privileged
-audit-SACL preservation is outside this contract. Alternate streams and unsupported
-storage/security metadata are refused instead of silently discarded.
+audit-SACL preservation is outside this contract. Alternate streams, extended
+attributes and unsupported storage/security metadata are refused instead of silently
+discarded. Kernel-purge extended attributes (`$KERNEL.PURGE.*`, such as the
+`$KERNEL.PURGE.SEC.FILEHASH` that security software adds to a file seconds after it is
+written) are the exception: only the kernel sets them, as caches of the contents, and
+NTFS deletes them when the data changes, so the replacement has nothing of them to keep.
+Their names are read through a second handle with `FILE_READ_EA` only when the original
+has extended attributes; any other name refuses the replacement. Likewise Microsoft
+Defender for Endpoint DLP's verdict on the contents of a scanned file type (`.json`, for
+example), kept as the EA `$KERNEL.SEC.ENDPOINTDLP` and the named stream
+`:sec.endpointdlp:$DATA`, is left behind: it describes the original's contents, and
+Endpoint DLP scans the new file and writes its own. Any other named stream or EA, other
+`$KERNEL.` ones included (an origin claim, for example), refuses the replacement.
 
 On Windows the original's attributes decide how the replacement is stored, not whether
 the confirmed replacement happens (`transfer_preservation.rs`, tests in
