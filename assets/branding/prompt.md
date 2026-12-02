@@ -10,11 +10,17 @@ All finished icons have transparent backgrounds.
 
 ### Charcoal and Porcelain
 
-Draw one outlined folder with a central divider, three file-list strokes on the left,
-and four square thumbnails on the right. A diagonal in one thumbnail suggests a photo.
-Use neutral charcoal with an apricot tab and thumbnails for the dark design, and ivory
-with burnt orange for the light one. Add a row of three short dashes across each pane
-above and below the contents. Match Harvest Navigator's visible size on the taskbar.
+Draw a tall graphite folder with a raised apricot tab. Divide its face into two
+equal file panels. In the left panel, list two apricot folders followed by two
+folded-corner documents. Give each entry a filename stroke on the same row.
+In the right panel, arrange a sunlit hill, mountain peaks, a sprig and a wave
+as four picture thumbnails in a two-by-two grid. Leave space between the tiles
+and keep their shapes bold at toolbar size.
+
+Use the finished Charcoal drawing as the layout reference for Porcelain. Give
+Porcelain an ivory cover, burnt-orange folders and thumbnails, and warm gray file
+rows. Export both on transparent squares, matching Harvest Navigator's visible
+width and height at each size.
 
 ### Origami Trail
 

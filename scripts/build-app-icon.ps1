@@ -18,8 +18,7 @@ function Get-FramePath([int]$Size) {
     return Join-Path $uiDir "$Size.png"
 }
 
-# Charcoal and Porcelain have size-specific artwork. Their checked-in PNGs are the
-# source frames so that thin dashed strokes retain their coverage at small sizes.
+# Charcoal and Porcelain use their checked-in window and UI PNGs as ICO frames.
 if ($Variant -notin @('charcoal', 'porcelain')) {
     Add-Type -AssemblyName System.Drawing
     [void][IO.Directory]::CreateDirectory($uiDir)
