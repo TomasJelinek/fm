@@ -8,18 +8,20 @@ remain in the Git history (`git log -p -- docs/active-work.md`).
 
 ## Current checkpoint
 
-Main of 1 December 2026, after the [0.7.0 preview](releases/0.7.0.md), published that day
+Main of 2 December 2026, after the [0.7.1 preview](releases/0.7.1.md), published on
+1 December from `2d6f457f` (tag `v0.7.1`, with a signed `SHA256SUMS`;
+[release record](verification/2026-12-01-release-0.7.1.md)): on Windows the files of a
+folder opened with authorization can be viewed, Compare directories keeps its result and
+badges, and image and Hex comparisons no longer stop for a file whose change time alone
+moved. Main's version is 0.7.2, not yet published; its [notes](releases/0.7.2.md) list
+what main holds since 0.7.1. The
+[0.7.0 preview](releases/0.7.0.md) was published on 1 December
 from `c90ce904` (tag `v0.7.0`, with a signed `SHA256SUMS`;
 [release record](verification/2026-12-01-release-0.7.0.md)): Linux `.deb`, `.rpm` and
 AppImage packages, a folder opened with root permission that works like a `sudo` session,
 Network Neighborhood through WS-Discovery on Windows, two dark themes, five application
 icons that the Windows executable all carries, and the fixes of a review of the whole
-code base. Main's version is 0.7.1, not yet published; its [notes](releases/0.7.1.md)
-list what main holds since 0.7.0, among them the fix for a known Windows issue of 0.7.0:
-Compare directories' result line and badges disappeared when a folder watch re-read a
-panel in which only a folder's own time had changed (`c2160f3b`;
-[record](verification/2026-12-01-release-0.7.0.md#whole-suite-acceptance)). Main also
-holds an acceptance fix (`375531e8`). The
+code base. The
 [0.6.7 preview](releases/0.6.7.md) was published on 30 November
 from `5bab5824` (tag `v0.6.7`, with a signed `SHA256SUMS`;
 [release record](verification/2026-11-30-release-0.6.7.md)): on Linux a denied Rename or
