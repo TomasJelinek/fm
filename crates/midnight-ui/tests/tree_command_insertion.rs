@@ -492,7 +492,7 @@ fn native_token(h: &Harness, pane: PaneId, row: TreeRowId, insertion: Insertion)
             if cfg!(target_os = "linux") {
                 format!("./{name} ")
             } else {
-                name.to_owned()
+                format!("{name} ")
             }
         }
         Insertion::FullPath => path.to_str().unwrap().to_owned(),
@@ -671,7 +671,7 @@ fn virtual_and_control_names_do_not_insert_or_execute_and_parent_keeps_name_only
         let parent = if cfg!(target_os = "linux") {
             "./.. "
         } else {
-            ".."
+            ".. "
         };
         let expected = format!("{DRAFT}{parent}");
         h.assert_inserted(&expected, expected.len());

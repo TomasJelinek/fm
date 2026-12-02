@@ -225,7 +225,7 @@ fn control_enter_appends_literal_basename_and_control_p_uses_active_panel() {
     let token = if cfg!(target_os = "linux") {
         format!("./{name} ")
     } else {
-        name.to_owned()
+        format!("{name} ")
     };
     control(&window, Key::Return);
     assert_eq!(window.get_command_text().as_str(), token);

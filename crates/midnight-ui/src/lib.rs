@@ -2117,12 +2117,13 @@ fn insert_literal(
     };
     let token = match insertion {
         CommandInsertion::Directory => command_directory_text(path),
-        CommandInsertion::Basename if cfg!(target_os = "linux") => {
-            command_path_text(path).map(|name| std::borrow::Cow::Owned(format!("./{name} ")))
-        }
-        CommandInsertion::Basename | CommandInsertion::FullPath => {
-            command_path_text(path).map(std::borrow::Cow::Borrowed)
-        }
+        // A name is followed by a space, ready for the next argument; on Linux it is
+        // `./name`, so a program of the current folder runs. A full path is not.
+        CommandInsertion::Basename => command_path_text(path).map(|name| {
+            let prefix = if cfg!(target_os = "linux") { "./" } else { "" };
+            std::borrow::Cow::Owned(format!("{prefix}{name} "))
+        }),
+        CommandInsertion::FullPath => command_path_text(path).map(std::borrow::Cow::Borrowed),
     };
     match token {
         Ok(token) => {

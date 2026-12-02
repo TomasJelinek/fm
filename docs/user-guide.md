@@ -1157,9 +1157,9 @@ current keys. Terms such as [panel](glossary.md#panel), [tab](glossary.md#tab) a
   The physical bracket keys also work with Shift and with non-US layouts.
   Ctrl+P inserts the active path. Directory insertions end with a native path
   separator, without doubling an existing one.
-- Ctrl+Enter appends the focused filename to the command draft. On Linux it
-  adds `./` before the name and a space after it. In a Find results panel,
-  Ctrl+Enter appends the focused result's absolute path. Ctrl+Shift+P appends
+- Ctrl+Enter appends the focused filename and a space to the command draft, ready
+  for the next argument; on Linux the name starts with `./`. In a Find results
+  panel, Ctrl+Enter appends the focused result's absolute path, without a space. Ctrl+Shift+P appends
   the full native path. Insertion preserves the name's exact spelling and never
   submits the command.
 - Alt+F1 / Alt+F2: open the left / right panel's drive choices. Ctrl+F3 / F4 / F5 / F6
