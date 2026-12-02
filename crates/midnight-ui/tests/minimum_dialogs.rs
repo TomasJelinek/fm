@@ -122,6 +122,8 @@ struct Walk {
 struct Found {
     findings: Vec<String>,
     clipped: Vec<(Rect, String, f32)>,
+    /// Captions wider than their button: a finding unless a marker shortens them.
+    captions: Vec<(Rect, String)>,
     markers: Vec<Rect>,
 }
 
@@ -172,10 +174,13 @@ fn findings(root: &ItemRc) -> Vec<String> {
                 && !elides
                 && needs(item, Orientation::Horizontal) > button.2 + 1.0
             {
-                found.findings.push(format!(
-                    "caption {short:?} needs {:.0}px, its button shows {:.0}px",
-                    needs(item, Orientation::Horizontal),
-                    button.2
+                found.captions.push((
+                    rect,
+                    format!(
+                        "caption {short:?} needs {:.0}px, its button shows {:.0}px",
+                        needs(item, Orientation::Horizontal),
+                        button.2
+                    ),
                 ));
             }
         }
@@ -237,12 +242,21 @@ fn findings(root: &ItemRc) -> Vec<String> {
         &mut found,
     );
     // A cut text that a shown marker follows at its edge, on its line, is shortened on
-    // purpose (the gate's `ellipsis_after`).
-    for ((x, y, w, h), short, needed) in &found.clipped {
-        let marked = found.markers.iter().any(|marker| {
-            (marker.0 - (x + w)).abs() <= 4.0 && marker.1 < y + h && marker.1 + marker.3 > *y
-        });
-        if !marked {
+    // purpose (the gate's `ellipsis_after`), also as a button's caption (a Hot Path row's
+    // shortened path).
+    let markers = std::mem::take(&mut found.markers);
+    let marked = |(x, y, w, h): Rect| {
+        markers.iter().any(|marker| {
+            (marker.0 - (x + w)).abs() <= 4.0 && marker.1 < y + h && marker.1 + marker.3 > y
+        })
+    };
+    for (rect, finding) in std::mem::take(&mut found.captions) {
+        if !marked(rect) {
+            found.findings.push(finding);
+        }
+    }
+    for ((x, y, w, h), short, needed) in std::mem::take(&mut found.clipped) {
+        if !marked((x, y, w, h)) {
             found.findings.push(format!(
                 "{short:?} needs {needed:.0}px, its element has {w:.0}px and does not elide"
             ));
@@ -424,6 +438,152 @@ fn a_notices_details_cut_nothing_off_at_the_minimum_size() {
         drop(root);
         notice.set_token("".into());
         host.layout(width, height);
+    }
+    assert!(problems.is_empty(), "{problems:#?}");
+}
+
+/// Every item below `item`, the item first, except what a `visible: false` hides.
+fn subtree(item: &ItemRc) -> Vec<ItemRc> {
+    let mut items = Vec::new();
+    let mut pending = vec![item.clone()];
+    while let Some(current) = pending.pop() {
+        if hides(&current) {
+            continue;
+        }
+        let mut child = current.first_child();
+        while let Some(next) = child {
+            child = next.next_sibling();
+            pending.push(next);
+        }
+        items.push(current);
+    }
+    items
+}
+
+fn overlap(a: Rect, b: Rect) -> f32 {
+    let shared = intersect(a, b);
+    shared.2.min(shared.3)
+}
+
+/// A row of Manage Hot Paths shows its number badge, its path and keys, and Move up,
+/// Move down and Remove, side by side: the buttons stay inside the row and cover none
+/// of its texts, and nothing in the dialog is cut off (U-K03, U-K04, U-K18, U-K20), at
+/// the regular, a narrow and the minimum width, in both densities and at 32 px.
+#[test]
+fn hot_path_rows_keep_their_buttons_clear_of_their_texts() {
+    use midnight_ui::BookmarkRow;
+    use slint::{ModelRc, SharedString, VecModel};
+    let host = form::Host::new();
+    let long = r"D:\projects\workspace-trunk\engine\benchmarks\results\a-long-folder-name";
+    let rows = [
+        ("1", long, r"\a-long-folder-name", 1, ""),
+        ("2", r"D:\work\kit", r"\kit", 10, ""),
+        (
+            "3",
+            "/home/tom/projekty 文档",
+            "/projekty 文档",
+            0,
+            "Linux path, not available on Windows",
+        ),
+    ];
+    let model = rows
+        .iter()
+        .map(|(identity, path, tail, slot, note)| BookmarkRow {
+            identity: (*identity).into(),
+            label: (*tail).into(),
+            path: (*path).into(),
+            path_tail: (*tail).into(),
+            slot: *slot,
+            note: (*note).into(),
+        })
+        .collect::<Vec<_>>();
+    let mut owners = vec![SharedString::new(); 10];
+    let mut holders = vec![SharedString::new(); 10];
+    for (identity, _, tail, slot, _) in rows {
+        if slot > 0 {
+            owners[slot as usize - 1] = identity.into();
+            holders[slot as usize - 1] = tail.into();
+        }
+    }
+    let mut problems = Vec::new();
+    for (look, scheme, density, desktop, touch) in LOOKS {
+        host.apply_preferences(scheme, density, "", desktop, touch);
+        for (width, height) in [(1340, 820), (520, 820), (320, 820)] {
+            let hot_paths = host.main.global::<HotPathsPresentation>();
+            hot_paths.set_model(ModelRc::new(VecModel::from(model.clone())));
+            hot_paths.set_slot_owners(ModelRc::from(owners.as_slice()));
+            hot_paths.set_slot_holders(ModelRc::from(holders.as_slice()));
+            hot_paths.set_path(GATE_FOLDER.into());
+            hot_paths.set_path_tail("\review".into());
+            hot_paths.set_token("hot-paths".into());
+            host.layout(width, height);
+            let at = format!("{look} at {width}×{height}");
+            let root = host.popup().expect("Hot Paths is open");
+            problems.extend(
+                findings(&root)
+                    .into_iter()
+                    .map(|finding| format!("{at}: {finding}")),
+            );
+            for (_, path, ..) in rows {
+                let Some(row) = subtree(&root).into_iter().find(|item| {
+                    item.accessible_role() == AccessibleRole::Button
+                        && label(item).starts_with(&format!("{path}\n"))
+                        || label(item) == path
+                }) else {
+                    problems.push(format!("{at}: no row for {path}"));
+                    continue;
+                };
+                let frame = bounds(&row);
+                let inside = subtree(&row);
+                let buttons: Vec<_> = ["Move up: ", "Move down: ", "Remove Hot Path: "]
+                    .iter()
+                    .filter_map(|prefix| {
+                        inside
+                            .iter()
+                            .find(|item| label(item).starts_with(&format!("{prefix}{path}\n")))
+                            .map(|item| (*prefix, bounds(item)))
+                    })
+                    .collect();
+                if buttons.len() != 3 {
+                    problems.push(format!(
+                        "{at}: {path} shows {} of its 3 buttons",
+                        buttons.len()
+                    ));
+                }
+                let texts: Vec<_> = inside
+                    .iter()
+                    .filter(|item| text_of(item).is_some_and(|text| !text.trim().is_empty()))
+                    .map(|item| (text_of(item).unwrap_or_default(), bounds(item)))
+                    .filter(|(_, rect)| rect.2 > 0.0 && rect.3 > 0.0)
+                    .collect();
+                for (prefix, button) in &buttons {
+                    if button.0 < frame.0 - 0.5
+                        || button.0 + button.2 > frame.0 + frame.2 + 0.5
+                        || button.1 < frame.1 - 0.5
+                        || button.1 + button.3 > frame.1 + frame.3 + 0.5
+                    {
+                        problems.push(format!(
+                            "{at}: {prefix}{path} reaches outside its row: {button:?} in {frame:?}"
+                        ));
+                    }
+                    for (text, rect) in &texts {
+                        if overlap(*button, *rect) > 0.5 {
+                            problems.push(format!("{at}: {prefix}{path} covers {text:?}"));
+                        }
+                    }
+                }
+                for (index, (first, a)) in buttons.iter().enumerate() {
+                    for (second, b) in &buttons[index + 1..] {
+                        if overlap(*a, *b) > 0.5 {
+                            problems.push(format!("{at}: {first}and {second}overlap on {path}"));
+                        }
+                    }
+                }
+            }
+            drop(root);
+            hot_paths.set_token("".into());
+            host.layout(width, height);
+        }
     }
     assert!(problems.is_empty(), "{problems:#?}");
 }

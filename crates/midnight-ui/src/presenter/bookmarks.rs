@@ -238,6 +238,52 @@ impl Presenter {
         true
     }
 
+    /// Move a saved path one place up (`down` false) or down in its list, which is the
+    /// Hot Paths menu's order. This system's paths and another system's inactive ones are
+    /// stored apart, so each moves among its own; at either end nothing changes.
+    pub fn move_bookmark(
+        &mut self,
+        id: BookmarkId,
+        down: bool,
+        send: &dyn Fn(Command) -> bool,
+    ) -> bool {
+        fn step<T>(items: &mut [T], index: usize, down: bool) -> bool {
+            let target = if down {
+                index + 1
+            } else {
+                match index.checked_sub(1) {
+                    Some(target) => target,
+                    None => return false,
+                }
+            };
+            if target >= items.len() {
+                return false;
+            }
+            items.swap(index, target);
+            true
+        }
+        let mut preferences = self.preferences.values.clone();
+        let moved = if let Some(index) = preferences
+            .bookmarks
+            .iter()
+            .position(|bookmark| bookmark.id == id)
+        {
+            step(&mut preferences.bookmarks, index, down)
+        } else if let Some(index) = preferences
+            .foreign_hot_paths
+            .iter()
+            .position(|path| path.id == id)
+        {
+            step(&mut preferences.foreign_hot_paths, index, down)
+        } else {
+            return false;
+        };
+        if moved {
+            self.update_preferences(preferences, send);
+        }
+        moved
+    }
+
     /// Rename a saved path. The application binds no rename gesture yet; preference
     /// loading and the keyboard options tests exercise this presenter contract.
     pub fn rename_bookmark(

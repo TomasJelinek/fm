@@ -395,9 +395,12 @@ folder inside an archive or inside archives inside an archive, shown by its whol
 or a Network location. A Hot Path
 saved on the other operating system stays inactive: it keeps its number, opening it
 only explains why, and Manage Hot Paths can remove it.
-Manage shows full folder paths without custom names. Selecting a row keeps the
-manager open; choose a number and **Apply shortcut** to update that saved path.
-Moving between occupied numbers swaps them without removing either folder.
+Manage shows full folder paths without custom names, in the menus' order, each with
+its number. Selecting a row keeps the manager open; choose a number and **Apply
+shortcut** to update that saved path. The numbers name the path that has each one now:
+applying an occupied number swaps the two without removing either folder. A row's
+arrows, or Alt+Up and Alt+Down for the selected path, move it up or down in the
+order.
 The drive dropdown's As Other Panel item
 also works by mouse and uses the current
 opposite folder after Ctrl+U swaps the panels. Back/Forward arrows have history

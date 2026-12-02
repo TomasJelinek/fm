@@ -565,6 +565,51 @@ fn inactive_hot_paths_explain_themselves_share_slots_and_can_be_removed() {
 }
 
 #[test]
+fn hot_paths_move_within_their_own_list_and_stop_at_its_ends() {
+    let mut p = with_kept(
+        vec![inactive_hot_path(8, None), inactive_hot_path(9, Some(3))],
+        Vec::new(),
+    );
+    assert!(p.add_bookmark_location(bookmark(1, "druhý", None), &|_| true));
+    let ids = |p: &Presenter| {
+        p.bookmarks()
+            .iter()
+            .map(|bookmark| bookmark.id.0)
+            .chain(p.foreign_hot_paths().iter().map(|path| path.id.0))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(&p), [7, 10, 8, 9]);
+    let sent = RefCell::new(Vec::new());
+    // Down and up within this system's paths; the slots go with them.
+    assert!(p.move_bookmark(BookmarkId(7), true, &sender(&sent)));
+    assert_eq!(ids(&p), [10, 7, 8, 9]);
+    assert_eq!(p.bookmarks()[1].slot, Some(1));
+    let saves = |sent: &RefCell<Vec<Command>>| {
+        sent.borrow()
+            .iter()
+            .filter(|command| matches!(command, Command::SavePreferences { .. }))
+            .count()
+    };
+    assert_eq!(saves(&sent), 1);
+    assert!(p.move_bookmark(BookmarkId(7), false, &sender(&sent)));
+    assert_eq!(ids(&p), [7, 10, 8, 9]);
+    // The last of this system's paths does not move among the inactive ones, and the
+    // first does not move above the top; neither saves.
+    assert!(!p.move_bookmark(BookmarkId(10), true, &sender(&sent)));
+    assert!(!p.move_bookmark(BookmarkId(7), false, &sender(&sent)));
+    assert_eq!(saves(&sent), 2);
+    // Inactive paths move among themselves, keeping their slots.
+    assert!(!p.move_bookmark(BookmarkId(8), false, &sender(&sent)));
+    assert!(p.move_bookmark(BookmarkId(9), false, &sender(&sent)));
+    assert_eq!(ids(&p), [7, 10, 9, 8]);
+    assert_eq!(p.foreign_hot_paths()[0].slot, Some(3));
+    assert!(!p.move_bookmark(BookmarkId(8), true, &sender(&sent)));
+    // An identity that is gone moves nothing.
+    assert!(!p.move_bookmark(BookmarkId(99), true, &sender(&sent)));
+    assert_eq!(saves(&sent), 3);
+}
+
+#[test]
 fn an_import_reports_what_the_other_system_keeps_and_leaves_out() {
     let mut h = Harness::new();
     let request = h.choose(false, &native("linux.json"));

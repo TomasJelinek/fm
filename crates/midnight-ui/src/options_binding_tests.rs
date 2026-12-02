@@ -16,7 +16,7 @@ use midnight_core::{
     FilenameStyle, FilterMode, RgbColor, ShellFlavor, ThumbnailerPluginInfo, UserCommand,
     UserCommandId, UserCommandInvocation, UserCommandLaunch, UserPreferences, ViewerPluginInfo,
 };
-use slint::{ComponentHandle, platform::Key};
+use slint::{ComponentHandle, SharedString, platform::Key};
 use std::{cell::Cell, rc::Rc, sync::Arc};
 
 /// The first control with `role` whose label starts with `prefix`.
@@ -728,10 +728,28 @@ fn hot_path_number_chooser_follows_the_selected_path() {
     h.activate_item(alpha);
     let numbered = h.value(chooser, AccessibleRole::Combobox);
     assert!(numbered.starts_with("Hot Path 3"), "{numbered}");
+    let slots = |h: &Harness| -> Vec<_> {
+        h.presenter
+            .borrow()
+            .bookmarks()
+            .iter()
+            .map(|bookmark| (bookmark.name.clone(), bookmark.slot))
+            .collect()
+    };
+    // Browsing the numbers (arrow keys select them) applies nothing; Apply does.
     h.choose(chooser, 2);
     assert!(
         h.value(chooser, AccessibleRole::Combobox)
             .starts_with("Hot Path 5")
+    );
+    assert_eq!(
+        slots(&h),
+        [("alpha".to_owned(), Some(3)), ("beta".to_owned(), None)]
+    );
+    h.activate("Apply shortcut", AccessibleRole::Button);
+    assert_eq!(
+        slots(&h),
+        [("alpha".to_owned(), Some(5)), ("beta".to_owned(), None)]
     );
     let beta = row(&h, "beta");
     h.activate_item(beta);
@@ -740,17 +758,73 @@ fn hot_path_number_chooser_follows_the_selected_path() {
         "No numbered shortcut",
         "the chooser shows the newly selected path's number"
     );
+    // The chooser names the path that has each number; applying it exchanges the two.
+    h.choose(chooser, 5);
+    let value = h.value(chooser, AccessibleRole::Combobox);
+    assert!(
+        value.starts_with("Hot Path 5") && value.contains(" · now ") && value.ends_with("alpha"),
+        "{value}"
+    );
+    h.activate("Apply shortcut", AccessibleRole::Button);
+    assert_eq!(
+        slots(&h),
+        [("alpha".to_owned(), None), ("beta".to_owned(), Some(5))]
+    );
+    let value = h.value(chooser, AccessibleRole::Combobox);
+    assert!(
+        value.starts_with("Hot Path 5") && value.ends_with(" · this path"),
+        "{value}"
+    );
+    // Moving a path changes the order, which the Hot Paths menu follows.
     let token = h.window.global::<HotPathsPresentation>().get_token();
     assert!(!token.is_empty());
-    h.activate("Apply shortcut", AccessibleRole::Button);
-    let slots: Vec<_> = h
-        .presenter
-        .borrow()
-        .bookmarks()
-        .iter()
-        .map(|bookmark| bookmark.slot)
-        .collect();
-    assert_eq!(slots, [Some(3), None], "Apply used the displayed number");
+    h.window
+        .global::<HotPathsPresentation>()
+        .invoke_move_bookmark(token.clone(), "2".into(), false);
+    h.settle();
+    assert_eq!(
+        slots(&h),
+        [("beta".to_owned(), Some(5)), ("alpha".to_owned(), None)]
+    );
+    h.window
+        .global::<HotPathsPresentation>()
+        .invoke_move_bookmark(token, "2".into(), false);
+    h.settle();
+    assert_eq!(slots(&h)[0].0, "beta", "the first path stays first");
+    // Alt+Down moves the selected path (beta) wherever the keyboard is in the manager.
+    let down = SharedString::from(Key::DownArrow);
+    h.chord(&[Key::Alt], down.as_str());
+    assert_eq!(
+        slots(&h),
+        [("alpha".to_owned(), None), ("beta".to_owned(), Some(5))]
+    );
+    // A clicked row button rebuilds the rows; the moved path keeps the keyboard, so the
+    // next key arrives (Slint would keep the destroyed button as a dead focus).
+    let alpha = root.join("alpha").display().to_string();
+    let order = "\nThe Hot Paths menu lists the paths in this order";
+    h.click(
+        &format!("Move down: {alpha}{order} (Alt+Down)."),
+        AccessibleRole::Button,
+    );
+    assert_eq!(slots(&h)[1].0, "alpha");
+    let up = SharedString::from(Key::UpArrow);
+    h.chord(&[Key::Alt], up.as_str());
+    assert_eq!(slots(&h)[0].0, "alpha", "Alt+Up after a clicked move");
+    // So does the path that takes a removed one's place: Escape still closes.
+    let beta = root.join("beta").display().to_string();
+    h.click(
+        &format!("Remove Hot Path: {beta}\nThe folder is kept."),
+        AccessibleRole::Button,
+    );
+    assert_eq!(slots(&h).len(), 1);
+    h.key(Key::Escape);
+    assert!(
+        h.window
+            .global::<HotPathsPresentation>()
+            .get_token()
+            .is_empty(),
+        "Escape closes the manager after a clicked remove"
+    );
 }
 
 #[test]

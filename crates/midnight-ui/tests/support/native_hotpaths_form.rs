@@ -15,19 +15,32 @@ use std::{cell::RefCell, rc::Rc};
 fn embedded_hotpaths_manager_preserves_identity_selection_and_numbered_shortcuts() {
     let host = Host::new();
     let presentation = host.main.global::<HotPathsPresentation>();
-    presentation.set_model(ModelRc::new(VecModel::from(vec![BookmarkRow {
-        identity: "31".into(),
-        label: "文档".into(),
-        path: "D:\\文档\\work".into(),
-        path_tail: "\\work".into(),
-        slot: 1,
-        note: Default::default(),
-    }])));
+    presentation.set_model(ModelRc::new(VecModel::from(vec![
+        BookmarkRow {
+            identity: "31".into(),
+            label: "文档".into(),
+            path: "D:\\文档\\work".into(),
+            path_tail: "\\work".into(),
+            slot: 1,
+            note: Default::default(),
+        },
+        BookmarkRow {
+            identity: "32".into(),
+            label: "other".into(),
+            path: "D:\\other".into(),
+            path_tail: "\\other".into(),
+            slot: 0,
+            note: Default::default(),
+        },
+    ])));
     let events = Rc::new(RefCell::new(Vec::<String>::new()));
     let out = events.clone();
     presentation.on_add_bookmark(move |_| out.borrow_mut().push("add".into()));
     let out = events.clone();
     presentation.on_remove_bookmark(move |_, id| out.borrow_mut().push(format!("remove:{id}")));
+    let out = events.clone();
+    presentation
+        .on_move_bookmark(move |_, id, down| out.borrow_mut().push(format!("move:{id}:{down}")));
     let out = events.clone();
     presentation.on_assign_bookmark(move |_, id, slot| {
         out.borrow_mut().push(format!("assign:{id}:{slot}"))
@@ -70,8 +83,22 @@ fn embedded_hotpaths_manager_preserves_identity_selection_and_numbered_shortcuts
     key(native, Key::DownArrow);
     key(native, Key::Return);
     host.draw(700, 600, "embedded-hotpaths-slot");
+    assert_eq!(
+        events.borrow().len(),
+        2,
+        "browsing the numbers applies none of them"
+    );
     host.click("Apply shortcut");
     assert_eq!(events.borrow().last().unwrap(), "assign:31:2");
+    // The first path moves down, not up; the last moves up, not down.
+    let order = "\nThe Hot Paths menu lists the paths in this order";
+    host.click(&format!("Move up: D:\\文档\\work{order} (Alt+Up)."));
+    host.click(&format!("Move down: D:\\other{order} (Alt+Down)."));
+    assert_eq!(events.borrow().last().unwrap(), "assign:31:2");
+    host.click(&format!("Move down: D:\\文档\\work{order} (Alt+Down)."));
+    assert_eq!(events.borrow().last().unwrap(), "move:31:true");
+    host.click(&format!("Move up: D:\\other{order} (Alt+Up)."));
+    assert_eq!(events.borrow().last().unwrap(), "move:32:false");
     assert!(host.is_open());
     host.click("Close");
     assert!(!host.is_open());

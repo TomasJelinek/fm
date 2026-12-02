@@ -5,7 +5,7 @@ use crate::{
     presentation_eq::SamePresentation,
 };
 use midnight_core::{Bookmark, BookmarkId, Command, PaneId};
-use slint::{ComponentHandle, SharedString};
+use slint::{ComponentHandle, Model, SharedString};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -127,6 +127,15 @@ pub(crate) fn install(
         });
     let ctx = context.clone();
     main.global::<HotPathsPresentation>()
+        .on_move_bookmark(move |token, identity, down| {
+            act(&ctx, &token, |p, _, send| {
+                if let Ok(id) = identity.parse::<u64>() {
+                    p.move_bookmark(BookmarkId(id), down, send);
+                }
+            });
+        });
+    let ctx = context.clone();
+    main.global::<HotPathsPresentation>()
         .on_dismiss(move |token| {
             if current(&ctx, &token).is_some()
                 && let Some(main) = ctx.main.upgrade()
@@ -144,7 +153,31 @@ pub(crate) fn install(
 
 fn update(main: &MainWindow) {
     let presentation = main.global::<HotPathsPresentation>();
-    presentation.set_model(main.get_bookmarks());
+    let rows = main.get_bookmarks();
+    // The picker names the path that holds each number, so choosing one shows the
+    // exchange; Slint cannot search the rows itself.
+    let holder = |slot: i32| rows.iter().find(|row| row.slot == slot);
+    let owners: Vec<SharedString> = (1..=10)
+        .map(|slot| holder(slot).map(|row| row.identity).unwrap_or_default())
+        .collect();
+    let holders: Vec<SharedString> = (1..=10)
+        .map(|slot| holder(slot).map(|row| row.path_tail).unwrap_or_default())
+        .collect();
+    if presentation
+        .get_slot_owners()
+        .iter()
+        .ne(owners.iter().cloned())
+    {
+        presentation.set_slot_owners(slint::ModelRc::from(owners.as_slice()));
+    }
+    if presentation
+        .get_slot_holders()
+        .iter()
+        .ne(holders.iter().cloned())
+    {
+        presentation.set_slot_holders(slint::ModelRc::from(holders.as_slice()));
+    }
+    presentation.set_model(rows);
     // Runs on every refresh while the manager is open. An absent icon never
     // equals itself, so an unconditional set repaints the manager each time.
     let icons = main.get_action_icons();

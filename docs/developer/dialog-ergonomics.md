@@ -268,7 +268,15 @@ measurement.
   rows and four lines of licence, Down in the filter scrolls the list into view before
   it takes the keyboard (Slint 1.18.1 drops the focus of a control scrolled out of
   view at the next key, which then reaches nothing, Escape included), and Back sits
-  beside Close. Hot Paths keeps its current-folder line at its height and scrolls. The
+  beside Close. Hot Paths keeps its current-folder line at its height and scrolls. A
+  Hot Paths row lays out its number badge, its path and keys, and Move up, Move down
+  and Remove side by side, the buttons in a column of their own, so they cover no text
+  at any width or font (`minimum_dialogs::hot_path_rows_keep_their_buttons_clear_of_their_texts`,
+  at 1340, 520 and 320 px, both densities and 32 px). A row button that moves or
+  removes a path rebuilds the rows, and Slint 1.18.1 keeps the destroyed button as a
+  focus that no key reaches (Escape included): the moved path's row, or the one that
+  takes a removed path's place (else Add current), takes the keyboard when it is built
+  again (`hot_path_number_chooser_follows_the_selected_path`). The
   Options pages' one-line captions and empty-state notes wrap, so 20–24 px fonts at
   320 px cut none of them.
   Compact forms (Compare folders, Hot Paths, Panel Filter, Attributes) move focus

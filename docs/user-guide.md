@@ -1095,9 +1095,13 @@ current keys. Terms such as [panel](glossary.md#panel), [tab](glossary.md#tab) a
   Ctrl+Shift+= adds the current folder, and Ctrl+Shift+0 assigns it number 0. Adding
   one shows "Added to Hot Paths" (or "Already in Hot Paths") with the path just below
   the Hot Paths button. The message stays visible for three seconds before fading and
-  leaves keyboard focus in place. The manager keeps a clicked path selected while its
-  number is edited. Saved paths also appear in the full drive dropdown, without extra
-  buttons on the drive toolbar.
+  leaves keyboard focus in place. **Manage Hot Paths** lists the paths in the menus'
+  order, each with its number and keys; its arrows (or Alt+Up and Alt+Down for the
+  selected path) move a path up or down, and × removes it (the folder is kept). Select
+  a path, choose a number and **Apply shortcut**: the list of numbers names the path
+  that has each one now, and that path takes the selected path's old number. Saved
+  paths also appear in the full drive dropdown, without extra buttons on the drive
+  toolbar.
   See [archive formats](archive-formats.md) and the
   [Network Neighborhood plugin](developer/network-filesystem.md).
 - Left click: focus the row and its panel; Ctrl+click toggles selection, Shift+click
@@ -1533,7 +1537,9 @@ current keys. Terms such as [panel](glossary.md#panel), [tab](glossary.md#tab) a
   sizes, the first difference and the number of differing bytes and regions; the
   **Hex** button shows the bytes of a text pair too. F7, N, Alt+Down or Alt+Right
   and Shift+F7, P, Alt+Up or Alt+Left (or the difference buttons) move between
-  differences, Alt+Home and Alt+End to the first and last one. A long byte
+  differences, Alt+Home and Alt+End to the first and last one. A difference shows a
+  third down the view, with the lines before it above it, as Find shows a match in
+  the middle; after a short scroll the next one still follows it. A long byte
   comparison runs in the background and shows its progress; Escape closes the
   window and cancels it. **Options › Comparators** chooses how pairs are compared:
   ordered rules (wildcards or a regular expression that both names must match; the

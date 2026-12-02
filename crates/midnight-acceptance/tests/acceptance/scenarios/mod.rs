@@ -728,7 +728,7 @@ pub fn all() -> &'static [Scenario] {
                 name: "options_hot_paths",
                 isolation: crate::Isolation::Parallel,
                 area: "options",
-                summary: "Hot Paths: add three, exchange numbers, remove one; Ctrl+digit opens them; restart.",
+                summary: "Hot Paths: add three, exchange numbers, move one to the top (Move up, Alt+Up), remove one; Ctrl+digit opens them; restart.",
                 run: options_hot_paths::hot_paths,
                 timeout: minutes(5),
             },
