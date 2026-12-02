@@ -16,6 +16,8 @@ mod image_key_tests;
 mod image_motion;
 #[cfg(test)]
 mod image_presentation_tests;
+#[cfg(test)]
+mod image_seek_tests;
 mod image_tiles;
 mod image_zoom;
 #[cfg(test)]
@@ -992,7 +994,7 @@ fn select_layout(open: &OpenWindow, token: u64, mode: u16, generation: u64) {
     raster_motion::cancel(open);
     open.retained_raster.borrow_mut().camera.suspend();
     open.raster_redraw.stop();
-    open.image_camera.borrow_mut().suspend();
+    image_motion::stop(open, true);
     open.image_zoom.borrow_mut().clear();
     open.document_layout.borrow_mut().take();
     open.image_redraw.stop();
@@ -1300,7 +1302,7 @@ fn send_input(open: &OpenWindow, input: ViewerInput) -> bool {
     };
     let accepted = open.enqueue(input);
     if accepted && is_zoom {
-        open.image_camera.borrow_mut().cancel();
+        image_motion::stop(open, false);
         open.image_redraw.stop();
     }
     if accepted && let Some(preference) = preference {
@@ -1513,7 +1515,7 @@ fn present_controlled_outputs(
                 } else {
                     window.set_tiled(false);
                     window.set_image_tiles(Default::default());
-                    open.image_camera.borrow_mut().suspend();
+                    image_motion::stop(open, true);
                     open.image_textures.borrow_mut().clear();
                     image_motion::apply_preview(open, open.image_textures.borrow().preview());
                 }
@@ -1689,7 +1691,7 @@ fn present_controlled_outputs(
                     open.text_position.borrow_mut().changing_content();
                     open.image_zoom.borrow_mut().clear();
                     open.document_layout.borrow_mut().take();
-                    open.image_camera.borrow_mut().suspend();
+                    image_motion::stop(open, true);
                     open.image_redraw.stop();
                     raster_motion::retire_raw(open);
                     raster_motion::cancel(open);
@@ -2178,10 +2180,10 @@ fn dispatch_key(open: &OpenWindow, action: &str) -> bool {
         end_zoom_edit(open);
         open.image_zoom.borrow_mut().clear();
         if new_file {
-            open.image_camera.borrow_mut().suspend();
+            image_motion::stop(open, true);
             open.text_position.borrow_mut().changing_content();
         } else {
-            open.image_camera.borrow_mut().cancel();
+            image_motion::stop(open, false);
         }
         open.window
             .set_position_context(format!("changing:{}", open.frame.get()).into());

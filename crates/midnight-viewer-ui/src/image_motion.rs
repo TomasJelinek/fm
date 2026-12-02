@@ -157,13 +157,14 @@ pub(super) fn present(open: &OpenWindow) {
     let Some(info) = open.image_info.borrow().clone() else {
         return;
     };
-    let (origin, vertical, horizontal, displayed) = {
+    let (origin, vertical, horizontal, displayed, waiting) = {
         let camera = open.image_camera.borrow();
         (
             camera.origin,
             camera.position(1),
             camera.position(0),
             camera.displayed_position(1),
+            camera.waiting(),
         )
     };
     let base = open.image_textures.borrow().base().unwrap_or(info.origin);
@@ -179,10 +180,33 @@ pub(super) fn present(open: &OpenWindow) {
     open.window
         .set_tile_offset_y(((origin[1] - base[1]) / info.visible_source[1]) as f32);
     open.window.set_position(vertical as f32);
-    open.window.set_position_pending(false);
+    // A thumb whose target still waits for its tiles is a requested position, as in a
+    // text view: the status says it loads, and the view catches up when the tiles come.
+    open.window.set_position_pending(waiting);
     open.window.set_displayed_position(displayed as f32);
     open.window.set_horizontal_position(horizontal as f32);
     request(open);
+}
+
+/// Drop the camera's motion and its scrollbar target (`suspend`: until the next surface).
+/// A target that waited for its tiles no longer holds the thumb or the "Loading requested
+/// position" status: the thumb returns to the position the view shows.
+pub(super) fn stop(open: &OpenWindow, suspend: bool) {
+    let shown = {
+        let mut camera = open.image_camera.borrow_mut();
+        let waited = camera.waiting();
+        if suspend {
+            camera.suspend();
+        } else {
+            camera.cancel();
+        }
+        waited.then(|| [camera.position(0), camera.position(1)])
+    };
+    if let Some([horizontal, vertical]) = shown {
+        open.window.set_position(vertical as f32);
+        open.window.set_horizontal_position(horizontal as f32);
+        open.window.set_position_pending(false);
+    }
 }
 
 fn request(open: &OpenWindow) {
@@ -249,7 +273,7 @@ pub(super) fn bookkeeping(open: &OpenWindow, event: &WindowEvent) {
                 ..
             })
         ) {
-            open.image_camera.borrow_mut().cancel();
+            stop(open, false);
             raster_motion::cancel(open);
         }
         match event {
@@ -263,7 +287,7 @@ pub(super) fn bookkeeping(open: &OpenWindow, event: &WindowEvent) {
 
             WindowEvent::Focused(false) => {
                 native.control = false;
-                open.image_camera.borrow_mut().cancel();
+                stop(open, false);
                 raster_motion::cancel(open);
             }
             _ => {}
@@ -295,7 +319,7 @@ pub(super) fn route(open: &OpenWindow, event: &WindowEvent, touchpad: bool) -> b
         raster_motion::cancel_legacy(open);
     }
     if matches!(event, WindowEvent::MouseWheel { .. }) && !content_target(open) {
-        open.image_camera.borrow_mut().cancel();
+        stop(open, false);
         raster_motion::cancel(open);
         return false;
     }

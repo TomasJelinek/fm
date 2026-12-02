@@ -183,6 +183,11 @@ Image presentation retains immutable raster tiles and changes their positions
 without uploading all pixels for every input event. The visible camera and a
 pending requested camera are separate: a thumb can point at a target whose pixels
 are still loading. A visible camera advances only when its required tiles exist.
+While a thumb's target waits for them, the window reports the position pending, as a
+text view does: the status line says "Loading requested position…" and the
+displayed position stays the camera's until the tiles arrive. Dropping the target (a
+zoom, a press on the content, another file) returns the thumb to the displayed
+position and clears that status (`image_motion::stop`, `image_seek_tests`).
 Surface identity and sequence checks prevent a late reply from moving a new view.
 A scrollbar target that still waits for its tiles outlives a new surface: the camera
 maps the waiting thumb positions onto the new surface's extent and asks the new

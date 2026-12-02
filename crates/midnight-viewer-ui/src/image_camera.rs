@@ -234,6 +234,10 @@ impl Camera {
     pub fn active(&self) -> bool {
         !self.suspended && (self.motion.active() || self.waiting.is_some())
     }
+    /// A scrollbar target waits for its tiles: the thumb shows it, the view does not yet.
+    pub fn waiting(&self) -> bool {
+        self.waiting.is_some()
+    }
     pub fn cancel(&mut self) {
         self.motion.cancel();
         self.waiting = None;
