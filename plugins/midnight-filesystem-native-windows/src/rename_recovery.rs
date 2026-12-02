@@ -610,7 +610,10 @@ mod tests {
             let parent = native::open_parent(&temp.path).unwrap();
             assert!(
                 native::local_fixed_ntfs(&parent),
-                "Fixture limitation: these native recovery tests require local fixed NTFS"
+                "Fixture limitation: these native recovery tests require local fixed NTFS; \
+                 {} is on {:?} (drive type, file system)",
+                temp.path.display(),
+                crate::test_support::volume(&temp.path)
             );
             drop(parent);
             let source_identity = identity_at(&source);

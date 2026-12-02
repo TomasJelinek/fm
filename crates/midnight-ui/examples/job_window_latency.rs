@@ -35,11 +35,11 @@ macro_rules! probe {
 }
 probe!(JobProgressWindow, FindWindow, ChecksumWindow);
 
+/// Builds one probed window.
+type Constructor = fn() -> Result<Box<dyn Probe>, slint::PlatformError>;
+
 /// The window `MIDNIGHT_PROBE_WINDOW` names and its constructor.
-fn chosen() -> (
-    &'static str,
-    fn() -> Result<Box<dyn Probe>, slint::PlatformError>,
-) {
+fn chosen() -> (&'static str, Constructor) {
     match std::env::var("MIDNIGHT_PROBE_WINDOW").as_deref() {
         Ok("find") => ("Find window", || Ok(Box::new(FindWindow::new()?))),
         Ok("checksums") => ("Checksums window", || Ok(Box::new(ChecksumWindow::new()?))),

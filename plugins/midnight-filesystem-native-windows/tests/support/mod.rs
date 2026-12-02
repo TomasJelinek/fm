@@ -205,13 +205,7 @@ pub struct Temp {
 impl Temp {
     pub fn new() -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1);
-        let repository = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .unwrap()
-            .parent()
-            .unwrap();
-        let base = repository.join("_build/goal/native-plugin/windows-fixtures");
-        std::fs::create_dir_all(&base).unwrap();
+        let base = fixture_base();
         let root = base.canonicalize().unwrap();
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let path = base.join(format!("fixture-{}-{id}", std::process::id()));
@@ -219,6 +213,74 @@ impl Temp {
         Self { path, root }
     }
 }
+/// Where fixtures live: the repository's `_build`, as long as it is on a local fixed NTFS
+/// volume (Rename recovery and other native checks need one); otherwise a folder in the
+/// user profile on the system drive, as a CI runner whose work drive is formatted
+/// otherwise needs. Chosen once per test process.
+fn fixture_base() -> PathBuf {
+    static BASE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    BASE.get_or_init(|| {
+        let repository = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap();
+        let primary = repository.join("_build/goal/native-plugin/windows-fixtures");
+        std::fs::create_dir_all(&primary).unwrap();
+        if local_fixed_ntfs(&primary) {
+            return primary;
+        }
+        if let Some(profile) = std::env::var_os("USERPROFILE") {
+            let fallback = PathBuf::from(profile).join("MidnightNativeFixtures");
+            if std::fs::create_dir_all(&fallback).is_ok() && local_fixed_ntfs(&fallback) {
+                return fallback;
+            }
+        }
+        primary
+    })
+    .clone()
+}
+
+/// The drive type (`GetDriveTypeW`) and file system name of the volume that holds `path`.
+pub fn volume(path: &Path) -> Option<(u32, String)> {
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetDriveTypeW, GetVolumeInformationW, GetVolumePathNameW,
+    };
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let mut root = [0u16; 1024];
+    // SAFETY: a terminated path and a writable buffer of the stated length.
+    if unsafe { GetVolumePathNameW(wide.as_ptr(), root.as_mut_ptr(), root.len() as u32) } == 0 {
+        return None;
+    }
+    let mut name = [0u16; 64];
+    // SAFETY: the terminated volume root written above and a writable name buffer; the
+    // other outputs are not requested.
+    let ok = unsafe {
+        GetVolumeInformationW(
+            root.as_ptr(),
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            name.as_mut_ptr(),
+            name.len() as u32,
+        )
+    } != 0;
+    // SAFETY: the terminated volume root.
+    let kind = unsafe { GetDriveTypeW(root.as_ptr()) };
+    let length = name
+        .iter()
+        .position(|unit| *unit == 0)
+        .unwrap_or(name.len());
+    ok.then(|| (kind, String::from_utf16_lossy(&name[..length])))
+}
+
+/// Whether `path` is on a local fixed (`DRIVE_FIXED`) NTFS volume.
+pub fn local_fixed_ntfs(path: &Path) -> bool {
+    volume(path).is_some_and(|(kind, name)| kind == 3 && name.eq_ignore_ascii_case("NTFS"))
+}
+
 impl Drop for Temp {
     fn drop(&mut self) {
         let resolved = self.path.canonicalize().unwrap();
