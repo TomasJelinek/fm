@@ -83,8 +83,10 @@ On Linux (WSL 2, Ubuntu 26.04, WSLg; clone `~/fm-question` of this branch, debug
 
 Not run on Linux: the probe against the former code, so whether the X11 window manager
 would have focused the question without the change's one focus request is not known;
-the acceptance scenario (its build was still running when the desktop went back to the
-0.7.2 release); Linux clippy of the new probe.
+the acceptance scenario (the desktop went back to the 0.7.2 release first).
+`cargo clippy -p midnight-ui -p midnight-acceptance --all-targets --features
+midnight-acceptance/acceptance -- -D warnings`, and `-p midnight-ui` alone, are clean on
+Linux at ccca2484.
 
 Not run: the acceptance scenario against the former code (the unit tests' red runs
 cover the same owner and activation requests).
