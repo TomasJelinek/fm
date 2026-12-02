@@ -26,10 +26,8 @@ fn every_theme_roundtrips_with_an_independently_selected_opposite_appearance() {
             expected.dark_theme = theme;
         }
         let saved = document(expected.clone());
-        assert_eq!(
-            saved["version"],
-            midnight_platform_common::settings::SETTINGS_FILE_VERSION
-        );
+        // Themes are schema 45; a later schema is written only for its own choices.
+        assert_eq!(saved["version"], 45);
         assert!(saved.get("theme").is_none());
         assert_eq!(saved["dark_theme"], expected.dark_theme.storage_name());
         assert_eq!(saved["light_theme"], expected.light_theme.storage_name());
