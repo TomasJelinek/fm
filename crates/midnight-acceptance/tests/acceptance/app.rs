@@ -37,7 +37,7 @@ use slint::{
     },
 };
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::VecDeque,
     path::{Path, PathBuf},
     rc::Rc,
@@ -344,15 +344,24 @@ fn trace_line(trace: &Trace, mut line: String) {
     trace.push_back(line);
 }
 
+/// Commands the presenter has sent, without the harness's own `PaneCommitted`
+/// acknowledgements. A count, unlike the bounded trace: a line that leaves the trace
+/// when later events arrive is not a new command.
+type Sent = Rc<Cell<u64>>;
+
 /// The production owned-command scope, recording what the presenter sends.
 struct ObservedScope {
     inner: Box<dyn OwnedCommandScope>,
     trace: Trace,
+    sent: Sent,
 }
 
 impl OwnedCommandScope for ObservedScope {
     fn send(&self, command: Command) -> bool {
         let line = format!("→ {command:?}");
+        if !line.contains("PaneCommitted") {
+            self.sent.set(self.sent.get() + 1);
+        }
         let sent = self.inner.send(command);
         trace_line(
             &self.trace,
@@ -498,6 +507,8 @@ pub struct App {
     pub clock: Clock,
     /// The last few events, for failure messages.
     trace: Trace,
+    /// Commands sent so far ([`App::commands_sent`]).
+    sent: Sent,
     /// Viewers, comparators and thumbnails, when `Config::plugins` asked for them.
     pub plugins: Option<super::viewers_support::Plugins>,
     /// The in-process clipboard, when `Config::clipboard` asked for one.
@@ -619,12 +630,15 @@ impl App {
         let explicit = overrides.unwrap_or([false; 2]);
         let relisted = [0, 1].map(|slot| saved_tabs[slot] && !explicit[slot]);
         let trace: Trace = Rc::default();
+        let sent: Sent = Rc::default();
         let begin = command_reclaim.factory(commands.clone());
         let observed = trace.clone();
+        let counted = sent.clone();
         let begin_owned: BeginOwned = Rc::new(move || {
             Some(Box::new(ObservedScope {
                 inner: begin()?,
                 trace: observed.clone(),
+                sent: counted.clone(),
             }) as Box<dyn OwnedCommandScope>)
         });
         let sender = commands.clone();
@@ -692,6 +706,7 @@ impl App {
             last_click: None,
             clock,
             trace,
+            sent,
             plugins,
             clipboard,
         };
@@ -863,6 +878,12 @@ impl App {
             .borrow()
             .visible_directory(pane)
             .map(|visible| visible.path.clone())
+    }
+
+    /// How many commands the presenter has sent, without the harness's own
+    /// `PaneCommitted` acknowledgements. It only grows.
+    pub fn commands_sent(&self) -> u64 {
+        self.sent.get()
     }
 
     /// The last few events and commands (newest last), for diagnostics.

@@ -122,18 +122,24 @@ fn look(app: &App) -> Look {
     }
 }
 
-/// The commands the presenter sent since `before` (navigation acknowledgements aside).
-fn commands_since(before: &[String], app: &App) -> Vec<String> {
-    let after = app.recent_events();
-    let start = before
-        .last()
-        .and_then(|last| after.iter().rposition(|line| line == last))
-        .map_or(0, |index| index + 1);
-    after[start..]
-        .iter()
+/// The commands the presenter sent since its count was `before` (navigation
+/// acknowledgements aside). The count decides; the bounded trace only names them, and
+/// one that later events pushed out of it is named by number.
+fn commands_since(before: u64, app: &App) -> Vec<String> {
+    let new = app.commands_sent().saturating_sub(before) as usize;
+    if new == 0 {
+        return Vec::new();
+    }
+    let lines: Vec<String> = app
+        .recent_events()
+        .into_iter()
         .filter(|line| line.starts_with('→') && !line.contains("PaneCommitted"))
-        .cloned()
-        .collect()
+        .collect();
+    let mut sent = lines[lines.len().saturating_sub(new)..].to_vec();
+    if sent.len() < new {
+        sent.insert(0, format!("{} earlier command(s)", new - sent.len()));
+    }
+    sent
 }
 
 /// What changed between two looks, briefly.
@@ -324,7 +330,7 @@ pub fn every_button(context: &mut Context) -> Result<(), String> {
                 ));
                 continue;
             }
-            let trace = app.recent_events();
+            let commands = app.commands_sent();
             if let Err(error) = options::press(&mut app, &label) {
                 failures.push(format!("{page} › {label}: {error}"));
                 continue;
@@ -335,7 +341,7 @@ pub fn every_button(context: &mut Context) -> Result<(), String> {
             while Instant::now() < deadline {
                 app.idle(Duration::from_millis(5));
                 changed = change(&before, &look(&app));
-                let sent = commands_since(&trace, &app);
+                let sent = commands_since(commands, &app);
                 if !sent.is_empty() {
                     changed.push(format!("sent {}", sent.join(", ")));
                 }

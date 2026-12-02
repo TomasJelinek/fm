@@ -134,6 +134,22 @@ pub fn visible_texts(window: &slint::Window) -> Vec<String> {
     texts
 }
 
+/// The rectangles of the visible texts in the window and its popups that `matches`.
+pub fn text_rects(window: &slint::Window, matches: &dyn Fn(&str) -> bool) -> Vec<Rect> {
+    let mut rects = Vec::new();
+    for root in roots(window) {
+        walk(&root, &mut |item| {
+            if let Some((text, _)) = text_of(item)
+                && item.is_visible()
+                && matches(&text)
+            {
+                rects.push(rect(item));
+            }
+        });
+    }
+    rects
+}
+
 /// Window coordinates of an item's rectangle: (x, y, width, height).
 pub fn rect(item: &ItemRc) -> Rect {
     let geometry = item.geometry();

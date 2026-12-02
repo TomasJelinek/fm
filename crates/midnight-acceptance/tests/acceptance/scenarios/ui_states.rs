@@ -490,18 +490,13 @@ fn errors(
     if label == "few" {
         interactive_checks(app, context, &job_window, &surface, &job_shot);
 
-        let commands = app.recent_events().len();
+        // A count of the commands sent: the bounded trace's length stops growing once it
+        // is full, and its last lines may be events.
+        let commands = app.commands_sent();
         let notes_before = texts(&job_window);
         if tools::click_last(job_window.window(), "Copy details").is_ok() {
             app.idle(Duration::from_millis(400));
-            let sent = app
-                .recent_events()
-                .iter()
-                .rev()
-                .take(4)
-                .any(|line| line.starts_with('→'));
-            if !sent && texts(&job_window) == notes_before && app.recent_events().len() == commands
-            {
+            if app.commands_sent() == commands && texts(&job_window) == notes_before {
                 gate::record(
                     context,
                     &job_shot,

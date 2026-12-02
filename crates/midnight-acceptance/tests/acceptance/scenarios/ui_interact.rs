@@ -558,7 +558,8 @@ struct State {
     texts: Vec<String>,
     controls: Vec<String>,
     folders: u64,
-    commands: Vec<String>,
+    /// Commands the presenter sent so far ([`App::commands_sent`]).
+    commands: u64,
     picker: usize,
     jobs: (usize, usize, usize),
     panels: String,
@@ -603,6 +604,74 @@ fn folder_digest(folders: &[PathBuf]) -> u64 {
     hasher.finish()
 }
 
+/// Where the amount of a free-space figure starts in `head`, the text just before its
+/// " free": a number and a size unit ("709.4 GiB", "0 B", "1 023,5 MiB"). None when
+/// `head` does not end with one.
+fn amount_start(head: &str) -> Option<usize> {
+    let (number, unit) = head.rsplit_once(' ')?;
+    if !matches!(unit, "B" | "KiB" | "MiB" | "GiB" | "TiB") {
+        return None;
+    }
+    let chars: Vec<(usize, char)> = number.char_indices().collect();
+    let mut start = number.len();
+    for (index, &(at, c)) in chars.iter().enumerate().rev() {
+        let between_digits = index > 0
+            && chars[index - 1].1.is_ascii_digit()
+            && chars
+                .get(index + 1)
+                .is_some_and(|(_, c)| c.is_ascii_digit());
+        // Digits, decimal and group separators; a plain space only between digits.
+        let part = c.is_ascii_digit()
+            || matches!(c, '.' | ',' | '\'' | '\u{a0}' | '\u{202f}')
+            || (c == ' ' && between_digits);
+        if !part {
+            break;
+        }
+        start = at;
+    }
+    number[start..]
+        .starts_with(|c: char| c.is_ascii_digit())
+        .then_some(start)
+}
+
+/// `text` with every volume free-space figure ("709.4 GiB free" on a line of its own,
+/// "/ — 865.1 GiB free" in the drive picker) replaced by a placeholder; None when it has
+/// none. Other programs change free space at any moment, so the drive buttons, the drive
+/// picker and the panels' space line change by themselves: never an action's effect. On
+/// WSL the drive bar lists `/mnt/c`, whose free space moves with every write on Windows.
+fn mask_free_space(text: &str) -> Option<String> {
+    let mut masked = String::with_capacity(text.len());
+    let mut rest = text;
+    let mut found = false;
+    while let Some(at) = rest.find(" free") {
+        let head = &rest[..at];
+        match amount_start(head) {
+            Some(start) => {
+                masked.push_str(&head[..start]);
+                masked.push_str("<free space>");
+                found = true;
+            }
+            None => {
+                masked.push_str(head);
+                masked.push_str(" free");
+            }
+        }
+        rest = &rest[at + " free".len()..];
+    }
+    masked.push_str(rest);
+    found.then_some(masked)
+}
+
+/// `text` without its free-space figures ([`mask_free_space`]).
+fn steady(text: &str) -> String {
+    mask_free_space(text).unwrap_or_else(|| text.to_owned())
+}
+
+/// Whether a visible text shows a free-space figure.
+fn shows_free_space(text: &str) -> bool {
+    mask_free_space(text).is_some()
+}
+
 fn control_states(window: &slint::Window) -> Vec<String> {
     let mut states = Vec::new();
     for root in inspect::roots(window) {
@@ -616,9 +685,9 @@ fn control_states(window: &slint::Window) -> Vec<String> {
                 states.push(format!(
                     "{:?}|{}|{}|{}|{}|{}",
                     item.accessible_role(),
-                    get(AccessibleStringProperty::Label),
+                    steady(&get(AccessibleStringProperty::Label)),
                     get(AccessibleStringProperty::Checked),
-                    get(AccessibleStringProperty::Value),
+                    steady(&get(AccessibleStringProperty::Value)),
                     get(AccessibleStringProperty::Enabled),
                     get(AccessibleStringProperty::Expanded)
                 ));
@@ -644,16 +713,23 @@ fn state(app: &App, folders: &[PathBuf], skip: &[(usize, inspect::Rect)]) -> Sta
     for (position, window) in windows.iter().enumerate() {
         let slint_window = window.window();
         texts.push(format!("#{position}"));
-        texts.extend(inspect::visible_texts(slint_window));
+        texts.extend(
+            inspect::visible_texts(slint_window)
+                .iter()
+                .map(|text| steady(text)),
+        );
         controls.extend(control_states(slint_window));
         popups += inspect::roots(slint_window).len() - 1;
         let frame = Frame::of(window);
         let (width, height) = frame.logical();
-        let except: Vec<inspect::Rect> = skip
+        // The focused and clicked controls, and the free-space figures, which change by
+        // themselves ([`is_free_space`]).
+        let mut except: Vec<inspect::Rect> = skip
             .iter()
             .filter(|(at, _)| *at == position)
             .map(|(_, rect)| *rect)
             .collect();
+        except.extend(inspect::text_rects(slint_window, &shows_free_space));
         frame
             .digest((0.0, 0.0, width, height), &except)
             .hash(&mut hasher);
@@ -675,13 +751,11 @@ fn state(app: &App, folders: &[PathBuf], skip: &[(usize, inspect::Rect)]) -> Sta
         texts,
         controls,
         folders: folder_digest(&all_folders),
-        // The harness's own acknowledgement of the visible listing is sent in the
-        // background after any refresh: never a button's effect.
-        commands: app
-            .recent_events()
-            .into_iter()
-            .filter(|line| line.starts_with('→') && !line.contains("PaneCommitted"))
-            .collect(),
+        // A count, not the trace's recent lines: once the bounded trace is full, any late
+        // event pushes an old command out of it, which is no command at all. The count
+        // leaves out the harness's own acknowledgement of the visible listing, sent in
+        // the background after any refresh: never a button's effect.
+        commands: app.commands_sent(),
         picker: app.picker.requests().len(),
         jobs: (
             app.copies.len(),
@@ -733,12 +807,12 @@ fn unsettled(noisy: &State, quiet: &State) -> Vec<&'static str> {
 
 /// What changed from `quiet` to `after` that had not changed between the two quiet
 /// samples `noisy` and `quiet` (ongoing progress is not an effect).
-fn evidence(noisy: &State, quiet: &State, after: &State) -> Vec<&'static str> {
+fn evidence(noisy: &State, quiet: &State, after: &State) -> Vec<String> {
     let mut found = Vec::new();
     macro_rules! field {
         ($name:ident) => {
             if noisy.$name == quiet.$name && quiet.$name != after.$name {
-                found.push(stringify!($name));
+                found.push(stringify!($name).to_owned());
             }
         };
     }
@@ -746,7 +820,14 @@ fn evidence(noisy: &State, quiet: &State, after: &State) -> Vec<&'static str> {
     field!(notice);
     field!(popups);
     field!(texts);
-    field!(controls);
+    // Controls are named: a control of another window that changes by itself is
+    // otherwise indistinguishable from the clicked button's effect.
+    if noisy.controls == quiet.controls && quiet.controls != after.controls {
+        found.push(format!(
+            "controls {}",
+            list_change(&quiet.controls, &after.controls)
+        ));
+    }
     field!(folders);
     field!(picker);
     field!(jobs);
@@ -754,9 +835,24 @@ fn evidence(noisy: &State, quiet: &State, after: &State) -> Vec<&'static str> {
     field!(pixels);
     field!(clipboard);
     if noisy.commands == quiet.commands && quiet.commands != after.commands {
-        found.push("commands");
+        found.push("commands".to_owned());
     }
     found
+}
+
+/// The entries that left `before` and those that came in `after`, three of each at most.
+fn list_change(before: &[String], after: &[String]) -> String {
+    let gone: Vec<&String> = before
+        .iter()
+        .filter(|entry| !after.contains(entry))
+        .take(3)
+        .collect();
+    let came: Vec<&String> = after
+        .iter()
+        .filter(|entry| !before.contains(entry))
+        .take(3)
+        .collect();
+    format!("(-{gone:?} +{came:?})")
 }
 
 fn is_dismissal(label: &str) -> bool {
@@ -923,7 +1019,7 @@ fn still_enabled(app: &mut App, surface: &mut Surface<'_>, button: &ButtonRef) -
 
 /// What one action showed: the evidence of an effect, an unexpected surface after a
 /// dismissal, and the fields that were still changing before it (never evidence).
-type Acted = (Vec<&'static str>, Option<Issue>, Vec<&'static str>);
+type Acted = (Vec<String>, Option<Issue>, Vec<&'static str>);
 
 /// Open the surface fresh and measure one action (a click on `button`, or Enter).
 fn act(
@@ -1437,18 +1533,23 @@ pub fn red_cases(app: &mut App, context: &mut Context) -> Result<(), String> {
                 .iter()
                 .map(|issue| format!("{}: {}", issue.kind, issue.detail))
                 .collect();
+            // The notes say what each action changed: when a broken dialog escapes its
+            // check, they name the change the gate took for an effect.
+            let notes = &outcome.notes;
             if broken && !outcome.issues.iter().any(|issue| issue.kind == kind) {
                 failures.push(format!(
-                    "interactive case {case} ({kind}): the broken dialog was not flagged; found: {flagged:?}"
+                    "interactive case {case} ({kind}): the broken dialog was not flagged; found: {flagged:?}; notes: {notes:?}"
                 ));
             }
             if !broken && !outcome.issues.is_empty() {
                 failures.push(format!(
-                    "interactive case {case} ({kind}): the corrected dialog was flagged: {flagged:?}"
+                    "interactive case {case} ({kind}): the corrected dialog was flagged: {flagged:?}; notes: {notes:?}"
                 ));
             }
             if broken {
-                context.note(format!("red interactive case {case} {kind}: {flagged:?}"));
+                context.note(format!(
+                    "red interactive case {case} {kind}: {flagged:?}; notes: {notes:?}"
+                ));
             }
         }
     }
