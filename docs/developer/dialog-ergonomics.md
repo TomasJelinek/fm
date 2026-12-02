@@ -458,7 +458,9 @@ it behind the job's progress window.
   desktop test `native_question_comes_to_the_front_of_its_progress_window` (owner,
   foreground, keyboard focus and Z order of real windows, also for a question asked
   right after its progress window was shown, before Winit realized it, which before
-  this change opened behind that window; Escape and × return the keyboard); the
+  this change opened behind that window; Escape and × return the keyboard); its Linux
+  counterpart `native_question_takes_the_keyboard_over_its_progress_window_linux`
+  (`WM_TRANSIENT_FOR`, `_NET_ACTIVE_WINDOW` and Winit's focus under X11); the
   acceptance scenario `files_question_focus`, which reads the owner and activation
   requests through `midnight_ui::acceptance_seams::{shown_over, activation_requested}`.
 

@@ -235,6 +235,16 @@ pub(crate) fn activation_requested(window: &slint::Window) -> bool {
     })
 }
 
+/// Call `f` with every live window of the application (Linux desktop tests).
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) fn for_each_window(mut f: impl FnMut(&slint::Window)) {
+    let owners: Vec<_> =
+        OWNERS.with(|owners| owners.borrow().iter().filter_map(Weak::upgrade).collect());
+    for owner in owners {
+        (owner.access)(&mut f);
+    }
+}
+
 /// Whether `dialog` was shown as a dialog of `owner`, which keeps it in front of
 /// `owner` (Windows' owned windows, X11's transient windows).
 #[cfg(any(test, feature = "acceptance-seams"))]

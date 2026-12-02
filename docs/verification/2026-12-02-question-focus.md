@@ -73,5 +73,18 @@ into printed findings (worktree `question-focus-repro`, not committed).
 All on Windows 11 Enterprise (10.0.26300), debug builds, 2 December 17:18–17:33 local
 time; run folders (named in UTC) below `_build\acceptance-qf\` in the worktree.
 
+On Linux (WSL 2, Ubuntu 26.04, WSLg; clone `~/fm-question` of this branch, debug):
+
+| Check | Result |
+| --- | --- |
+| `decision_windows::owner_tests` | 5 passed |
+| opt-in `native_question_takes_the_keyboard_over_its_progress_window_linux` (`native_question_linux_tests.rs`) under X11 (WSLg's XWayland, `DISPLAY=:0`), 2 runs | passed: in both cases the question's `WM_TRANSIENT_FOR` is its job's window, it is `_NET_ACTIVE_WINDOW` and has Winit's focus, the progress window has not; after Escape the job's window has the keyboard again |
+| the same with `DISPLAY` unset (Wayland only) | not possible: this build's Winit opens no Wayland connection ("Failed to open connection to X server"), so the application runs through XWayland under WSLg |
+
+Not run on Linux: the probe against the former code, so whether the X11 window manager
+would have focused the question without the change's one focus request is not known;
+the acceptance scenario (its build was still running when the desktop went back to the
+0.7.2 release); Linux clippy of the new probe.
+
 Not run: the acceptance scenario against the former code (the unit tests' red runs
 cover the same owner and activation requests).

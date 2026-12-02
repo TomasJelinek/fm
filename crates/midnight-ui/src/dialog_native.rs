@@ -4,6 +4,9 @@ use i_slint_core::window::WindowInner;
 use slint::winit_030::{WinitWindowAccessor, winit::window::WindowAttributes};
 use std::cell::{Cell, RefCell};
 
+#[cfg(all(test, target_os = "linux"))]
+#[path = "native_question_linux_tests.rs"]
+mod linux_question_tests;
 #[cfg(windows)]
 #[path = "dialog_native_windows.rs"]
 mod platform;
