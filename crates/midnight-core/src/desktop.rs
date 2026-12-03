@@ -38,7 +38,6 @@ pub enum ActionIcon {
     Run,
     TabAdd,
     CloseTab,
-    RemoveBookmark,
     AddBookmark,
     Help,
     Rename,
@@ -67,7 +66,7 @@ pub enum ActionIcon {
 
 impl ActionIcon {
     /// Bounded prefetch palette. Consumers use named roles rather than numeric indexes.
-    pub const ALL: [Self; 36] = [
+    pub const ALL: [Self; 35] = [
         Self::Back,
         Self::Forward,
         Self::Parent,
@@ -79,7 +78,6 @@ impl ActionIcon {
         Self::Run,
         Self::TabAdd,
         Self::CloseTab,
-        Self::RemoveBookmark,
         Self::AddBookmark,
         Self::Help,
         Self::Rename,

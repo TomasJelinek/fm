@@ -21,7 +21,6 @@ pub(super) fn palette(presenter: &Presenter) -> ActionIcons {
         run: image(ActionIcon::Run),
         tab_add: image(ActionIcon::TabAdd),
         close_tab: image(ActionIcon::CloseTab),
-        remove_bookmark: image(ActionIcon::RemoveBookmark),
         add_bookmark: image(ActionIcon::AddBookmark),
         help: image(ActionIcon::Help),
         rename: image(ActionIcon::Rename),

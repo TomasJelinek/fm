@@ -1,6 +1,5 @@
-import { NavigationButton } from "navigation-controls.slint";
 import { DialogHeader } from "dialog-frame.slint";
-import { HintedActionButton } from "hinted-inputs.slint";
+import { HintedActionButton, RemoveButton } from "hinted-inputs.slint";
 import { VScrollView } from "scroll-view.slint";
 import { ListView } from "vlist-view.slint";
 import { Theme } from "theme.slint";
@@ -300,11 +299,10 @@ export component HotPathsDialog inherits Rectangle {
                                 // Remove, at the row's end.
                                 VerticalLayout { alignment: center;
                                     HorizontalLayout {
-                                        NavigationButton {
-                                            identity: bookmark.identity; model-revision: root.revision;
-                                            icon: FallbackIcons.remove-bookmark;
-                                            native-icon: root.action-icons.remove-bookmark;
-                                            hint: "Remove Hot Path: " + bookmark.path + "\nThe folder is kept.";
+                                        RemoveButton {
+                                            text: "Remove Hot Path";
+                                            accessible-label: "Remove Hot Path: " + bookmark.path + "\nThe folder is kept.";
+                                            hint: bookmark.path + "\nThe folder is kept.";
                                             clicked => {
                                                 if root.selected-identity == bookmark.identity { root.selected-identity = ""; }
                                                 // The keyboard goes to the path that takes this one's

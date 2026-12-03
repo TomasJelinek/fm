@@ -259,7 +259,6 @@ fn action_stock_id(role: ActionIcon) -> Option<i32> {
         | ActionIcon::Run
         | ActionIcon::TabAdd
         | ActionIcon::CloseTab
-        | ActionIcon::RemoveBookmark
         | ActionIcon::AddBookmark
         | ActionIcon::View
         | ActionIcon::Edit

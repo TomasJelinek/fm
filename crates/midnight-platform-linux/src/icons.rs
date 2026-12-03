@@ -338,7 +338,6 @@ fn action_names(role: ActionIcon) -> &'static [&'static str] {
         ActionIcon::Run => &["system-run"],
         ActionIcon::TabAdd => &["tab-new"],
         ActionIcon::CloseTab | ActionIcon::Close => &["window-close"],
-        ActionIcon::RemoveBookmark => &["bookmark-remove"],
         ActionIcon::AddBookmark => &["bookmark-new"],
         ActionIcon::Help => &["help-browser"],
         ActionIcon::Rename => &["edit-rename"],

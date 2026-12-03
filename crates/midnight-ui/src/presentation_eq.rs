@@ -78,7 +78,7 @@ same_with_images!(LocationRow: icon);
 same_with_images!(OperationRow: icon);
 same_with_images!(ActionIcons:
     network, back, forward, parent, refresh, open_path, bookmarks, terminal, options, run,
-    tab_add, close_tab, remove_bookmark, add_bookmark, help, rename, view, find, edit, copy,
+    tab_add, close_tab, add_bookmark, help, rename, view, find, edit, copy,
     move_item, new_folder, new_file, delete, user_menu, menu, save_again, done, close,
     properties, folder_sizes, about, exit, sort_ascending, sort_descending,
 );

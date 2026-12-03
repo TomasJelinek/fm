@@ -1,4 +1,4 @@
-import { ActionButton } from "action-icons.slint";
+import { ActionButton, FallbackIcons } from "action-icons.slint";
 import { CheckBox, ComboBox, LineEdit } from "std-widgets.slint";
 import { Tip, TipBody, TooltipPlacement } from "controls.slint";
 import { ListView } from "vlist-view.slint";
@@ -181,6 +181,20 @@ export component HintedActionButton inherits ActionButton {
     in property <string> hint;
     // A button that shows its glyph alone names its action on the tooltip's first line.
     Tip { text: !root.glyph-only ? root.hint : root.hint == "" ? root.text : root.text + "\n" + root.hint; }
+}
+
+// The one Remove of an item in a list or a row (a Hot Path, an archive extension): the
+// red cross of removal, alone and square, with no resting fill or frame so that it
+// belongs to its row; the keyboard focus ring stays. The caption heads the tooltip, the
+// hint names what is removed and what is kept.
+export component RemoveButton inherits HintedActionButton {
+    text: "Remove";
+    fallback-icon: FallbackIcons.close; removal-icon: true;
+    glyph-only: true; compact: true;
+    minimum-control-height: 0px;
+    width: Theme.control-height; height: Theme.control-height;
+    background: transparent;
+    border-color: self.has-focus && self.enabled ? Theme.active-frame : transparent;
 }
 
 // The square button that belongs to a field (Browse beside a path): its glyph alone,
