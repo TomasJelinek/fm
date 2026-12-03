@@ -269,10 +269,10 @@ measurement.
   it takes the keyboard (Slint 1.18.1 drops the focus of a control scrolled out of
   view at the next key, which then reaches nothing, Escape included), and Back sits
   beside Close. Hot Paths keeps its current-folder line at its height and scrolls. A
-  Hot Paths row lays out its drag handle, its row's number, its path, Remove and the
-  number's other keys side by side; Remove and the keys have columns of their own, so
-  nothing covers the path at any width or font (a manager narrower than 480 px, or 24
-  em, leaves the keys to the row's tooltip and accessible label)
+  Hot Paths row lays out its drag handle, its row's number, its path, the number's
+  other keys and, at its end, Remove side by side; the keys and Remove have columns of
+  their own, so nothing covers the path at any width or font (a manager narrower than
+  480 px, or 24 em, leaves the keys to the row's tooltip and accessible label)
   (`minimum_dialogs::hot_path_rows_keep_their_buttons_clear_of_their_texts`, at 1340,
   520 and 320 px, both densities and 32 px). The number and keys belong to the row: a
   Hot Path's number is its place (`UserPreferences::number_hot_paths`), and a drag by
