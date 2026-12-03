@@ -75,7 +75,9 @@ pub(crate) type Opened = OwnedHandle;
 /// [`crate::read_denied`]: an open for reading data (sharing everything, so another
 /// program's lock is no denial) refused for lack of permission. Nothing is read.
 pub(crate) fn read_denied(path: &Path) -> bool {
-    let Ok(name) = wide(path.as_os_str()) else {
+    // The verbatim spelling that the helper opens: a path longer than MAX_PATH, or a name
+    // that ends in a dot or a space, then reaches the same file here as there.
+    let Ok(name) = listing::verbatim(path).or_else(|_| wide(path.as_os_str())) else {
         return false;
     };
     // SAFETY: a terminated path; a successful open's handle is closed at once.

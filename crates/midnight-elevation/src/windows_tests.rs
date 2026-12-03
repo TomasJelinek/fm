@@ -1190,3 +1190,47 @@ fn read_denied_tells_a_permission_denial_from_other_failures() {
     protect("D:P(A;;FA;;;WD)");
     assert!(!read_denied(&private));
 }
+
+/// A denied file deeper than MAX_PATH is still told apart: the check opens the verbatim
+/// spelling, as the helper does, not a plain path that Windows refuses as too long.
+#[test]
+fn read_denied_sees_a_denial_beyond_max_path() {
+    use windows_sys::Win32::Security::{DACL_SECURITY_INFORMATION, SetFileSecurityW};
+    let base = tempfile::tempdir().unwrap();
+    let folder = base.path().join("a".repeat(120)).join("b".repeat(120));
+    fs::create_dir_all(&folder).unwrap();
+    let private = folder.join("private.txt");
+    fs::write(&private, b"x").unwrap();
+    assert!(private.as_os_str().len() > 260);
+    assert!(!read_denied(&private));
+    let text: Vec<u16> = "D:P(D;;FR;;;WD)(A;;FA;;;WD)"
+        .encode_utf16()
+        .chain([0])
+        .collect();
+    // Canonical: the verbatim spelling, which SetFileSecurityW takes at any length.
+    let name: Vec<u16> = fs::canonicalize(&private)
+        .unwrap()
+        .as_os_str()
+        .encode_wide()
+        .chain([0])
+        .collect();
+    let mut descriptor = ptr::null_mut();
+    // SAFETY: terminated strings; the descriptor is freed below.
+    assert_ne!(
+        unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                text.as_ptr(),
+                1,
+                &mut descriptor,
+                ptr::null_mut(),
+            )
+        },
+        0
+    );
+    // SAFETY: a terminated path and a live descriptor.
+    let set = unsafe { SetFileSecurityW(name.as_ptr(), DACL_SECURITY_INFORMATION, descriptor) };
+    // SAFETY: the descriptor allocated above.
+    unsafe { LocalFree(descriptor) };
+    assert_ne!(set, 0, "{}", io::Error::last_os_error());
+    assert!(read_denied(&private));
+}

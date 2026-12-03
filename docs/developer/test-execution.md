@@ -200,7 +200,7 @@ changes: the job, the installed rustc versions, any Cargo manifest, lockfile or 
 configuration, and the `CARGO_*` and `RUST*` environment. Other runs only restore; when
 no key matches they take the newest entry of the same job, toolchains and environment.
 The cache restores the rest of `_build` too; `rust-setup` then empties `_build/tmp`, the
-jobs' `TEMP`, whose restored folders would carry `_build`'s inherited permissions (the
+jobs' `TEMP` (unless `private-test-installation` moves it to the profile, see below), whose restored folders would carry `_build`'s inherited permissions (the
 archive spool refuses such a root as not private, and a leftover per-process root failed
 a test whose process ID matched it). The plugin jobs cache their downloads only. Measurements and the decisions behind
 these settings: [CI time](../verification/2026-11-21-ci-time.md).
@@ -705,7 +705,8 @@ of the [transfers acceptance coverage](acceptance/transfers.md),
 
 The tests create their folders in `TEMP`/`TMP`. `scripts/cargo.ps1`, the targeted runner
 (`scripts/run-targeted-tests.py`) and CI put those below the checkout's `_build`, so
-there the checkout's volume decides; a plain `cargo test` uses your profile's temporary
+there the checkout's volume decides (CI's own fallback where the work drive does not
+qualify: the runner's profile on the system drive, as above); a plain `cargo test` uses your profile's temporary
 folder, normally on `C:`. Check a volume from an elevated prompt with
 `fsutil 8dot3name query D:`: it must report
 `The volume state is: 1 (8dot3 name creation is disabled)`. The registry line and the
@@ -718,6 +719,11 @@ created afterwards, and other software then gets no 8.3 names on that volume). R
 (including Dev Drive) and FAT volumes never qualify. `MIDNIGHT_TEST_NAMESPACE_LOOKUP`
 (`short-names-disabled` or `unqualified`) forces a lookup mode only in
 `midnight-platform-windows`'s own test build, not for engine tests.
+
+The Windows native filesystem plugin's tests need a local fixed NTFS volume for their
+fixtures too. They use `_build/goal/native-plugin/windows-fixtures` where the checkout's
+volume is one, and otherwise `midnight-native-fixtures` in `TEMP` (the folder stays,
+empty; each fixture inside it is removed with its test).
 
 ### Test fixtures under `_build/qa`
 

@@ -88,7 +88,7 @@ impl Location {
 
 /// The verbatim spelling of an absolute path whose components after its root are ordinary
 /// names, terminated for Windows.
-fn verbatim(path: &Path) -> io::Result<Vec<u16>> {
+pub(super) fn verbatim(path: &Path) -> io::Result<Vec<u16>> {
     let refused = || protocol::invalid("Listing path must be an absolute folder path");
     let mut components = path.components();
     let mut wide: Vec<u16> = match components.next() {

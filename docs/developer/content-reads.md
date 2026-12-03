@@ -241,7 +241,7 @@ bytes behind a restored write time, a moved write time and a replacement with eq
 bytes are refused, the last two without a re-read. The image viewer's
 `startup_manifest_tests.rs` repeats the first two through `ProviderIdentity`.
 
-## Reads through an authorization (Linux)
+## Reads through an authorization
 
 Viewer and thumbnail captures of a file that this process may not read fall back to a
 live **Retry with authorization** session (`native_content::with_elevated_reads` and

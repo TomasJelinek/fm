@@ -247,6 +247,58 @@ fn cleanup_restores_a_launcher_replaced_after_the_initial_check() {
     assert_eq!(fs::read_to_string(entry).unwrap(), text);
 }
 
+/// Where the filesystem refuses `RENAME_NOREPLACE` (NFS, eCryptfs), the entry moves by a
+/// hard link: never over an existing name, and only while the old name still holds it.
+#[test]
+fn a_move_by_link_never_replaces_a_name_and_reports_a_missing_source() {
+    let folders = folders();
+    let folder = folders.data_home.join("applications");
+    fs::create_dir_all(&folder).unwrap();
+    let (from, to) = (folder.join("a.desktop"), folder.join("b.desktop"));
+    fs::write(&from, b"a").unwrap();
+    assert_eq!(move_by_link(&from, &to).unwrap(), Moved::Done);
+    assert!(!from.exists());
+    assert_eq!(fs::read(&to).unwrap(), b"a");
+
+    fs::write(&from, b"new").unwrap();
+    assert!(
+        move_by_link(&from, &to).is_err(),
+        "an existing name was replaced"
+    );
+    assert_eq!(
+        (fs::read(&from).unwrap(), fs::read(&to).unwrap()),
+        (b"new".to_vec(), b"a".to_vec())
+    );
+
+    fs::remove_file(&from).unwrap();
+    assert_eq!(move_by_link(&from, &to).unwrap(), Moved::Missing);
+}
+
+/// With a system-wide launcher, a per-user entry that cannot be read is left alone.
+#[test]
+fn an_unreadable_user_entry_beside_a_system_wide_one_is_skipped() {
+    let folders = folders();
+    let executable = folders.executable("midnight-explorer");
+    let environment = folders.environment();
+    let system_entry = folders
+        .system
+        .join(format!("applications/{APP_ID}.desktop"));
+    fs::create_dir_all(system_entry.parent().unwrap()).unwrap();
+    fs::write(&system_entry, entry_text(&executable).unwrap()).unwrap();
+    let entry = folders.entry();
+    fs::create_dir_all(entry.parent().unwrap()).unwrap();
+    fs::write(&entry, b"[Desktop Entry]\n").unwrap();
+    fs::set_permissions(&entry, fs::Permissions::from_mode(0o000)).unwrap();
+    // Root reads it anyway; the case needs an ordinary account.
+    if fs::read(&entry).is_err() {
+        assert!(matches!(
+            register(&environment, &executable).unwrap(),
+            Registration::Skipped(_)
+        ));
+    }
+    fs::set_permissions(&entry, fs::Permissions::from_mode(0o644)).unwrap();
+}
+
 /// A changed icon is written again; a link at the icon's name is replaced, not followed.
 #[test]
 fn the_icon_is_rewritten_when_it_differs() {

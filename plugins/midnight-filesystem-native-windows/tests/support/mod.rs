@@ -215,8 +215,9 @@ impl Temp {
 }
 /// Where fixtures live: the repository's `_build`, as long as it is on a local fixed NTFS
 /// volume (Rename recovery and other native checks need one); otherwise a folder in the
-/// user profile on the system drive, as a CI runner whose work drive is formatted
-/// otherwise needs. Chosen once per test process.
+/// temporary folder, where it is one, as on a CI runner whose work drive is formatted
+/// otherwise (CI then moves `TEMP` to the profile on the system drive) or a checkout on
+/// a Dev Drive. Chosen once per test process.
 pub fn fixture_base() -> PathBuf {
     static BASE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     BASE.get_or_init(|| {
@@ -230,11 +231,9 @@ pub fn fixture_base() -> PathBuf {
         if local_fixed_ntfs(&primary) {
             return primary;
         }
-        if let Some(profile) = std::env::var_os("USERPROFILE") {
-            let fallback = PathBuf::from(profile).join("MidnightNativeFixtures");
-            if std::fs::create_dir_all(&fallback).is_ok() && local_fixed_ntfs(&fallback) {
-                return fallback;
-            }
+        let fallback = std::env::temp_dir().join("midnight-native-fixtures");
+        if std::fs::create_dir_all(&fallback).is_ok() && local_fixed_ntfs(&fallback) {
+            return fallback;
         }
         primary
     })

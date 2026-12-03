@@ -13,7 +13,7 @@
 //! names the AppImage file in its entry.
 
 use rustix::{
-    fs::{CWD, RenameFlags, renameat_with},
+    fs::{AtFlags, CWD, RenameFlags, linkat, renameat_with},
     io::Errno,
 };
 use std::{
@@ -22,7 +22,7 @@ use std::{
     io::{self, Read, Write},
     os::unix::{
         ffi::OsStrExt,
-        fs::{OpenOptionsExt, PermissionsExt},
+        fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     },
     path::{Path, PathBuf},
     time::SystemTime,
@@ -134,21 +134,21 @@ pub fn register(environment: &Environment, executable: &Path) -> io::Result<Regi
     let name = format!("{APP_ID}.desktop");
     let applications = data_home.join("applications");
     let entry_path = applications.join(&name);
-    let entry = read_entry(&entry_path)?;
-    // A packaged installation owns the launcher: an entry of ours would override it.
+    // A packaged installation owns the launcher: an entry of ours would override it. Only
+    // a stale entry of ours is removed then; one that cannot be read is left alone.
     if environment
         .data_dirs
         .iter()
         .any(|dir| dir.join("applications").join(&name).is_file())
     {
-        if let Existing::Ours(text) = &entry
-            && is_stale_generated_entry(text)
+        if let Ok(Existing::Ours(text)) = read_entry(&entry_path)
+            && is_stale_generated_entry(&text)
         {
             return remove_stale_entry(entry_path);
         }
         return Ok(Registration::Skipped("a system-wide desktop entry exists"));
     }
-    let entry = match entry {
+    let entry = match read_entry(&entry_path)? {
         Existing::Unrelated => return Ok(Registration::Skipped("an unrelated file has its name")),
         // It starts a copy that exists, perhaps another one: the launcher keeps it.
         Existing::Ours(text) if starts_an_executable(&text) => None,
@@ -362,10 +362,10 @@ fn remove_stale_entry(path: PathBuf) -> io::Result<Registration> {
     let inactive = path.with_extension(format!("desktop.{}.stale", std::process::id()));
     // Move the file out of the desktop's lookup before rechecking it. A concurrent
     // installer or editor may have published a replacement since the first read.
-    match renameat_with(CWD, &path, CWD, &inactive, RenameFlags::NOREPLACE) {
-        Ok(()) => {}
-        Err(Errno::NOENT) => return Ok(Registration::Skipped("the per-user entry disappeared")),
-        Err(error) => return Err(error.into()),
+    match move_aside(&path, &inactive)? {
+        Moved::Done => {}
+        Moved::Missing => return Ok(Registration::Skipped("the per-user entry disappeared")),
+        Moved::Replaced => return Ok(Registration::Skipped("the per-user entry changed")),
     }
     if matches!(read_entry(&inactive), Ok(Existing::Ours(text)) if is_stale_generated_entry(&text))
     {
@@ -373,8 +373,51 @@ fn remove_stale_entry(path: PathBuf) -> io::Result<Registration> {
         return Ok(Registration::Removed(path));
     }
     // Keep the moved file recoverable if another writer has reclaimed the original name.
-    renameat_with(CWD, &inactive, CWD, &path, RenameFlags::NOREPLACE)?;
+    move_aside(&inactive, &path)?;
     Ok(Registration::Skipped("the per-user entry changed"))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Moved {
+    Done,
+    /// `from` was gone.
+    Missing,
+    /// Another writer replaced `from` during the move: its file stays where it is.
+    Replaced,
+}
+
+/// Renames `from` to `to` unless `to` exists. NFS, eCryptfs and FUSE file systems refuse
+/// `renameat2(RENAME_NOREPLACE)` with EINVAL (others answer ENOSYS or EOPNOTSUPP), and
+/// an entry left there would keep hiding the system-wide launcher: they get
+/// [`move_by_link`].
+fn move_aside(from: &Path, to: &Path) -> io::Result<Moved> {
+    match renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
+        Ok(()) => Ok(Moved::Done),
+        Err(Errno::NOENT) => Ok(Moved::Missing),
+        Err(Errno::INVAL | Errno::NOSYS | Errno::OPNOTSUPP) => move_by_link(from, to),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// A hard link under the new name, which fails if that name exists, then the old name's
+/// removal if it still names the linked file.
+fn move_by_link(from: &Path, to: &Path) -> io::Result<Moved> {
+    match linkat(CWD, from, CWD, to, AtFlags::empty()) {
+        Ok(()) => {}
+        Err(Errno::NOENT) => return Ok(Moved::Missing),
+        Err(error) => return Err(error.into()),
+    }
+    let linked = fs::symlink_metadata(to)?;
+    match fs::symlink_metadata(from) {
+        Ok(current) if (current.dev(), current.ino()) == (linked.dev(), linked.ino()) => {
+            fs::remove_file(from)?;
+            Ok(Moved::Done)
+        }
+        _ => {
+            fs::remove_file(to)?;
+            Ok(Moved::Replaced)
+        }
+    }
 }
 
 /// A desktop entry string value for `value`.

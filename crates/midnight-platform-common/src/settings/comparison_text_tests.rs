@@ -131,6 +131,7 @@ fn hostile_or_misplaced_values_are_refused() {
     assert!(decoded(&older).is_ok());
     for (field, misplaced) in [
         ("comparison_font_size", json!(18)),
+        ("comparison_line_endings", json!(true)),
         ("comparison_highlighting", json!(false)),
     ] {
         let mut older = older.clone();

@@ -1137,7 +1137,7 @@ impl Drop for TestMetadataAccess {
 }
 
 /// Temporarily deny file-content/listing access to one owned test fixture (under the
-/// fixture base of `test_support`: the repository's `_build`, or its profile fallback).
+/// fixture base of `test_support`: the repository's `_build`, or its fallback in `TEMP`).
 /// The retained restore handle never requests either content or list rights.
 #[cfg(test)]
 pub(super) fn test_metadata_only(path: &Path) -> io::Result<TestMetadataAccess> {
