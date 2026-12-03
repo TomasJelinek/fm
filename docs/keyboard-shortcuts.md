@@ -214,7 +214,7 @@ or remove that assignment in Options › Keyboard to free the number.
 | Ctrl+Shift+Tab in files | Previous tab in that panel |
 | Ctrl+U in files | Swap the complete visual panels, preserving their tabs and running work |
 | Ctrl+Shift+1…9 | Switch to that numbered tab in the focused panel; missing tabs do nothing |
-| Ctrl+Shift+0 | Assign the current folder to Hot Path 10 (shown as 0); other numbers are assigned in Manage Hot Paths |
+| Ctrl+Shift+0 | Save the current folder on Hot Path 10's row (shown as 0), or last in a shorter list; a Hot Path's number is its row in Manage Hot Paths |
 | 1…9/0, Ctrl+1…9/0 or Shift+1…9/0 | Open the numbered Hot Path in the focused panel |
 | Ctrl+Alt+number or Alt+Shift+number | Open the numbered Hot Path in the other panel |
 | Ctrl+Shift+Plus or Ctrl+Shift+Equal | Add the current folder once, using the first free numbered slot |
@@ -395,12 +395,10 @@ folder inside an archive or inside archives inside an archive, shown by its whol
 or a Network location. A Hot Path
 saved on the other operating system stays inactive: it keeps its number, opening it
 only explains why, and Manage Hot Paths can remove it.
-Manage shows full folder paths without custom names, in the menus' order, each with
-its number. Selecting a row keeps the manager open; choose a number and **Apply
-shortcut** to update that saved path. The numbers name the path that has each one now:
-applying an occupied number swaps the two without removing either folder. A row's
-arrows, or Alt+Up and Alt+Down for the selected path, move it up or down in the
-order.
+Manage shows full folder paths without custom names, in the menus' order. A path's
+number is its row: the first ten rows have Hot Path 1 to 9 and 0, whose keys the right
+column shows, and moving a path gives it the number of its new row. Drag a path by its
+handle, or select it and press Alt+Up or Alt+Down; no path or folder is removed.
 The drive dropdown's As Other Panel item
 also works by mouse and uses the current
 opposite folder after Ctrl+U swaps the panels. Back/Forward arrows have history
@@ -1008,7 +1006,7 @@ stored and its [scope](#scopes). "None" means that the action has no default key
 | `tab.close` | Close active tab | `Ctrl+W` | File list and filename search |
 | `tab.previous` | Previous tab | `Ctrl+Shift+Tab` | File list and filename search |
 | `bookmark.add` | Bookmark current folder | `Ctrl+Shift+Plus`, `Ctrl+Shift+Equal` | File list and filename search |
-| `bookmark.assign.10` | Assign current folder to Hot Path 10 | `Ctrl+Shift+Digit0` | File list and filename search |
+| `bookmark.assign.10` | Save current folder on Hot Path 10's row | `Ctrl+Shift+Digit0` | File list and filename search |
 | `command.focus` | Toggle command editor focus | `Ctrl+Tab` | Application window |
 | `command.insert-name` | Append focused basename to command | `Ctrl+Enter` | File list, filename search and command editor |
 | `command.insert-full-path` | Append focused full path to command | `Ctrl+Shift+P` | File list, filename search and command editor |

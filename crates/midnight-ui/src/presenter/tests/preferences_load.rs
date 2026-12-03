@@ -214,6 +214,8 @@ fn early_desktop_size_edit_preserves_loaded_family_touch_size_and_bookmarks() {
     };
     let mut expected = saved.clone();
     expected.desktop_font_size = 13;
+    // The saved path is numbered by its place.
+    expected.bookmarks[0].slot = Some(1);
     p.apply_with_sender(
         Event::PreferencesLoaded(Ok(Box::new(midnight_core::AcceptedPreferences {
             preferences: saved,
@@ -274,11 +276,14 @@ fn early_bookmark_rename_removal_and_assignment_survive_reconciliation() {
     assert_eq!(*sent.borrow(), 1);
     let local_bookmark = p.bookmarks().iter().find(|b| b.id == local).unwrap();
     assert_eq!(local_bookmark.name, "Local renamed");
+    // The local path keeps number 1, which it took first; saved 1 lost it and follows the
+    // numbered paths, numbered by its place.
     assert_eq!(local_bookmark.slot, Some(1));
-    assert_eq!(p.bookmarks()[0].name, "Saved 1");
-    assert_eq!(p.bookmarks()[0].slot, None);
+    assert_eq!(p.bookmarks()[0].id, local);
     assert_eq!(p.bookmarks()[1].name, "Saved 2");
     assert_eq!(p.bookmarks()[1].slot, Some(2));
+    assert_eq!(p.bookmarks()[2].name, "Saved 1");
+    assert_eq!(p.bookmarks()[2].slot, Some(3));
     assert!(!p.open_bookmark(PaneId::Left, removed, &|_| panic!(
         "removed callback must stay stale"
     )));

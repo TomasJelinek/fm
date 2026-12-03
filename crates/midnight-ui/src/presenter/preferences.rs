@@ -522,6 +522,11 @@ impl Presenter {
                 if loaded.deduplicate_bookmarks() {
                     self.preferences.unsaved = true;
                 }
+                // Paths added before loading follow the saved ones; numbers follow the
+                // order.
+                if loaded.order_hot_paths_by_number() {
+                    self.preferences.unsaved = true;
+                }
                 // An editor or output file chosen before loading replaces a kept one.
                 loaded.drop_replaced_foreign_editor();
                 loaded.drop_replaced_foreign_output();

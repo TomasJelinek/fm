@@ -693,8 +693,8 @@ fn an_explicit_empty_thumbnailer_list_saves_with_viewer_edits_in_one_commit() {
 }
 
 #[test]
-fn hot_path_number_chooser_follows_the_selected_path() {
-    let root = std::env::temp_dir().join("hot-path-chooser");
+fn hot_path_numbers_follow_the_rows_and_a_handle_drags_a_path_to_another() {
+    let root = std::env::temp_dir().join("hot-path-rows");
     let bookmark = |id, name: &str, slot| Bookmark {
         id: BookmarkId(id),
         name: name.into(),
@@ -703,8 +703,9 @@ fn hot_path_number_chooser_follows_the_selected_path() {
         network: None,
         slot,
     };
+    // Saved before numbers followed the order: beta (number 4) after alpha (none).
     let mut preferences = UserPreferences {
-        bookmarks: vec![bookmark(1, "alpha", Some(3)), bookmark(2, "beta", None)],
+        bookmarks: vec![bookmark(1, "alpha", None), bookmark(2, "beta", Some(4))],
         ..Default::default()
     };
     for tabs in &mut preferences.tabs {
@@ -713,22 +714,7 @@ fn hot_path_number_chooser_follows_the_selected_path() {
     let mut h = Harness::with_location(preferences, root.join("current"));
     h.window.invoke_open_hot_paths_window(0);
     h.settle();
-    let row = |h: &Harness, name: &str| {
-        let path = root.join(name).display().to_string();
-        h.find(|item| {
-            item.accessible_role() == AccessibleRole::Button
-                && item
-                    .accessible_string_property(AccessibleStringProperty::Label)
-                    .is_some_and(|label| label.as_str().starts_with(&path))
-        })
-        .unwrap_or_else(|| panic!("no Hot Path row for {name}"))
-    };
-    let chooser = "Hot Path shortcut";
-    let alpha = row(&h, "alpha");
-    h.activate_item(alpha);
-    let numbered = h.value(chooser, AccessibleRole::Combobox);
-    assert!(numbered.starts_with("Hot Path 3"), "{numbered}");
-    let slots = |h: &Harness| -> Vec<_> {
+    let listed = |h: &Harness| -> Vec<_> {
         h.presenter
             .borrow()
             .bookmarks()
@@ -736,87 +722,77 @@ fn hot_path_number_chooser_follows_the_selected_path() {
             .map(|bookmark| (bookmark.name.clone(), bookmark.slot))
             .collect()
     };
-    // Browsing the numbers (arrow keys select them) applies nothing; Apply does.
-    h.choose(chooser, 2);
-    assert!(
-        h.value(chooser, AccessibleRole::Combobox)
-            .starts_with("Hot Path 5")
-    );
+    // Loading keeps each number where it can: beta comes first and is number 1.
     assert_eq!(
-        slots(&h),
-        [("alpha".to_owned(), Some(3)), ("beta".to_owned(), None)]
+        listed(&h),
+        [("beta".to_owned(), Some(1)), ("alpha".to_owned(), Some(2))]
     );
-    h.activate("Apply shortcut", AccessibleRole::Button);
-    assert_eq!(
-        slots(&h),
-        [("alpha".to_owned(), Some(5)), ("beta".to_owned(), None)]
-    );
-    let beta = row(&h, "beta");
-    h.activate_item(beta);
-    assert_eq!(
-        h.value(chooser, AccessibleRole::Combobox),
-        "No numbered shortcut",
-        "the chooser shows the newly selected path's number"
-    );
-    // The chooser names the path that has each number; applying it exchanges the two.
-    h.choose(chooser, 5);
-    let value = h.value(chooser, AccessibleRole::Combobox);
-    assert!(
-        value.starts_with("Hot Path 5") && value.contains(" · now ") && value.ends_with("alpha"),
-        "{value}"
-    );
-    h.activate("Apply shortcut", AccessibleRole::Button);
-    assert_eq!(
-        slots(&h),
-        [("alpha".to_owned(), None), ("beta".to_owned(), Some(5))]
-    );
-    let value = h.value(chooser, AccessibleRole::Combobox);
-    assert!(
-        value.starts_with("Hot Path 5") && value.ends_with(" · this path"),
-        "{value}"
-    );
-    // Moving a path changes the order, which the Hot Paths menu follows.
-    let token = h.window.global::<HotPathsPresentation>().get_token();
-    assert!(!token.is_empty());
-    h.window
-        .global::<HotPathsPresentation>()
-        .invoke_move_bookmark(token.clone(), "2".into(), false);
+    let row = |h: &Harness, name: &str| {
+        let path = root.join(name).display().to_string();
+        h.find(|item| {
+            item.accessible_role() == AccessibleRole::Button
+                && item
+                    .accessible_string_property(AccessibleStringProperty::Label)
+                    .is_some_and(|label| label.as_str().starts_with(&format!("{path}\n")))
+        })
+        .unwrap_or_else(|| panic!("no Hot Path row for {name}"))
+    };
+    // The rows keep their keys: the first row is Hot Path 1 whichever path is on it.
+    let first = row(&h, "beta")
+        .accessible_string_property(AccessibleStringProperty::Label)
+        .unwrap_or_default();
+    assert!(first.contains("\nHot Path 1"), "{first:?}");
+    // Drag alpha by its handle (in front of the path) onto the first row.
+    let rect = |item: &ItemRc| {
+        let geometry = item.geometry();
+        let origin = item.map_to_native_window(geometry.origin);
+        (origin.x, origin.y, geometry.width(), geometry.height())
+    };
+    let (x, y, _, height) = rect(&row(&h, "alpha"));
+    let handle = (x + 12.0, y + height / 2.0);
+    h.pointer(0, handle.0, handle.1);
+    for step in 1..=4 {
+        h.pointer(1, handle.0, handle.1 - height * step as f32 / 4.0);
+    }
+    h.pointer(2, handle.0, handle.1 - height);
     h.settle();
     assert_eq!(
-        slots(&h),
-        [("beta".to_owned(), Some(5)), ("alpha".to_owned(), None)]
+        listed(&h),
+        [("alpha".to_owned(), Some(1)), ("beta".to_owned(), Some(2))],
+        "dropped on the first row, alpha takes number 1"
     );
-    h.window
-        .global::<HotPathsPresentation>()
-        .invoke_move_bookmark(token, "2".into(), false);
-    h.settle();
-    assert_eq!(slots(&h)[0].0, "beta", "the first path stays first");
-    // Alt+Down moves the selected path (beta) wherever the keyboard is in the manager.
+    let label = row(&h, "alpha")
+        .accessible_string_property(AccessibleStringProperty::Label)
+        .unwrap_or_default();
+    assert!(label.contains("\nHot Path 1"), "{label:?}");
+    // The dropped path is selected and keeps the keyboard: Alt+Down moves it back.
     let down = SharedString::from(Key::DownArrow);
     h.chord(&[Key::Alt], down.as_str());
     assert_eq!(
-        slots(&h),
-        [("alpha".to_owned(), None), ("beta".to_owned(), Some(5))]
+        listed(&h),
+        [("beta".to_owned(), Some(1)), ("alpha".to_owned(), Some(2))]
     );
-    // A clicked row button rebuilds the rows; the moved path keeps the keyboard, so the
-    // next key arrives (Slint would keep the destroyed button as a dead focus).
-    let alpha = root.join("alpha").display().to_string();
-    let order = "\nThe Hot Paths menu lists the paths in this order";
-    h.click(
-        &format!("Move down: {alpha}{order} (Alt+Down)."),
-        AccessibleRole::Button,
-    );
-    assert_eq!(slots(&h)[1].0, "alpha");
     let up = SharedString::from(Key::UpArrow);
     h.chord(&[Key::Alt], up.as_str());
-    assert_eq!(slots(&h)[0].0, "alpha", "Alt+Up after a clicked move");
-    // So does the path that takes a removed one's place: Escape still closes.
-    let beta = root.join("beta").display().to_string();
+    assert_eq!(listed(&h)[0].0, "alpha", "Alt+Up after Alt+Down");
+    // A press on a handle that does not move is a click: it selects that path, and moves
+    // nothing until a key does.
+    let (x, y, _, height) = rect(&row(&h, "beta"));
+    h.pointer(0, x + 12.0, y + height / 2.0);
+    h.pointer(2, x + 12.0, y + height / 2.0);
+    h.settle();
+    assert_eq!(listed(&h)[0].0, "alpha");
+    h.chord(&[Key::Alt], up.as_str());
+    assert_eq!(listed(&h)[0].0, "beta", "Alt+Up moves the clicked path");
+    h.chord(&[Key::Alt], down.as_str());
+    assert_eq!(listed(&h)[0].0, "alpha");
+    // The path that takes a removed one's place keeps the keyboard: Escape still closes.
+    let alpha = root.join("alpha").display().to_string();
     h.click(
-        &format!("Remove Hot Path: {beta}\nThe folder is kept."),
+        &format!("Remove Hot Path: {alpha}\nThe folder is kept."),
         AccessibleRole::Button,
     );
-    assert_eq!(slots(&h).len(), 1);
+    assert_eq!(listed(&h), [("beta".to_owned(), Some(1))]);
     h.key(Key::Escape);
     assert!(
         h.window

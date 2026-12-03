@@ -752,7 +752,7 @@ fn about_keeps_close_inside_its_dialog_in_the_smallest_window() {
 fn hot_paths_shortens_the_current_folder_in_its_middle_with_its_full_text() {
     let host = form::Host::new();
     let presentation = host.main.global::<HotPathsPresentation>();
-    let path = "/home/user/projects/midnight explorer/a folder name long enough to shorten/文档/target folder";
+    let path = "/home/user/projects/midnight explorer/a folder name long enough to shorten even in the wide manager/and another nested folder of the same project/文档/target folder";
     let tail = "/target folder";
     presentation.set_path(path.into());
     presentation.set_path_tail(tail.into());

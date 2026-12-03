@@ -1969,12 +1969,6 @@ pub fn install_with_owned(
         }
         let _ = w;
     });
-    callback!(on_bookmark_assign, |w, p, s, token, slot| {
-        if let (Ok(bookmark), Ok(slot)) = (token.parse::<u64>(), u8::try_from(slot)) {
-            p.set_bookmark_slot(BookmarkId(bookmark), (slot != 0).then_some(slot), s);
-        }
-        let _ = w;
-    });
     callback!(on_bookmark_jump, |w, p, s, id, slot| {
         if let Ok(slot) = u8::try_from(slot) {
             p.jump_bookmark(pane(id), slot, s);

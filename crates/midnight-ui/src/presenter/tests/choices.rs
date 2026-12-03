@@ -530,6 +530,7 @@ fn backend_locale_order_reaches_both_surfaces_without_reordering_hot_path_slots(
         semantic_rows(&bookmarks),
         "native inventory never sorts or renumbers user hot paths"
     );
+    // Numbers follow the saved order: Zulu was saved first, Alpha second.
     assert!(after[0].label.starts_with("1  ") && after[0].label.contains("Zulu"));
-    assert!(after[1].label.starts_with("0  ") && after[1].label.contains("Alpha"));
+    assert!(after[1].label.starts_with("2  ") && after[1].label.contains("Alpha"));
 }

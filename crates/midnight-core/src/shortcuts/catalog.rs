@@ -555,7 +555,7 @@ fn build() -> Vec<ShortcutDefinition> {
     );
     add(
         "bookmark.assign.10",
-        "Assign current folder to Hot Path 10",
+        "Save current folder on Hot Path 10's row",
         FilesAny,
         &["Ctrl+Shift+Digit0"],
     );

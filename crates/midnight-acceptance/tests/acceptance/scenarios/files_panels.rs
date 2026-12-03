@@ -639,7 +639,7 @@ pub fn hot_paths(context: &mut Context) -> Result<(), String> {
     panel::focus_list(&mut app, LEFT)?;
     panel::leave(&mut app, LEFT)?;
 
-    // Manage: F10 → Manage Hot Paths…, change the number, remove, add again.
+    // Manage: F10 → Manage Hot Paths…, the number of the row, remove, add again.
     panel::wait_input(&mut app);
     input::key(app.slint(), Key::F10);
     app.until("the main menu", |app| inspect::roots(app.slint()).len() > 1);
@@ -664,22 +664,17 @@ pub fn hot_paths(context: &mut Context) -> Result<(), String> {
         .ok_or("no images row item")?;
     input::click_at(app.slint(), inspect::center(&item));
     app.settle();
-    let before =
-        support::accessible_value(app.slint(), AccessibleRole::Combobox, "Hot Path shortcut");
-    // One step down: the next number.
-    input::click(app.slint(), AccessibleRole::Combobox, "Hot Path shortcut")?;
+    // A path's number is its row: the only path is Hot Path 1, and Alt+Down has no row
+    // to move it to.
+    if !row_label.contains("\nHot Path 1") {
+        failures.push(format!("the only row is not Hot Path 1: {row_label:?}"));
+    }
+    input::chord(app.slint(), &[Key::Alt], Key::DownArrow);
     app.settle();
-    input::key(app.slint(), Key::DownArrow);
-    input::key(app.slint(), Key::Return);
-    app.settle();
-    let chosen =
-        support::accessible_value(app.slint(), AccessibleRole::Combobox, "Hot Path shortcut");
-    input::click_button(app.slint(), "Apply shortcut")?;
-    app.settle();
-    let renumbered = bookmarks(&app);
-    if renumbered == saved {
+    let unmoved = bookmarks(&app);
+    if unmoved != saved {
         failures.push(format!(
-            "Apply shortcut ({before:?} → {chosen:?}) did not change the slot: {renumbered:?}"
+            "Alt+Down moved the only Hot Path: {saved:?} → {unmoved:?}"
         ));
     }
     let remove = inspect::labels(app.slint(), AccessibleRole::Button)
@@ -703,7 +698,7 @@ pub fn hot_paths(context: &mut Context) -> Result<(), String> {
             .is_empty()
     });
     context.note(format!(
-        "Hot Paths: added {saved:?}, renumbered {renumbered:?} (shortcut {before:?} → {chosen:?}), removed, Add current gave {added:?}; number keys: panels_hot_digits"
+        "Hot Paths: added {saved:?}, its row Hot Path 1 (Alt+Down left it), removed, Add current gave {added:?}; number keys: panels_hot_digits"
     ));
     app.shutdown()?;
     support::report(&failures)

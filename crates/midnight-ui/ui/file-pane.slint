@@ -373,7 +373,6 @@ export component FilePane inherits Rectangle {
     callback bookmark-add(string, int);
     callback bookmark-open(string);
     callback bookmark-remove(string);
-    callback bookmark-assign(string, int);
     // Clipped here, not where the pane is used: `clip` on a use site makes Slint
     // inline the whole pane into the window once per pane. The clip is square. A
     // rounded one renders the pane into a texture and samples it at the pane's

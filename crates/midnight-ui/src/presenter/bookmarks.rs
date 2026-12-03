@@ -1,6 +1,8 @@
 //! Durable native/archive/Network hot paths. Persistence uses the existing settings worker.
-//! Hot paths of another operating system stay inactive: they keep their identity and
-//! numbered slot, opening one only explains why, and they can be removed.
+//! A Hot Path's number is its place in the list: the first ten have 1–9 and 0
+//! (`UserPreferences::number_hot_paths`), so moving a path renumbers it. Hot paths of
+//! another operating system stay inactive after this system's: they keep their identity
+//! and their place, opening one only explains why, and they can be removed.
 use super::*;
 
 impl Presenter {
@@ -11,14 +13,6 @@ impl Presenter {
     /// Inactive hot paths whose locations belong to another operating system.
     pub fn foreign_hot_paths(&self) -> &[ForeignHotPath] {
         &self.preferences.values.foreign_hot_paths
-    }
-
-    fn slot_taken(&self, slot: u8) -> bool {
-        self.bookmarks()
-            .iter()
-            .map(|bookmark| bookmark.slot)
-            .chain(self.foreign_hot_paths().iter().map(|path| path.slot))
-            .any(|taken| taken == Some(slot))
     }
 
     fn report_foreign_hot_path(&mut self, path: &ForeignHotPath) {
@@ -88,6 +82,9 @@ impl Presenter {
         })
     }
 
+    /// Save `location` at the end of the list, or with `slot` at that number's place
+    /// (Ctrl+Shift+digit), moving the paths from there down by one. An already saved
+    /// location keeps its identity and moves to that place.
     pub(crate) fn add_bookmark_location(
         &mut self,
         location: Bookmark,
@@ -104,33 +101,31 @@ impl Presenter {
         if slot.is_some_and(|slot| !(1..=10).contains(&slot)) {
             return false;
         }
-        if let Some(existing) = self
-            .bookmarks()
-            .iter()
-            .find(|bookmark| bookmark.matches_location(&path, archive.as_ref(), network.as_ref()))
-        {
-            let id = existing.id;
-            let already = format!("Already in Hot Paths: {}", existing.display_text());
-            // Re-adding a freshly opened revision refreshes the locator while
-            // keeping its identity, name and existing shortcut.
-            if existing.archive != archive || existing.network != network {
-                let mut preferences = self.preferences.values.clone();
-                if let Some(saved) = preferences
-                    .bookmarks
-                    .iter_mut()
-                    .find(|saved| saved.id == id)
-                {
-                    saved.archive = archive;
-                    saved.network = network;
-                }
+        // A number's place among this system's paths, which come first.
+        let place = |count: usize| slot.map_or(count, |slot| usize::from(slot - 1).min(count));
+        if let Some(index) = self.bookmarks().iter().position(|bookmark| {
+            bookmark.matches_location(&path, archive.as_ref(), network.as_ref())
+        }) {
+            let mut preferences = self.preferences.values.clone();
+            let mut saved = preferences.bookmarks.remove(index);
+            let already = format!("Already in Hot Paths: {}", saved.display_text());
+            // Re-adding a freshly opened revision refreshes the locator while keeping its
+            // identity and name.
+            let refreshed = saved.archive != archive || saved.network != network;
+            saved.archive = archive;
+            saved.network = network;
+            let target = if slot.is_some() {
+                place(preferences.bookmarks.len())
+            } else {
+                index
+            };
+            preferences.bookmarks.insert(target, saved);
+            preferences.number_hot_paths();
+            if refreshed || target != index {
                 self.update_preferences(preferences, send);
             }
             self.desktop.confirm(already);
-            return if slot.is_some() {
-                self.set_bookmark_slot(id, slot, send)
-            } else {
-                true
-            };
+            return true;
         }
         if self.bookmarks().len() + self.foreign_hot_paths().len() >= MAX_BOOKMARKS {
             self.desktop.report(
@@ -158,32 +153,17 @@ impl Presenter {
             id,
             name,
             path,
-            slot: slot.or_else(|| (1..=10).find(|slot| !self.slot_taken(*slot))),
+            slot: None,
         };
         if let Err(error) = bookmark.validate() {
             self.desktop.report("Cannot save Hot Path", error.into());
             return false;
         }
         let mut preferences = self.preferences.values.clone();
-        if let Some(slot) = bookmark.slot {
-            let slots = preferences
-                .bookmarks
-                .iter_mut()
-                .map(|previous| &mut previous.slot)
-                .chain(
-                    preferences
-                        .foreign_hot_paths
-                        .iter_mut()
-                        .map(|path| &mut path.slot),
-                );
-            for previous in slots {
-                if *previous == Some(slot) {
-                    *previous = None;
-                }
-            }
-        }
         let label = bookmark.display_text();
-        preferences.bookmarks.push(bookmark);
+        let target = place(preferences.bookmarks.len());
+        preferences.bookmarks.insert(target, bookmark);
+        preferences.number_hot_paths();
         self.preferences.bookmark_generation = id.0;
         self.update_preferences(preferences, send);
         self.desktop.confirm(format!("Added to Hot Paths: {label}"));
@@ -234,51 +214,86 @@ impl Presenter {
         } else {
             return false;
         }
+        // The paths below it move up a place, and so a number.
+        preferences.number_hot_paths();
         self.update_preferences(preferences, send);
         true
     }
 
     /// Move a saved path one place up (`down` false) or down in its list, which is the
-    /// Hot Paths menu's order. This system's paths and another system's inactive ones are
-    /// stored apart, so each moves among its own; at either end nothing changes.
+    /// Hot Paths menu's order; the two paths exchange their numbers. At either end of its
+    /// list nothing changes.
     pub fn move_bookmark(
         &mut self,
         id: BookmarkId,
         down: bool,
         send: &dyn Fn(Command) -> bool,
     ) -> bool {
-        fn step<T>(items: &mut [T], index: usize, down: bool) -> bool {
-            let target = if down {
-                index + 1
-            } else {
-                match index.checked_sub(1) {
-                    Some(target) => target,
-                    None => return false,
-                }
-            };
-            if target >= items.len() {
+        let Some(index) = self.hot_path_place(id) else {
+            return false;
+        };
+        let target = if down {
+            index + 1
+        } else {
+            match index.checked_sub(1) {
+                Some(target) => target,
+                None => return false,
+            }
+        };
+        self.move_bookmark_to(id, target, send)
+    }
+
+    /// The place of a saved path in the list: this system's paths, then another system's.
+    fn hot_path_place(&self, id: BookmarkId) -> Option<usize> {
+        self.bookmarks()
+            .iter()
+            .map(|bookmark| bookmark.id)
+            .chain(self.foreign_hot_paths().iter().map(|path| path.id))
+            .position(|saved| saved == id)
+    }
+
+    /// Move a saved path to `place` in the list (dropped there, or one place up or down),
+    /// moving the paths between down or up by one; numbers follow the places. This
+    /// system's paths and another system's inactive ones are stored apart, so each moves
+    /// among its own: a place beyond them is their first or last. True when it moved.
+    pub fn move_bookmark_to(
+        &mut self,
+        id: BookmarkId,
+        place: usize,
+        send: &dyn Fn(Command) -> bool,
+    ) -> bool {
+        fn shift<T>(items: &mut Vec<T>, from: usize, to: usize) -> bool {
+            let to = to.min(items.len().saturating_sub(1));
+            if from == to {
                 return false;
             }
-            items.swap(index, target);
+            let item = items.remove(from);
+            items.insert(to, item);
             true
         }
         let mut preferences = self.preferences.values.clone();
+        let natives = preferences.bookmarks.len();
         let moved = if let Some(index) = preferences
             .bookmarks
             .iter()
             .position(|bookmark| bookmark.id == id)
         {
-            step(&mut preferences.bookmarks, index, down)
+            shift(&mut preferences.bookmarks, index, place)
         } else if let Some(index) = preferences
             .foreign_hot_paths
             .iter()
             .position(|path| path.id == id)
         {
-            step(&mut preferences.foreign_hot_paths, index, down)
+            shift(
+                &mut preferences.foreign_hot_paths,
+                index,
+                place.saturating_sub(natives),
+            )
         } else {
             return false;
         };
         if moved {
+            preferences.number_hot_paths();
             self.update_preferences(preferences, send);
         }
         moved
@@ -309,50 +324,8 @@ impl Presenter {
         true
     }
 
-    /// Change a saved path's slot without replacing either native location.
-    /// Two occupied slots swap; an unnumbered path displaces only the slot.
-    pub fn set_bookmark_slot(
-        &mut self,
-        id: BookmarkId,
-        slot: Option<u8>,
-        send: &dyn Fn(Command) -> bool,
-    ) -> bool {
-        if slot.is_some_and(|slot| !(1..=10).contains(&slot)) {
-            return false;
-        }
-        let mut preferences = self.preferences.values.clone();
-        // Active and inactive hot paths share the ten numbered slots.
-        let mut entries: Vec<_> = preferences
-            .bookmarks
-            .iter_mut()
-            .map(|bookmark| (bookmark.id, &mut bookmark.slot))
-            .chain(
-                preferences
-                    .foreign_hot_paths
-                    .iter_mut()
-                    .map(|path| (path.id, &mut path.slot)),
-            )
-            .collect();
-        let Some(index) = entries.iter().position(|(entry, _)| *entry == id) else {
-            return false;
-        };
-        let previous_slot = *entries[index].1;
-        if previous_slot == slot {
-            return true;
-        }
-        if let Some(slot) = slot {
-            for (_, taken) in &mut entries {
-                if **taken == Some(slot) {
-                    **taken = previous_slot;
-                }
-            }
-        }
-        *entries[index].1 = slot;
-        self.update_preferences(preferences, send);
-        true
-    }
-
-    /// Assign the current location, preserving every existing saved path.
+    /// Ctrl+Shift+digit: put the current location at that number's place, moving the
+    /// paths from there down by one; every saved path is kept.
     pub fn assign_bookmark_slot(
         &mut self,
         pane: PaneId,

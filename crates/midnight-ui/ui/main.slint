@@ -717,7 +717,6 @@ export component MainWindow inherits Window {
     callback bookmark-add(int, string, int);
     callback bookmark-open(int, string);
     callback bookmark-remove(string);
-    callback bookmark-assign(string, int);
     callback bookmark-slot(int, int);
     callback bookmark-jump(int, int);
     callback drive-info(int);
@@ -991,7 +990,6 @@ export component MainWindow inherits Window {
                 bookmark-manage => { root.open-hot-paths-window(0); }
                 bookmark-add(name, slot) => { root.bookmark-add(0, name, slot); } bookmark-open(id) => { root.bookmark-open(0, id); }
                 bookmark-remove(id) => { root.bookmark-remove(id); }
-                bookmark-assign(id, slot) => { root.bookmark-assign(id, slot); }
                 pane-id: 0;
                 active: root.active-pane == 0; rows: root.left-rows; volumes: root.volumes; volume-index: root.left-volume;
                 locations: root.left-locations;
@@ -1081,7 +1079,6 @@ export component MainWindow inherits Window {
                 bookmark-manage => { root.open-hot-paths-window(1); }
                 bookmark-add(name, slot) => { root.bookmark-add(1, name, slot); } bookmark-open(id) => { root.bookmark-open(1, id); }
                 bookmark-remove(id) => { root.bookmark-remove(id); }
-                bookmark-assign(id, slot) => { root.bookmark-assign(id, slot); }
                 pane-id: 1;
                 active: root.active-pane == 1; rows: root.right-rows; volumes: root.volumes; volume-index: root.right-volume;
                 locations: root.right-locations;

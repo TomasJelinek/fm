@@ -29,10 +29,11 @@ fn embedded_hotpaths_manager_preserves_identity_selection_and_numbered_shortcuts
             label: "other".into(),
             path: "D:\\other".into(),
             path_tail: "\\other".into(),
-            slot: 0,
+            slot: 2,
             note: Default::default(),
         },
     ])));
+    presentation.set_native_count(2);
     let events = Rc::new(RefCell::new(Vec::<String>::new()));
     let out = events.clone();
     presentation.on_add_bookmark(move |_| out.borrow_mut().push("add".into()));
@@ -42,9 +43,8 @@ fn embedded_hotpaths_manager_preserves_identity_selection_and_numbered_shortcuts
     presentation
         .on_move_bookmark(move |_, id, down| out.borrow_mut().push(format!("move:{id}:{down}")));
     let out = events.clone();
-    presentation.on_assign_bookmark(move |_, id, slot| {
-        out.borrow_mut().push(format!("assign:{id}:{slot}"))
-    });
+    presentation
+        .on_move_bookmark_to(move |_, id, place| out.borrow_mut().push(format!("to:{id}:{place}")));
     let weak = host.main.as_weak();
     presentation.on_dismiss(move |_| {
         if let Some(main) = weak.upgrade() {
@@ -58,47 +58,67 @@ fn embedded_hotpaths_manager_preserves_identity_selection_and_numbered_shortcuts
     host.click("Remove Hot Path: D:\\文档\\work\nThe folder is kept.");
     assert_eq!(events.borrow().last().unwrap(), "remove:31");
     assert!(host.is_open());
-    host.click("D:\\文档\\work\nHot Path 1");
+    // The rows carry their keys: the second row is Hot Path 2.
+    host.click("D:\\other\nHot Path 2");
     assert_eq!(
         events.borrow().len(),
         2,
         "selecting a manager row does not navigate or commit"
     );
-    let item = host.item(AccessibleRole::Combobox, "Hot Path shortcut");
-    let rect = item.geometry();
-    let origin = item.map_to_native_window(rect.origin);
-    let position =
-        slint::LogicalPosition::new(origin.x + rect.width() / 2., origin.y + rect.height() / 2.);
+    // Alt+Up moves the selected path; there is no number to choose.
     let native = &host.native;
-    native.window().dispatch_event(WindowEvent::PointerPressed {
-        position,
-        button: PointerEventButton::Left,
+    native.window().dispatch_event(WindowEvent::KeyPressed {
+        text: Key::Alt.into(),
     });
+    key(native, Key::UpArrow);
+    native.window().dispatch_event(WindowEvent::KeyReleased {
+        text: Key::Alt.into(),
+    });
+    assert_eq!(events.borrow().last().unwrap(), "move:32:false");
+    assert!(
+        host.try_item(AccessibleRole::Combobox, "Hot Path shortcut")
+            .is_none(),
+        "numbers are not assigned by hand"
+    );
+    // The handle in front of a row drags it: released one row up, it moves there.
+    let (x, y, _, height) = bounds(&host.item(AccessibleRole::Button, "D:\\other\nHot Path 2"));
+    let handle = slint::LogicalPosition::new(x + 12.0, y + height / 2.0);
+    let at = |dy: f32| slint::LogicalPosition::new(handle.x, handle.y + dy);
+    let button = PointerEventButton::Left;
+    native.window().dispatch_event(WindowEvent::PointerPressed {
+        position: handle,
+        button,
+    });
+    for step in 1..=4 {
+        native.window().dispatch_event(WindowEvent::PointerMoved {
+            position: at(-height * step as f32 / 4.0),
+        });
+    }
+    host.draw(700, 600, "embedded-hotpaths-dragging");
     native
         .window()
         .dispatch_event(WindowEvent::PointerReleased {
-            position,
-            button: PointerEventButton::Left,
+            position: at(-height),
+            button,
         });
-    key(native, Key::DownArrow);
-    key(native, Key::Return);
-    host.draw(700, 600, "embedded-hotpaths-slot");
-    assert_eq!(
-        events.borrow().len(),
-        2,
-        "browsing the numbers applies none of them"
-    );
-    host.click("Apply shortcut");
-    assert_eq!(events.borrow().last().unwrap(), "assign:31:2");
-    // The first path moves down, not up; the last moves up, not down.
-    let order = "\nThe Hot Paths menu lists the paths in this order";
-    host.click(&format!("Move up: D:\\文档\\work{order} (Alt+Up)."));
-    host.click(&format!("Move down: D:\\other{order} (Alt+Down)."));
-    assert_eq!(events.borrow().last().unwrap(), "assign:31:2");
-    host.click(&format!("Move down: D:\\文档\\work{order} (Alt+Down)."));
-    assert_eq!(events.borrow().last().unwrap(), "move:31:true");
-    host.click(&format!("Move up: D:\\other{order} (Alt+Up)."));
-    assert_eq!(events.borrow().last().unwrap(), "move:32:false");
+    assert_eq!(events.borrow().last().unwrap(), "to:32:0");
+    // Escape during a drag ends it without a move and keeps the manager open.
+    let count = events.borrow().len();
+    native.window().dispatch_event(WindowEvent::PointerPressed {
+        position: handle,
+        button,
+    });
+    native.window().dispatch_event(WindowEvent::PointerMoved {
+        position: at(-height),
+    });
+    key(native, Key::Escape);
+    native
+        .window()
+        .dispatch_event(WindowEvent::PointerReleased {
+            position: at(-height),
+            button,
+        });
+    assert_eq!(events.borrow().len(), count, "an ended drag moves nothing");
     assert!(host.is_open());
     host.click("Close");
     assert!(!host.is_open());
@@ -184,6 +204,9 @@ fn embedded_hotpaths_rows_with_a_common_parent_keep_their_last_folders_in_view()
         assert!(x < marker_x && marker_x + marker_width <= tail_x + 0.5);
         assert!(tail_x + tail_width <= x + width + 0.5);
     }
-    // The row keeps the complete path for assistive technology.
-    host.item(AccessibleRole::Button, &format!("{parent}alpha-release"));
+    // The row keeps the complete path for assistive technology, with its row's number.
+    host.item(
+        AccessibleRole::Button,
+        &format!("{parent}alpha-release\nHot Path 1"),
+    );
 }

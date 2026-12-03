@@ -85,15 +85,14 @@ fn archive_hot_path_add_uses_the_typed_member_location() {
 
 #[test]
 fn hot_path_menu_labels_include_slots_one_through_zero_and_actual_keys() {
-    let left = test_root().join("Projects 文档");
-    let right = test_root().join("Archive");
-    let mut p = ready(left, right);
-    assert!(p.assign_bookmark_slot(PaneId::Left, 1, &|_| true));
-    assert!(p.assign_bookmark_slot(PaneId::Right, 10, &|_| true));
+    let mut p = ready(test_root(), test_root().join("Archive"));
+    for index in 1..=10 {
+        p.panes[0].path = test_root().join(format!("Projects 文档 {index}"));
+        assert!(p.add_bookmark(PaneId::Left, format!("P{index}"), None, &|_| true));
+    }
     let rows = crate::panel_models::bookmark_choices(&p);
-    assert!(rows[0].label.starts_with("1  "));
-    assert!(rows[1].label.starts_with("0  "));
-    assert!(rows[0].label.contains("Projects 文档"));
+    assert!(rows[0].label.starts_with("1  ") && rows[0].label.contains("Projects 文档 1"));
+    assert!(rows[9].label.starts_with("0  ") && rows[9].label.contains("Projects 文档 10"));
     assert!(rows.iter().all(|row| row.tooltip.contains("Hot Path")));
 }
 
@@ -113,6 +112,8 @@ fn hot_paths_use_the_origin_pane_and_latest_options_save_keeps_bookmarks() {
         saved.borrow_mut().push(command);
         true
     };
+    // Ctrl+Shift+0 with one path saves it at the end (number 1); Ctrl+Shift+1 puts the
+    // other folder first, so the first one moves down to number 2.
     assert!(p.assign_bookmark_slot(PaneId::Left, 10, &send));
     assert!(p.assign_bookmark_slot(PaneId::Right, 1, &send));
     p.change_preferences(2, 1, -1, &send);
@@ -127,10 +128,10 @@ fn hot_paths_use_the_origin_pane_and_latest_options_save_keeps_bookmarks() {
     assert_eq!(*revision, PreferencesRevision(3));
     assert_eq!(preferences.light_theme, PreferenceTheme::Light);
     assert_eq!(preferences.bookmarks.len(), 2);
-    assert_eq!(preferences.bookmarks[0].path, left);
-    assert_eq!(preferences.bookmarks[1].path, right);
+    assert_eq!(preferences.bookmarks[0].path, right);
+    assert_eq!(preferences.bookmarks[1].path, left);
     drop(sent);
-    assert!(p.jump_bookmark(PaneId::Right, 10, &|command| {
+    assert!(p.jump_bookmark(PaneId::Right, 2, &|command| {
         match command {
             Command::Navigate { pane, path, .. } => {
                 assert_eq!(pane, PaneId::Right);
@@ -157,13 +158,14 @@ fn reassignment_preserves_both_paths_and_removal_never_reuses_callback_id() {
     let mut p = ready(base.clone(), base.join("other"));
     assert!(p.assign_bookmark_slot(PaneId::Left, 1, &|_| true));
     let id = p.bookmarks()[0].id;
+    // The other folder takes place 1; the first moves down to number 2.
     assert!(p.assign_bookmark_slot(PaneId::Right, 1, &|_| true));
     assert_eq!(p.bookmarks().len(), 2);
-    assert_eq!(p.bookmarks()[0].id, id);
-    assert_eq!(p.bookmarks()[0].path, base);
-    assert_eq!(p.bookmarks()[0].slot, None);
-    assert_eq!(p.bookmarks()[1].path, base.join("other"));
-    assert_eq!(p.bookmarks()[1].slot, Some(1));
+    assert_eq!(p.bookmarks()[0].path, base.join("other"));
+    assert_eq!(p.bookmarks()[0].slot, Some(1));
+    assert_eq!(p.bookmarks()[1].id, id);
+    assert_eq!(p.bookmarks()[1].path, base);
+    assert_eq!(p.bookmarks()[1].slot, Some(2));
     assert!(p.remove_bookmark(id, &|_| true));
     assert!(p.add_bookmark(PaneId::Left, "new".into(), None, &|_| true));
     assert_ne!(p.bookmarks()[0].id, id);
@@ -193,18 +195,19 @@ fn moving_an_existing_hot_path_to_an_occupied_slot_keeps_both_paths() {
     assert!(p.assign_bookmark_slot(PaneId::Right, 2, &|_| true));
     let first = p.bookmarks()[0].clone();
     let second = p.bookmarks()[1].clone();
+    // Ctrl+Shift+2 on a saved path moves it to place 2; the other moves up to 1.
     assert!(p.assign_bookmark_slot(PaneId::Left, 2, &|_| true));
     assert_eq!(p.bookmarks().len(), 2);
-    assert_eq!(p.bookmarks()[0].id, first.id);
-    assert_eq!(p.bookmarks()[0].path, first.path);
-    assert_eq!(p.bookmarks()[0].slot, Some(2));
-    assert_eq!(p.bookmarks()[1].id, second.id);
-    assert_eq!(p.bookmarks()[1].path, second.path);
-    assert_eq!(p.bookmarks()[1].slot, Some(1));
+    assert_eq!(p.bookmarks()[0].id, second.id);
+    assert_eq!(p.bookmarks()[0].path, second.path);
+    assert_eq!(p.bookmarks()[0].slot, Some(1));
+    assert_eq!(p.bookmarks()[1].id, first.id);
+    assert_eq!(p.bookmarks()[1].path, first.path);
+    assert_eq!(p.bookmarks()[1].slot, Some(2));
 }
 
 #[test]
-fn new_hot_paths_fill_free_slots_and_keep_overflow_accessible() {
+fn new_hot_paths_go_last_and_numbers_close_up_after_a_removal() {
     let mut p = ready(test_root(), test_root());
     for index in 1..=11 {
         p.panes[0].path = test_root().join(format!("folder-{index}"));
@@ -213,10 +216,14 @@ fn new_hot_paths_fill_free_slots_and_keep_overflow_accessible() {
     assert_eq!(p.bookmarks().len(), 11);
     assert_eq!(p.bookmarks()[9].slot, Some(10));
     assert_eq!(p.bookmarks()[10].slot, None);
+    // Removing number 4 moves the paths below it up a number: the eleventh is now 0.
     assert!(p.remove_bookmark(p.bookmarks()[3].id, &|_| true));
+    assert_eq!(p.bookmarks()[9].name, "Folder 11");
+    assert_eq!(p.bookmarks()[9].slot, Some(10));
     p.panes[0].path = test_root().join("replacement");
     assert!(p.add_bookmark(PaneId::Left, "Replacement".into(), None, &|_| true));
-    assert_eq!(p.bookmarks().last().unwrap().slot, Some(4));
+    assert_eq!(p.bookmarks().last().unwrap().name, "Replacement");
+    assert_eq!(p.bookmarks().last().unwrap().slot, None);
 }
 
 #[test]
@@ -250,28 +257,31 @@ fn component_equivalent_hot_paths_keep_the_first_raw_spelling() {
 }
 
 #[test]
-fn manager_slot_assignment_uses_selected_identity_and_rejects_stale_ids() {
+fn manager_moves_renumber_by_place_and_reject_stale_ids() {
     let left = test_root().join("left");
     let right = test_root().join("right");
     let mut p = ready(left.clone(), right.clone());
     assert!(p.add_bookmark(PaneId::Left, "Left".into(), None, &|_| true));
     assert!(p.add_bookmark(PaneId::Right, "Right".into(), None, &|_| true));
-    let selected = p.bookmarks()[1].id;
+    let moved = p.bookmarks()[1].id;
     p.active = PaneId::Left;
-    assert!(p.set_bookmark_slot(selected, Some(10), &|command| {
+    // Dropped on the first row, the path takes number 1 and the other moves down to 2.
+    assert!(p.move_bookmark_to(moved, 0, &|command| {
         let Command::SavePreferences { preferences, .. } = command else {
             panic!("no navigation")
         };
-        assert_eq!(preferences.bookmarks[0].path, left);
+        assert_eq!(preferences.bookmarks[0].path, right);
         assert_eq!(preferences.bookmarks[0].slot, Some(1));
-        assert_eq!(preferences.bookmarks[1].path, right);
-        assert_eq!(preferences.bookmarks[1].slot, Some(10));
+        assert_eq!(preferences.bookmarks[1].path, left);
+        assert_eq!(preferences.bookmarks[1].slot, Some(2));
         true
     }));
-    assert!(p.set_bookmark_slot(selected, None, &|_| true));
-    assert_eq!(p.bookmarks()[1].slot, None);
-    assert!(p.remove_bookmark(selected, &|_| true));
-    assert!(!p.set_bookmark_slot(selected, Some(3), &|_| panic!("stale identity")));
+    assert!(!p.move_bookmark_to(moved, 0, &|_| panic!("already there")));
+    // Removing it moves the other up to number 1.
+    assert!(p.remove_bookmark(moved, &|_| true));
+    assert_eq!(p.bookmarks()[0].slot, Some(1));
+    assert!(!p.move_bookmark_to(moved, 1, &|_| panic!("stale identity")));
+    assert!(!p.move_bookmark(moved, true, &|_| panic!("stale identity")));
 }
 
 #[test]
@@ -402,7 +412,8 @@ fn an_assigned_hot_path_inside_an_archive_is_named_after_the_archive_folder() {
     ));
     assert!(presenter.assign_bookmark_slot(PaneId::Left, 3, &|_| true));
     assert_eq!(presenter.bookmarks()[0].name, "src");
-    assert_eq!(presenter.bookmarks()[0].slot, Some(3));
+    // The only path: it takes the first place, number 1.
+    assert_eq!(presenter.bookmarks()[0].slot, Some(1));
 }
 
 /// Adding a Hot Path changes nothing visible, so a short message confirms it: the folder

@@ -1,11 +1,11 @@
-//! Numbered Hot Paths with the physical number keys the native key hook delivers:
-//! a plain digit, Shift+digit and Ctrl+digit open Hot Path N in the focused panel, 0 is
-//! number 10, Ctrl+Alt+digit and Alt+Shift+digit open it in the other panel, an
-//! unassigned number is swallowed (no navigation, no search) and a digit typed during a
-//! filename search stays text; Ctrl+Shift+0 makes the current folder number 10. The
-//! toolbar's star adds the current folder under the first free number, the Hot Paths
-//! menu's Add path adds one beyond ten, and the Hot Paths menu and the drive menu open
-//! saved folders.
+//! Numbered Hot Paths with the physical number keys the native key hook delivers. A Hot
+//! Path's number is its place: nine saved paths are numbers 1 to 9. A plain digit,
+//! Shift+digit and Ctrl+digit open Hot Path N in the focused panel, Ctrl+Alt+digit and
+//! Alt+Shift+digit open it in the other panel, a number no row has (0, the tenth) is
+//! swallowed (no navigation, no search) and a digit typed during a filename search stays
+//! text; Ctrl+Shift+0 saves the current folder on the tenth row, so 0 opens it. The
+//! toolbar's star and the Hot Paths menu's Add path add a folder last, beyond ten without
+//! a number, and the Hot Paths menu and the drive menu open saved folders.
 use crate::{
     Context,
     app::{App, Config},
@@ -23,7 +23,7 @@ use std::{
     time::Duration,
 };
 
-const SLOTS: [u8; 9] = [1, 2, 3, 4, 5, 7, 8, 9, 10];
+const SLOTS: [u8; 9] = [1, 2, 3, 4, 5, 6, 7, 8, 9];
 
 fn hot(base: &Path, slot: u8) -> PathBuf {
     base.join(format!("hp-{slot}"))
@@ -83,7 +83,6 @@ pub fn hot_digits(context: &mut Context) -> Result<(), String> {
     // Plain digits, Shift+digit and Ctrl+digit in the focused (left) panel.
     for (key, control, shift, slot) in [
         ("Digit1", false, false, 1),
-        ("Digit0", false, false, 10),
         ("Digit2", false, true, 2),
         ("Digit3", true, false, 3),
     ] {
@@ -120,12 +119,12 @@ pub fn hot_digits(context: &mut Context) -> Result<(), String> {
             ));
         }
     }
-    // An unassigned number is swallowed: no navigation, no search.
+    // A number no row has (0: the tenth) is swallowed: no navigation, no search.
     panel::focus_list(&mut app, LEFT)?;
-    let taken = ps::physical(&mut app, "Digit6", false, false, false);
+    let taken = ps::physical(&mut app, "Digit0", false, false, false);
     if !taken {
         // The native hook would then deliver the character.
-        input::key(app.slint(), "6");
+        input::key(app.slint(), "0");
         app.settle();
     }
     if !taken
@@ -133,7 +132,7 @@ pub fn hot_digits(context: &mut Context) -> Result<(), String> {
         || app.window.get_left_search_active()
     {
         failures.push(format!(
-            "the unassigned 6: taken {taken}, left panel at {:?}, search {:?}",
+            "the number 0 without a row: taken {taken}, left panel at {:?}, search {:?}",
             app.location(LEFT),
             app.window.get_left_search_query()
         ));
@@ -158,7 +157,7 @@ pub fn hot_digits(context: &mut Context) -> Result<(), String> {
     }
     input::key(app.slint(), Key::Escape);
     app.settle();
-    // Ctrl+Shift+0 makes the current folder number 10.
+    // Ctrl+Shift+0 saves the current folder on the tenth row: number 10, the 0 key.
     let extra = base.join("extra");
     go(&mut app, &extra)?;
     ps::physical(&mut app, "Digit0", true, false, true);
@@ -178,28 +177,23 @@ pub fn hot_digits(context: &mut Context) -> Result<(), String> {
             app.location(LEFT)
         ));
     }
-    // The star adds the current folder under the first free number (6).
+    // The star adds the current folder last: after ten numbered paths it has no number.
     let star = base.join("star-folder");
     go(&mut app, &star)?;
     match ps::click_starting(&mut app, "Add current path to Hot Paths") {
         Err(error) => failures.push(format!("the Hot Paths star: {error}")),
         Ok(_) => {
             if !ps::wait(&mut app, Duration::from_secs(5), |app| {
-                slot_of(app, &star) == Some(6)
+                slot_of(app, &star).is_some_and(|slot| slot <= 0)
             }) {
                 failures.push(format!(
-                    "the star saved star-folder/ as number {:?}, expected the first free number 6",
+                    "the star saved star-folder/ as {:?}, expected the eleventh row without a number",
                     slot_of(&app, &star)
                 ));
             }
         }
     }
-    go(&mut app, &base)?;
-    ps::physical(&mut app, "Digit6", false, false, false);
-    if !reached(&mut app, LEFT, &star) {
-        failures.push(format!("6 after the star went to {:?}", app.location(LEFT)));
-    }
-    // The menu's Add path: no number is free, it is saved without one.
+    // The menu's Add path: also last, beyond ten, without a number.
     let menu = base.join("menu-folder");
     go(&mut app, &menu)?;
     let added = (|| -> Result<(), String> {
@@ -216,7 +210,7 @@ pub fn hot_digits(context: &mut Context) -> Result<(), String> {
         slot_of(app, &menu).is_some_and(|slot| slot <= 0)
     }) {
         failures.push(format!(
-            "Add path with every number taken saved menu-folder/ as {:?}, expected no number",
+            "Add path after ten numbered paths saved menu-folder/ as {:?}, expected no number",
             slot_of(&app, &menu)
         ));
     }

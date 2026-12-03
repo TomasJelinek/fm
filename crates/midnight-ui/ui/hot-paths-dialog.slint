@@ -1,6 +1,6 @@
 import { NavigationButton } from "navigation-controls.slint";
 import { DialogHeader } from "dialog-frame.slint";
-import { HintedActionButton, HintedComboBox } from "hinted-inputs.slint";
+import { HintedActionButton } from "hinted-inputs.slint";
 import { VScrollView } from "scroll-view.slint";
 import { ListView } from "vlist-view.slint";
 import { Theme } from "theme.slint";
@@ -9,16 +9,31 @@ import { Tip, TipBody } from "controls.slint";
 import { BookmarkRow } from "navigation-models.slint";
 import { ActionIcons, FallbackIcons } from "action-icons.slint";
 import { ShortcutHints } from "shortcut-hints.slint";
+
+// Six dots: a row that can be dragged. Drawn, so no font misses them.
+component Grip inherits Rectangle {
+    in property <brush> dots: Theme.secondary-text;
+    width: 10px; height: 16px;
+    accessible-role: none;
+    for spot in [0, 1, 2, 3, 4, 5] : Rectangle {
+        x: mod(spot, 2) * 6px; y: floor(spot / 2) * 6px;
+        width: 3px; height: 3px; border-radius: 1.5px;
+        background: root.dots;
+    }
+}
+
+// A Hot Path's number is its place: the first ten rows have Hot Path 1 to 9 and 0, and
+// those keys stay on their rows in the right column. A path takes another number by
+// moving to another row: drag it by the handle in front of it, or press Alt+Up or
+// Alt+Down with it selected. This system's paths come first; another system's inactive
+// ones follow and move only among themselves.
 export component HotPathsDialog inherits Rectangle {
     in property <[BookmarkRow]> model;
     in property <ActionIcons> action-icons;
     in property <string> path;
     in property <string> path-tail;
-    // Per numbered slot 1 to 10 (index 0 to 9): the identity and the shortened path of
-    // the Hot Path that holds it, empty when it is free.
-    in property <[string]> slot-owners;
-    in property <[string]> slot-holders;
-    private property <int> draft-slot;
+    // This system's paths: the first rows. The rest are another system's.
+    in property <int> native-count;
     private property <string> selected-identity;
     private property <int> revision;
     // A row's button that moves or removes a path rebuilds the rows, and Slint keeps the
@@ -26,85 +41,69 @@ export component HotPathsDialog inherits Rectangle {
     // takes the keyboard when it is built again (the moved path, or the one that takes
     // a removed path's place).
     private property <string> focus-identity;
-    callback assign-bookmark(string, int);
+    // A drag in progress: the dragged row and the row it would land on (-1: none).
+    private property <int> drag-index: -1;
+    private property <int> drop-index: -1;
     callback remove-bookmark(string);
     // The identity and true to move it down, false up.
     callback move-bookmark(string, bool);
+    // The identity and the row it moves to.
+    callback move-bookmark-to(string, int);
     callback add-bookmark();
     callback dismiss();
     callback move-dialog(length, length);
     changed model => {
         root.revision += 1;
-        root.draft-slot = root.selected-slot();
+        root.drag-index = -1;
+        root.drop-index = -1;
     }
-    changed slot-owners => { root.draft-slot = root.selected-slot(); }
     // The height that shows the whole manager without scrolling, with the regular
     // padding and spacing. It depends only on the width, so EmbeddedHotPaths sizes
     // its dialog from it. (The content's own preferred height would not do: its
     // width follows the padding, and the padding follows the dialog's height.)
     out property <length> natural-height: 32px + header.regular-height + 10px
         + root.list-height + 8px + hint-measure.preferred-height
-        + 8px + (root.stacked
-            ? max(Theme.control-height, slot-picker.preferred-height) + 8px
-                + max(Theme.control-height, apply-button.preferred-height)
-            : max(Theme.control-height, slot-picker.preferred-height, apply-button.preferred-height))
         + 8px + current-path.preferred-height
         + 8px + max(Theme.control-height, add-current.preferred-height)
         + 10px + max(Theme.control-height, bookmark-close.preferred-height);
-    // Two text lines, or the row's buttons with room around them.
-    private property <length> row-height: max(44px, Theme.font-size + Theme.small-font + 14px,
+    // A path line and a note line, or the row's buttons with room around them.
+    private property <length> row-height: max(40px, Theme.font-size + Theme.small-font + 14px,
         Theme.control-height + 8px);
-    // No saved path: the hint below is the empty state, not a blank row.
-    private property <length> list-height: root.row-height * clamp(root.model.length, 0, 5);
-    // Narrow managers put Apply shortcut below the shortcut picker.
-    private property <bool> stacked: root.width < max(440px, Theme.font-size * 25);
-    // The number badge: as wide as two digits of the regular font.
-    private property <length> badge-size: max(22px, Theme.font-size * 1.6);
+    // Every numbered row shows without scrolling. No saved path: the hint below is the
+    // empty state, not a blank row.
+    private property <length> list-height: root.row-height * clamp(root.model.length, 0, 10);
+    // The keys column: as wide as its widest entry needs, at most a third of the row.
+    private property <length> keys-width: min(max(150px, Theme.small-font * 13), root.width / 3);
     private property <string> hint: root.model.length == 0
         ? "Add the current folder to create your first Hot Path."
-        : "Select a path to give it a number; a number another path has is exchanged. Alt+Up and Alt+Down move the selected path.";
+        : "A path's number is its row. Drag a path by its handle, or select it and press Alt+Up or Alt+Down, to give it another number.";
     // Entering the compact layout can clip the focused control; move focus once
     // when the layout changes, never on every resize step inside it.
     private property <bool> compact: root.width < 400px || root.height < 350px;
     changed compact => { if root.compact { bookmark-close.focus(); } }
     public function begin() {
         if root.compact { bookmark-close.focus(); }
-        else { slot-picker.focus(); }
+        else { add-current.focus(); }
     }
+    // The keys of the number on row `index`: 1–9 and 0 for the first ten rows.
     pure function slot-label(slot: int) -> string {
         return ShortcutHints.hint("Hot Path " + (slot == 10 ? 0 : slot), "bookmark.open." + slot);
     }
-    // A number in the picker, with the path that has it now: choosing it exchanges.
-    pure function slot-choice(slot: int) -> string {
-        return root.slot-label(slot)
-            + (root.slot-holders[slot - 1] == "" ? ""
-                : root.slot-owners[slot - 1] == root.selected-identity ? " · this path"
-                : " · now " + root.slot-holders[slot - 1]);
+    pure function row-keys(index: int) -> string {
+        return index >= 10 ? "No number" : ShortcutHints.keys("bookmark.open." + (index + 1));
     }
-    // The selected path's slot in the current model (0 without one).
-    pure function selected-slot() -> int {
-        return root.selected-identity == "" ? 0
-            : root.slot-owners[0] == root.selected-identity ? 1
-            : root.slot-owners[1] == root.selected-identity ? 2
-            : root.slot-owners[2] == root.selected-identity ? 3
-            : root.slot-owners[3] == root.selected-identity ? 4
-            : root.slot-owners[4] == root.selected-identity ? 5
-            : root.slot-owners[5] == root.selected-identity ? 6
-            : root.slot-owners[6] == root.selected-identity ? 7
-            : root.slot-owners[7] == root.selected-identity ? 8
-            : root.slot-owners[8] == root.selected-identity ? 9
-            : root.slot-owners[9] == root.selected-identity ? 10 : 0;
+    pure function row-number(index: int) -> string {
+        return index >= 10 ? "" : index == 9 ? "0" : "\{index + 1}";
     }
-    // Paths of this system and inactive ones of another are separate lists: a row moves
-    // only among its own kind.
-    pure function can-move(index: int, down: bool) -> bool {
-        return down
-            ? index + 1 < root.model.length && (root.model[index + 1].note == "") == (root.model[index].note == "")
-            : index > 0 && (root.model[index - 1].note == "") == (root.model[index].note == "");
+    // The rows a path can move among: its own system's.
+    pure function first-place(note: string) -> int {
+        return note == "" ? 0 : root.native-count;
     }
-    function select-bookmark(identity: string, slot: int) {
+    pure function last-place(note: string) -> int {
+        return note == "" ? root.native-count - 1 : root.model.length - 1;
+    }
+    function select-bookmark(identity: string) {
         root.selected-identity = identity;
-        root.draft-slot = slot;
     }
     // At either end of its list the presenter leaves the path where it is.
     function move-selected(down: bool) {
@@ -126,7 +125,12 @@ export component HotPathsDialog inherits Rectangle {
         // A key router, not a Tab stop.
         focus-on-tab-navigation: false;
         capture-key-pressed(event) => {
-            if event.text == Key.Escape { root.dismiss(); return accept; }
+            if event.text == Key.Escape {
+                // Escape ends a drag without moving anything, else closes the manager.
+                if root.drag-index >= 0 { root.drag-index = -1; root.drop-index = -1; }
+                else { root.dismiss(); }
+                return accept;
+            }
             if event.modifiers.alt && !event.modifiers.control && !event.modifiers.shift && !event.modifiers.meta
                 && (event.text == Key.UpArrow || event.text == Key.DownArrow) && root.selected-identity != "" {
                 root.move-selected(event.text == Key.DownArrow);
@@ -152,14 +156,16 @@ export component HotPathsDialog inherits Rectangle {
                         for bookmark[index] in root.model : Rectangle {
                             height: root.row-height;
                             border-radius: 4px;
-                            background: bookmark.identity == root.selected-identity ? Theme.selected-background : row-area.has-hover ? Theme.hover : transparent;
+                            background: bookmark.identity == root.selected-identity ? Theme.selected-background
+                                : row-area.has-hover && root.drag-index < 0 ? Theme.hover : transparent;
                             border-width: 1px; border-color: bookmark-focus.has-focus ? Theme.active-frame : transparent;
+                            opacity: index == root.drag-index ? 0.55 : 1;
                             accessible-role: button;
-                            accessible-label: bookmark.path + (bookmark.slot > 0 ? "\n" + root.slot-label(bookmark.slot) : "")
+                            accessible-label: bookmark.path + (index < 10 ? "\n" + root.slot-label(index + 1) : "")
                                 + (bookmark.note != "" ? "\n" + bookmark.note : "");
                             accessible-checkable: true;
                             accessible-checked: bookmark.identity == root.selected-identity;
-                            accessible-action-default => { root.select-bookmark(bookmark.identity, bookmark.slot); }
+                            accessible-action-default => { root.select-bookmark(bookmark.identity); }
                             forward-focus: bookmark-focus;
                             init => {
                                 if bookmark.identity != "" && bookmark.identity == root.focus-identity {
@@ -174,10 +180,11 @@ export component HotPathsDialog inherits Rectangle {
                                 key-pressed(event) => {
                                     if !event.modifiers.control && !event.modifiers.alt && !event.modifiers.shift && !event.modifiers.meta
                                     && (event.text == Key.Return || event.text == Key.Space) {
-                                        root.select-bookmark(bookmark.identity, bookmark.slot); return accept;
+                                        root.select-bookmark(bookmark.identity); return accept;
                                     }
                                     reject
                                 }
+                                // A click selects the row; its handle drags it.
                                 row-area := TouchArea {
                                     Tip { text: bookmark.path; }
                                     width: parent.width; height: parent.height;
@@ -187,29 +194,66 @@ export component HotPathsDialog inherits Rectangle {
                                         if event.kind == PointerEventKind.down { self.pressed-id = bookmark.identity; self.pressed-revision = root.revision; }
                                     }
                                     clicked => {
-                                        if self.pressed-id == bookmark.identity && self.pressed-revision == root.revision
+                                        if root.drag-index < 0 && self.pressed-id == bookmark.identity
+                                        && self.pressed-revision == root.revision
                                         && root.model[index].identity == self.pressed-id {
                                             bookmark-focus.focus();
-                                            root.select-bookmark(self.pressed-id, bookmark.slot);
+                                            root.select-bookmark(self.pressed-id);
                                         }
                                     }
                                 }
                             }
-                            // Badge, texts and buttons share one row: the buttons have a
-                            // column of their own and never cover the path.
+                            // Handle, path, Remove and the row's keys side by side: Remove and
+                            // the keys have columns of their own and never cover the path.
                             HorizontalLayout {
-                                padding-left: 6px; padding-right: 4px; spacing: 8px;
-                                VerticalLayout { alignment: center;
-                                    Rectangle {
-                                        width: root.badge-size; height: root.badge-size;
-                                        border-radius: 4px; border-width: 1px;
-                                        border-color: bookmark.slot > 0 ? Theme.accent : Theme.secondary-text;
-                                        accessible-role: none;
-                                        Text {
-                                            text: bookmark.slot <= 0 ? "–" : bookmark.slot == 10 ? "0" : "\{bookmark.slot}";
-                                            color: bookmark.slot > 0 ? Theme.text : Theme.secondary-text;
-                                            font-size: Theme.font-size; font-weight: 600;
-                                            horizontal-alignment: center; vertical-alignment: center;
+                                padding-left: 2px; padding-right: 8px; spacing: 6px;
+                                // The handle: a press that moves more than a few pixels drags
+                                // the path, and its release drops it on the row under the
+                                // pointer, among its own system's rows. A click selects.
+                                handle := TouchArea {
+                                    width: 24px;
+                                    mouse-cursor: root.drag-index == index ? MouseCursor.grabbing : MouseCursor.grab;
+                                    private property <string> pressed-id;
+                                    private property <int> pressed-revision;
+                                    Grip {
+                                        x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+                                        dots: handle.has-hover || root.drag-index == index ? Theme.text : Theme.secondary-text;
+                                    }
+                                    Tip { text: "Drag to give " + bookmark.path + " another number (Alt+Up, Alt+Down)."; }
+                                    pointer-event(event) => {
+                                        if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                                            self.pressed-id = bookmark.identity; self.pressed-revision = root.revision;
+                                        }
+                                        if event.kind == PointerEventKind.up && event.button == PointerEventButton.left
+                                            && root.drag-index == index {
+                                            let place = root.drop-index;
+                                            root.drag-index = -1;
+                                            root.drop-index = -1;
+                                            // The release ends a drag, not a click: the row the
+                                            // click would focus is about to be rebuilt.
+                                            self.pressed-id = "";
+                                            if place >= 0 && place != index && self.pressed-revision == root.revision {
+                                                root.select-bookmark(bookmark.identity);
+                                                root.focus-identity = bookmark.identity;
+                                                root.move-bookmark-to(bookmark.identity, place);
+                                            }
+                                        }
+                                        if event.kind == PointerEventKind.cancel { root.drag-index = -1; root.drop-index = -1; }
+                                    }
+                                    moved => {
+                                        if self.pressed && self.pressed-id == bookmark.identity
+                                            && self.pressed-revision == root.revision
+                                            && (root.drag-index == index || abs(self.mouse-y - self.pressed-y) > 4px) {
+                                            root.drag-index = index;
+                                            root.drop-index = clamp(index + floor(self.mouse-y / root.row-height),
+                                                root.first-place(bookmark.note), root.last-place(bookmark.note));
+                                        }
+                                    }
+                                    clicked => {
+                                        if root.drag-index < 0 && self.pressed-id == bookmark.identity
+                                            && self.pressed-revision == root.revision {
+                                            bookmark-focus.focus();
+                                            root.select-bookmark(bookmark.identity);
                                         }
                                     }
                                 }
@@ -217,43 +261,20 @@ export component HotPathsDialog inherits Rectangle {
                                     alignment: center; horizontal-stretch: 1; min-width: 0px;
                                     // Long paths omit their middle: saved folders often share a parent.
                                     PathText { text: bookmark.path; tail: bookmark.path-tail; foreground: Theme.text; font-size: Theme.font-size; }
-                                    Text {
-                                        text: (bookmark.slot > 0 ? root.slot-label(bookmark.slot) : "No numbered shortcut")
-                                            + (bookmark.note != "" ? " · " + bookmark.note : "");
+                                    if bookmark.note != "": Text {
+                                        text: bookmark.note;
                                         color: Theme.secondary-text; font-size: Theme.small-font; vertical-alignment: center; overflow: elide;
                                     }
                                 }
                                 VerticalLayout { alignment: center;
-                                    HorizontalLayout { spacing: 2px;
-                                        NavigationButton {
-                                            identity: bookmark.identity; model-revision: root.revision;
-                                            icon: FallbackIcons.chevron-up;
-                                            enabled: root.can-move(index, false);
-                                            hint: "Move up: " + bookmark.path + "\nThe Hot Paths menu lists the paths in this order (Alt+Up).";
-                                            clicked => {
-                                                root.select-bookmark(bookmark.identity, bookmark.slot);
-                                                root.focus-identity = bookmark.identity;
-                                                root.move-bookmark(bookmark.identity, false);
-                                            }
-                                        }
-                                        NavigationButton {
-                                            identity: bookmark.identity; model-revision: root.revision;
-                                            icon: FallbackIcons.chevron-down;
-                                            enabled: root.can-move(index, true);
-                                            hint: "Move down: " + bookmark.path + "\nThe Hot Paths menu lists the paths in this order (Alt+Down).";
-                                            clicked => {
-                                                root.select-bookmark(bookmark.identity, bookmark.slot);
-                                                root.focus-identity = bookmark.identity;
-                                                root.move-bookmark(bookmark.identity, true);
-                                            }
-                                        }
+                                    HorizontalLayout {
                                         NavigationButton {
                                             identity: bookmark.identity; model-revision: root.revision;
                                             icon: FallbackIcons.remove-bookmark;
                                             native-icon: root.action-icons.remove-bookmark;
                                             hint: "Remove Hot Path: " + bookmark.path + "\nThe folder is kept.";
                                             clicked => {
-                                                if root.selected-identity == bookmark.identity { root.selected-identity = ""; root.draft-slot = 0; }
+                                                if root.selected-identity == bookmark.identity { root.selected-identity = ""; }
                                                 // The keyboard goes to the path that takes this one's
                                                 // place, else to Add current.
                                                 root.focus-identity = index + 1 < root.model.length ? root.model[index + 1].identity
@@ -264,35 +285,41 @@ export component HotPathsDialog inherits Rectangle {
                                         }
                                     }
                                 }
+                                // The row's number and keys: they belong to the row, not to
+                                // the path on it.
+                                HorizontalLayout {
+                                    width: root.keys-width; spacing: 8px;
+                                    VerticalLayout { alignment: center;
+                                        Rectangle {
+                                            width: max(22px, Theme.font-size * 1.6); height: self.width;
+                                            border-radius: 4px; border-width: 1px;
+                                            border-color: index < 10 ? Theme.accent : Theme.secondary-text;
+                                            accessible-role: none;
+                                            Text {
+                                                text: index < 10 ? root.row-number(index) : "–";
+                                                color: index < 10 ? Theme.text : Theme.secondary-text;
+                                                font-size: Theme.font-size; font-weight: 600;
+                                                horizontal-alignment: center; vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+                                    Text {
+                                        text: root.row-keys(index);
+                                        color: Theme.secondary-text; font-size: Theme.small-font;
+                                        vertical-alignment: center; overflow: elide; min-width: 0px;
+                                        horizontal-stretch: 1;
+                                    }
+                                }
+                            }
+                            // Where a dragged path lands: a line above or below this row.
+                            if root.drop-index == index && root.drag-index >= 0 && root.drag-index != index: Rectangle {
+                                x: 4px; width: parent.width - 8px; height: 2px;
+                                y: root.drop-index < root.drag-index ? 0px : parent.height - 2px;
+                                background: Theme.accent;
                             }
                         }
                     }
                     Text { text: root.hint; color: Theme.secondary-text; font-size: Theme.small-font; wrap: word-wrap; }
-                    GridLayout {
-                        spacing: 8px;
-                        slot-picker := HintedComboBox {
-                            row: 0; col: 0; min-width: 0px; horizontal-stretch: 1;
-                            accessible-label: "Hot Path shortcut";
-                            min-height: Theme.control-height;
-                            enabled: root.selected-identity != "";
-                            // Each number names the path that has it now: applying it
-                            // exchanges the two. (Arrow keys select while browsing, so the
-                            // choice applies only with Apply shortcut.)
-                            model: ["No numbered shortcut", root.slot-choice(1), root.slot-choice(2), root.slot-choice(3), root.slot-choice(4), root.slot-choice(5), root.slot-choice(6), root.slot-choice(7), root.slot-choice(8), root.slot-choice(9), root.slot-choice(10)];
-                            // Selecting a path changes the draft from outside; native
-                            // selection would detach a one-way binding.
-                            current-index <=> root.draft-slot;
-                            hint: "Number for the selected path. Occupied numbers are exchanged; every saved folder is kept. Configure keys in Options → Keyboard.";
-                        }
-                        apply-button := HintedActionButton {
-                            row: root.stacked ? 1 : 0;
-                            col: root.stacked ? 0 : 1;
-                            horizontal-stretch: 0;
-                            text: "Apply shortcut"; enabled: root.selected-identity != ""; min-height: Theme.control-height;
-                            hint: "Apply the numbered shortcut to the selected saved path.";
-                            clicked => { root.assign-bookmark(root.selected-identity, root.draft-slot); }
-                        }
-                    }
                     current-path := PathText {
                         text: "Current folder: " + root.path; tail: root.path-tail;
                         foreground: Theme.secondary-text; font-size: Theme.small-font;
@@ -304,7 +331,7 @@ export component HotPathsDialog inherits Rectangle {
                     add-current := HintedActionButton {
                         native-icon: root.action-icons.add-bookmark; fallback-icon: FallbackIcons.add-bookmark;
                         text: "Add current"; min-height: Theme.control-height;
-                        hint: "Save the current folder once, using the first free numbered shortcut.";
+                        hint: "Save the current folder once, at the end of the list: it takes the next free number.";
                         clicked => { root.add-bookmark(); }
                     }
                 }

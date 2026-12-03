@@ -465,14 +465,14 @@ fn overlap(a: Rect, b: Rect) -> f32 {
     shared.2.min(shared.3)
 }
 
-/// A row of Manage Hot Paths shows its number badge, its path and keys, and Move up,
-/// Move down and Remove, side by side: the buttons stay inside the row and cover none
-/// of its texts, and nothing in the dialog is cut off (U-K03, U-K04, U-K18, U-K20), at
-/// the regular, a narrow and the minimum width, in both densities and at 32 px.
+/// A row of Manage Hot Paths shows its drag handle, its path, Remove and its row's
+/// number and keys side by side: Remove stays inside the row and covers none of its
+/// texts, and nothing in the dialog is cut off (U-K03, U-K04, U-K18, U-K20), at the
+/// regular, a narrow and the minimum width, in both densities and at 32 px.
 #[test]
 fn hot_path_rows_keep_their_buttons_clear_of_their_texts() {
     use midnight_ui::BookmarkRow;
-    use slint::{ModelRc, SharedString, VecModel};
+    use slint::{ModelRc, VecModel};
     let host = form::Host::new();
     let long = r"D:\projects\workspace-trunk\engine\benchmarks\results\a-long-folder-name";
     let rows = [
@@ -497,22 +497,13 @@ fn hot_path_rows_keep_their_buttons_clear_of_their_texts() {
             note: (*note).into(),
         })
         .collect::<Vec<_>>();
-    let mut owners = vec![SharedString::new(); 10];
-    let mut holders = vec![SharedString::new(); 10];
-    for (identity, _, tail, slot, _) in rows {
-        if slot > 0 {
-            owners[slot as usize - 1] = identity.into();
-            holders[slot as usize - 1] = tail.into();
-        }
-    }
     let mut problems = Vec::new();
     for (look, scheme, density, desktop, touch) in LOOKS {
         host.apply_preferences(scheme, density, "", desktop, touch);
         for (width, height) in [(1340, 820), (520, 820), (320, 820)] {
             let hot_paths = host.main.global::<HotPathsPresentation>();
             hot_paths.set_model(ModelRc::new(VecModel::from(model.clone())));
-            hot_paths.set_slot_owners(ModelRc::from(owners.as_slice()));
-            hot_paths.set_slot_holders(ModelRc::from(holders.as_slice()));
+            hot_paths.set_native_count(2);
             hot_paths.set_path(GATE_FOLDER.into());
             hot_paths.set_path_tail("\review".into());
             hot_paths.set_token("hot-paths".into());
@@ -535,7 +526,7 @@ fn hot_path_rows_keep_their_buttons_clear_of_their_texts() {
                 };
                 let frame = bounds(&row);
                 let inside = subtree(&row);
-                let buttons: Vec<_> = ["Move up: ", "Move down: ", "Remove Hot Path: "]
+                let buttons: Vec<_> = ["Remove Hot Path: "]
                     .iter()
                     .filter_map(|prefix| {
                         inside
@@ -544,9 +535,9 @@ fn hot_path_rows_keep_their_buttons_clear_of_their_texts() {
                             .map(|item| (*prefix, bounds(item)))
                     })
                     .collect();
-                if buttons.len() != 3 {
+                if buttons.len() != 1 {
                     problems.push(format!(
-                        "{at}: {path} shows {} of its 3 buttons",
+                        "{at}: {path} shows {} of its 1 button",
                         buttons.len()
                     ));
                 }

@@ -79,7 +79,8 @@ fn installed_hot_paths_keep_opening_location_and_ignore_retired_callbacks() {
         assert_ne!(old, current);
         presentation.invoke_add_bookmark(old.clone());
         presentation.invoke_remove_bookmark(old.clone(), "1".into());
-        presentation.invoke_assign_bookmark(old.clone(), "1".into(), 2);
+        presentation.invoke_move_bookmark(old.clone(), "1".into(), true);
+        presentation.invoke_move_bookmark_to(old.clone(), "1".into(), 0);
         presentation.invoke_dismiss(old);
         assert_eq!(state.borrow().bookmarks().len(), 1);
         assert_eq!(presentation.get_token(), current);

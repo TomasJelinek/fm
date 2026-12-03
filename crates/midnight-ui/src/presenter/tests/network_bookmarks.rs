@@ -37,20 +37,21 @@ fn network_hot_path_uses_provider_identity_and_refreshes_only_presentation() {
     assert_eq!(p.bookmarks().len(), 1);
     assert_eq!(p.bookmarks()[0].id, saved.id);
     assert_eq!(p.bookmarks()[0].name, saved.name);
-    assert_eq!(p.bookmarks()[0].slot, Some(10));
+    // The only path has the first place, number 1, whichever number was asked for.
+    assert_eq!(p.bookmarks()[0].slot, Some(1));
     assert_eq!(p.bookmarks()[0].display_text(), "Changed caption");
     assert_eq!(
         p.bookmarks()[0].network.as_ref().unwrap().opaque,
         original.opaque
     );
 
-    // Equal captions are not equal provider locations; assigning an occupied
-    // slot preserves the previous address without duplicating the shortcut.
+    // Equal captions are not equal provider locations: the second address is saved
+    // too, at the end of the shorter list (number 2), and no number is shared.
     p.panes[0].network.as_mut().unwrap().address = address(2, "Changed caption");
     assert!(p.add_bookmark(PaneId::Left, "Second".into(), Some(10), &|_| true));
     assert_eq!(p.bookmarks().len(), 2);
-    assert_eq!(p.bookmarks()[0].slot, None);
-    assert_eq!(p.bookmarks()[1].slot, Some(10));
+    assert_eq!(p.bookmarks()[0].slot, Some(1));
+    assert_eq!(p.bookmarks()[1].slot, Some(2));
     p.preferences.values.validate().unwrap();
 }
 

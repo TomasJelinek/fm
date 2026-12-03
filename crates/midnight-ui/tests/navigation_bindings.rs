@@ -73,8 +73,8 @@ fn installed_navigation_bridge_uses_ids_and_focuses_requested_panel() {
             .collect();
         assert_eq!(labels, ["1", "2"]);
     }
+    // Numbers follow the places: removing the second leaves the first as number 1.
     window.invoke_bookmark_remove(second.identity);
-    window.invoke_bookmark_assign(bookmark.identity.clone(), 10);
     for toolbar in [window.get_left_locations(), window.get_right_locations()] {
         assert!(
             toolbar
@@ -88,8 +88,8 @@ fn installed_navigation_bridge_uses_ids_and_focuses_requested_panel() {
         .iter()
         .find(|row| row.kind == midnight_ui::LocationRole::HotPath)
         .unwrap();
-    assert_eq!(hot_path.compact_label, "0");
-    assert_eq!(hot_path.label.as_str(), format!("0  {}", left.display()));
+    assert_eq!(hot_path.compact_label, "1");
+    assert_eq!(hot_path.label.as_str(), format!("1  {}", left.display()));
     assert!(!hot_path.tooltip.contains("$(literal)"));
     assert!(window.get_navigation_choices().iter().any(|row| {
         row.kind == midnight_ui::LocationRole::HotPath

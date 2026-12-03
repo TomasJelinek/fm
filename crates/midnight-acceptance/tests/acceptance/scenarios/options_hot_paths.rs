@@ -1,6 +1,7 @@
-//! Hot Paths management: add three folders from the manager, renumber one (an occupied
-//! number is exchanged), move one to the top with its Move up button and Alt+Up, remove
-//! one, open the others with Ctrl+digit, and keep them across a restart.
+//! Hot Paths management: add three folders from the manager (numbers 1 to 3 by their
+//! rows), drag the third by its handle to the first row (it takes number 1, the others
+//! move down a number), move it with Alt+Down and Alt+Up, remove one (the paths below
+//! move up a number), open the others with Ctrl+digit, and keep them across a restart.
 use crate::{
     Context,
     app::{App, Config},
@@ -11,7 +12,7 @@ use crate::{
 use i_slint_core::items::AccessibleRole;
 use midnight_core::PaneId;
 use midnight_ui::HotPathsPresentation;
-use slint::{ComponentHandle, Model, platform::Key};
+use slint::{ComponentHandle, LogicalPosition, Model, platform::Key};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -148,24 +149,32 @@ pub fn hot_paths(context: &mut Context) -> Result<(), String> {
         return Err(format!("the saved Hot Paths are {:?}", saved(&store)));
     }
 
-    // Reorder: give gamma number 1; alpha takes gamma's old number.
+    // Drag gamma by its handle onto the first row: it takes number 1 and the others move
+    // down a number. The numbers belong to the rows.
     open_manager(&mut app)?;
     let gamma_text = gamma.to_string_lossy().into_owned();
-    let row = inspect::controls(app.slint(), AccessibleRole::Button)
-        .into_iter()
-        .find(|(label, _)| label.split('\n').next() == Some(gamma_text.as_str()))
-        .map(|(_, item)| inspect::rect(&item))
-        .ok_or("the gamma row is not shown")?;
-    options::click_rect(&mut app, row);
-    options::pick(&mut app, "Hot Path shortcut", "Hot Path 1")?;
-    options::press(&mut app, "Apply shortcut")?;
-    let (watched, moved) = (store.clone(), gamma.clone());
-    app.until("gamma to take Hot Path 1", move |_| {
-        watched
-            .current()
-            .bookmarks
-            .iter()
-            .any(|bookmark| bookmark.path == moved && bookmark.slot == Some(1))
+    let alpha_text = alpha.to_string_lossy().into_owned();
+    let row_rect = |app: &App, text: &str| {
+        inspect::controls(app.slint(), AccessibleRole::Button)
+            .into_iter()
+            .find(|(label, _)| label.split('\n').next() == Some(text))
+            .map(|(_, item)| inspect::rect(&item))
+    };
+    let (x, y, _, height) = row_rect(&app, &gamma_text).ok_or("the gamma row is not shown")?;
+    let (_, first, _, _) = row_rect(&app, &alpha_text).ok_or("the alpha row is not shown")?;
+    // The handle is the first column of the row.
+    let from = LogicalPosition::new(x + 14.0, y + height / 2.0);
+    let to = LogicalPosition::new(x + 14.0, first + height / 2.0);
+    input::drag(app.slint(), from, to, 8);
+    let order = |store: &SettingsStore| saved(store);
+    let wanted = vec![
+        (gamma.clone(), Some(1)),
+        (alpha.clone(), Some(2)),
+        (beta.clone(), Some(3)),
+    ];
+    let (watched, expected) = (store.clone(), wanted.clone());
+    app.until("gamma to be dragged to number 1", move |_| {
+        order(&watched) == expected
     });
     let shown = slot_of(&app, &gamma).unwrap_or_default();
     if !shown.starts_with("Hot Path 1") {
@@ -174,34 +183,29 @@ pub fn hot_paths(context: &mut Context) -> Result<(), String> {
     options::review_shot(
         &mut app,
         context,
-        "hot-paths-reordered",
-        "Hot Paths after exchanging numbers",
+        "hot-paths-dragged",
+        "Hot Paths after dragging gamma to the first row: numbers 1 to 3 stay on their rows",
     );
 
-    // Move gamma to the top: its Move up button, then Alt+Up with it selected. The order
-    // is saved and is the Hot Paths menu's; the numbers stay with their paths.
-    let order = |store: &SettingsStore| -> Vec<PathBuf> {
-        saved(store).into_iter().map(|(path, _)| path).collect()
-    };
-    let up = format!(
-        "Move up: {gamma_text}\nThe Hot Paths menu lists the paths in this order (Alt+Up)."
-    );
-    input::click_button(app.slint(), &up)?;
-    let (watched, wanted) = (
+    // The dragged path is selected and keeps the keyboard: Alt+Down and Alt+Up move it.
+    input::chord(app.slint(), &[Key::Alt], Key::DownArrow);
+    let (watched, expected) = (
         store.clone(),
-        vec![alpha.clone(), gamma.clone(), beta.clone()],
+        vec![
+            (alpha.clone(), Some(1)),
+            (gamma.clone(), Some(2)),
+            (beta.clone(), Some(3)),
+        ],
     );
-    app.until("gamma to move above beta", move |_| {
-        order(&watched) == wanted
+    app.until("Alt+Down to move gamma to number 2", move |_| {
+        order(&watched) == expected
     });
     input::chord(app.slint(), &[Key::Alt], Key::UpArrow);
-    let (watched, wanted) = (
-        store.clone(),
-        vec![gamma.clone(), alpha.clone(), beta.clone()],
-    );
-    app.until("gamma to move to the top", move |_| {
-        order(&watched) == wanted
+    let (watched, expected) = (store.clone(), wanted);
+    app.until("Alt+Up to move gamma back to number 1", move |_| {
+        order(&watched) == expected
     });
+    // The Hot Paths menu lists them in the same order.
     let menu: Vec<_> = app
         .window
         .get_bookmarks()
@@ -213,15 +217,6 @@ pub fn hot_paths(context: &mut Context) -> Result<(), String> {
             "the Hot Paths list starts with {menu:?}, not gamma"
         ));
     }
-    if slot_of(&app, &gamma).is_none_or(|shown| !shown.starts_with("Hot Path 1")) {
-        return Err("gamma lost its number when it moved".into());
-    }
-    options::review_shot(
-        &mut app,
-        context,
-        "hot-paths-moved",
-        "Hot Paths after moving gamma to the top",
-    );
 
     // Remove beta with its row's remove button.
     let beta_text = beta.to_string_lossy().into_owned();
@@ -240,31 +235,25 @@ pub fn hot_paths(context: &mut Context) -> Result<(), String> {
         return Err("removing the Hot Path removed its folder".into());
     }
     let after = saved(&store);
-    let slot = |path: &Path| {
-        after
-            .iter()
-            .find(|(saved, _)| saved == path)
-            .map(|(_, slot)| *slot)
-    };
-    if slot(&gamma) != Some(Some(1)) || slot(&alpha) != Some(Some(3)) || slot(&beta).is_some() {
+    if after != [(gamma.clone(), Some(1)), (alpha.clone(), Some(2))] {
         return Err(format!(
-            "after reordering and removing the saved Hot Paths are {after:?}"
+            "after moving and removing the saved Hot Paths are {after:?}"
         ));
     }
 
-    // Ctrl+digit opens them; the removed number does nothing.
+    // Ctrl+digit opens them; the number no row has does nothing.
     let home = root.clone();
     go_home(&mut app, &home)?;
     if hot_key(&mut app, "1", &home)?.as_deref() != Some(gamma.as_path()) {
         return Err("Ctrl+1 did not open gamma".into());
     }
     go_home(&mut app, &home)?;
-    if hot_key(&mut app, "3", &home)?.as_deref() != Some(alpha.as_path()) {
-        return Err("Ctrl+3 did not open alpha".into());
+    if hot_key(&mut app, "2", &home)?.as_deref() != Some(alpha.as_path()) {
+        return Err("Ctrl+2 did not open alpha".into());
     }
     go_home(&mut app, &home)?;
-    if let Some(went) = hot_key(&mut app, "2", &home)? {
-        return Err(format!("Ctrl+2 (removed) opened {}", went.display()));
+    if let Some(went) = hot_key(&mut app, "3", &home)? {
+        return Err(format!("Ctrl+3 (no row) opened {}", went.display()));
     }
 
     // Restart: the numbers remain.
@@ -275,7 +264,7 @@ pub fn hot_paths(context: &mut Context) -> Result<(), String> {
     if hot_key(&mut app, "1", &home)?.as_deref() != Some(gamma.as_path()) {
         return Err("after a restart Ctrl+1 did not open gamma".into());
     }
-    context.note("Hot Paths: Add current saved alpha, beta, gamma as 1–3; giving gamma number 1 exchanged it with alpha (3); Move up and Alt+Up moved gamma to the top of the saved order; removing beta kept the folder; Ctrl+1/Ctrl+3 opened gamma/alpha, Ctrl+2 nothing, also after a restart");
+    context.note("Hot Paths: Add current saved alpha, beta, gamma as 1–3; dragging gamma to the first row gave it number 1 and moved alpha and beta down to 2 and 3; Alt+Down and Alt+Up moved it; removing beta kept the folder; Ctrl+1/Ctrl+2 opened gamma/alpha, Ctrl+3 nothing, also after a restart");
     app.shutdown()
 }
 

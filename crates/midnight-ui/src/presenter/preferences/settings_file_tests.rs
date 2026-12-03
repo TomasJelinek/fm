@@ -297,8 +297,10 @@ fn ok_saves_the_whole_import_and_applies_session_state_only_after_success() {
     assert_eq!(saves.len(), 1);
     let (revision, saved) = saves[0].clone();
     let mut expected = imported();
-    // Fresh identities above every bookmark the session has seen.
+    // Fresh identities above every bookmark the session has seen; the only path is
+    // numbered by its place.
     expected.bookmarks[0].id = BookmarkId(8);
+    expected.bookmarks[0].slot = Some(1);
     assert_eq!(saved, expected);
     // Nothing outside Options changes before the save succeeds.
     assert_eq!(h.p.preferences.values.bookmarks, current().bookmarks);
@@ -543,14 +545,12 @@ fn inactive_hot_paths_explain_themselves_share_slots_and_can_be_removed() {
     assert!(body.contains(PathSystem::CURRENT.other().name()));
     assert!(p.open_bookmark(PaneId::Left, BookmarkId(8), &sender(&sent)));
     assert!(sent.borrow().is_empty(), "nothing navigates or saves");
-    // Numbered slots are shared: taking slot 2 hands slot 1 to the inactive path.
-    assert!(p.set_bookmark_slot(BookmarkId(7), Some(2), &sender(&sent)));
-    assert_eq!(p.bookmarks()[0].slot, Some(2));
-    assert_eq!(p.foreign_hot_paths()[0].slot, Some(1));
-    // A new hot path gets a fresh identity and the first slot nobody holds.
+    // Numbers follow the places, this system's paths first: a new one gets a fresh
+    // identity and the next number, and the inactive path moves down to the one after.
     assert!(p.add_bookmark_location(bookmark(1, "nový", None), &sender(&sent)));
     assert_eq!(p.bookmarks()[1].id, BookmarkId(9));
-    assert_eq!(p.bookmarks()[1].slot, Some(3));
+    assert_eq!(p.bookmarks()[1].slot, Some(2));
+    assert_eq!(p.foreign_hot_paths()[0].slot, Some(3));
     assert!(p.remove_bookmark(BookmarkId(8), &sender(&sent)));
     assert!(p.foreign_hot_paths().is_empty());
     let saved = sent
@@ -566,44 +566,58 @@ fn inactive_hot_paths_explain_themselves_share_slots_and_can_be_removed() {
 
 #[test]
 fn hot_paths_move_within_their_own_list_and_stop_at_its_ends() {
+    // On loading, the inactive paths are put in the order of their numbers (9 has
+    // number 3, 8 none), after this system's path (7, number 1).
     let mut p = with_kept(
         vec![inactive_hot_path(8, None), inactive_hot_path(9, Some(3))],
         Vec::new(),
     );
     assert!(p.add_bookmark_location(bookmark(1, "druhý", None), &|_| true));
-    let ids = |p: &Presenter| {
+    let listed = |p: &Presenter| {
         p.bookmarks()
             .iter()
-            .map(|bookmark| bookmark.id.0)
-            .chain(p.foreign_hot_paths().iter().map(|path| path.id.0))
+            .map(|bookmark| (bookmark.id.0, bookmark.slot))
+            .chain(
+                p.foreign_hot_paths()
+                    .iter()
+                    .map(|path| (path.id.0, path.slot)),
+            )
             .collect::<Vec<_>>()
     };
-    assert_eq!(ids(&p), [7, 10, 8, 9]);
+    // Numbers follow the places: the new path is second, the inactive ones follow.
+    assert_eq!(
+        listed(&p),
+        [(7, Some(1)), (10, Some(2)), (9, Some(3)), (8, Some(4))]
+    );
     let sent = RefCell::new(Vec::new());
-    // Down and up within this system's paths; the slots go with them.
-    assert!(p.move_bookmark(BookmarkId(7), true, &sender(&sent)));
-    assert_eq!(ids(&p), [10, 7, 8, 9]);
-    assert_eq!(p.bookmarks()[1].slot, Some(1));
     let saves = |sent: &RefCell<Vec<Command>>| {
         sent.borrow()
             .iter()
             .filter(|command| matches!(command, Command::SavePreferences { .. }))
             .count()
     };
+    // Down and up within this system's paths: the two exchange their numbers.
+    assert!(p.move_bookmark(BookmarkId(7), true, &sender(&sent)));
+    assert_eq!(
+        listed(&p),
+        [(10, Some(1)), (7, Some(2)), (9, Some(3)), (8, Some(4))]
+    );
     assert_eq!(saves(&sent), 1);
     assert!(p.move_bookmark(BookmarkId(7), false, &sender(&sent)));
-    assert_eq!(ids(&p), [7, 10, 8, 9]);
     // The last of this system's paths does not move among the inactive ones, and the
-    // first does not move above the top; neither saves.
+    // first does not move above the top; neither saves. A drop beyond this system's
+    // rows lands on its last row.
     assert!(!p.move_bookmark(BookmarkId(10), true, &sender(&sent)));
     assert!(!p.move_bookmark(BookmarkId(7), false, &sender(&sent)));
+    assert!(!p.move_bookmark_to(BookmarkId(10), 3, &sender(&sent)));
     assert_eq!(saves(&sent), 2);
-    // Inactive paths move among themselves, keeping their slots.
-    assert!(!p.move_bookmark(BookmarkId(8), false, &sender(&sent)));
-    assert!(p.move_bookmark(BookmarkId(9), false, &sender(&sent)));
-    assert_eq!(ids(&p), [7, 10, 9, 8]);
-    assert_eq!(p.foreign_hot_paths()[0].slot, Some(3));
-    assert!(!p.move_bookmark(BookmarkId(8), true, &sender(&sent)));
+    // Inactive paths move among themselves, and their numbers with their places.
+    assert!(!p.move_bookmark(BookmarkId(9), false, &sender(&sent)));
+    assert!(p.move_bookmark_to(BookmarkId(8), 0, &sender(&sent)));
+    assert_eq!(
+        listed(&p),
+        [(7, Some(1)), (10, Some(2)), (8, Some(3)), (9, Some(4))]
+    );
     // An identity that is gone moves nothing.
     assert!(!p.move_bookmark(BookmarkId(99), true, &sender(&sent)));
     assert_eq!(saves(&sent), 3);

@@ -549,6 +549,9 @@ impl Presenter {
         for (offset, id) in ids.enumerate() {
             *id = BookmarkId(first + 1 + offset as u64);
         }
+        // Hot Path numbers follow the order: an imported file keeps each path's number
+        // where it can, as a loaded one does.
+        imported.order_hot_paths_by_number();
         // Validate key bindings before anything changes; the preview reuses them.
         if let Err(reason) = self
             .keyboard

@@ -552,12 +552,6 @@ fn tabs_and_bookmark_shortcuts_follow_actual_file_focus() {
             .push(format!("open:{pane}:{identity}"))
     });
     let captured = events.clone();
-    window.on_bookmark_assign(move |identity, slot| {
-        captured
-            .borrow_mut()
-            .push(format!("assign:{identity}:{slot}"))
-    });
-    let captured = events.clone();
     window
         .on_open_hot_paths_window(move |pane| captured.borrow_mut().push(format!("manage:{pane}")));
     draw(&mut pixels);

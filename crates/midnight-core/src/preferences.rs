@@ -783,6 +783,49 @@ impl UserPreferences {
         changed
     }
 
+    /// Hot Paths are numbered by their place: the first ten, this system's paths before
+    /// another system's inactive ones, have 1–9 and 0 (slot 10), the rest none. True when
+    /// a number changed.
+    pub fn number_hot_paths(&mut self) -> bool {
+        let mut changed = false;
+        let slots = self
+            .bookmarks
+            .iter_mut()
+            .map(|bookmark| &mut bookmark.slot)
+            .chain(self.foreign_hot_paths.iter_mut().map(|path| &mut path.slot));
+        for (index, slot) in slots.enumerate() {
+            let numbered = u8::try_from(index + 1).ok().filter(|number| *number <= 10);
+            if *slot != numbered {
+                *slot = numbered;
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Settings saved before numbers followed the place, or written by hand, keep each
+    /// path's number where they can: the paths are put in the order of their numbers
+    /// (unnumbered ones after, in their saved order), then numbered by place. A file
+    /// whose numbers already follow the order is left unchanged. True when it changed.
+    pub fn order_hot_paths_by_number(&mut self) -> bool {
+        let key = |slot: Option<u8>| slot.unwrap_or(u8::MAX);
+        let before: Vec<_> = self
+            .bookmarks
+            .iter()
+            .map(|bookmark| bookmark.id)
+            .chain(self.foreign_hot_paths.iter().map(|path| path.id))
+            .collect();
+        self.bookmarks.sort_by_key(|bookmark| key(bookmark.slot));
+        self.foreign_hot_paths.sort_by_key(|path| key(path.slot));
+        let after = self
+            .bookmarks
+            .iter()
+            .map(|bookmark| bookmark.id)
+            .chain(self.foreign_hot_paths.iter().map(|path| path.id));
+        let reordered = before.into_iter().ne(after);
+        self.number_hot_paths() || reordered
+    }
+
     pub fn validate(&self) -> Result<(), FsError> {
         self.file_comparators.validate().map_err(FsError::from)?;
         ShortcutMap::with_user_commands(&self.shortcuts, &self.user_commands).map_err(
@@ -945,6 +988,10 @@ pub trait SettingsService: Send + Sync + 'static {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "hot_path_number_tests.rs"]
+mod hot_path_number_tests;
 
 #[cfg(test)]
 mod scroll_glide_tests {

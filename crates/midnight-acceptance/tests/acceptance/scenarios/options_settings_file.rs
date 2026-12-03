@@ -194,7 +194,8 @@ fn settings_file(context: &mut Context) -> Result<(), String> {
         SettingsStore::seeded(move |preferences| {
             preferences.dark_theme = PreferenceTheme::PlumSmoke;
             preferences.light_theme = PreferenceTheme::Light;
-            preferences.bookmarks = vec![bookmark(1, "Imported", &imported_hot, 4)];
+            // The file's only Hot Path: number 1, its place.
+            preferences.bookmarks = vec![bookmark(1, "Imported", &imported_hot, 1)];
             preferences.editor.executable = Some(editor);
             preferences.editor.arguments = vec!["{file}".into()];
         })
@@ -365,7 +366,7 @@ fn settings_file(context: &mut Context) -> Result<(), String> {
         || !saved
             .bookmarks
             .iter()
-            .any(|mark| mark.path == imported_hot && mark.slot == Some(4))
+            .any(|mark| mark.path == imported_hot && mark.slot == Some(1))
     {
         return Err(format!(
             "OK after the import saved dark {:?}, light {:?} and Hot Paths {:?}",
@@ -375,17 +376,17 @@ fn settings_file(context: &mut Context) -> Result<(), String> {
     if saved.size_display != SizeDisplay::Readable {
         return Err("the import kept the cancelled byte sizes".into());
     }
-    // The number row's 4, as the native key hook delivers it.
+    // The number row's 1, as the native key hook delivers it.
     panel::focus_list(&mut app, PaneId::Left)?;
-    if !crate::scenarios::panels_support::physical(&mut app, "Digit4", false, false, false) {
-        return Err("no shortcut took the number row's 4 (Hot Path 4)".into());
+    if !crate::scenarios::panels_support::physical(&mut app, "Digit1", false, false, false) {
+        return Err("no shortcut took the number row's 1 (Hot Path 1)".into());
     }
     let wanted = imported_hot.clone();
     if !options::poll(&mut app, Duration::from_secs(10), move |app| {
         left(app).as_deref() == Some(wanted.as_path())
     }) {
         return Err(format!(
-            "digit 4 opened {:?}, not the imported Hot Path {}",
+            "digit 1 opened {:?}, not the imported Hot Path {}",
             left(&app),
             imported_hot.display()
         ));
@@ -470,9 +471,11 @@ fn settings_file(context: &mut Context) -> Result<(), String> {
         return Err("OK after the other system's file saved nothing".into());
     }
     let saved = store.current();
+    // The file's only Hot Path is inactive and keeps its place: number 1.
     if saved.foreign_hot_paths.len() != 1
         || saved.foreign_settings.len() != 1
-        || saved.bookmarks.iter().any(|mark| mark.slot == Some(4))
+        || saved.foreign_hot_paths[0].slot != Some(1)
+        || !saved.bookmarks.is_empty()
     {
         return Err(format!(
             "the other system's file was saved with the inactive Hot Paths {:?}, the inactive settings {:?} and the Hot Paths {:?}",
@@ -482,7 +485,7 @@ fn settings_file(context: &mut Context) -> Result<(), String> {
     // Its number does not open the folder of another system: a notice says why.
     panel::focus_list(&mut app, PaneId::Left)?;
     let before = left(&app);
-    crate::scenarios::panels_support::physical(&mut app, "Digit4", false, false, false);
+    crate::scenarios::panels_support::physical(&mut app, "Digit1", false, false, false);
     let (title, body) = options::wait_notice(&mut app, "the inactive Hot Path's number")?;
     if left(&app) != before || !format!("{title} {body}").contains("projects") {
         return Err(format!(

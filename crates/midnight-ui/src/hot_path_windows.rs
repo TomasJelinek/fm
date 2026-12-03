@@ -109,15 +109,6 @@ pub(crate) fn install(
         });
     let ctx = context.clone();
     main.global::<HotPathsPresentation>()
-        .on_assign_bookmark(move |token, identity, slot| {
-            act(&ctx, &token, |p, _, send| {
-                if let (Ok(id), Ok(slot)) = (identity.parse::<u64>(), u8::try_from(slot)) {
-                    p.set_bookmark_slot(BookmarkId(id), (slot != 0).then_some(slot), send);
-                }
-            });
-        });
-    let ctx = context.clone();
-    main.global::<HotPathsPresentation>()
         .on_remove_bookmark(move |token, identity| {
             act(&ctx, &token, |p, _, send| {
                 if let Ok(id) = identity.parse::<u64>() {
@@ -131,6 +122,15 @@ pub(crate) fn install(
             act(&ctx, &token, |p, _, send| {
                 if let Ok(id) = identity.parse::<u64>() {
                     p.move_bookmark(BookmarkId(id), down, send);
+                }
+            });
+        });
+    let ctx = context.clone();
+    main.global::<HotPathsPresentation>()
+        .on_move_bookmark_to(move |token, identity, place| {
+            act(&ctx, &token, |p, _, send| {
+                if let (Ok(id), Ok(place)) = (identity.parse::<u64>(), usize::try_from(place)) {
+                    p.move_bookmark_to(BookmarkId(id), place, send);
                 }
             });
         });
@@ -154,29 +154,10 @@ pub(crate) fn install(
 fn update(main: &MainWindow) {
     let presentation = main.global::<HotPathsPresentation>();
     let rows = main.get_bookmarks();
-    // The picker names the path that holds each number, so choosing one shows the
-    // exchange; Slint cannot search the rows itself.
-    let holder = |slot: i32| rows.iter().find(|row| row.slot == slot);
-    let owners: Vec<SharedString> = (1..=10)
-        .map(|slot| holder(slot).map(|row| row.identity).unwrap_or_default())
-        .collect();
-    let holders: Vec<SharedString> = (1..=10)
-        .map(|slot| holder(slot).map(|row| row.path_tail).unwrap_or_default())
-        .collect();
-    if presentation
-        .get_slot_owners()
-        .iter()
-        .ne(owners.iter().cloned())
-    {
-        presentation.set_slot_owners(slint::ModelRc::from(owners.as_slice()));
-    }
-    if presentation
-        .get_slot_holders()
-        .iter()
-        .ne(holders.iter().cloned())
-    {
-        presentation.set_slot_holders(slint::ModelRc::from(holders.as_slice()));
-    }
+    // This system's paths come first; a row with a note is another system's. A path
+    // moves only among its own kind, which Slint cannot count itself.
+    let natives = rows.iter().take_while(|row| row.note.is_empty()).count();
+    presentation.set_native_count(i32::try_from(natives).unwrap_or(i32::MAX));
     presentation.set_model(rows);
     // Runs on every refresh while the manager is open. An absent icon never
     // equals itself, so an unconditional set repaints the manager each time.

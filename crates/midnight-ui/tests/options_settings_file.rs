@@ -35,7 +35,8 @@ fn bookmark(id: u64, name: &str) -> Bookmark {
         path: native(name),
         archive: None,
         network: None,
-        slot: Some(2),
+        // Each sample list holds one path, which has the first place: number 1.
+        slot: Some(1),
     }
 }
 
@@ -517,7 +518,8 @@ fn settings_kept_from_another_system_are_listed_inactive_and_removed_as_an_optio
         .filter_map(|index| rows.row_data(index))
         .find(|row| row.identity == "9")
         .unwrap();
-    assert_eq!(row.slot, 4);
+    // Numbered by its place, after this system's one path.
+    assert_eq!(row.slot, 2);
     assert_eq!(
         row.note.as_str(),
         format!(

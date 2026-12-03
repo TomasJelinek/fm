@@ -1095,13 +1095,14 @@ current keys. Terms such as [panel](glossary.md#panel), [tab](glossary.md#tab) a
   Ctrl+Shift+= adds the current folder, and Ctrl+Shift+0 assigns it number 0. Adding
   one shows "Added to Hot Paths" (or "Already in Hot Paths") with the path just below
   the Hot Paths button. The message stays visible for three seconds before fading and
-  leaves keyboard focus in place. **Manage Hot Paths** lists the paths in the menus'
-  order, each with its number and keys; its arrows (or Alt+Up and Alt+Down for the
-  selected path) move a path up or down, and × removes it (the folder is kept). Select
-  a path, choose a number and **Apply shortcut**: the list of numbers names the path
-  that has each one now, and that path takes the selected path's old number. Saved
-  paths also appear in the full drive dropdown, without extra buttons on the drive
-  toolbar.
+  leaves keyboard focus in place. A Hot Path's number is its place in the list:
+  **Manage Hot Paths** shows Hot Path 1 to 9 and 0 with their keys on the first ten
+  rows, in the right column, and they stay there. To give a path another number, drag
+  it by the handle in front of it to another row, or select it and press Alt+Up or
+  Alt+Down; the paths between move by one row and take the numbers of their new rows.
+  × removes a path (the folder is kept) and the paths below it move up a number. A new
+  path goes last and takes the next number. Saved paths also appear in the full drive
+  dropdown, without extra buttons on the drive toolbar.
   See [archive formats](archive-formats.md) and the
   [Network Neighborhood plugin](developer/network-filesystem.md).
 - Left click: focus the row and its panel; Ctrl+click toggles selection, Shift+click

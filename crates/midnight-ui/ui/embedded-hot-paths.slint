@@ -11,12 +11,12 @@ export global HotPathsPresentation {
     in-out property <ActionIcons> action-icons;
     in-out property <string> path;
     in-out property <string> path-tail;
-    // Per numbered slot 1 to 10: the identity and shortened path of its Hot Path, or "".
-    in-out property <[string]> slot-owners;
-    in-out property <[string]> slot-holders;
-    callback assign-bookmark(string, string, int);
+    // This system's paths, which the list shows first.
+    in-out property <int> native-count;
     // The occurrence, the identity, and true to move it down, false up.
     callback move-bookmark(string, string, bool);
+    // The occurrence, the identity and the row it moves to.
+    callback move-bookmark-to(string, string, int);
     callback remove-bookmark(string, string);
     callback add-bookmark(string);
     callback dismiss(string);
@@ -60,7 +60,8 @@ export component EmbeddedHotPaths inherits Rectangle {
         close-policy: no-auto-close;
         manager-frame := DialogFrame {
             x: 0px; y: 0px; width: root.width; height: root.height;
-            desired-width: max(520px, Theme.font-size * 23);
+            // Wide enough for a long path, its buttons and its row's keys side by side.
+            desired-width: max(780px, Theme.font-size * 36);
             // The manager's own measure at the dialog's width.
             desired-height: max(320px, manager.natural-height);
             dim: true; dismiss-on-outside: false;
@@ -70,14 +71,13 @@ export component EmbeddedHotPaths inherits Rectangle {
                 action-icons: HotPathsPresentation.action-icons;
                 path: HotPathsPresentation.path;
                 path-tail: HotPathsPresentation.path-tail;
-                slot-owners: HotPathsPresentation.slot-owners;
-                slot-holders: HotPathsPresentation.slot-holders;
+                native-count: HotPathsPresentation.native-count;
                 private property <string> occurrence;
                 init => { self.occurrence = HotPathsPresentation.token; self.begin(); }
                 move-dialog(dx, dy) => { manager-frame.move-by(dx, dy); }
-                assign-bookmark(identity, slot) => { HotPathsPresentation.assign-bookmark(self.occurrence, identity, slot); }
                 remove-bookmark(identity) => { HotPathsPresentation.remove-bookmark(self.occurrence, identity); }
                 move-bookmark(identity, down) => { HotPathsPresentation.move-bookmark(self.occurrence, identity, down); }
+                move-bookmark-to(identity, place) => { HotPathsPresentation.move-bookmark-to(self.occurrence, identity, place); }
                 add-bookmark => { HotPathsPresentation.add-bookmark(self.occurrence); }
                 dismiss => { HotPathsPresentation.dismiss(self.occurrence); }
             }

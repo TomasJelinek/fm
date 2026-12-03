@@ -94,7 +94,7 @@ folder) and the Engine's own settings-file workers.
 | O-U05 | Escape during a drag in the command list cancels only the drag; the next Escape closes Options | `options_custom_commands` | order, Options open, saves | PASS (Windows, Linux) |
 | O-U06 | A terminal-mode command: its dry run names the shell and the literal script | `options_custom_commands` | preview text. Running it is SKIP: the harness installs the native launcher, which would open a real terminal window | PASS (Windows: the dry run; running it SKIP. Linux in WSL, without a supported terminal: the preview reports "No supported system terminal is installed", SKIP of the dry run) |
 | O-U07 | A disabled command's toolbar button is disabled and a click runs nothing | `options_custom_commands` | enabled state; no file, no notice within 2 s (the enabled per-item command wrote its files at once) | PASS (Windows, Linux) |
-| O-H01 | Hot Paths manager: add, exchange numbers, move up (button and Alt+Up), remove; Ctrl+digit; restart | `options_hot_paths`, `files_hot_paths` (panels) | panel folders, saved Hot Paths | PASS |
+| O-H01 | Hot Paths manager: add (numbers by row), drag by the handle, Alt+Down and Alt+Up, remove; Ctrl+digit; restart | `options_hot_paths`, `files_hot_paths` (panels) | panel folders, saved Hot Paths | PASS |
 
 ## Keyboard
 

@@ -914,17 +914,20 @@ impl Harness {
 #[test]
 fn numbered_hot_paths_activate_from_both_popups_and_keep_the_origin_pane() {
     let destination = std::env::temp_dir().join("numbered saved path 文档");
-    let mut h = Harness::with_bookmarks(
-        &[],
-        vec![Bookmark {
-            network: None,
-            archive: None,
-            id: BookmarkId(1),
-            name: "Saved".into(),
-            path: destination.clone(),
-            slot: Some(10),
-        }],
-    );
+    // A path's number is its place: the tenth path is number 0.
+    let saved = |id: u64, path: std::path::PathBuf| Bookmark {
+        network: None,
+        archive: None,
+        id: BookmarkId(id),
+        name: format!("Saved {id}"),
+        path,
+        slot: u8::try_from(id).ok(),
+    };
+    let mut paths: Vec<_> = (1..=9)
+        .map(|id| saved(id, std::env::temp_dir().join(format!("earlier {id}"))))
+        .collect();
+    paths.push(saved(10, destination.clone()));
+    let mut h = Harness::with_bookmarks(&[], paths);
     h.ui.window.invoke_open_volume_menu(1);
     h.draw();
     assert_eq!(h.ui.window.get_volume_popup_pane(), 1);
