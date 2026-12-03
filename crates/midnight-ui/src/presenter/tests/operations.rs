@@ -1225,6 +1225,53 @@ fn an_operation_requested_during_a_background_reread_runs_on_its_target_once_it_
     assert!(acknowledged < prepared);
 }
 
+/// Ctrl+F2 while a watch re-read keeps the rows (a file just made in the folder)
+/// opened nothing: the editor prepares only against a committed listing. It now
+/// waits for the re-read and opens on the entry it was pressed on.
+#[test]
+fn the_metadata_editor_requested_during_a_background_reread_opens_once_it_ends() {
+    let mut p = ready();
+    let read = watch_reread(&mut p, PaneId::Left);
+    let sent = RefCell::new(Vec::new());
+    let record = |command: Command| {
+        sent.borrow_mut().push(command);
+        true
+    };
+    p.open_metadata(PaneId::Left, false, &record);
+    assert!(
+        !sent
+            .borrow()
+            .iter()
+            .any(|command| matches!(command, Command::PrepareOperation(_))),
+        "nothing is prepared on a pending listing"
+    );
+    assert!(p.desktop.notice.is_none(), "nor refused");
+    p.panes[0].cursor = Some(EntryId(2));
+    let rows = p.panes[0].entries.to_vec();
+    p.apply_with_sender(listed(PaneId::Left, read, rows), &record);
+    let commands = sent.borrow();
+    let acknowledged = commands
+        .iter()
+        .position(|command| {
+            matches!(command, Command::PaneCommitted(visible) if visible.navigation == read)
+        })
+        .expect("the committed listing is acknowledged first");
+    let prepared = commands
+        .iter()
+        .position(|command| {
+            matches!(command, Command::PrepareOperation(request)
+                if request.kind == MutationKind::EditMetadata
+                    && request.focused == Some(EntryId(1))
+                    && request.source.navigation == read)
+        })
+        .expect("the editor is prepared on the entry Ctrl+F2 was pressed on");
+    assert!(acknowledged < prepared);
+    assert!(
+        p.metadata.id.is_some() && p.metadata.busy,
+        "the editor is loading its targets"
+    );
+}
+
 #[test]
 fn a_waiting_operation_is_dropped_when_its_panel_leaves_the_folder() {
     let mut p = ready();

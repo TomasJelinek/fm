@@ -1644,8 +1644,18 @@ fn run_probe(
             break result;
         }
     };
-    // Late side effects show up too.
+    // Late side effects show up too. A panel that re-reads its folder meanwhile (the
+    // folder watch after a paste into it) has no location until its rows arrive, so
+    // the panels are compared once they have them; one that stays loading still fails.
     app.idle(Duration::from_millis(200));
+    let reread = Instant::now() + Duration::from_secs(8);
+    while [PaneId::Left, PaneId::Right]
+        .into_iter()
+        .any(|pane| app.loading(pane))
+        && Instant::now() < reread
+    {
+        app.idle(Duration::from_millis(20));
+    }
     let after = State::of(app);
     if let Err(error) = last.and_then(|()| (probe.check)(app, &before, &after)) {
         return failed(error);

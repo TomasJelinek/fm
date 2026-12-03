@@ -85,6 +85,13 @@ impl Presenter {
         files: &SelectedFiles,
         send: &dyn Fn(Command) -> bool,
     ) {
+        // A background re-read (a folder watch after a change) shows no loading state:
+        // the editor waits for it rather than not opening (`run_deferred_actions`).
+        let p = &self.panes[pane.index()];
+        if p.keeps_rows_in_background() && p.native_capabilities() {
+            self.defer_metadata(pane, case, files.clone());
+            return;
+        }
         let previous = self.operations.pending;
         self.start_captured_operation(pane, MutationKind::EditMetadata, files, send);
         if self.operations.pending != previous && self.operations.pending.is_some() {

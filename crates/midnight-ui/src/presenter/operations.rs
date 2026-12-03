@@ -72,7 +72,15 @@ pub(super) struct DeferredAction {
 
 enum DeferredKind {
     Operation(MutationKind, SelectedFiles),
-    Disclose { identity: String, recursive: bool },
+    /// Ctrl+F2 or Ctrl+F7 (`case`): the editor opens on the captured targets.
+    Metadata {
+        case: bool,
+        files: SelectedFiles,
+    },
+    Disclose {
+        identity: String,
+        recursive: bool,
+    },
 }
 
 /// How long after its confirmation a job may end and still hold panel input:
@@ -320,6 +328,13 @@ impl Presenter {
         self.retired.push(Box::new(old));
     }
 
+    /// Defer the metadata editor that Ctrl+F2 or Ctrl+F7 asked for while a background
+    /// re-read keeps the rows: like an operation, it prepares only against a
+    /// committed listing.
+    pub(super) fn defer_metadata(&mut self, pane: PaneId, case: bool, files: SelectedFiles) {
+        self.defer_action(pane, DeferredKind::Metadata { case, files });
+    }
+
     /// Defer a disclosure clicked while a background re-read keeps the rows.
     pub(super) fn defer_disclosure(&mut self, pane: PaneId, identity: &str, recursive: bool) {
         self.defer_action(
@@ -355,6 +370,13 @@ impl Presenter {
                         let _ = send(Command::PaneCommitted(visible));
                     }
                     self.start_captured_operation(pane, kind, &files, send);
+                    self.retired.push(Box::new(files));
+                }
+                DeferredKind::Metadata { case, files } => {
+                    if let Some(visible) = self.visible_directory(pane) {
+                        let _ = send(Command::PaneCommitted(visible));
+                    }
+                    self.start_captured_metadata(pane, case, &files, send);
                     self.retired.push(Box::new(files));
                 }
                 DeferredKind::Disclose {

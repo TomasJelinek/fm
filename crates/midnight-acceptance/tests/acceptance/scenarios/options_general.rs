@@ -444,7 +444,7 @@ pub fn general(context: &mut Context) -> Result<(), String> {
             path: hot,
             archive: None,
             network: None,
-            slot: Some(2),
+            slot: Some(1),
         }];
         preferences.user_commands = Arc::new(vec![UserCommand {
             output: Default::default(),
@@ -756,7 +756,7 @@ pub fn general(context: &mut Context) -> Result<(), String> {
         ));
     }
     if saved.bookmarks.len() != 1
-        || saved.bookmarks[0].slot != Some(2)
+        || saved.bookmarks[0].slot != Some(1)
         || saved.bookmarks[0].path != folder
         || saved.user_commands.len() != 1
         || saved.user_commands[0].name != "Kept command"
