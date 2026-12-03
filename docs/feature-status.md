@@ -472,6 +472,10 @@ How to read it:
   read through its plugin after the first frame, with **{ }** to turn the colours off
   (sides over 4 MiB stay plain; checked against the Source plugin of a 0.7.1 package);
   the font, size, ¶ and { } choices are remembered (settings schema 47).
+  A change-time recovery runs in bounded steps outside the reader's I/O admission and
+  lock; meanwhile the view waits and, after 250 ms, says why, and Escape closes the
+  Find bar whatever has the keyboard
+  ([review record](verification/2026-12-03-review-since-nov-30.md)).
 - **Known issue (COMPARE-03, cause unknown):** once reported after a long comparison of
   two git working trees on Windows, the context menu said "Not enough quota is available
   to process this command." and Ctrl+Shift+C did nothing until a restart; not
