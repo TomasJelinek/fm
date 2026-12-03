@@ -1,6 +1,6 @@
 # Documentation map
 
-This index lists the current documents of Midnight Explorer 0.7.2. Start with the
+This index lists the current documents of Midnight Explorer 0.7.3. Start with the
 [project README](../README.md) to install and run the application; when something goes
 wrong, see [Troubleshooting](troubleshooting.md), and look up project terms in the
 [glossary](glossary.md). What is implemented is in [feature status](feature-status.md), the remaining work in the
@@ -34,7 +34,7 @@ show that a feature exists.
 | --- | --- |
 | [Active work](active-work.md) | The current checkpoint, the work in flight and where evidence is kept. |
 | [Implementation backlog](implementation-backlog.md) | Open work and known limits, by stable ID. |
-| Release notes | The notes of each preview release: [0.1.0](releases/0.1.0.md), [0.5.0](releases/0.5.0.md), [0.5.1](releases/0.5.1.md), [0.5.2](releases/0.5.2.md), [0.5.3](releases/0.5.3.md), [0.5.4](releases/0.5.4.md), [0.6.0](releases/0.6.0.md), [0.6.1](releases/0.6.1.md), [0.6.2](releases/0.6.2.md), [0.6.3](releases/0.6.3.md), [0.6.4](releases/0.6.4.md), [0.6.5](releases/0.6.5.md), [0.6.6](releases/0.6.6.md), [0.6.7](releases/0.6.7.md), [0.7.0](releases/0.7.0.md), [0.7.1](releases/0.7.1.md) and [0.7.2](releases/0.7.2.md), the next one, not yet published. |
+| Release notes | The notes of each preview release: [0.1.0](releases/0.1.0.md), [0.5.0](releases/0.5.0.md), [0.5.1](releases/0.5.1.md), [0.5.2](releases/0.5.2.md), [0.5.3](releases/0.5.3.md), [0.5.4](releases/0.5.4.md), [0.6.0](releases/0.6.0.md), [0.6.1](releases/0.6.1.md), [0.6.2](releases/0.6.2.md), [0.6.3](releases/0.6.3.md), [0.6.4](releases/0.6.4.md), [0.6.5](releases/0.6.5.md), [0.6.6](releases/0.6.6.md), [0.6.7](releases/0.6.7.md), [0.7.0](releases/0.7.0.md), [0.7.1](releases/0.7.1.md), [0.7.2](releases/0.7.2.md) and [0.7.3](releases/0.7.3.md), the next one, not yet published. |
 
 ## Security, dependencies and provenance
 
