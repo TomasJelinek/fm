@@ -330,6 +330,18 @@ fn search(
                     continue;
                 }
             }
+            if source.entry().kind == EntryKind::File
+                && filter.needs_opened_file(source.entry(), request.modified_within.is_some())
+                && let Err(error) = source.pin(cancel)
+            {
+                if cancel.is_cancelled() {
+                    work.cancelled = true;
+                    break 'roots;
+                }
+                work.error(error);
+                work.progress_if_due();
+                continue;
+            }
             let mut matches = admits(source.entry());
             if request.duplicates {
                 matches &= source.entry().kind == EntryKind::File;

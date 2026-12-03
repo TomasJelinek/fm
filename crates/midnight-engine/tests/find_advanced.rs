@@ -284,6 +284,106 @@ fn content_name_and_recent_filters_apply_before_duplicate_grouping() {
     );
 }
 
+/// A provider that describes each child file by an out-of-date directory record, as
+/// NTFS can for a file still open for writing or changed through another hard link:
+/// two days old and empty until the file is opened (`pin`, `revalidate`).
+struct LaggingRecords(LocalFileSystem);
+struct LaggingSource {
+    inner: Box<dyn FindSource>,
+    record: Option<FindEntry>,
+    opened: std::cell::Cell<bool>,
+}
+impl FindService for LaggingRecords {
+    fn open_find_source(
+        &self,
+        path: &Path,
+        cancel: &Cancellation,
+    ) -> Result<Box<dyn FindSource>, FsError> {
+        Ok(Box::new(LaggingSource {
+            inner: self.0.open_find_source(path, cancel)?,
+            record: None,
+            opened: std::cell::Cell::new(true),
+        }))
+    }
+}
+impl FindSource for LaggingSource {
+    fn entry(&self) -> &FindEntry {
+        match &self.record {
+            Some(record) if !self.opened.get() => record,
+            _ => self.inner.entry(),
+        }
+    }
+    fn pin(&mut self, cancel: &Cancellation) -> Result<(), FsError> {
+        self.opened.set(true);
+        self.inner.pin(cancel)
+    }
+    fn revalidate(&self, cancel: &Cancellation) -> Result<(), FsError> {
+        self.opened.set(true);
+        self.inner.revalidate(cancel)
+    }
+    fn next_child(&mut self, cancel: &Cancellation) -> Result<Option<FindChild>, FsError> {
+        Ok(self.inner.next_child(cancel)?.map(|child| match child {
+            FindChild::Entry(inner) => {
+                let file = inner.entry().kind == EntryKind::File;
+                let record = file.then(|| {
+                    let mut record = inner.entry().clone();
+                    record.metadata.size = Some(0);
+                    record.metadata.modified =
+                        Some(SystemTime::now() - Duration::from_secs(2 * 24 * 3600));
+                    record
+                });
+                FindChild::Entry(Box::new(LaggingSource {
+                    inner,
+                    record,
+                    opened: std::cell::Cell::new(!file),
+                }))
+            }
+            other => other,
+        }))
+    }
+    fn read_chunk(&mut self, buffer: &mut [u8], cancel: &Cancellation) -> Result<usize, FsError> {
+        self.opened.set(true);
+        self.inner.read_chunk(buffer, cancel)
+    }
+}
+
+#[test]
+fn a_file_whose_directory_record_lags_is_matched_on_its_own_size_and_time() {
+    let fixture = fixture();
+    fs::write(fixture.path().join("log.txt"), [b'x'; 64]).unwrap();
+    fs::write(fixture.path().join("other.bin"), [b'x'; 64]).unwrap();
+    let search = |query: &FindRequest| {
+        let mut rows = Vec::new();
+        let summary = find_worker::search_with_location(
+            &LaggingRecords(LocalFileSystem::new(None)),
+            None,
+            query,
+            &Cancellation::default(),
+            &mut |update| {
+                if let FindUpdate::Batch(batch) = update {
+                    rows.extend(batch.iter().cloned());
+                }
+                true
+            },
+            &find_worker::CurrentDirectory::default(),
+            SystemTime::now(),
+        );
+        assert_eq!(summary.completion, FindCompletion::Completed, "{summary:?}");
+        names(&rows)
+    };
+    let mut query = request(fixture.path());
+    query.masks = "log".into();
+    query.modified_within = Some(Duration::from_secs(3600));
+    assert_eq!(search(&query), [PathBuf::from("log.txt")]);
+    query.modified_within = None;
+    query.name_mode = FilterMode::Expression;
+    query.masks = "kind = file and size >= 32B".into();
+    assert_eq!(
+        search(&query),
+        [PathBuf::from("log.txt"), PathBuf::from("other.bin")]
+    );
+}
+
 #[test]
 #[ignore = "manual performance fixture; writes 2,000 small native files under _build/qa"]
 fn duplicate_pruning_performance_fixture() {

@@ -158,7 +158,10 @@ mod worker_retirement;
 use std::{
     collections::HashMap,
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use midnight_core::{
@@ -212,6 +215,19 @@ impl Outbox {
         if self.sender.send(event).await.is_err() {
             return false;
         }
+        (self.wakeup)();
+        true
+    }
+
+    /// Marks `finished` and queues `event` with no await between them. A task aborted
+    /// while it waits for room has not marked itself, so whoever drops it answers in
+    /// its place; a marked one has its event queued.
+    async fn send_marked(&self, event: Event, finished: &AtomicBool) -> bool {
+        let Ok(permit) = self.sender.reserve().await else {
+            return false;
+        };
+        finished.store(true, Ordering::Release);
+        permit.send(event);
         (self.wakeup)();
         true
     }

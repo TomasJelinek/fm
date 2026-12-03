@@ -206,15 +206,19 @@ impl Controller {
             .await;
             // Finished before the event leaves: a refresh that the engine handles after
             // the UI has seen the completion must not take this scan for a running one
-            // and carry its sizes into a listing that no longer names it.
-            done.store(true, Ordering::Release);
+            // and carry its sizes into a listing that no longer names it. Marked only
+            // with the event queued: a scan dropped while the full UI queue holds its
+            // answer back is still unanswered, and `cancel_answered` answers it.
             final_outbox
-                .send(Event::FolderSizesFinished {
-                    pane,
-                    navigation,
-                    scan,
-                    cancelled: final_cancel.is_cancelled() || !matches!(result, Ok(true)),
-                })
+                .send_marked(
+                    Event::FolderSizesFinished {
+                        pane,
+                        navigation,
+                        scan,
+                        cancelled: final_cancel.is_cancelled() || !matches!(result, Ok(true)),
+                    },
+                    &done,
+                )
                 .await;
         }));
         self.pending[pane.index()].push(Request {

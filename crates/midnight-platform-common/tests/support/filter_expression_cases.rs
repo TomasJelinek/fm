@@ -47,6 +47,32 @@ fn typed_predicates_compose_with_explicit_precedence_and_name_case_policy() {
 }
 
 #[test]
+fn an_expression_says_whether_it_tests_facts_a_directory_record_can_lag_on() {
+    let reads = |source: &str| {
+        CompiledExpression::new(source, false)
+            .unwrap()
+            .reads_file_facts()
+    };
+    for source in [
+        "kind = file and size >= 4B",
+        "not (name = \"a\" or modified > \"2026-11-01T00:00:00Z\")",
+        "attributes has hidden",
+        "missing(size)",
+        "present(modified) or kind = file",
+        "kind = file and not missing(attributes)",
+    ] {
+        assert!(reads(source), "{source}");
+    }
+    for source in [
+        "name like \"*.rs\"",
+        "kind = file",
+        "not missing(kind) and name = \"a\"",
+    ] {
+        assert!(!reads(source), "{source}");
+    }
+}
+
+#[test]
 fn unknown_metadata_has_three_valued_logic_including_negation() {
     let entry = file();
     assert!(!matches("attributes has hidden", &entry));

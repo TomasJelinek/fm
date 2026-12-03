@@ -23,6 +23,32 @@ impl CompiledExpression {
     pub fn matches(&self, entry: &Entry) -> bool {
         evaluate::matches(&self.0, entry)
     }
+    /// Whether the expression tests a size, a modification time or attributes: facts
+    /// that a directory record can show out of date, unlike a name or a kind.
+    pub fn reads_file_facts(&self) -> bool {
+        self.0.reads_file_facts()
+    }
+}
+
+impl Node {
+    fn reads_file_facts(&self) -> bool {
+        match self {
+            Self::And(left, right) | Self::Or(left, right) => {
+                left.reads_file_facts() || right.reads_file_facts()
+            }
+            Self::Not(inner) => inner.reads_file_facts(),
+            Self::Predicate(predicate) => matches!(
+                predicate,
+                Predicate::Size(..)
+                    | Predicate::Modified(..)
+                    | Predicate::Attribute(_)
+                    | Predicate::Presence {
+                        field: Field::Size | Field::Modified | Field::Attributes,
+                        ..
+                    }
+            ),
+        }
+    }
 }
 
 enum Node {
