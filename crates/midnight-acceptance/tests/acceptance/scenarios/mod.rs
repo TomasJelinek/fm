@@ -649,7 +649,7 @@ pub fn all() -> &'static [Scenario] {
                 name: "viewers_photo",
                 isolation: crate::Isolation::ParallelPlugins,
                 area: "viewers",
-                summary: "A photo's EXIF details in the image viewer: the tooltip gives the size and capture time, the Exif button opens the panel (camera, capture time, aperture, ISO, dimensions, GPS position), Open in Google Maps hands the place's address to the desktop stand-in and the status line says so, Escape closes the panel before the viewer; a PNG without EXIF has no Exif rows.",
+                summary: "A photo's EXIF details in the image viewer: the tooltip gives the size and capture time, the Exif button's tooltip summarises the details present (time, camera, exposure, dimensions, place), the button opens the panel (camera, capture time, aperture, ISO, dimensions, GPS position), Open in Google Maps hands the place's address to the desktop stand-in and the status line says so, a value selected with Ctrl+A copies with Ctrl+C, Escape from it closes the panel before the viewer; a PNG without EXIF has no Exif rows.",
                 run: viewers_photo::photo,
                 timeout: viewers_photo::TIMEOUT,
             },

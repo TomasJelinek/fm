@@ -1,5 +1,6 @@
 //! An image's photo details as the image viewer shows them: the rows of its Exif panel,
-//! the capture time of its tooltip and where it was taken.
+//! the summary of its Exif button's tooltip, the capture time of the image's tooltip
+//! and where it was taken.
 use crate::ExternalUrl;
 
 /// One row of the Exif panel.
@@ -15,6 +16,10 @@ pub struct ViewerPhotoField {
 pub struct ViewerPhotoDetails {
     /// The present fields in display order; never empty.
     pub fields: Vec<ViewerPhotoField>,
+    /// The Exif button's tooltip, one line each, most important first: when the photo
+    /// was taken, the camera and lens, the exposure, the dimensions and the place. A line
+    /// whose fields the image lacks is left out.
+    pub summary: Vec<String>,
     /// When the photo was taken, for the image's tooltip ("Taken …").
     pub captured: Option<String>,
     /// Where it was taken: latitude and longitude in WGS 84 degrees.
@@ -71,6 +76,7 @@ mod tests {
         }
         let details = ViewerPhotoDetails {
             fields: Vec::new(),
+            summary: Vec::new(),
             captured: None,
             location: None,
         };

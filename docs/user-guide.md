@@ -2298,9 +2298,14 @@ percentage. Drag to pan. Animated images show their first frame. This viewer doe
 require or enlarge a thumbnail.
 Pointing at the image shows its size in pixels and, for a photo, when it was taken. A
 JPEG, PNG or WebP photo with EXIF details has an **Exif** button before the zoom
-controls: it opens a panel with the camera, lens, capture date and time, exposure,
+controls. Pointing at it shows the most important details, one per line: when the photo
+was taken, the camera and lens, the exposure (shutter time, aperture, ISO and focal
+length), the dimensions and the place, leaving out what the photo does not record. The
+button opens a panel with the camera, lens, capture date and time, exposure,
 aperture, ISO, focal length, exposure compensation, flash, dimensions, GPS position and
-altitude, and the writing software, as far as the photo records them. When the photo
+altitude, and the writing software, as far as the photo records them. Its values are
+selectable text: drag across one, or click in it and press Ctrl+A, then Ctrl+C copies
+it. When the photo
 records where it was taken, **Open in Google Maps** shows the place in the default
 browser (`https://www.google.com/maps?q=<latitude>,<longitude>`); the status line says
 whether the browser was started. The panel stays open for the next photo; Escape, Close

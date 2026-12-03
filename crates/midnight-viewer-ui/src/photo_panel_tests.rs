@@ -1,4 +1,4 @@
-//! The Exif button, panel and image tooltip (`photo_panel.rs`).
+//! The Exif button and its tooltip, the panel and the image's tooltip (`photo_panel.rs`).
 use super::image_presentation_tests::{self, present};
 use super::*;
 use midnight_core::{ViewerLinkRequest, ViewerPhotoDetails, ViewerPhotoField};
@@ -16,6 +16,7 @@ fn details(location: Option<[f64; 2]>) -> Arc<ViewerPhotoDetails> {
                 value: "2024-05-17 09:05:03".into(),
             },
         ],
+        summary: vec!["Taken 2024-05-17 09:05:03".into(), "Example X100".into()],
         captured: Some("2024-05-17 09:05:03".into()),
         location,
     })
@@ -62,6 +63,7 @@ fn the_panel_shows_the_frames_details_and_opens_the_map_through_the_link_listene
     present(&open, &service, &|_| {}, vec![frame(None, 1)]);
     assert!(window.get_photo_fields().row_count() == 0);
     assert_eq!(window.get_image_tip(), "4000 × 3000 pixels");
+    assert_eq!(window.get_photo_tip(), "");
 
     let photo = details(Some([-33.856_784, 151.215_297]));
     present(
@@ -78,6 +80,11 @@ fn the_panel_shows_the_frames_details_and_opens_the_map_through_the_link_listene
         ]
     );
     assert!(window.get_photo_located());
+    // The Exif button's tooltip: the summary, one line each.
+    assert_eq!(
+        window.get_photo_tip(),
+        "Taken 2024-05-17 09:05:03\nExample X100"
+    );
     assert_eq!(
         window.get_image_tip(),
         "4000 × 3000 pixels · Taken 2024-05-17 09:05:03"
@@ -106,5 +113,6 @@ fn the_panel_shows_the_frames_details_and_opens_the_map_through_the_link_listene
     present(&open, &service, &|_| {}, vec![frame(None, 4)]);
     assert!(!window.get_photo_open());
     assert_eq!(window.get_photo_fields().row_count(), 0);
+    assert_eq!(window.get_photo_tip(), "");
     super::close(&open);
 }

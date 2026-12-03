@@ -4,7 +4,7 @@ import { ActionButton, FallbackIcons } from "../../midnight-ui/ui/action-icons.s
 import { HintedActionButton } from "../../midnight-ui/ui/hinted-inputs.slint";
 import { VScrollView } from "../../midnight-ui/ui/scroll-view.slint";
 import { WrappingCheckBox } from "../../midnight-ui/ui/wrapping-check-box.slint";
-import { CompactPicker } from "../../midnight-ui/ui/controls.slint";
+import { CompactPicker, Tip } from "../../midnight-ui/ui/controls.slint";
 import { ThemedLineEdit, ThemedSpinBox } from "../../midnight-ui/ui/content-controls.slint";
 
 import { PositionBar } from "viewer-position-bar.slint";
@@ -97,6 +97,9 @@ export component ViewerWindow inherits Window {
     in property <[PhotoField]> photo-fields;
     in property <bool> photo-located;
     in-out property <bool> photo-open;
+    // The Exif button's tooltip: the most important details, one per line (when, camera
+    // and lens, exposure, dimensions, place), as the viewer worker summarises them.
+    in property <string> photo-tip;
     // The image's tooltip: its size and, when the photo records it, when it was taken.
     in property <string> image-tip;
     callback open-photo-map();
@@ -763,12 +766,15 @@ export component ViewerWindow inherits Window {
                                 : root.document-layout >= 0 ? 2 : 1;
                             height: root.control-height;
                             spacing: 3px;
-                            if root.photo-fields.length > 0: TippedActionButton { font-size: root.effective-ui-size; control-height: root.control-height; compact: root.compact;
+                            // The tooltip is plain text: a camera or lens name keeps its
+                            // Markdown punctuation.
+                            if root.photo-fields.length > 0: ActionButton { font-size: root.effective-ui-size; control-height: root.control-height; compact: root.compact;
                                 text: "Exif"; accessible-label: "Photo details";
                                 primary: root.photo-open;
                                 accessible-checkable: true; accessible-checked: root.photo-open;
-                                tip: "Photo details: camera, exposure, date and place";
+                                accessible-description: root.photo-tip;
                                 clicked => { root.photo-open = !root.photo-open; }
+                                Tip { text: root.photo-tip + (root.photo-open ? "\nClick to hide the photo details" : "\nClick for all photo details"); }
                             }
                             ActionButton { font-size: root.effective-ui-size; control-height: root.control-height; compact: root.compact;
                                 min-width: root.compact ? 34px : 0px;

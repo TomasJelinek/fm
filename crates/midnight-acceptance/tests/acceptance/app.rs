@@ -8,7 +8,8 @@
 //! docs/developer/acceptance.md: settings are in memory (the user's profile is never read
 //! or written), browsing uses the host-native `LocalFileSystem` service rather than the
 //! installed native filesystem plugin, the clipboard is an opt-in in-process one
-//! (`Config::clipboard`), the desktop service is an opt-in stand-in that records its
+//! (`Config::clipboard`) and Slint text fields copy to an in-memory one
+//! ([`App::copied_text`]), the desktop service is an opt-in stand-in that records its
 //! launches (`Config::desktop`, `launches.rs`), and the desktop drag-and-drop hand-off is
 //! not installed. Editors and Custom Commands are opt-in (`Config::editor`,
 //! `Config::user_commands`; a Custom Command's terminal is recorded, never started), and
@@ -32,7 +33,7 @@ use midnight_ui::{
 use slint::{
     ComponentHandle, Model,
     platform::{
-        Platform, PlatformError, WindowAdapter, WindowEvent,
+        Clipboard, Platform, PlatformError, WindowAdapter, WindowEvent,
         software_renderer::{MinimalSoftwareWindow, RepaintBufferType},
     },
 };
@@ -57,6 +58,10 @@ pub const FRAME: Duration = Duration::from_millis(10);
 pub const SETTINGS_DEADLINE: Duration = Duration::from_secs(10);
 
 type Windows = Rc<RefCell<Vec<Rc<MinimalSoftwareWindow>>>>;
+/// What a Slint text field copied (Ctrl+C in a read-only value, say), in place of the
+/// desktop clipboard that a headless run has none of. Apart from [`MemoryClipboard`],
+/// which stands in for the application's own clipboard service.
+type TextClipboard = Rc<RefCell<Option<String>>>;
 
 /// The time Slint's timers and animations follow on this thread, and with them every
 /// product rule timed on the platform clock: the drag bridge's 0.4 s quick-drop rule,
@@ -123,6 +128,7 @@ impl Clock {
 struct SoftwarePlatform {
     windows: Windows,
     clock: Clock,
+    text: TextClipboard,
 }
 
 impl Platform for SoftwarePlatform {
@@ -135,30 +141,47 @@ impl Platform for SoftwarePlatform {
     fn duration_since_start(&self) -> Duration {
         self.clock.now()
     }
+
+    fn set_clipboard_text(&self, text: &str, clipboard: Clipboard) {
+        if clipboard == Clipboard::DefaultClipboard {
+            *self.text.borrow_mut() = Some(text.to_owned());
+        }
+    }
+
+    fn clipboard_text(&self, clipboard: Clipboard) -> Option<String> {
+        if clipboard == Clipboard::DefaultClipboard {
+            self.text.borrow().clone()
+        } else {
+            None
+        }
+    }
 }
 
 thread_local! {
     // Slint's platform is per thread and can be set once; later Apps on the same
     // thread reuse it with a cleared window list and a running clock.
-    static PLATFORM: RefCell<Option<(Windows, Clock)>> = const { RefCell::new(None) };
+    static PLATFORM: RefCell<Option<(Windows, Clock, TextClipboard)>> = const { RefCell::new(None) };
 }
 
-fn platform() -> (Windows, Clock) {
+fn platform() -> (Windows, Clock, TextClipboard) {
     PLATFORM.with(|slot| {
         let mut slot = slot.borrow_mut();
-        if let Some((windows, clock)) = slot.as_ref() {
+        if let Some((windows, clock, text)) = slot.as_ref() {
             windows.borrow_mut().clear();
             clock.resume();
-            return (windows.clone(), clock.clone());
+            text.borrow_mut().take();
+            return (windows.clone(), clock.clone(), text.clone());
         }
-        let (windows, clock): (Windows, Clock) = (Rc::default(), Clock::new());
+        let (windows, clock, text): (Windows, Clock, TextClipboard) =
+            (Rc::default(), Clock::new(), Rc::default());
         slint::platform::set_platform(Box::new(SoftwarePlatform {
             windows: windows.clone(),
             clock: clock.clone(),
+            text: text.clone(),
         }))
         .expect("the scenario thread's Slint platform");
-        *slot = Some((windows.clone(), clock.clone()));
-        (windows, clock)
+        *slot = Some((windows.clone(), clock.clone(), text.clone()));
+        (windows, clock, text)
     })
 }
 
@@ -513,13 +536,21 @@ pub struct App {
     pub plugins: Option<super::viewers_support::Plugins>,
     /// The in-process clipboard, when `Config::clipboard` asked for one.
     pub clipboard: Option<Arc<MemoryClipboard>>,
+    /// What a Slint text field copied since the start ([`App::copied_text`]).
+    text_clipboard: TextClipboard,
 }
 
 impl App {
+    /// The text a Slint text field last put on the clipboard (Ctrl+C in a read-only
+    /// value, say), if any since the start.
+    pub fn copied_text(&self) -> Option<String> {
+        self.text_clipboard.borrow().clone()
+    }
+
     /// Start the application on `config` and wait until both panes show their folders.
     #[track_caller]
     pub fn start(config: Config) -> Self {
-        let (windows, clock) = platform();
+        let (windows, clock, text_clipboard) = platform();
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .max_blocking_threads(16)
@@ -709,6 +740,7 @@ impl App {
             sent,
             plugins,
             clipboard,
+            text_clipboard,
         };
         app.resize(config.width, config.height);
         // Installing requests the preferences; their tab restore lists both panes again.

@@ -1,11 +1,13 @@
 //! A photo's details in the image viewer, through the installed image viewer plugin
 //! (manifest protocol 3): a generated JPEG carries an EXIF block (camera, aperture, ISO,
 //! capture time and a GPS position, all generic). Pointing at the image gives its size
-//! and capture time; the Exif button opens the panel with those rows; Open in Google
-//! Maps hands `https://www.google.com/maps?q=<lat>,<lon>` to the desktop stand-in
-//! (`Launch::OpenUrl`, nothing starts) and the status line says so; Escape closes the
-//! panel first and leaves the viewer open. A PNG without EXIF has no Exif button and
-//! its tooltip gives only the size.
+//! and capture time; the Exif button's tooltip summarises the details, one line each,
+//! leaving out what the photo lacks; the button opens the panel with those rows; Open in
+//! Google Maps hands `https://www.google.com/maps?q=<lat>,<lon>` to the desktop stand-in
+//! (`Launch::OpenUrl`, nothing starts) and the status line says so; a click in a value,
+//! Ctrl+A and Ctrl+C copy it; Escape from that value closes the panel first and leaves
+//! the viewer open. A PNG without EXIF has no Exif button and its tooltip gives only the
+//! size.
 use crate::{
     Context,
     app::{App, Config},
@@ -14,6 +16,7 @@ use crate::{
     panel, viewers_stage,
     viewers_support::{self as support, Failures, Viewing, generated},
 };
+use i_slint_core::items::AccessibleRole;
 use midnight_core::PaneId;
 use slint::{Model, platform::Key};
 use std::time::Duration;
@@ -24,6 +27,9 @@ const STEP: Duration = Duration::from_secs(15);
 const PHOTO: &str = "photo.jpg";
 const PLAIN: &str = "plain.png";
 const MAP: &str = "https://www.google.com/maps?q=-33.856783,151.215297";
+/// The Exif button's tooltip lines before its "Click for…" line: no lens, exposure time
+/// or focal length in this photo, so neither the lens nor those parts show.
+const SUMMARY: &str = "Taken 2024-05-17 09:05:03\nExample X100\nf/2.8 · ISO 400\n64 × 48 pixels\nTaken at 33.856783° S, 151.215297° E";
 
 pub fn photo(context: &mut Context) -> Result<(), String> {
     viewers_stage::run(context, TIMEOUT, run)
@@ -86,6 +92,10 @@ fn details(app: &mut App, viewing: &Viewing) -> Result<(), String> {
     if tip != "64 × 48 pixels · Taken 2024-05-17 09:05:03" {
         return Err(format!("the image's tooltip is \"{tip}\""));
     }
+    let summary = window.get_photo_tip();
+    if summary != SUMMARY {
+        return Err(format!("the Exif button's tooltip is {summary:?}"));
+    }
     input::click_button(viewing.slint(), "Photo details")?;
     viewing.wait(app, "the Exif panel", STEP, |window| {
         window.get_photo_open()
@@ -118,7 +128,15 @@ fn details(app: &mut App, viewing: &Viewing) -> Result<(), String> {
     if !matches!(launched.as_slice(), [Launch::OpenUrl(url)] if url == MAP) {
         return Err(format!("the map opened {launched:?}"));
     }
-    // Escape closes the panel first; the viewer stays.
+    // A value is selectable text: a click in it, Ctrl+A and Ctrl+C copy it.
+    input::click(viewing.slint(), AccessibleRole::TextInput, "Camera")?;
+    input::chord(viewing.slint(), &[Key::Control], "a");
+    input::chord(viewing.slint(), &[Key::Control], "c");
+    let copied = app.copied_text();
+    if copied.as_deref() != Some("Example X100") {
+        return Err(format!("Ctrl+C in the camera's value copied {copied:?}"));
+    }
+    // Escape from that value closes the panel first; the viewer stays.
     input::key(viewing.slint(), Key::Escape);
     viewing.wait(app, "Escape to close the Exif panel", STEP, |window| {
         !window.get_photo_open()

@@ -85,6 +85,16 @@ fn every_field_reads_as_a_labelled_row() {
         details.captured.as_deref(),
         Some("2024-05-17 09:05:03 UTC+05:30")
     );
+    assert_eq!(
+        details.summary,
+        [
+            "Taken 2024-05-17 09:05:03 UTC+05:30",
+            "Example X100 · 35mm F2",
+            "1/250 s · f/2.8 · ISO 400 · 23 mm (35 mm in 35 mm film)",
+            "4000 × 3000 pixels (12.0 MP)",
+            "Taken at 33.856784° S, 151.215297° E",
+        ]
+    );
     assert_eq!(details.location, Some([-33.856_784_4, 151.215_297]));
     assert_eq!(
         details.map_url().unwrap().as_str(),
@@ -186,6 +196,33 @@ fn an_image_without_photo_fields_has_no_details() {
             ("Dimensions", "4000 × 3000 pixels (12.0 MP)"),
         ]
     );
+    assert_eq!(
+        details.summary,
+        [
+            "Taken 2024-05-17 09:05:03 UTC+05:30",
+            "4000 × 3000 pixels (12.0 MP)"
+        ]
+    );
     assert_eq!(details.location, None);
     assert!(details.map_url().is_none());
+}
+
+#[test]
+fn the_tooltip_leaves_out_what_the_photo_does_not_record() {
+    // No time, lens, exposure time or place: those lines and parts are left out.
+    let partial = Exif {
+        model: text("Z9"),
+        f_number: Some(Ratio {
+            numerator: 56,
+            denominator: 10,
+        }),
+        iso: Some(100),
+        ..Exif::default()
+    };
+    let details = format(&partial, SIZE).unwrap();
+    assert_eq!(
+        details.summary,
+        ["Z9", "f/5.6 · ISO 100", "4000 × 3000 pixels (12.0 MP)"]
+    );
+    assert_eq!(details.captured, None);
 }

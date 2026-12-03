@@ -1,8 +1,9 @@
-//! The shown image's photo details (`viewer-photo-panel.slint`): the Exif button and
-//! panel, the image's tooltip and the panel's Google Maps button. The viewer worker
-//! formats the details (`photo_details.rs` in `midnight-viewer-engine`); the map address
-//! goes to the system's browser through the application's link listener, like a link
-//! followed in a document, and the outcome shows on the status line.
+//! The shown image's photo details (`viewer-photo-panel.slint`): the Exif button with
+//! its summary tooltip, the panel of selectable values, the image's tooltip and the
+//! panel's Google Maps button. The viewer worker formats the details, the summary lines
+//! included (`photo_details.rs` in `midnight-viewer-engine`); the map address goes to
+//! the system's browser through the application's link listener, like a link followed
+//! in a document, and the outcome shows on the status line.
 use super::*;
 use midnight_core::{ViewerImageInfo, ViewerLinkRequest, ViewerPhotoDetails};
 use std::sync::Arc;
@@ -39,6 +40,13 @@ pub(super) fn show(open: &OpenWindow, image: Option<&ViewerImageInfo>) {
         .unwrap_or_default();
     if open.window.get_image_tip().as_str() != tip {
         open.window.set_image_tip(tip.into());
+    }
+    let summary = photo
+        .as_ref()
+        .map(|photo| photo.summary.join("\n"))
+        .unwrap_or_default();
+    if open.window.get_photo_tip().as_str() != summary {
+        open.window.set_photo_tip(summary.into());
     }
     let mut shown = open.photo.0.borrow_mut();
     let same = match (&*shown, &photo) {

@@ -1,6 +1,6 @@
 //! Display text of an image's photo details: the provider's checked EXIF values become
-//! the rows of the viewer's Exif panel and the capture time of its tooltip. Runs on the
-//! image actor, never on the UI thread.
+//! the rows of the viewer's Exif panel, the summary of its Exif button's tooltip and the
+//! capture time of the image's tooltip. Runs on the image actor, never on the UI thread.
 use midnight_core::{ViewerPhotoDetails, ViewerPhotoField};
 use midnight_image_viewer_host::{CaptureTime, Exif, GpsPosition, Metadata, Ratio};
 
@@ -16,23 +16,40 @@ pub(crate) fn format(exif: &Exif, size: Metadata) -> Option<ViewerPhotoDetails> 
             "0 EV".into()
         }
     });
+    let camera = camera(exif);
+    let lens = exif.lens.as_ref().map(|lens| lens.as_str().to_owned());
+    let taken = exif.captured.map(capture_time);
+    let exposure = exif.exposure_time.and_then(exposure_time);
+    let aperture = exif
+        .f_number
+        .filter(|ratio| ratio.numerator != 0)
+        .map(|ratio| format!("f/{}", decimal(ratio.value())));
+    let iso = exif.iso.map(|iso| format!("ISO {iso}"));
+    let focal_length = focal_length(exif);
+    let dimensions = dimensions(size);
+    let place = exif.gps.map(location);
+    let summary = [
+        taken.as_ref().map(|taken| format!("Taken {taken}")),
+        joined([&camera, &lens]),
+        joined([&exposure, &aperture, &iso, &focal_length]),
+        Some(dimensions.clone()),
+        place.as_ref().map(|place| format!("Taken at {place}")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
     let rows = [
-        ("Camera", camera(exif)),
-        ("Lens", exif.lens.as_ref().map(|lens| lens.as_str().into())),
-        ("Taken", exif.captured.map(capture_time)),
-        ("Exposure", exif.exposure_time.and_then(exposure_time)),
-        (
-            "Aperture",
-            exif.f_number
-                .filter(|ratio| ratio.numerator != 0)
-                .map(|ratio| format!("f/{}", decimal(ratio.value()))),
-        ),
-        ("ISO", exif.iso.map(|iso| format!("ISO {iso}"))),
-        ("Focal length", focal_length(exif)),
+        ("Camera", camera),
+        ("Lens", lens),
+        ("Taken", taken.clone()),
+        ("Exposure", exposure),
+        ("Aperture", aperture),
+        ("ISO", iso),
+        ("Focal length", focal_length),
         ("Exposure compensation", bias),
         ("Flash", exif.flash.map(flash)),
-        ("Dimensions", Some(dimensions(size))),
-        ("Location", exif.gps.map(location)),
+        ("Dimensions", Some(dimensions)),
+        ("Location", place),
         (
             "Altitude",
             exif.gps.and_then(|gps| gps.altitude).map(altitude),
@@ -59,9 +76,17 @@ pub(crate) fn format(exif: &Exif, size: Metadata) -> Option<ViewerPhotoDetails> 
     }
     Some(ViewerPhotoDetails {
         fields,
-        captured: exif.captured.map(capture_time),
+        summary,
+        captured: taken,
         location: exif.gps.map(|gps| [gps.latitude, gps.longitude]),
     })
+}
+
+/// The present values of one tooltip line, separated by middle dots
+/// (`1/250 s · f/2.8 · ISO 400`), or None when the image has none of them.
+fn joined<const N: usize>(values: [&Option<String>; N]) -> Option<String> {
+    let present: Vec<&str> = values.into_iter().flatten().map(String::as_str).collect();
+    (!present.is_empty()).then(|| present.join(" · "))
 }
 
 /// Maker and model, without repeating a maker the model already names

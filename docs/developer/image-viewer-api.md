@@ -436,8 +436,8 @@ whose manifest declares protocol 3, directly after `Metadata`, in the same write
 SDK's `serve_with_exif(decode)` sends `Image::exif()` there (the default is the empty
 value); `serve` stays protocol 1 and never sends it. An image without details sends an
 empty `Exif`. The host keeps a non-empty value with the session
-(`ImageSession::exif()`); the viewer worker formats it for the Exif panel
-(`photo_details.rs`), off the UI thread.
+(`ImageSession::exif()`); the viewer worker formats it for the Exif panel and the
+summary of the Exif button's tooltip (`photo_details.rs`), off the UI thread.
 
 Every field is optional: camera maker, model and lens model, the writing software
 (`ExifText`), the capture time (DateTimeOriginal with OffsetTimeOriginal), exposure time,

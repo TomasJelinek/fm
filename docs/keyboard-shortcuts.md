@@ -546,6 +546,7 @@ Viewer windows have their own configurable shortcut context:
 | Shift+F3 | Previous match |
 | Ctrl+A in content | Select the whole file in Text, Source and Markdown views (`viewer.select-page`); the status line says "Whole file selected" with the file's size. In the hex view, the rows shown. HTML pages select all in the page. A click, a drag, a Find match or another file replaces the selection; scrolling keeps it |
 | Ctrl+C in content | Copy selected displayed text. With the whole file selected, the viewer reads the file in the background and copies its text whole, with progress in the status line, up to 64 MiB of text; a larger file is not copied, and its notice suggests copying the file itself (F5) |
+| Ctrl+A / Ctrl+C in an Exif value | Select the whole value / copy the selected part of it, after a click in a value of a photo's Exif panel; Shift with the arrows also selects |
 | Arrows / PageUp / PageDown | Scroll content |
 | Ctrl+Home / Ctrl+End | Beginning / end of the file (the first / last page of a PDF); an image larger than the window goes to its top / bottom (left / right edge when it is only wider) |
 | Ctrl+W | Toggle word wrap in Text or Source mode |
