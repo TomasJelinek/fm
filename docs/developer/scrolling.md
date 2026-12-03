@@ -113,7 +113,9 @@ known difference).
 
 Each host reads the system setting and supplies it; nothing queries it per notch. The
 viewer reads `SPI_GETWHEELSCROLLLINES` (`midnight-viewer-ui/src/wheel_setting.rs`)
-with the window's first native event and whenever the window gains the focus; the
+with the window's first native event and whenever the window gains the focus (its own
+unit tests use Windows' default of three lines instead, so that what they measure does not
+depend on the mouse settings of the computer that runs them); the
 panels do the same (above), and so does the comparison window, which takes the panels'
 reading from the application (`ComparatorWindows::set_wheel_setting` with
 `midnight_ui::system_wheel_setting`). A `NativeScroll` glides notches with the setting its
