@@ -8,18 +8,20 @@ remain in the Git history (`git log -p -- docs/active-work.md`).
 
 ## Current checkpoint
 
-Main of 3 December 2026, after the [0.7.2 preview](releases/0.7.2.md), published on
+Main of 3 December 2026, after the [0.7.3 preview](releases/0.7.3.md), published on
+3 December from `5f3d494f` (tag `v0.7.3`, with a signed `SHA256SUMS`;
+[release record](verification/2026-12-03-release-0.7.3.md)): Hot Path numbers that
+follow the order of the paths, video jumps and faster video playback, a photo's EXIF
+details, a file comparison's difference a third down the view, Calculate folder sizes
+that no longer stops working, and the metadata editor waiting for a folder's re-read;
+COMPARE-03 is a known issue.
+The [0.7.2 preview](releases/0.7.2.md) was published on
 2 December from `67eaed43` (tag `v0.7.2`, with a signed `SHA256SUMS`;
 [release record](verification/2026-12-02-release-0.7.2.md)): a Find Log window,
 plain-word masks and faster name searches, Compare directories that shows its result
 without selecting and remembers its choices, an immediate restore of the minimized
 window, a copy's questions in front of its progress window, and fixes to dialogs that
 lost the keyboard and to Replace under endpoint protection; COMPARE-03 is a known issue.
-Main's version is 0.7.3, not yet published; its [notes](releases/0.7.3.md) list what
-main holds since 0.7.2: Hot Path numbers that follow the order of the paths, video
-jumps and faster video playback, a photo's EXIF details, a file comparison's
-difference a third down the view, and Calculate folder sizes, which no longer stops
-working.
 The [0.7.1 preview](releases/0.7.1.md) was published on
 1 December from `2d6f457f` (tag `v0.7.1`, with a signed `SHA256SUMS`;
 [release record](verification/2026-12-01-release-0.7.1.md)): on Windows the files of a
