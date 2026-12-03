@@ -6,7 +6,7 @@
 //! the text, never the colours.
 use crate::{
     Inbox,
-    text::{line_body, visible_controls},
+    text::{SharedText, line_body, visible_controls},
 };
 use midnight_plugin_host::{
     CapturedFile, ContentSource, Error, EventKind, HostEvent, OPEN_REQUEST_ID, Runtime, Session,
@@ -140,8 +140,9 @@ pub(crate) fn map_lines(source: &str, text: &str, spans: &[viewer::Span]) -> Sid
 /// Reads a side through the plugin: its file name, its decoded text and a cancellation
 /// predicate give the plugin's decoded text and role spans, or `None` when the file
 /// type, the plugin or the read leaves the side plain.
-pub(crate) type ReadSyntax =
-    dyn Fn(&str, Arc<str>, &dyn Fn() -> bool) -> Option<(String, Vec<viewer::Span>)> + Send + Sync;
+pub(crate) type ReadSyntax = dyn Fn(&str, SharedText, &dyn Fn() -> bool) -> Option<(String, Vec<viewer::Span>)>
+    + Send
+    + Sync;
 
 /// The service's access to the Source viewer plugin.
 pub(crate) struct Highlighter {
@@ -183,7 +184,7 @@ impl Highlighter {
     }
 
     pub(crate) fn with_reader(
-        read: impl Fn(&str, Arc<str>, &dyn Fn() -> bool) -> Option<(String, Vec<viewer::Span>)>
+        read: impl Fn(&str, SharedText, &dyn Fn() -> bool) -> Option<(String, Vec<viewer::Span>)>
         + Send
         + Sync
         + 'static,
@@ -198,7 +199,7 @@ impl Highlighter {
     /// colours sends nothing. A failed thread start leaves both sides plain.
     pub(crate) fn start(
         self: &Arc<Self>,
-        sides: [Option<(String, Arc<str>)>; 2],
+        sides: [Option<(String, SharedText)>; 2],
         inbox: &Arc<Inbox>,
         cancel: &Arc<AtomicBool>,
     ) -> Highlighting {
@@ -250,7 +251,7 @@ fn installed_runtime(kept: &Mutex<Option<Arc<Runtime>>>) -> Option<Arc<Runtime>>
 #[derive(Debug)]
 struct DecodedText {
     name: String,
-    text: Arc<str>,
+    text: SharedText,
 }
 
 impl ContentSource for DecodedText {
@@ -287,7 +288,7 @@ impl ContentSource for DecodedText {
 fn read_pages(
     runtime: &Runtime,
     name: &str,
-    text: Arc<str>,
+    text: SharedText,
     cancelled: &dyn Fn() -> bool,
 ) -> Option<(String, Vec<viewer::Span>)> {
     let source = DecodedText {

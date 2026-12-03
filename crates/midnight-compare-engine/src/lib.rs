@@ -1060,7 +1060,7 @@ impl Service {
         mut self,
         read: impl Fn(
             &str,
-            Arc<str>,
+            text::SharedText,
             &dyn Fn() -> bool,
         ) -> Option<(String, Vec<midnight_plugin_host::api::viewer::Span>)>
         + Send

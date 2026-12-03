@@ -107,7 +107,7 @@ fn plain_overlapping_and_excess_spans_are_left_out() {
 fn the_plugin_reads_the_compared_text_within_its_bounds() {
     let source = Arc::new(DecodedText {
         name: "main.rs".into(),
-        text: Arc::from("fn main() {}\n"),
+        text: Arc::new("fn main() {}\n".to_owned()),
     });
     assert_eq!(source.display_name(), "main.rs");
     assert_eq!(source.length(), 13);
@@ -259,7 +259,8 @@ fn the_installed_source_plugin_colours_every_page_of_the_compared_text() {
     let install = std::env::var_os("MIDNIGHT_VIEWER_TEST_INSTALL").expect("installation path");
     let runtime = Runtime::discover(std::path::Path::new(&install)).unwrap();
     let source = "fn main() {\r\n    let text = \"x\"; // note\r\n}\r\n";
-    let (text, spans) = read_pages(&runtime, "main.rs", Arc::from(source), &|| false).unwrap();
+    let (text, spans) =
+        read_pages(&runtime, "main.rs", Arc::new(source.to_owned()), &|| false).unwrap();
     let syntax = map_lines(source, &text, &spans);
     assert!(syntax.line(0).contains(&role(0, 2, KEYWORD)), "{syntax:?}");
     let roles: Vec<_> = syntax.line(1).iter().map(|span| span.role).collect();
@@ -270,7 +271,7 @@ fn the_installed_source_plugin_colours_every_page_of_the_compared_text() {
         .map(|line| format!("let value_{line} = {line}; // line\n"))
         .collect();
     let (text, spans) =
-        read_pages(&runtime, "large.rs", Arc::from(large.as_str()), &|| false).expect("every page");
+        read_pages(&runtime, "large.rs", Arc::new(large.clone()), &|| false).expect("every page");
     assert_eq!(text, large);
     let syntax = map_lines(&large, &text, &spans);
     let plain: Vec<usize> = (0..20_000)
@@ -285,5 +286,5 @@ fn the_installed_source_plugin_colours_every_page_of_the_compared_text() {
         plain.first().map(|&line| syntax.line(line))
     );
     // A cancelled read ends.
-    assert!(read_pages(&runtime, "large.rs", Arc::from(large.as_str()), &|| true).is_none());
+    assert!(read_pages(&runtime, "large.rs", Arc::new(large.clone()), &|| true).is_none());
 }

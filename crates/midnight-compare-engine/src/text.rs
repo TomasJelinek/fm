@@ -1,4 +1,4 @@
-use crate::revalidation::ComparedSource;
+use crate::revalidation::{ComparedSource, Failure};
 use crate::scroll_view::{self, HORIZONTAL_LIMIT, MAX_ROWS, Surface};
 use crate::{
     Frame, Palette, TextNavigation, check_cancel,
@@ -7,6 +7,7 @@ use crate::{
     typeface::Typeface,
 };
 use midnight_core::{ViewerAppearance, ViewerGeometry};
+use midnight_plugin_host::Error;
 use midnight_viewer_render::{ColorSpan, TextOptions, TextPage, TextRenderer, Viewport};
 use similar::{DiffOp, DiffTag};
 use std::sync::{Arc, atomic::AtomicBool};
@@ -72,10 +73,14 @@ impl std::fmt::Display for ReadError {
     }
 }
 
+/// Decoded text shared without copying it: the comparison keeps it and the syntax
+/// highlighting reads it (an `Arc<str>` would copy the decoded `String` once more).
+pub(crate) type SharedText = Arc<String>;
+
 /// One side's decoded text and the end offset of each of its lines, line breaks
 /// included. Offsets fit in `u32` because admitted text is far below 4 GiB.
 pub(crate) struct TextLines {
-    text: String,
+    text: SharedText,
     ends: Vec<u32>,
 }
 
@@ -99,7 +104,10 @@ impl TextLines {
             offset += line.len();
             ends.push(offset as u32);
         }
-        Ok(Self { text, ends })
+        Ok(Self {
+            text: Arc::new(text),
+            ends,
+        })
     }
 
     /// The lines of any text, without the limits (tests).
@@ -111,7 +119,10 @@ impl TextLines {
             offset += line.len();
             ends.push(offset as u32);
         }
-        Self { text, ends }
+        Self {
+            text: Arc::new(text),
+            ends,
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -209,7 +220,9 @@ pub(crate) struct TextComparison {
 
 /// Each 256 KiB block is admitted by the storage policy: shared on a confirmed local SSD,
 /// exclusive otherwise, so a long copy cannot hold back comparisons of SSD files.
-/// `progress` receives the bytes read so far after every few MiB of a large file.
+/// `progress` receives the bytes read so far after every few MiB of a large file. A source
+/// whose change time alone moves recovers between blocks, outside the blocks' admissions:
+/// each step of the recovery is admitted on its own (`ComparedSource::with_recovery`).
 pub(crate) fn read(
     file: &ComparedSource,
     confirmed_ssd: bool,
@@ -227,16 +240,18 @@ pub(crate) fn read(
     let mut reported = 0;
     while (bytes.len() as u64) < length {
         check_cancel(cancel).map_err(ReadError::Failed)?;
-        let budget = midnight_work_budget::shared_io();
-        let _permit = budget
-            .acquire(
-                midnight_work_budget::storage_admission(confirmed_ssd),
-                || cancel.load(std::sync::atomic::Ordering::Acquire),
-            )
-            .ok_or_else(|| ReadError::Failed("Comparison cancelled.".into()))?;
         let amount = (length - bytes.len() as u64).min(u64::from(READ_BLOCK)) as u32;
         let block = file
-            .read_at(bytes.len() as u64, amount)
+            .with_recovery(false, |file| {
+                let budget = midnight_work_budget::shared_io();
+                let _permit = budget
+                    .acquire(
+                        midnight_work_budget::storage_admission(confirmed_ssd),
+                        || cancel.load(std::sync::atomic::Ordering::Acquire),
+                    )
+                    .ok_or_else(|| Failure::Failed(Error("Comparison cancelled.".into())))?;
+                file.read_at(bytes.len() as u64, amount)
+            })
             .map_err(|error| ReadError::Failed(error.to_string()))?;
         if block.len() != amount as usize {
             return Err(ReadError::Failed(
@@ -253,7 +268,8 @@ pub(crate) fn read(
             progress(reported);
         }
     }
-    file.revalidate()
+    // No block's admission is held here: a recovery admits each of its steps.
+    file.with_recovery(false, ComparedSource::revalidate)
         .map_err(|error| ReadError::Failed(error.to_string()))?;
     let encoding = if bytes.starts_with(&[0xff, 0xfe]) {
         TextEncoding::Utf16LittleBom
@@ -286,7 +302,7 @@ fn binary_start(block: &[u8]) -> bool {
 #[cfg(test)]
 fn decode(bytes: &[u8]) -> Result<String, String> {
     let text = decode_owned(bytes.to_vec())?;
-    TextLines::split(text).map(|lines| lines.text)
+    TextLines::split(text).map(|lines| Arc::unwrap_or_clone(lines.text))
 }
 
 fn decode_owned(bytes: Vec<u8>) -> Result<String, String> {
@@ -403,14 +419,14 @@ impl TextComparison {
         })
     }
 
-    /// Each side's file name and decoded text for the syntax colours; a side larger than
-    /// `syntax::MAX_TEXT`, or empty, stays plain.
-    pub fn highlight_sources(&self, names: [String; 2]) -> [Option<(String, Arc<str>)>; 2] {
+    /// Each side's file name and decoded text for the syntax colours, sharing the text the
+    /// comparison keeps; a side larger than `syntax::MAX_TEXT`, or empty, stays plain.
+    pub fn highlight_sources(&self, names: [String; 2]) -> [Option<(String, SharedText)>; 2] {
         let mut names = names.map(Some);
         std::array::from_fn(|side| {
-            let text = self.lines[side].text();
+            let text = &self.lines[side].text;
             (!text.is_empty() && text.len() <= syntax::MAX_TEXT)
-                .then(|| (names[side].take().unwrap_or_default(), Arc::from(text)))
+                .then(|| (names[side].take().unwrap_or_default(), Arc::clone(text)))
         })
     }
 

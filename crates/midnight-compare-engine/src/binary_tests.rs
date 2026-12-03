@@ -442,7 +442,8 @@ fn wheel_steps_smaller_than_a_row_accumulate_across_paints() {
 }
 
 /// Scan time and peak memory for two native files of `MIDNIGHT_SCAN_MIB` MiB (default
-/// 256) that differ in one byte of every 4 KiB, captured like the default service does.
+/// 256) that differ in one byte of every 4 KiB: captured like the default service does,
+/// recovering from change-time drift and so witnessing every read, and without recovery.
 #[test]
 #[ignore = "timing harness; run with --ignored --nocapture"]
 fn byte_scan_timing() {
@@ -464,9 +465,6 @@ fn byte_scan_timing() {
             file.write_all(content).unwrap();
         }
     }
-    let sources = paths
-        .each_ref()
-        .map(|path| ComparedSource::fixed(CapturedFile::capture(path).unwrap()));
     let peak = || {
         std::fs::read_to_string("/proc/self/status")
             .unwrap_or_default()
@@ -475,18 +473,33 @@ fn byte_scan_timing() {
             .unwrap_or_default()
             .to_owned()
     };
-    let before = peak();
-    let mut bytes = comparison(&sources);
-    let started = Instant::now();
-    assert_eq!(finish(&mut bytes, &sources), IdentityVerdict::Different);
-    let elapsed = started.elapsed();
-    println!(
-        "byte scan: {mebibytes} MiB per file in {:.0} ms ({:.0} MiB/s), {} regions, \
-         {} stops; {before} -> {}",
-        elapsed.as_secs_f64() * 1e3,
-        mebibytes as f64 / elapsed.as_secs_f64(),
-        bytes.scan.regions,
-        bytes.scan.stops.starts.len(),
-        peak()
-    );
+    for witnessed in [true, false] {
+        let sources = paths.each_ref().map(|path| {
+            let file = CapturedFile::capture(path).unwrap();
+            if witnessed {
+                let path = path.clone();
+                let recapture: crate::revalidation::Recapture = Arc::new(move || {
+                    CapturedFile::capture(&path).map_err(|error| error.to_string())
+                });
+                ComparedSource::new(file, Some(recapture), Arc::default(), false)
+            } else {
+                ComparedSource::fixed(file)
+            }
+        });
+        let before = peak();
+        let mut bytes = comparison(&sources);
+        let started = Instant::now();
+        assert_eq!(finish(&mut bytes, &sources), IdentityVerdict::Different);
+        let elapsed = started.elapsed();
+        println!(
+            "byte scan ({}): {mebibytes} MiB per file in {:.0} ms ({:.0} MiB/s), \
+             {} regions, {} stops; {before} -> {}",
+            if witnessed { "witnessed" } else { "fixed" },
+            elapsed.as_secs_f64() * 1e3,
+            mebibytes as f64 / elapsed.as_secs_f64(),
+            bytes.scan.regions,
+            bytes.scan.stops.starts.len(),
+            peak()
+        );
+    }
 }

@@ -141,9 +141,7 @@ export component ComparatorWindow inherits Window {
     callback search(bool);
     callback search-edited();
     callback search-options-changed();
-    callback clear-search();
-    // The Find bar's ×, or Escape while the compared text does not have the keyboard:
-    // the bar closes and its matches go.
+    // The Find bar's ×, or Escape while the bar shows: the bar closes and its matches go.
     callback close-search();
     private property <int> search-focus-request;
     public function focus-search() {
@@ -366,7 +364,6 @@ export component ComparatorWindow inherits Window {
                 search(backwards) => { root.search(backwards); }
                 edited => { root.search-edited(); }
                 options-changed => { root.search-options-changed(); }
-                clear => { root.clear-search(); }
                 close => { root.close-search(); }
             }
             HorizontalLayout {

@@ -184,26 +184,42 @@ Reading a large file reports its progress (*Reading File A: 12 of 30 MiB…*), t
 
 Both files are captured exactly, change time included (see
 [content reads](content-reads.md#change-time-drift-view-05)), and every comparison reads
-them through one source per side (`ComparedSource` in `revalidation.rs`). It records a
-witness of each read: the range and the SHA-256 of the bytes, whichever reader asked
-(text, the byte scan and the visible byte rows, whole-input verification and the image
-decoders). When a read or revalidation fails and a fresh capture of the path differs
-only in the change time (endpoint protection adding a stream to a fresh file, for
-example), every witnessed range is read again from the fresh capture, which replaces the
-current one only when each range holds exactly the bytes read before. The read then
-continues on it; a revalidation succeeds. The source keeps reporting the first capture's
-length, revision bytes and revision ID, so the text, the byte scan, whole-input
-verification and the image sessions continue: everything they derived from is proven
-unchanged. Bytes that no reader used are not compared (an image decoder reads only part
-of some files).
+them through one source per side (`ComparedSource` in `revalidation.rs`). A source that
+can recover (a native capture of a local or network path) records a witness of each
+read: the range and the SHA-256 of the bytes, hashed before the source's lock is taken,
+whichever reader asked (text, the byte scan and the visible byte rows, whole-input
+verification and the image decoders). A provider source (an archive member, a file read
+with authorization) cannot recover and records nothing.
+
+A read or revalidation never recovers by itself, so a reader holding an I/O admission
+returns at once. When a revalidation fails, or a read fails and the capture no longer
+validates, it leaves a recovery pending; a read error on a capture that still validates
+is reported as it is. The recovery captures the path again, outside any admission and
+the source's lock; when the fresh capture differs only in the change time (endpoint
+protection adding a stream to a fresh file, for example), it reads every witnessed range
+again from the fresh capture, at most 512 KiB per step, each step under an I/O admission
+of its own. The fresh capture replaces the current one only when each range holds
+exactly the bytes read before, and the read or revalidation is then tried again on it.
+The source keeps reporting the first capture's length, revision bytes and revision ID,
+so the text, the byte scan, whole-input verification and the image sessions continue:
+everything they derived from is proven unchanged. Bytes that no reader used are not
+compared (an image decoder reads only part of some files).
+
+The comparison worker takes one step per turn, only when an admission is free at once,
+and takes its inputs between steps: frames, the byte scan and whole-input verification
+wait for the recovery, after 250 ms the window shows *File A's change time moved:
+checking the bytes compared so far…*, and Close or another pair is taken up at once.
+The text read before the first frame recovers in place, waiting for each step's
+admission. An image decoder session ends on any failed read, so a drift during one of
+its calls recovers in place under the session's admission; the worker checks both
+sources before every paint, which bounds that to what the session read of the two
+files.
 
 A fresh capture is refused, and the comparison reports that a compared file changed,
 when its revision differs in more than the change time, when a witnessed range differs or
-cannot be read, for a provider source (an archive member, a file read with
-authorization), after four recoveries of one side, and when one side has more than
+cannot be read, after four recoveries of one side, and when one side has more than
 262,144 witnessed ranges (about 64 GiB of scan blocks) or read one range twice with
-different bytes. A recovery inside a read runs under that read's I/O admission; one in
-the paint loop admits each read as the comparison's other reads are
+different bytes
 ([compare change-time recovery](../verification/2026-12-01-compare-change-time.md)).
 
 The installed fixed-pitch families are scanned on a `comparator-fonts` thread, started
@@ -285,8 +301,9 @@ schema 47 writes them in `viewer` (`comparison_font_size` once a size was chosen
 when off); older files read as no size, hidden endings and colours on
 (`midnight-platform-common/src/settings/comparison_text_tests.rs`).
 
-The Find bar ends with a **×** that closes it; Escape while its field has the keyboard
-does the same, and Escape elsewhere still closes the window. Closing clears the
+The Find bar ends with a **×** that closes it; Escape does the same while the bar shows,
+whatever has the keyboard (the compared text included), and closes the window once the
+bar is closed and over image and byte comparisons, which have no bar. Closing clears the
 highlighted match and keeps the query, selected when Ctrl+F opens the bar again; the
 field's own × clears the query (`OpenWindow::close_find`, `escape`).
 

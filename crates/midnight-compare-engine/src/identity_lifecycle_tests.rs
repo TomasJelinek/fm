@@ -355,7 +355,7 @@ fn drifting_session(
 }
 
 #[test]
-fn change_time_drift_during_whole_input_io_with_unchanged_text_restarts_verification() {
+fn change_time_drift_during_whole_input_io_with_unchanged_text_continues_verification() {
     let root = fixture();
     let paths = paths(root.path());
     let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -364,9 +364,61 @@ fn change_time_drift_during_whole_input_io_with_unchanged_text_restarts_verifica
     let (session, _owner, _catalog) = drifting_session(&runtime, &paths, &left);
     assert_eq!(frame(&session).identity, IdentityVerdict::Pending);
     assert_eq!(settled(&session).identity, IdentityVerdict::IdenticalFiles);
-    // The initial read, the interrupted read, one complete read of the fresh capture and
-    // the read of the verification restarted on it.
+    // The initial read; the interrupted whole-input read, which leaves the source
+    // recovering; the worker's recovery turn reading the one witnessed range again from
+    // the fresh capture; and the whole-input read repeated on it, where verification
+    // continues.
     assert_eq!(left.reads.load(Ordering::Acquire), 4);
+    session.close();
+}
+
+/// A recovery that waits for I/O admission (held here by the test, as by a long copy)
+/// holds back only this comparison's frames: the worker keeps taking its inputs, says
+/// why its view waits, and a replacement pair is taken up at once.
+#[test]
+fn a_recovery_waiting_for_io_admission_tells_the_window_and_takes_a_replacement() {
+    let root = fixture();
+    let paths = paths(root.path());
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let left = Drifting::new(b"same\n", None);
+    let (session, _owner, _catalog) = drifting_session(&runtime, &paths, &left);
+    assert_eq!(frame(&session).identity, IdentityVerdict::Pending);
+    assert_eq!(settled(&session).identity, IdentityVerdict::IdenticalFiles);
+    let gate = midnight_work_budget::shared_io();
+    let held = gate
+        .acquire(midnight_work_budget::Admission::Exclusive, || false)
+        .unwrap();
+    left.drift(b"same\n");
+    let geometry = ViewerGeometry {
+        width: 400,
+        height: 80,
+        scale: 1.0,
+    };
+    assert!(session.send(Input::Resize(geometry, 7)).is_ok());
+    wait_for(|_| match session.mailbox.take() {
+        Some(Output::Status(status)) if status.contains("change time moved") => Some(()),
+        Some(Output::Frame { frame, .. }) => {
+            panic!(
+                "A frame was painted while File A recovers: {}",
+                frame.status
+            )
+        }
+        Some(Output::ChooseFiles(choice)) => panic!("Unexpected file choice: {choice:?}"),
+        _ => None,
+    });
+    let replacement = [
+        paths[0].with_file_name("replacement-left.txt"),
+        paths[1].with_file_name("replacement-right.txt"),
+    ];
+    assert!(session.send(Input::Compare(replacement)).is_ok());
+    // The replacement reads its text once the admission is free.
+    wait_for(|_| match session.mailbox.take() {
+        Some(Output::Status(status)) if status == "Reading and comparing text…" => Some(()),
+        Some(Output::ChooseFiles(choice)) => panic!("Unexpected file choice: {choice:?}"),
+        _ => None,
+    });
+    drop(held);
+    assert_eq!(settled(&session).identity, IdentityVerdict::IdenticalFiles);
     session.close();
 }
 
@@ -401,13 +453,16 @@ fn a_repaint_after_change_time_drift_keeps_unchanged_text_and_reports_changed_te
     let resized = frame(&session);
     assert_eq!(resized.geometry_revision, 7);
     assert_eq!(resized.identity, IdentityVerdict::IdenticalFiles);
-    // Same length and LastWriteTime: only the content shows that this file changed.
+    // Same length and LastWriteTime: only the content shows that this file changed, when
+    // the worker's recovery reads the witnessed bytes again.
     left.drift(b"SAME\n");
     assert!(session.send(Input::Resize(geometry, 8)).is_ok());
     let error = choice(&session);
     assert!(error.is_error);
     assert!(
-        error.message.starts_with("Compared file changed: "),
+        error
+            .message
+            .starts_with("Compared file changed or could not be read: "),
         "{}",
         error.message
     );

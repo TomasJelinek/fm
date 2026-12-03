@@ -1,5 +1,5 @@
 //! Incremental whole-input evidence. Owned and driven only by the comparison worker.
-use crate::revalidation::ComparedSource;
+use crate::revalidation::{ComparedSource, Failure};
 use crate::{IdentityVerdict, check_cancel};
 use midnight_work_budget::{Gate, storage_admission};
 use std::sync::{Arc, atomic::AtomicBool};
@@ -69,7 +69,9 @@ impl WholeInput {
     }
 
     /// One non-queuing I/O admission and at most two 64 KiB reads. The caller
-    /// processes its bounded input queue between turns and fences publication.
+    /// processes its bounded input queue between turns and fences publication. A read or
+    /// validation that leaves a source recovering ends the turn: the worker runs the
+    /// recovery in its own turns, then this step reads the block again.
     pub fn step(
         &mut self,
         sources: &[ComparedSource; 2],
@@ -92,13 +94,13 @@ impl WholeInput {
         }
         if self.offset < left_length {
             let amount = (left_length - self.offset).min(u64::from(BLOCK_BYTES)) as u32;
-            let left = sources[0]
-                .read_at(self.offset, amount)
-                .map_err(|error| format!("Compared file changed or could not be read: {error}"))?;
+            let Some(left) = read(&sources[0], self.offset, amount)? else {
+                return Ok(IdentityTurn::Advanced);
+            };
             check_current(cancel, &is_current)?;
-            let right = sources[1]
-                .read_at(self.offset, amount)
-                .map_err(|error| format!("Compared file changed or could not be read: {error}"))?;
+            let Some(right) = read(&sources[1], self.offset, amount)? else {
+                return Ok(IdentityTurn::Advanced);
+            };
             check_current(cancel, &is_current)?;
             if left.len() != amount as usize || right.len() != amount as usize {
                 return Err(
@@ -139,12 +141,28 @@ impl WholeInput {
     ) -> Result<IdentityTurn, String> {
         for source in sources {
             check_current(cancel, is_current)?;
-            source
-                .revalidate()
-                .map_err(|error| format!("Compared file changed: {error}"))?;
+            match source.revalidate() {
+                Ok(()) => {}
+                // The next turn, after the recovery, finishes again.
+                Err(Failure::Recovering) => return Ok(IdentityTurn::Advanced),
+                Err(Failure::Failed(error)) => {
+                    return Err(format!("Compared file changed: {error}"));
+                }
+            }
         }
         check_current(cancel, is_current)?;
         Ok(IdentityTurn::Complete(verdict))
+    }
+}
+
+/// A block of `source`, or `None` when the read left it recovering.
+fn read(source: &ComparedSource, offset: u64, amount: u32) -> Result<Option<Vec<u8>>, String> {
+    match source.read_at(offset, amount) {
+        Ok(block) => Ok(Some(block)),
+        Err(Failure::Recovering) => Ok(None),
+        Err(Failure::Failed(error)) => Err(format!(
+            "Compared file changed or could not be read: {error}"
+        )),
     }
 }
 

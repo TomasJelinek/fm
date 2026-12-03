@@ -355,7 +355,15 @@ fn find_keys_search_both_files_center_hits_clear_stale_results_and_close_with_th
     chord(&window, None, Key::Escape.into());
     assert!(!window.get_search_visible());
     assert!(window.window().is_visible());
-    // With the compared text focused, Escape closes the window.
+    // While the bar shows, Escape closes it first even with the compared text focused.
+    chord(&window, Some(Key::Control), "f".into());
+    window.invoke_focus_content();
+    assert!(window.get_search_visible());
+    assert!(window.get_content_focused());
+    chord(&window, None, Key::Escape.into());
+    assert!(!window.get_search_visible());
+    assert!(window.window().is_visible());
+    // Without the bar, Escape closes the window.
     chord(&window, None, Key::Escape.into());
     assert!(!window.window().is_visible());
     manager.close_all();

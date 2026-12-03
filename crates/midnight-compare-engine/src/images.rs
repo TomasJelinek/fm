@@ -26,6 +26,14 @@ pub(crate) struct Images {
 /// session reads and validates while holding that admission, and pins the version: the
 /// source keeps its first capture's version across a change-time recovery, after which
 /// every byte the decoder read is proven unchanged (`revalidation`).
+///
+/// A session ends on any failed read or validation, so a drift recovers at once, within
+/// the call, without an admission of its own: inside the session's reads its admission
+/// covers the recovery, and a nested one could wait on itself. The session also validates
+/// outside its reads (when it opens and around each render), where the session gives no
+/// sign of it; the worker checks both sources before every paint, recovering in its own
+/// admitted turns, so only a drift during the session's call recovers there unadmitted,
+/// re-reading at most what was read of the two image files.
 struct StorageSource {
     file: ComparedSource,
     confirmed_ssd: bool,
@@ -38,10 +46,14 @@ impl Source for StorageSource {
         self.file.stable_version()
     }
     fn validate(&self) -> io::Result<()> {
-        self.file.revalidate().map_err(io::Error::other)
+        self.file
+            .with_recovery(true, ComparedSource::revalidate)
+            .map_err(io::Error::other)
     }
     fn read_at(&self, offset: u64, length: u32) -> io::Result<Vec<u8>> {
-        self.file.read_at(offset, length).map_err(io::Error::other)
+        self.file
+            .with_recovery(true, |file| file.read_at(offset, length))
+            .map_err(io::Error::other)
     }
     fn confirmed_local_ssd(&self) -> bool {
         self.confirmed_ssd

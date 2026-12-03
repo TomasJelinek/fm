@@ -691,12 +691,6 @@ fn bind(open: &Rc<OpenWindow>, keys: KeyResolver, service: Service) {
         }
     });
     let weak = Rc::downgrade(open);
-    open.window.on_clear_search(move || {
-        if let Some(open) = weak.upgrade() {
-            open.clear_find();
-        }
-    });
-    let weak = Rc::downgrade(open);
     open.window.on_close_search(move || {
         if let Some(open) = weak.upgrade() {
             open.close_find();

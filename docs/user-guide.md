@@ -1535,9 +1535,10 @@ current keys. Terms such as [panel](glossary.md#panel), [tab](glossary.md#tab) a
   once, and the others show *Waiting for other comparisons to finish…* until their
   turn. Text comparison supports files up to 64 MiB and 1,000,000 lines of at most
   16 KiB each. **Find…** (Ctrl+F) searches both files; the × at the end of the Find
-  bar, or Escape in its field, closes it. Beside the font, **Size** sets the text size
-  (8 to 48). A line ending shows as a dim symbol, ␍␊ for CRLF and ␊ for LF: by default
-  only where the two files' endings differ, on every line with the **¶** button. Source
+  bar, or Escape, closes it, and a second Escape closes the window. Beside the font,
+  **Size** sets the text size (8 to 48). A line ending shows as a dim symbol, ␍␊ for
+  CRLF and ␊ for LF: by default only where the two files' endings differ, on every
+  line with the **¶** button. Source
   files of the types the Source viewer colours (Rust, C and C++, Python, JSON, XML and
   the others it lists) are coloured as in that viewer; **{ }** turns the colours off
   and on, and files over 4 MiB stay plain. The font, size, **¶** and **{ }** choices are

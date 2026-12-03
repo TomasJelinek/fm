@@ -8,7 +8,7 @@ use crate::{
     external_compare::{self, Attempt},
     identity::{IdentityTurn, WholeInput},
     images::Images,
-    revalidation::{ComparedSource, Recapture},
+    revalidation::{ComparedSource, Failure, Recapture, Recovery},
     routing::{self, BuiltInPlan, BuiltInTarget, Target},
     syntax::{Highlighter, Highlighting},
     text::{self, ReadError, TextComparison, TextInput},
@@ -24,8 +24,11 @@ use std::{
         atomic::AtomicBool,
         mpsc::{Receiver, RecvTimeoutError, TryRecvError},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
+
+/// A recovery still running after this long tells the window why its view waits.
+const RECOVERY_NOTICE: Duration = Duration::from_millis(250);
 
 /// A text pair and, once the Hex view was shown, the byte comparison of the same files.
 struct TextPair {
@@ -678,6 +681,8 @@ fn compare(
     let mut identity = IdentityVerdict::Pending;
     let mut whole_input = None;
     let mut last_turn = IdentityTurn::Blocked;
+    // Since when a source recovers, and whether the window was told.
+    let mut recovery: Option<(Instant, bool)> = None;
     loop {
         check_cancel(cancel)?;
         if let Some(reply) = capture.inbox.check(awaiting_fonts)? {
@@ -706,11 +711,11 @@ fn compare(
         };
         let requested = output.appearance();
         dirty |= requested.revision != painted_appearance;
-        if dirty && output.is_current(generation) {
-            revalidate(&sources, cancel)?;
+        // While a source recovers, frames wait for it (`revalidate`).
+        if dirty && output.is_current(generation) && revalidate(&sources, cancel)? {
             let hex_shown = matches!(&content, Content::Text(pair) if pair.hex);
             let appearance = &viewport.appearance(appearance);
-            let mut frame = match &mut content {
+            let painted = match &mut content {
                 Content::Text(pair) => match pair.bytes.as_mut().filter(|_| hex_shown) {
                     Some(bytes) => bytes.paint(
                         viewport.geometry,
@@ -718,50 +723,53 @@ fn compare(
                         requested.palette,
                         &sources,
                         cancel,
-                    )?,
+                    ),
                     None => {
                         pair.text.line_endings = viewport.line_endings;
                         pair.text.highlighting = viewport.highlighting;
                         pair.text
-                            .paint(viewport.geometry, appearance, requested.palette, cancel)?
+                            .paint(viewport.geometry, appearance, requested.palette, cancel)
                     }
                 },
-                Content::Images(images) => images.paint(viewport.geometry, cancel)?,
+                Content::Images(images) => images.paint(viewport.geometry, cancel),
                 Content::Bytes(bytes) => bytes.paint(
                     viewport.geometry,
                     appearance,
                     requested.palette,
                     &sources,
                     cancel,
-                )?,
+                ),
             };
-            frame.geometry_revision = viewport.revision;
-            frame.comparison_generation = generation;
-            if let Some(view) = &mut frame.scroll {
-                view.scrolled = viewport.scrolled;
+            if let Some(mut frame) = unless_recovering(painted, &sources)? {
+                frame.geometry_revision = viewport.revision;
+                frame.comparison_generation = generation;
+                if let Some(view) = &mut frame.scroll {
+                    view.scrolled = viewport.scrolled;
+                }
+                frame.identity = identity;
+                frame.bytes_only = matches!(content, Content::Bytes(_));
+                frame.scanning = content.scanning().is_some();
+                content.describe_identity(identity, &mut frame.status);
+                check_cancel(cancel)?;
+                if revalidate(&sources, cancel)? {
+                    check_cancel(cancel)?;
+                    let published = output.put(
+                        generation,
+                        Output::Frame {
+                            frame,
+                            names: paths.each_ref().map(|path| path.display().to_string()),
+                            appearance_revision: requested.revision,
+                        },
+                    );
+                    if published && first_frame {
+                        first_frame = false;
+                    }
+                    if published {
+                        painted_appearance = requested.revision;
+                    }
+                    dirty = !published;
+                }
             }
-            frame.identity = identity;
-            frame.bytes_only = matches!(content, Content::Bytes(_));
-            frame.scanning = content.scanning().is_some();
-            content.describe_identity(identity, &mut frame.status);
-            check_cancel(cancel)?;
-            revalidate(&sources, cancel)?;
-            check_cancel(cancel)?;
-            let published = output.put(
-                generation,
-                Output::Frame {
-                    frame,
-                    names: paths.each_ref().map(|path| path.display().to_string()),
-                    appearance_revision: requested.revision,
-                },
-            );
-            if published && first_frame {
-                first_frame = false;
-            }
-            if published {
-                painted_appearance = requested.revision;
-            }
-            dirty = !published;
         }
         // Initial presentation and its mailbox consumption precede any whole-file reads
         // (identity or byte scan). No extra worker, thread or queue is needed.
@@ -773,10 +781,15 @@ fn compare(
             .then(|| background(content, identity))
             .flatten()
         };
+        // A recovery runs whatever the frames and the other background work wait for.
+        let recovering = sources.iter().position(ComparedSource::recovering);
         let poll = if find_pending {
             InputPoll::NonBlocking
         } else {
-            InputPoll::after_turn(last_turn, ready(&mut content, dirty).is_some())
+            InputPoll::after_turn(
+                last_turn,
+                recovering.is_some() || ready(&mut content, dirty).is_some(),
+            )
         };
         let first = match poll.receive(receiver) {
             Ok(message) => Some(message),
@@ -820,6 +833,38 @@ fn compare(
                 Some(highlighter.start(pair.text.highlight_sources(names), capture.inbox, cancel));
         }
         last_turn = IdentityTurn::Blocked;
+        if let Some(side) = recovering {
+            let (since, noticed) = *recovery.get_or_insert((Instant::now(), false));
+            // One bounded step per turn, between the inputs (`ComparedSource::recover_turn`).
+            match sources[side].recover_turn() {
+                Ok(Recovery::Done) => {
+                    recovery = None;
+                    last_turn = IdentityTurn::Advanced;
+                }
+                Ok(Recovery::Advanced) => last_turn = IdentityTurn::Advanced,
+                Ok(Recovery::Blocked) => {}
+                Err(error) => {
+                    check_cancel(cancel)?;
+                    return Err(format!(
+                        "Compared file changed or could not be read: {error}"
+                    ));
+                }
+            }
+            // A long recovery says why the view waits; the next frame replaces the notice.
+            if recovery.is_some() && !noticed && since.elapsed() >= RECOVERY_NOTICE {
+                let name = if side == 0 { "File A" } else { "File B" };
+                output.put(
+                    generation,
+                    Output::Status(format!(
+                        "{name}'s change time moved: checking the bytes compared so far…"
+                    )),
+                );
+                recovery = Some((since, true));
+                dirty = true;
+            }
+            continue;
+        }
+        recovery = None;
         match ready(&mut content, dirty) {
             Some(Background::Scan) => {
                 let primary = matches!(content, Content::Bytes(_));
@@ -850,8 +895,8 @@ fn compare(
                     whole_input = content.identity_turn(&sources, ssd[0] && ssd[1]);
                 }
                 last_turn = if let Some(verifier) = whole_input.as_mut() {
-                    // A source whose change time alone moved recovers within the step's
-                    // reads and revalidation, so a failure here stands.
+                    // A read that leaves a source recovering ends the step, and the next
+                    // turns recover it, so a failure here stands.
                     verifier.step(&sources, cancel, || output.is_current(generation))?
                 } else {
                     // An incomplete decoded-text turn always advanced its bounded
@@ -939,18 +984,36 @@ fn navigate(rows: &mut dyn Rows, input: Input) -> bool {
     true
 }
 
-/// Revalidate both sources around a published frame. A source whose change time alone
-/// moved adopts a fresh capture whose witnessed bytes are unchanged, so the text, byte
-/// scan, whole-input verification and image sessions continue; any other change fails
-/// the comparison. The paint loop holds no I/O admission: the recovery takes its own.
-fn revalidate(sources: &[ComparedSource; 2], cancel: &AtomicBool) -> Result<(), String> {
+/// Revalidate both sources around a published frame: false when one is left recovering,
+/// and the frame waits for the recovery, which the worker runs in its own turns. A source
+/// whose change time alone moved then adopts a fresh capture whose witnessed bytes are
+/// unchanged, so the text, byte scan, whole-input verification and image sessions
+/// continue; any other change fails the comparison.
+fn revalidate(sources: &[ComparedSource; 2], cancel: &AtomicBool) -> Result<bool, String> {
     for source in sources {
-        if let Err(error) = source.revalidate_admitted() {
-            check_cancel(cancel)?;
-            return Err(format!("Compared file changed: {error}"));
+        match source.revalidate() {
+            Ok(()) => {}
+            Err(Failure::Recovering) => return Ok(false),
+            Err(Failure::Failed(error)) => {
+                check_cancel(cancel)?;
+                return Err(format!("Compared file changed: {error}"));
+            }
         }
     }
-    Ok(())
+    Ok(true)
+}
+
+/// A paint's frame, or `None` when the paint failed because a read left a source
+/// recovering: it is painted again after the recovery.
+fn unless_recovering(
+    painted: Result<crate::Frame, String>,
+    sources: &[ComparedSource; 2],
+) -> Result<Option<crate::Frame>, String> {
+    match painted {
+        Ok(frame) => Ok(Some(frame)),
+        Err(_) if sources.iter().any(ComparedSource::recovering) => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 fn apply(

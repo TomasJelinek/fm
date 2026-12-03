@@ -4,7 +4,7 @@
 //!
 //! A byte at offset `n` differs when the files hold different bytes there or only one file
 //! is that long. A region is a maximal run of differing bytes.
-use crate::revalidation::ComparedSource;
+use crate::revalidation::{ComparedSource, Failure};
 use crate::{
     Frame, IdentityVerdict, Palette, check_cancel,
     identity::IdentityTurn,
@@ -134,7 +134,9 @@ impl Scan {
 
     /// One non-queuing I/O admission and at most one 256 KiB read of each file, like
     /// whole-input verification (which reads 64 KiB). The tail of a longer file differs
-    /// without being read. Both captured revisions are validated before completion.
+    /// without being read. Both captured revisions are validated before completion. A read
+    /// or validation that leaves a source recovering ends the turn: the worker runs the
+    /// recovery in its own turns, then this step reads the block again.
     pub fn step(
         &mut self,
         sources: &[ComparedSource; 2],
@@ -156,9 +158,15 @@ impl Scan {
             let amount = (common - self.offset).min(u64::from(SCAN_BYTES)) as u32;
             let mut blocks = Vec::with_capacity(2);
             for source in sources {
-                let block = source.read_at(self.offset, amount).map_err(|error| {
-                    format!("Compared file changed or could not be read: {error}")
-                })?;
+                let block = match source.read_at(self.offset, amount) {
+                    Ok(block) => block,
+                    Err(Failure::Recovering) => return Ok(IdentityTurn::Advanced),
+                    Err(Failure::Failed(error)) => {
+                        return Err(format!(
+                            "Compared file changed or could not be read: {error}"
+                        ));
+                    }
+                };
                 check_current(cancel, &is_current)?;
                 if block.len() != amount as usize {
                     return Err("Compared file returned a short read.".into());
@@ -178,9 +186,13 @@ impl Scan {
         }
         for source in sources {
             check_current(cancel, &is_current)?;
-            source
-                .revalidate()
-                .map_err(|error| format!("Compared file changed: {error}"))?;
+            match source.revalidate() {
+                Ok(()) => {}
+                Err(Failure::Recovering) => return Ok(IdentityTurn::Advanced),
+                Err(Failure::Failed(error)) => {
+                    return Err(format!("Compared file changed: {error}"));
+                }
+            }
         }
         check_current(cancel, &is_current)?;
         self.complete = true;
@@ -553,9 +565,16 @@ impl BinaryComparison {
                     cancel.load(std::sync::atomic::Ordering::Acquire)
                 })
                 .ok_or("Comparison cancelled.")?;
-            let block = source
-                .read_at(from, (to - from) as u32)
-                .map_err(|error| format!("Compared file changed or could not be read: {error}"))?;
+            // A source left recovering fails this paint; the worker paints again after it.
+            let block =
+                source
+                    .read_at(from, (to - from) as u32)
+                    .map_err(|failure| match failure {
+                        Failure::Failed(error) => {
+                            format!("Compared file changed or could not be read: {error}")
+                        }
+                        Failure::Recovering => "A compared file is being checked again.".into(),
+                    })?;
             if block.len() as u64 != to - from {
                 return Err("Compared file returned a short read.".into());
             }

@@ -5,13 +5,20 @@
 //! adds an alternate data stream to some freshly written files 0.1–2 s after creation.
 //! Every byte that a comparison reads (text, byte-scan blocks, visible byte rows, whole-input
 //! identity blocks and the image decoders' reads) is recorded as a witness: its range and
-//! the SHA-256 of what was read. When a read or revalidation then fails and a fresh capture
-//! of the same path differs from the current one only in that change time, every witnessed
-//! range is read again from the fresh capture; the fresh capture replaces the current one
-//! only when each range holds exactly the bytes the comparison already used. Any other
-//! revision difference, content that differs or cannot be read, a source without a
-//! re-capture (a provider source) and a source past its recovery or witness limits still
-//! report the file as changed (COMPARE-02).
+//! the SHA-256 of what was read. A read or revalidation that fails never recovers by
+//! itself, since its caller may hold an I/O admission: it leaves a recovery pending and
+//! reports `Failure::Recovering`, and reads wait for the recovery. Each recovery step is
+//! bounded and runs outside the caller's admission and the source's lock: first, without
+//! any admission, the failed capture's own revalidation (after a read error: a capture that
+//! still validates means the read failed for another reason, which is reported) and a fresh
+//! capture of the path; then the witnessed ranges, at most `STEP_BYTES` per step, each step
+//! under one I/O admission. The comparison worker runs one step per turn, between its
+//! inputs; the text read and the image sessions, which cannot wait for the worker, run the
+//! steps at once (`with_recovery`). The fresh capture replaces the current one only when it
+//! differs only in that change time and each range holds exactly the bytes the comparison
+//! already used. Any other revision difference, content that differs or cannot be read, a
+//! source without a re-capture (a provider source) and a source past its recovery or
+//! witness limits still report the file as changed (COMPARE-02).
 //!
 //! The source keeps reporting the length, revision bytes and revision ID of its first
 //! capture, so that work keyed to them (the byte scan, whole-input verification and the
@@ -22,6 +29,7 @@ use midnight_plugin_host::{CapturedFile, Error};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
+    ops::Bound,
     sync::{
         Arc, Mutex, MutexGuard,
         atomic::{AtomicBool, Ordering},
@@ -48,6 +56,11 @@ const MAX_RECOVERIES: u32 = 4;
 /// longer adopts a fresh capture: what it read can no longer be checked.
 const MAX_WITNESSED: usize = 262_144;
 
+/// Witnessed bytes one recovery step reads again under one I/O admission: as much as one
+/// turn of the byte scan reads (two 256 KiB blocks), so that a recovery lets the worker's
+/// inputs and other readers in as often as the scan does.
+const STEP_BYTES: u64 = 512 * 1024;
+
 /// Whether `current` is the revision `captured` with only a different change time: the
 /// same known layout with equal identity, length and write time.
 pub(crate) fn change_time_only(captured: &[u8], current: &[u8]) -> bool {
@@ -61,8 +74,46 @@ pub(crate) fn change_time_only(captured: &[u8], current: &[u8]) -> bool {
     })
 }
 
+/// Whether `version` has a native layout, the only kind a recovery can adopt.
+fn native_layout(version: &[u8]) -> bool {
+    LAYOUTS.iter().any(|&(prefix, payload, _)| {
+        version.len() == prefix.len() + payload && version.starts_with(prefix)
+    })
+}
+
 /// A fresh capture of the comparison's path for one side.
 pub(crate) type Recapture = Arc<dyn Fn() -> Result<CapturedFile, String> + Send + Sync>;
+
+/// Why a read or revalidation failed.
+#[derive(Debug)]
+pub(crate) enum Failure {
+    /// The comparison fails: the file changed, could not be read, or cannot recover.
+    Failed(Error),
+    /// A recovery is pending: try again once it is done (`recover_turn`, `with_recovery`).
+    Recovering,
+}
+
+/// How a recovery step admits its reads of witnessed ranges.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Admit {
+    /// A turn of the comparison worker: an admission without queuing, else no step.
+    Try,
+    /// A caller without an admission that may wait: the step queues for one.
+    Wait,
+    /// The caller's own admission covers the step (an image session's read).
+    Held,
+}
+
+/// What a recovery step did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Recovery {
+    /// None is pending: reads go to the current capture.
+    Done,
+    /// One bounded part is done; more steps follow.
+    Advanced,
+    /// No I/O admission was free; nothing was done.
+    Blocked,
+}
 
 /// One side's captured file as the comparison reads it. Clones share the current capture
 /// and the witness, so the image decoder's source and the worker see the same file.
@@ -72,6 +123,9 @@ pub(crate) struct ComparedSource(Arc<Shared>);
 struct Shared {
     /// `None` for a source that never adopts a fresh capture.
     recapture: Option<Recapture>,
+    /// Whether reads are witnessed and failures recover: only for a source with a
+    /// re-capture whose revision has a native layout. Others report every failure.
+    recovers: bool,
     cancel: Arc<AtomicBool>,
     confirmed_ssd: bool,
     length: u64,
@@ -88,6 +142,30 @@ struct State {
     /// Too many ranges, or one range read twice with different bytes: no recovery.
     unverifiable: bool,
     recoveries: u32,
+    /// A failure of `file` that a recovery may resolve.
+    drift: Option<Drift>,
+    /// Bumped by every change of `drift`, so that a step whose state another thread
+    /// changed in the meantime is dropped.
+    progress: u64,
+}
+
+/// A pending recovery: the failure it may resolve and how far it got.
+struct Drift {
+    /// Every refusal reports this.
+    error: Error,
+    phase: Phase,
+}
+
+#[derive(Clone)]
+enum Phase {
+    /// A read (`confirmed` false) or a revalidation (true) failed.
+    Noticed { confirmed: bool },
+    /// A fresh capture whose revision differs only in its change time, and the last
+    /// witnessed range found unchanged in it (`None` before the first).
+    Checking {
+        fresh: CapturedFile,
+        last: Option<(u64, u32)>,
+    },
 }
 
 impl ComparedSource {
@@ -99,12 +177,14 @@ impl ComparedSource {
         cancel: Arc<AtomicBool>,
         confirmed_ssd: bool,
     ) -> Self {
+        let version = file.stable_version();
         Self(Arc::new(Shared {
+            recovers: recapture.is_some() && native_layout(&version),
             recapture,
             cancel,
             confirmed_ssd,
             length: file.length(),
-            version: file.stable_version(),
+            version,
             revision: file.revision(),
             state: Mutex::new(State {
                 file,
@@ -112,6 +192,8 @@ impl ComparedSource {
                 witness: BTreeMap::new(),
                 unverifiable: false,
                 recoveries: 0,
+                drift: None,
+                progress: 0,
             }),
         }))
     }
@@ -150,117 +232,220 @@ impl ComparedSource {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// A revision-checked read, witnessed. Callers hold their own I/O admission, so a
-    /// recovery during the read takes none (a nested permit could wait on itself).
-    pub fn read_at(&self, offset: u64, length: u32) -> Result<Vec<u8>, Error> {
-        let mut last = None;
-        for _ in 0..2 {
-            let (file, generation) = {
-                let state = self.state();
-                (state.file.clone(), state.generation)
-            };
-            match file.read_at(offset, length) {
-                Ok(bytes) => {
-                    self.state().witness(offset, length, &bytes);
-                    return Ok(bytes);
+    /// The capture to use and its generation; none while a recovery is pending.
+    fn current(&self) -> Result<(CapturedFile, u64), Failure> {
+        let state = self.state();
+        if state.drift.is_some() {
+            return Err(Failure::Recovering);
+        }
+        Ok((state.file.clone(), state.generation))
+    }
+
+    /// A revision-checked read, witnessed. It never recovers: a failure that a recovery may
+    /// resolve leaves one pending, so a caller holding an I/O admission returns at once.
+    pub fn read_at(&self, offset: u64, length: u32) -> Result<Vec<u8>, Failure> {
+        let (file, generation) = self.current()?;
+        match file.read_at(offset, length) {
+            Ok(bytes) => {
+                if self.0.recovers {
+                    // Hashed before taking the lock, which other readers share.
+                    let digest = sha256(&bytes);
+                    let mut state = self.state();
+                    if state.generation != generation || state.drift.is_some() {
+                        // A recovery started or ended during this read and did not check
+                        // these bytes: read them again on the capture it leaves.
+                        return Err(Failure::Recovering);
+                    }
+                    state.witness(offset, length, digest);
                 }
-                Err(error) => {
-                    self.recover(error.clone(), generation, false)?;
-                    last = Some(error);
-                }
+                Ok(bytes)
+            }
+            Err(error) => Err(self.failure(error, generation, false)),
+        }
+    }
+
+    /// Validate the current capture. Like `read_at`, it never recovers.
+    pub fn revalidate(&self) -> Result<(), Failure> {
+        let (file, generation) = self.current()?;
+        file.revalidate()
+            .map_err(|error| self.failure(error, generation, true))
+    }
+
+    /// Whether a recovery is pending.
+    pub fn recovering(&self) -> bool {
+        self.state().drift.is_some()
+    }
+
+    /// One step of the pending recovery for a turn of the comparison worker, which
+    /// processes its inputs between steps: an admission without queuing for each part of
+    /// the witnessed ranges. An error fails the comparison.
+    pub fn recover_turn(&self) -> Result<Recovery, Error> {
+        self.step(Admit::Try)
+    }
+
+    /// `operation`, recovering at once from a drift that it leaves pending and trying it
+    /// again. For readers that cannot wait for the worker's turns: the text read (`held`
+    /// false: each step queues for its own I/O admission) and the image sessions (`held`
+    /// true: they read under their own admission and end on any failure).
+    pub fn with_recovery<T>(
+        &self,
+        held: bool,
+        operation: impl Fn(&Self) -> Result<T, Failure>,
+    ) -> Result<T, Error> {
+        let admit = if held { Admit::Held } else { Admit::Wait };
+        loop {
+            match operation(self) {
+                Ok(value) => return Ok(value),
+                Err(Failure::Failed(error)) => return Err(error),
+                // Each recovery adopts a capture or fails, at most `MAX_RECOVERIES` times.
+                Err(Failure::Recovering) => while self.step(admit)? != Recovery::Done {},
             }
         }
-        Err(last.unwrap_or_else(|| Error("Compared file changed".into())))
     }
 
-    /// Validate the current capture, recovering from change-time drift. For callers that
-    /// hold an I/O admission; the recovery's reads take none.
-    pub fn revalidate(&self) -> Result<(), Error> {
-        self.check(false)
-    }
-
-    /// `revalidate` for callers without an I/O admission: each read of a recovery is
-    /// admitted by the storage policy, as other comparison reads are.
-    pub fn revalidate_admitted(&self) -> Result<(), Error> {
-        self.check(true)
-    }
-
-    fn check(&self, admit: bool) -> Result<(), Error> {
-        let mut last = None;
-        for _ in 0..2 {
-            let (file, generation) = {
-                let state = self.state();
-                (state.file.clone(), state.generation)
-            };
-            match file.revalidate() {
-                Ok(()) => return Ok(()),
-                Err(error) => {
-                    self.recover(error.clone(), generation, admit)?;
-                    last = Some(error);
-                }
-            }
-        }
-        Err(last.unwrap_or_else(|| Error("Compared file changed".into())))
-    }
-
-    /// Replace the capture of `generation`, which failed with `error`, by a fresh capture
-    /// whose revision differs only in its change time and whose witnessed ranges hold the
-    /// bytes read before. `Ok` also when another reader already replaced it: the caller
-    /// tries the new capture. Every refusal returns `error`; a cancellation says so.
-    fn recover(&self, error: Error, generation: u64, admit: bool) -> Result<(), Error> {
+    /// The failure of an operation on the capture of `generation`: a pending recovery
+    /// when one may resolve it.
+    fn failure(&self, error: Error, generation: u64, confirmed: bool) -> Failure {
         let mut state = self.state();
-        if state.generation != generation {
-            return Ok(());
+        if state.generation != generation || state.drift.is_some() {
+            // Another reader replaced the capture or noticed the drift first.
+            return Failure::Recovering;
         }
-        let Some(recapture) = &self.0.recapture else {
-            return Err(error);
-        };
-        if state.unverifiable || state.recoveries >= MAX_RECOVERIES {
-            return Err(error);
+        if !self.0.recovers || state.unverifiable || state.recoveries >= MAX_RECOVERIES {
+            return Failure::Failed(error);
         }
-        let cancelled = || Error("Comparison cancelled.".into());
-        let Ok(fresh) = recapture() else {
-            return Err(error);
-        };
-        if !change_time_only(&state.file.stable_version(), &fresh.stable_version()) {
-            return Err(error);
-        }
-        for (&(offset, length), digest) in &state.witness {
-            check_cancel(&self.0.cancel).map_err(|_| cancelled())?;
-            let budget = midnight_work_budget::shared_io();
-            let _permit = if admit {
-                Some(
-                    budget
-                        .acquire(
-                            midnight_work_budget::storage_admission(self.0.confirmed_ssd),
-                            || self.0.cancel.load(Ordering::Acquire),
-                        )
-                        .ok_or_else(cancelled)?,
-                )
-            } else {
-                None
+        state.drift = Some(Drift {
+            error,
+            phase: Phase::Noticed { confirmed },
+        });
+        state.progress += 1;
+        Failure::Recovering
+    }
+
+    /// One bounded step of the pending recovery. Opening the file (the revalidation and
+    /// the fresh capture) may block on an unresponsive share, so it takes no admission;
+    /// no step holds the lock during I/O. Every refusal returns the failure that started
+    /// the recovery; a cancellation says so.
+    fn step(&self, admit: Admit) -> Result<Recovery, Error> {
+        let (file, progress, error, phase) = {
+            let state = self.state();
+            let Some(drift) = &state.drift else {
+                return Ok(Recovery::Done);
             };
-            match fresh.read_at(offset, length) {
-                Ok(bytes) if bytes.len() == length as usize && sha256(&bytes) == *digest => {}
-                _ => return Err(error),
+            let phase = drift.phase.clone();
+            (
+                state.file.clone(),
+                state.progress,
+                drift.error.clone(),
+                phase,
+            )
+        };
+        let cancelled = || Error("Comparison cancelled.".into());
+        check_cancel(&self.0.cancel).map_err(|_| cancelled())?;
+        let (fresh, last) = match phase {
+            Phase::Noticed { confirmed } => {
+                // A capture that still validates failed to read for another reason.
+                if !confirmed && file.revalidate().is_ok() {
+                    return Err(self.refuse(progress, error));
+                }
+                let fresh = match self.0.recapture.as_ref().map(|recapture| recapture()) {
+                    Some(Ok(fresh))
+                        if change_time_only(&file.stable_version(), &fresh.stable_version()) =>
+                    {
+                        fresh
+                    }
+                    _ => return Err(self.refuse(progress, error)),
+                };
+                self.advance(progress, Phase::Checking { fresh, last: None });
+                return Ok(Recovery::Advanced);
             }
+            Phase::Checking { fresh, last } => (fresh, last),
+        };
+        let budget = midnight_work_budget::shared_io();
+        let admission = midnight_work_budget::storage_admission(self.0.confirmed_ssd);
+        let permit = match admit {
+            Admit::Try => match budget.try_acquire(admission) {
+                Some(permit) => Some(permit),
+                None => return Ok(Recovery::Blocked),
+            },
+            Admit::Wait => Some(
+                budget
+                    .acquire(admission, || self.0.cancel.load(Ordering::Acquire))
+                    .ok_or_else(cancelled)?,
+            ),
+            Admit::Held => None,
+        };
+        // Ranges are only added while no recovery is pending (`read_at`).
+        let (ranges, more) = {
+            let state = self.state();
+            let from = last.map_or(Bound::Unbounded, Bound::Excluded);
+            let mut entries = state.witness.range((from, Bound::Unbounded));
+            let mut ranges = Vec::new();
+            let mut bytes = 0;
+            while bytes < STEP_BYTES {
+                let Some((&range, &digest)) = entries.next() else {
+                    break;
+                };
+                bytes += u64::from(range.1);
+                ranges.push((range, digest));
+            }
+            (ranges, entries.next().is_some())
+        };
+        for &((offset, length), digest) in &ranges {
+            check_cancel(&self.0.cancel).map_err(|_| cancelled())?;
+            match fresh.read_at(offset, length) {
+                Ok(bytes) if bytes.len() == length as usize && sha256(&bytes) == digest => {}
+                _ => return Err(self.refuse(progress, error)),
+            }
+        }
+        drop(permit);
+        if more {
+            let last = ranges.last().map(|&(range, _)| range);
+            self.advance(progress, Phase::Checking { fresh, last });
+            return Ok(Recovery::Advanced);
         }
         if fresh.revalidate().is_err() {
-            return Err(error);
+            return Err(self.refuse(progress, error));
+        }
+        let mut state = self.state();
+        if state.progress != progress {
+            return Ok(Recovery::Advanced);
         }
         state.file = fresh;
         state.generation += 1;
         state.recoveries += 1;
-        Ok(())
+        state.drift = None;
+        state.progress += 1;
+        Ok(Recovery::Done)
+    }
+
+    /// Record a step's result, unless another thread changed the recovery meanwhile.
+    fn advance(&self, progress: u64, phase: Phase) {
+        let mut state = self.state();
+        if state.progress == progress
+            && let Some(drift) = &mut state.drift
+        {
+            drift.phase = phase;
+            state.progress += 1;
+        }
+    }
+
+    /// End the recovery without a fresh capture: `error` fails the comparison.
+    fn refuse(&self, progress: u64, error: Error) -> Error {
+        let mut state = self.state();
+        if state.progress == progress {
+            state.drift = None;
+            state.progress += 1;
+        }
+        error
     }
 }
 
 impl State {
-    fn witness(&mut self, offset: u64, length: u32, bytes: &[u8]) {
+    fn witness(&mut self, offset: u64, length: u32, digest: [u8; 32]) {
         if self.unverifiable {
             return;
         }
-        let digest = sha256(bytes);
         match self.witness.get(&(offset, length)) {
             Some(known) if *known == digest => {}
             // Equal revisions returned different bytes: nothing read can vouch for a file.

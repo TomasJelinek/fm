@@ -49,8 +49,8 @@ impl OpenWindow {
         });
     }
 
-    /// The Find bar's × or Escape in its field: the bar closes and its matches go. The
-    /// query stays, selected when Ctrl+F opens the bar again.
+    /// The Find bar's × or Escape: the bar closes and its matches go. The query stays,
+    /// selected when Ctrl+F opens the bar again.
     pub(super) fn close_find(&self) {
         let shown = self.submitted_find.borrow().is_some();
         if shown {
@@ -60,15 +60,12 @@ impl OpenWindow {
         self.window.invoke_focus_content();
     }
 
-    /// Escape closes an open Find bar unless the compared text has the keyboard (the
-    /// Find field, its buttons or the toolbar have it), else the window.
+    /// Escape closes the Find bar while it shows, whatever has the keyboard, else the
+    /// window: a second Escape then closes the window. The bar does not show over an
+    /// image or byte comparison.
     pub(super) fn escape(&self) {
         let window = &self.window;
-        if window.get_search_visible()
-            && !window.get_image_mode()
-            && !window.get_bytes_mode()
-            && !window.get_content_focused()
-        {
+        if window.get_search_visible() && !window.get_image_mode() && !window.get_bytes_mode() {
             self.close_find();
         } else {
             self.close();

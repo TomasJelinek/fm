@@ -57,6 +57,17 @@ fn aligns_insertions_and_replacements_without_losing_unicode() {
     assert!(!diff.approximate);
 }
 #[test]
+fn syntax_colours_share_the_compared_text_instead_of_copying_it() {
+    let cancel = AtomicBool::new(false);
+    let diff = TextComparison::new("fn a() {}\n", "fn b() {}\n", &cancel).unwrap();
+    let sources = diff.highlight_sources(["a.rs".into(), "b.rs".into()]);
+    for (side, source) in sources.iter().enumerate() {
+        let (name, text) = source.as_ref().expect("a source to colour");
+        assert_eq!(name, ["a.rs", "b.rs"][side]);
+        assert_eq!(text.as_ptr(), diff.lines[side].text().as_ptr());
+    }
+}
+#[test]
 fn empty_and_missing_newline_are_distinct() {
     let cancel = AtomicBool::new(false);
     assert!(
