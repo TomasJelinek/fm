@@ -101,6 +101,12 @@ const EXCEPTIONS: &[(&str, &str, &str, &str)] = &[
         "a numeric font size stepped with − and +",
     ),
     (
+        "viewer-photo-panel.slint",
+        "TextInput",
+        "value",
+        "a photo's read-only, wrapping Exif value: selectable to copy, nothing to clear",
+    ),
+    (
         "viewer-find-bar.slint",
         "ThemedLineEdit",
         "search-edit",

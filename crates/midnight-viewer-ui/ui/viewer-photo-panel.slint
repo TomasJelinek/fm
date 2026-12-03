@@ -61,8 +61,8 @@ export component PhotoPanel inherits Rectangle {
                 // Read-only: the pointer or Shift with the arrows selects, Ctrl+A selects
                 // the whole value and Ctrl+C copies it. The viewer's own keys apply only
                 // on its content (`input-key`), so these stay the field's; Escape still
-                // hides the panel.
-                TextInput {
+                // hides the panel. Not the common edit: there is nothing to edit or clear.
+                value := TextInput {
                     horizontal-stretch: 1;
                     text: field.value; read-only: true;
                     single-line: false; wrap: word-wrap;
