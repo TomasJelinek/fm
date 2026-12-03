@@ -1537,3 +1537,34 @@ fn an_audio_cluster_far_past_the_duration_ends_the_audio_and_the_session() {
         Ok(format!("played, duration {duration:?}"))
     });
 }
+
+#[test]
+fn a_seek_to_the_end_shows_the_last_frame_at_the_target_then_ends() {
+    // Twenty frames at 10 per second: the last is at 1.9 s, the end at 2 s. A seek to the end
+    // finds no frame at or after it; the last frame comes instead, at the target's time.
+    let movie = matroska::Movie {
+        video_frames: 20,
+        fps: 10,
+        key_frame_interval: 10,
+        audio_millis: 0,
+    };
+    in_each_family(&matroska::movie(&movie), |decoder| {
+        let end = decoder.metadata().duration_micros.unwrap_or(2_000_000);
+        decoder.seek(end)?;
+        let target = i64::try_from(end).map_err(io::Error::other)?;
+        expect(
+            "times after a seek to the end",
+            frame_times(decoder)?,
+            vec![target],
+        )?;
+        expect("the end stays", decoder.next_frame()?.is_none(), true)?;
+        // An ordinary seek read to the end shows no skipped frame again.
+        decoder.seek(1_500_000)?;
+        expect(
+            "times after a seek to 1.5 s",
+            frame_times(decoder)?,
+            (15..20).map(|frame| frame * 100_000).collect(),
+        )?;
+        Ok("played".into())
+    });
+}

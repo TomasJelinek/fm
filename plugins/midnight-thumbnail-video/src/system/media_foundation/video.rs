@@ -66,6 +66,9 @@ pub(super) struct VideoReader {
     duration: Option<u64>,
     /// Frames before this time (100 ns units) are preroll.
     minimum: i64,
+    /// The latest preroll sample since the last seek (a reference, not a copy): shown at the
+    /// target when the stream ends before it.
+    held: Option<IMFSample>,
     times: PresentationTimes,
     ended: bool,
 }
@@ -101,6 +104,7 @@ impl VideoReader {
                 format,
                 output: (output.width, output.height),
                 minimum: 0,
+                held: None,
                 times: PresentationTimes::default(),
                 ended: false,
             })
@@ -120,8 +124,10 @@ impl VideoReader {
         }
     }
 
-    /// The next frame at or after the last seek target. Times stay nondecreasing until the next
-    /// seek: a frame whose timestamp runs backwards keeps the previous frame's time.
+    /// The next frame at or after the last seek target, or, when the stream ends before one, the
+    /// last frame before it at the target's time (a seek to the end shows the last frame). Times
+    /// stay nondecreasing until the next seek: a frame whose timestamp runs backwards keeps the
+    /// previous frame's time.
     pub(super) fn next(&mut self) -> io::Result<Option<Frame>> {
         // Decoded frames and reads, not samples: a seek far into a long group of pictures
         // decodes every frame from the key frame before the target within one pull, as in the
@@ -129,13 +135,16 @@ impl VideoReader {
         let mut budget = DecodeBudget::default();
         loop {
             let Some((sample, time)) = self.read(&mut budget)? else {
-                return Ok(None);
+                return match self.held.take() {
+                    Some(sample) => self.timed(&sample, self.minimum).map(Some),
+                    None => Ok(None),
+                };
             };
             if time >= self.minimum {
-                let mut frame = self.frame(&sample, time)?;
-                frame.presentation_micros = self.times.next(frame.presentation_micros);
-                return Ok(Some(frame));
+                self.held = None;
+                return self.timed(&sample, time).map(Some);
             }
+            self.held = Some(sample);
             budget.skip()?;
         }
     }
@@ -152,6 +161,7 @@ impl VideoReader {
             })?;
         seek(&self.reader, target)?;
         self.minimum = target;
+        self.held = None;
         self.times.seek();
         self.ended = false;
         Ok(())
@@ -223,8 +233,17 @@ impl VideoReader {
         }
     }
 
-    /// The decoder changed its output (a new picture size mid-stream).
+    /// `sample` as output at `time` (100 ns units), in the nondecreasing playback order.
+    fn timed(&mut self, sample: &IMFSample, time: i64) -> io::Result<Frame> {
+        let mut frame = self.frame(sample, time)?;
+        frame.presentation_micros = self.times.next(frame.presentation_micros);
+        Ok(frame)
+    }
+
+    /// The decoder changed its output (a new picture size mid-stream). A held sample has the
+    /// earlier format, so it goes.
     fn reload(&mut self) -> io::Result<()> {
+        self.held = None;
         // SAFETY: the live reader on its owning thread.
         unsafe {
             let current = self.reader.GetCurrentMediaType(VIDEO).map_err(failure)?;

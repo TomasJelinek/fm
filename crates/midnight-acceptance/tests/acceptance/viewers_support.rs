@@ -1832,6 +1832,7 @@ impl Failures {
     /// A check of announced behavior that is not implemented yet (`reason` names what
     /// it waits for). It keeps its full strength: while it fails, the scenario reports
     /// `PENDING` when nothing else failed; once it passes, a note asks to remove the mark.
+    #[allow(dead_code)] // No pending check now; the next one (V6, V7 until A1) uses it.
     pub fn pending(&self, what: &str, reason: &str, result: Result<(), String>) {
         self.checks.set(self.checks.get() + 1);
         match result {

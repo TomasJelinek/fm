@@ -13,7 +13,8 @@ pub struct OutputBounds {
 /// One oriented straight-alpha sRGB RGBA8 frame and its presentation time.
 #[derive(Debug)]
 pub struct Frame {
-    /// Microseconds from the container's start time. Pre-target preroll is never returned.
+    /// Microseconds from the container's start time. Pre-target preroll is never returned;
+    /// after a seek past the last frame, that frame comes at the target's time.
     pub presentation_micros: i64,
     pub width: u32,
     pub height: u32,

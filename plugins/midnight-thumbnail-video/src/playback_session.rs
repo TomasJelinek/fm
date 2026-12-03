@@ -113,10 +113,12 @@ pub trait PlaybackDecoder {
     fn audio_track(&self) -> AudioTrack;
     /// The next presentation frame: oriented straight-alpha sRGB RGBA8 fitted within the
     /// output bounds, never enlarged; microseconds from the container start, nondecreasing
-    /// until the next seek. Frames before the last seek target are never returned. `None` at
-    /// the end stays until a seek. Any error is terminal.
+    /// until the next seek. Frames before the last seek target are never returned, except
+    /// that a seek past the last frame (to the end) returns that frame, at the target's
+    /// time, before the end. `None` at the end stays until a seek. Any error is terminal.
     fn next_frame(&mut self) -> io::Result<Option<Frame>>;
-    /// Reposition video and audio; the next frame is the first at or after the target.
+    /// Reposition video and audio; the next frame is the first at or after the target, or
+    /// the last frame before it when the video ends first.
     fn seek(&mut self, position_micros: u64) -> io::Result<()>;
     /// Up to `credit` (1 to `MAX_PCM_FRAMES`) 48 kHz stereo frames. `first_frame` counts from
     /// the last seek target and blocks are contiguous; gaps, and the tail up to the container

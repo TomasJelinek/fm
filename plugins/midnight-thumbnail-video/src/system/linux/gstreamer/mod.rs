@@ -427,6 +427,10 @@ pub(super) struct Playback<'s> {
     track: AudioTrack,
     metadata: Metadata,
     times: PresentationTimes,
+    /// The last seek target, in nanoseconds of stream time.
+    target_nanos: u64,
+    /// A frame was returned since the last seek (or the last frame before it was looked for).
+    shown: bool,
     ended: bool,
     failed: bool,
 }
@@ -472,6 +476,8 @@ impl<'s> Playback<'s> {
             track,
             metadata,
             times: PresentationTimes::default(),
+            target_nanos: 0,
+            shown: false,
             ended: false,
             failed: false,
         })
@@ -501,11 +507,20 @@ impl<'s> Playback<'s> {
 
     fn next_inner(&mut self) -> io::Result<Option<Frame>> {
         // The graph drops frames before the seek target itself, before they are copied.
-        let Some(output) = self.video.next()? else {
-            self.ended = true;
-            return Ok(None);
+        let output = match self.video.next()? {
+            Some(output) => output,
+            None => match self.last_before_target()? {
+                Some(output) => output,
+                None => {
+                    self.ended = true;
+                    return Ok(None);
+                }
+            },
         };
+        self.shown = true;
         let (nanos, pixels) = frame_of(output, self.video.rotation(), self.video.transfer_709())?;
+        // The last frame before a seek target past it shows at the target.
+        let nanos = nanos.max(self.target_nanos);
         let presentation_micros = i64::try_from(nanos / 1000).map_err(|_| {
             io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -520,6 +535,36 @@ impl<'s> Playback<'s> {
             height: pixels.height,
             rgba: pixels.rgba,
         }))
+    }
+
+    /// A seek past the last frame ended the graph without one: it dropped every frame before
+    /// the target, uncopied. Seek again without dropping and keep the last frame before the
+    /// target, as a thumbnail does; the graph then ends after it again. Once per seek: dropping
+    /// in the graph keeps an ordinary seek free of copies.
+    fn last_before_target(&mut self) -> io::Result<Option<Output>> {
+        if self.shown || self.target_nanos == 0 {
+            return Ok(None);
+        }
+        self.shown = true;
+        let target = self.target_nanos;
+        self.video.set_minimum(0);
+        let found = (|| {
+            self.video.seek(target)?;
+            let mut earlier = None;
+            for _ in 0..4096 {
+                match self.video.next()? {
+                    Some(output @ Output::Video { nanos, .. }) if nanos < target => {
+                        earlier = Some(output);
+                    }
+                    // A frame at the target after all: the graph goes on from it.
+                    Some(output) => return Ok(Some(output)),
+                    None => break,
+                }
+            }
+            Ok(earlier)
+        })();
+        self.video.set_minimum(target);
+        found
     }
 
     pub(super) fn seek(&mut self, position_micros: u64) -> io::Result<()> {
@@ -546,6 +591,8 @@ impl<'s> Playback<'s> {
         } else {
             // The graph drops earlier frames before it copies or queues them.
             self.video.set_minimum(nanos);
+            self.target_nanos = nanos;
+            self.shown = false;
             self.times.seek();
             self.ended = false;
         }

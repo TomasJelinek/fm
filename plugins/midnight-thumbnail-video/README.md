@@ -73,7 +73,11 @@ silence up to the container duration. That silence is bounded in every family
 (`media::resumption`): audio that resumes past the container duration ends the track there
 (the silent tail still reaches the duration), and a forward jump of more than 10 minutes,
 which only a damaged or crafted file writes, ends the track without a tail, so the session
-ends with the video instead of playing silence for years. Frame times stay nondecreasing
+ends with the video instead of playing silence for years. A playback seek past the last frame (to the end of the video, as the
+viewer's End key and +10 s near the end do) presents the last frame before the target, at
+the target's time, and then the end, in every family: the bundled profile, Media
+Foundation and the distribution's FFmpeg keep the latest frame they skip (a reference, not
+a copy) and use it only when the video ends first. Frame times stay nondecreasing
 until a seek in every family: a frame whose timestamp runs backwards is shown in its place
 with the previous frame's time (`media::PresentationTimes`). Packets larger than one 256 KiB brokered read
 (uncompressed and FFV1 frames, large VP8/VP9 keyframes) are read in several reads.
@@ -190,7 +194,9 @@ Nothing is bundled, and the helpers link neither family: both are loaded at run 
   snapping to a key frame, so its segment does not move back with the video's key frame
   and the audio decoder clips what precedes it. Push sizes follow the observed
   bytes per decoded frame, so one push completes about two frames. Frames before a
-  playback seek target are dropped before they are copied, and decoded output waiting
+  playback seek target are dropped before they are copied; when the video ends before
+  the target, the graph seeks to it once more without dropping and keeps the last frame
+  before it. Decoded output waiting
   for its consumer is bounded to 64 MiB (always at least one frame): output beyond it
   is dropped, so highly compressed video (a static screencast) cannot exhaust the
   helper's memory within one push.

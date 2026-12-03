@@ -410,8 +410,7 @@ How to read it:
   choices (VIEW-03); on Windows the HTML provider wakes about 64 times per second while
   a document is open (VIEW-04); some readers still treat a change of the change time
   alone as a change (VIEW-05); image decode notes and failure kinds need the next image
-  viewer API version (VIEW-06); a video seek to its end (+10 s near the end, End on the
-  timeline) keeps the frame shown before instead of the last frame (VIEW-13); each HTML document starts its own browser, about 0.9 s
+  viewer API version (VIEW-06); each HTML document starts its own browser, about 0.9 s
   (VIEW-08); on a loaded machine HTML touchpad momentum can end early, and a wheel glide
   after a stall of over 600 ms (VIEW-09); the HTML
   JavaScript choice lasts for one viewer window, with no Options setting yet, and an

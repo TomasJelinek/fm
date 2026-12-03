@@ -164,6 +164,44 @@ fn playback_starts_with_the_first_frame_seeks_and_plays_its_audio() {
 }
 
 #[test]
+fn a_seek_to_the_end_shows_the_last_frame_at_the_target_then_ends() {
+    let bytes = movie();
+    let bounds = OutputBounds {
+        width: 160,
+        height: 160,
+    };
+    let mut checked = false;
+    media_foundation::open(
+        &Memory(bytes),
+        bounds,
+        &mut |decoder: &mut dyn PlaybackDecoder| {
+            let duration = decoder.metadata().duration_micros.expect("a duration");
+            decoder.seek(duration)?;
+            let last = decoder.next_frame()?.expect("the last frame");
+            assert_eq!(last.presentation_micros, duration as i64);
+            assert!(shows(pixel(&last.rgba, 160, 40, 45), LATER));
+            assert!(decoder.next_frame()?.is_none());
+            assert!(decoder.next_frame()?.is_none(), "the end stays");
+
+            // An ordinary seek read to the end shows no skipped frame again: 1.5 s to 1.9 s.
+            decoder.seek(1_500_000)?;
+            let mut times = Vec::new();
+            while let Some(frame) = decoder.next_frame()? {
+                times.push(frame.presentation_micros);
+            }
+            assert_eq!(
+                times,
+                [1_500_000, 1_600_000, 1_700_000, 1_800_000, 1_900_000]
+            );
+            checked = true;
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert!(checked);
+}
+
+#[test]
 fn audio_at_another_rate_arrives_as_48_khz_stereo() {
     let mut cd_rate = Movie::new(WIDTH, HEIGHT);
     cd_rate.audio_rate = 44_100;

@@ -146,6 +146,12 @@ impl Decoder {
         }
     }
 
+    /// Release the kept frame's picture.
+    fn release_earlier(&mut self) {
+        // SAFETY: an allocated frame owned by this decoder.
+        unsafe { (self.api.av_frame_unref)(self.earlier) };
+    }
+
     /// The decoded frame as oriented sRGB RGBA within `bounds`.
     pub(super) fn pixels(
         &mut self,
@@ -462,6 +468,9 @@ pub(in super::super) struct Video<'s> {
     metadata: Metadata,
     start: i64,
     minimum_time: i64,
+    /// The time of the latest frame skipped before the seek target, which the decoder keeps
+    /// (`keep_earlier`): shown at the target when the video ends before it.
+    held_time: Option<i64>,
     times: PresentationTimes,
     pending: bool,
     phase: Phase,
@@ -498,6 +507,7 @@ impl<'s> Video<'s> {
             metadata,
             start,
             minimum_time: 0,
+            held_time: None,
             times: PresentationTimes::default(),
             pending: false,
             phase: Phase::Reading,
@@ -545,18 +555,23 @@ impl<'s> Video<'s> {
                 let time = self.presentation_time()?;
                 if time < self.minimum_time {
                     budget.skip()?;
+                    self.decoder.keep_earlier();
+                    self.held_time = Some(time);
                     continue;
                 }
+                self.release_held();
                 let pixels = self.decoder.pixels(self.bounds, self.rotation)?;
-                return Ok(Some(Frame {
-                    presentation_micros: self.times.next(time),
-                    width: pixels.width,
-                    height: pixels.height,
-                    rgba: pixels.rgba,
-                }));
+                return Ok(Some(self.timed(pixels, time)));
             }
             if status == AVERROR_EOF {
                 self.phase = Phase::Ended;
+                // A seek past the last frame shows that frame, at the seek target.
+                if self.held_time.is_some() {
+                    let earlier = self.decoder.earlier;
+                    let pixels = self.decoder.convert(earlier, self.bounds, self.rotation);
+                    self.release_held();
+                    return Ok(Some(self.timed(pixels?, self.minimum_time)));
+                }
                 return Ok(None);
             }
             if status != AVERROR_EAGAIN {
@@ -598,6 +613,22 @@ impl<'s> Video<'s> {
                 AVERROR_EOF => self.phase = Phase::Draining,
                 _ => return Err(io::Error::other("Video demuxing failed")),
             }
+        }
+    }
+
+    fn timed(&mut self, pixels: picture::Pixels, time: i64) -> Frame {
+        Frame {
+            presentation_micros: self.times.next(time),
+            width: pixels.width,
+            height: pixels.height,
+            rgba: pixels.rgba,
+        }
+    }
+
+    /// Forget the held frame and release its picture.
+    fn release_held(&mut self) {
+        if self.held_time.take().is_some() {
+            self.decoder.release_earlier();
         }
     }
 
@@ -655,6 +686,7 @@ impl<'s> Video<'s> {
             self.decoder.unref_packet();
             self.pending = false;
         }
+        self.release_held();
         self.minimum_time = target.0;
         self.times.seek();
         self.phase = Phase::Reading;

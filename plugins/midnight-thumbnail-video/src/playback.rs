@@ -135,6 +135,8 @@ pub fn with_cursor<T>(
                 minimum_time: 0,
                 times: PresentationTimes::default(),
                 decoded: ffmpeg::frame::Video::empty(),
+                held: ffmpeg::frame::Video::empty(),
+                held_time: None,
                 pending: None,
                 phase: Phase::Reading,
                 eof_sent: false,
@@ -193,6 +195,10 @@ pub struct Cursor<'a> {
     minimum_time: i64,
     times: PresentationTimes,
     decoded: ffmpeg::frame::Video,
+    /// The latest frame skipped before the seek target, kept by swapping buffers rather
+    /// than copying, with its time: shown at the target when the video ends before it.
+    held: ffmpeg::frame::Video,
+    held_time: Option<i64>,
     pending: Option<ffmpeg::Packet>,
     phase: Phase,
     eof_sent: bool,
@@ -240,7 +246,8 @@ impl Cursor<'_> {
     }
 
     /// Seek in container-relative microseconds, flush the decoder, then suppress all frames
-    /// before the target. A non-frame-aligned target returns the first frame at/after it.
+    /// before the target. A non-frame-aligned target returns the first frame at/after it; a
+    /// target past the last frame returns the last frame before it, at the target's time.
     /// Invalid caller ranges leave the cursor intact; a native seek failure is terminal.
     pub fn seek(&mut self, target_micros: u64) -> io::Result<()> {
         if self.phase == Phase::Failed {
@@ -273,6 +280,7 @@ impl Cursor<'_> {
         self.video.decoder.flush();
         self.pending = None;
         self.decoded = ffmpeg::frame::Video::empty();
+        self.release_held();
         self.minimum_time = target.0;
         self.times.seek();
         self.phase = Phase::Reading;
@@ -291,24 +299,24 @@ impl Cursor<'_> {
                     let time = self.presentation_time()?;
                     if time < self.minimum_time {
                         budget.skip()?;
+                        std::mem::swap(&mut self.decoded, &mut self.held);
+                        self.held_time = Some(time);
                         continue;
                     }
-                    let pixels = crate::bundled::pixels(
-                        &self.decoded,
-                        self.output.width,
-                        self.output.height,
-                        self.video.rotation,
-                    )?;
-                    return Ok(Some(Frame {
-                        presentation_micros: self.times.next(time),
-                        width: pixels.width,
-                        height: pixels.height,
-                        rgba: pixels.rgba,
-                    }));
+                    self.release_held();
+                    return self.frame(false, time).map(Some);
                 }
                 Err(ffmpeg::Error::Eof) => {
                     self.phase = Phase::Ended;
-                    return Ok(None);
+                    // A seek past the last frame shows that frame, at the seek target.
+                    return match self.held_time {
+                        Some(_) => {
+                            let frame = self.frame(true, self.minimum_time);
+                            self.release_held();
+                            frame.map(Some)
+                        }
+                        None => Ok(None),
+                    };
                 }
                 Err(error) if again(error) => {}
                 Err(error) => return Err(io::Error::other(error)),
@@ -348,6 +356,29 @@ impl Cursor<'_> {
                 Err(ffmpeg::Error::Eof) => self.phase = Phase::Draining,
                 Err(error) => return Err(io::Error::other(error)),
             }
+        }
+    }
+
+    /// The decoded (or `held`) frame as output at `time`.
+    fn frame(&mut self, held: bool, time: i64) -> io::Result<Frame> {
+        let pixels = crate::bundled::pixels(
+            if held { &self.held } else { &self.decoded },
+            self.output.width,
+            self.output.height,
+            self.video.rotation,
+        )?;
+        Ok(Frame {
+            presentation_micros: self.times.next(time),
+            width: pixels.width,
+            height: pixels.height,
+            rgba: pixels.rgba,
+        })
+    }
+
+    /// Forget the held frame and release its picture.
+    fn release_held(&mut self) {
+        if self.held_time.take().is_some() {
+            self.held = ffmpeg::frame::Video::empty();
         }
     }
 

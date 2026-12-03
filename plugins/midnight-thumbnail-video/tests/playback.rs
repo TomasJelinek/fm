@@ -115,6 +115,38 @@ fn actual_seek_flushes_old_frames_and_skips_every_frame_before_the_target() {
 }
 
 #[test]
+fn a_seek_past_the_last_frame_shows_that_frame_at_the_target_then_ends() {
+    // Six frames in a container that declares ten seconds: a seek to its end (or anywhere
+    // after the last frame) finds no frame at or after the target.
+    let bytes = fixture::sized_video(2, 2, 6, 60);
+    playback::with_cursor(
+        &mut Cursor::new(&bytes),
+        bytes.len() as u64,
+        SMALL,
+        |cursor| {
+            for target in [10_000_000, 900_000] {
+                cursor.seek(target)?;
+                check(
+                    &cursor.next_frame()?.expect("the last frame"),
+                    target as i64,
+                    [30, 55, 200, 255],
+                );
+                assert!(cursor.next_frame()?.is_none());
+                assert!(cursor.next_frame()?.is_none());
+            }
+            // An ordinary seek read to the end never shows a skipped frame again.
+            cursor.seek(500_000)?;
+            check(&cursor.next_frame()?.unwrap(), 500_000, [30, 135, 120, 255]);
+            check(&cursor.next_frame()?.unwrap(), 666_666, [30, 95, 160, 255]);
+            check(&cursor.next_frame()?.unwrap(), 833_333, [30, 55, 200, 255]);
+            assert!(cursor.next_frame()?.is_none());
+            Ok(())
+        },
+    )
+    .unwrap();
+}
+
+#[test]
 fn seeking_after_eof_restarts_the_same_cursor_and_clears_decoder_drain_state() {
     let bytes = fixture::video();
     playback::with_cursor(
