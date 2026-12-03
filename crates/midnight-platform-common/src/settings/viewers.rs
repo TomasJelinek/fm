@@ -36,6 +36,13 @@ pub(super) struct StoredViewerPreferences {
         skip_serializing_if = "Option::is_none"
     )]
     comparison_line_endings: Option<bool>,
+    /// Schema 47: written only when the text comparator's syntax colours are off.
+    #[serde(
+        default,
+        deserialize_with = "super::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    comparison_highlighting: Option<bool>,
     markdown_preset: String,
     image_zoom: StoredZoom,
     document_zoom: StoredZoom,
@@ -114,6 +121,7 @@ impl TryFrom<&ViewerPreferences> for StoredViewerPreferences {
                 .then(|| value.comparison_font.clone()),
             comparison_font_size: value.comparison_font_size,
             comparison_line_endings: value.comparison_line_endings.then_some(true),
+            comparison_highlighting: (!value.comparison_highlighting).then_some(false),
             markdown_preset: value.markdown_preset.storage_name().into(),
             image_zoom: value.image_zoom.into(),
             document_zoom: value.document_zoom.into(),
@@ -141,6 +149,13 @@ impl TryFrom<StoredViewerPreferences> for ViewerPreferences {
                 None => false,
                 Some(true) => true,
                 Some(false) => return Err(invalid("Line endings are written only when shown.")),
+            },
+            comparison_highlighting: match value.comparison_highlighting {
+                None => true,
+                Some(false) => false,
+                Some(true) => {
+                    return Err(invalid("Syntax colours are written only when off."));
+                }
             },
             markdown_preset: MarkdownPreset::from_storage_name(&value.markdown_preset)
                 .ok_or_else(|| invalid("Invalid Markdown rendering preset."))?,
@@ -170,15 +185,19 @@ impl StoredViewerPreferences {
         }
         if version < 47 && self.has_comparison_text() {
             return Err(invalid(
-                "Comparison font size and line endings require preferences version 47.",
+                "The text comparator's size, line endings and syntax colours require \
+                 preferences version 47.",
             ));
         }
         Ok(())
     }
 
-    /// Schema 47 is written only for the text comparator's size or line endings.
+    /// Schema 47 is written only for the text comparator's size, line endings or syntax
+    /// colours.
     pub(super) fn has_comparison_text(&self) -> bool {
-        self.comparison_font_size.is_some() || self.comparison_line_endings.is_some()
+        self.comparison_font_size.is_some()
+            || self.comparison_line_endings.is_some()
+            || self.comparison_highlighting.is_some()
     }
 
     /// Schema 36 is written only for a document layout choice.

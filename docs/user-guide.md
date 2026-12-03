@@ -1537,8 +1537,11 @@ current keys. Terms such as [panel](glossary.md#panel), [tab](glossary.md#tab) a
   16 KiB each. **Find…** (Ctrl+F) searches both files; the × at the end of the Find
   bar, or Escape in its field, closes it. Beside the font, **Size** sets the text size
   (8 to 48). A line ending shows as a dim symbol, ␍␊ for CRLF and ␊ for LF: by default
-  only where the two files' endings differ, on every line with the **¶** button. The
-  font, size and **¶** choice are remembered for later comparisons. Image pairs provide
+  only where the two files' endings differ, on every line with the **¶** button. Source
+  files of the types the Source viewer colours (Rust, C and C++, Python, JSON, XML and
+  the others it lists) are coloured as in that viewer; **{ }** turns the colours off
+  and on, and files over 4 MiB stay plain. The font, size, **¶** and **{ }** choices are
+  remembered for later comparisons. Image pairs provide
   **Side by side**, **Swipe** and **Onion skin** controls. Binary files, larger text
   files and other pairs are compared byte by byte in a side-by-side hex view
   (offsets, hex bytes and characters, differing bytes marked) with a summary of the

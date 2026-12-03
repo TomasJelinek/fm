@@ -604,11 +604,12 @@ impl ComparatorWindows {
             fonts::restore(open, family);
         }
     }
-    /// Apply the loaded text size (none: each window keeps its own) and line-ending
-    /// display to the open windows and those opened later, as `restore_font` does:
-    /// nothing is saved.
-    pub fn restore_text(&self, font_size: Option<u16>, line_endings: bool) {
-        self.text_choices.restore(font_size, line_endings);
+    /// Apply the loaded text size (none: each window keeps its own), line-ending display
+    /// and syntax colouring to the open windows and those opened later, as
+    /// `restore_font` does: nothing is saved.
+    pub fn restore_text(&self, font_size: Option<u16>, line_endings: bool, highlighting: bool) {
+        self.text_choices
+            .restore(font_size, line_endings, highlighting);
         for open in self
             .windows
             .borrow()
@@ -916,6 +917,7 @@ fn same_state(old: &Input, new: &Input) -> bool {
             | (Input::FontFamily(_), Input::FontFamily(_))
             | (Input::FontSize(_), Input::FontSize(_))
             | (Input::LineEndings(_), Input::LineEndings(_))
+            | (Input::Highlighting(_), Input::Highlighting(_))
             | (Input::Find { .. }, Input::Find { .. })
             | (Input::FindStep { .. }, Input::FindStep { .. })
             | (

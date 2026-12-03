@@ -35,6 +35,17 @@ component LineEndingsToggle inherits ActionButton {
     Tooltip { TipBody { text: "Show line endings: ␍␊ is CRLF, ␊ is LF. Off, only endings that differ are shown."; } }
 }
 
+// Colours the compared text's syntax as the Source viewer does, for the file types it
+// highlights.
+component SyntaxToggle inherits ActionButton {
+    in property <bool> checked;
+    horizontal-stretch: 0; text: "{ }";
+    primary: root.checked;
+    accessible-label: "Highlight syntax";
+    accessible-checkable: true; accessible-checked: root.checked;
+    Tooltip { TipBody { text: "Highlight syntax as the Source viewer does, for the file types it colours."; } }
+}
+
 component AmountBar inherits Rectangle {
     in property <float> amount: 0.5;
     in property <color> accent;
@@ -148,6 +159,8 @@ export component ComparatorWindow inherits Window {
     callback change-font-size(int);
     in-out property <bool> line-endings;
     callback show-line-endings(bool);
+    in-out property <bool> highlighting: true;
+    callback highlight-syntax(bool);
     in property <float> position;
     // A text or byte frame's surface holds content painted around the view: each pane shows
     // its clip of it (surface pixels), moved at once by scrolling (`text_view.rs`).
@@ -270,6 +283,11 @@ export component ComparatorWindow inherits Window {
                     edited(value) => { root.change-font-size(value); }
                 }
                 Rectangle { horizontal-stretch: 1; }
+                if !root.image-mode && !root.compact: SyntaxToggle {
+                    font-size: root.effective-ui-size; control-height: root.control-height;
+                    compact: root.compact; checked: root.highlighting; enabled: !root.bytes-mode;
+                    clicked => { root.highlight-syntax(!root.highlighting); content.focus(); }
+                }
                 if !root.image-mode && !root.compact: LineEndingsToggle {
                     font-size: root.effective-ui-size; control-height: root.control-height;
                     compact: root.compact; checked: root.line-endings; enabled: !root.bytes-mode;
@@ -324,6 +342,11 @@ export component ComparatorWindow inherits Window {
                     font-size: root.effective-ui-size; control-height: root.control-height;
                     value <=> root.text-font-size;
                     edited(value) => { root.change-font-size(value); }
+                }
+                SyntaxToggle {
+                    font-size: root.effective-ui-size; control-height: root.control-height;
+                    compact: root.compact; checked: root.highlighting; enabled: !root.bytes-mode;
+                    clicked => { root.highlight-syntax(!root.highlighting); content.focus(); }
                 }
                 LineEndingsToggle {
                     font-size: root.effective-ui-size; control-height: root.control-height;

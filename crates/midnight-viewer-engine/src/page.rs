@@ -71,26 +71,22 @@ pub(crate) struct RoleSpan {
 }
 
 /// The color that text and document pages paint a `viewer::STYLE_*` role with in
-/// `appearance`; unknown roles use the foreground. Role colors keep the contrast of
-/// `midnight_core::content_minimum` against the page: 5:1, or 7:1 in the Contrast and
-/// High Contrast themes.
-pub fn role_color(role: u16, appearance: &ViewerAppearance) -> [u8; 4] {
-    let tint = match role {
-        viewer::STYLE_KEYWORD | viewer::STYLE_HEADING => appearance.accent,
-        viewer::STYLE_STRING => [150, 220, 95, 255],
-        viewer::STYLE_COMMENT => [130, 162, 210, 255],
-        viewer::STYLE_NUMBER => [255, 160, 90, 255],
-        viewer::STYLE_TYPE => [255, 190, 80, 255],
-        viewer::STYLE_FUNCTION | viewer::STYLE_LINK => [90, 190, 255, 255],
-        viewer::STYLE_INVALID => [255, 105, 105, 255],
-        _ => return appearance.foreground,
-    };
-    let rgb = |color: [u8; 4]| [color[0], color[1], color[2]];
-    let background = rgb(appearance.background);
-    let minimum = midnight_core::content_minimum(rgb(appearance.foreground), background);
-    let color = midnight_core::readable_rgb_at(rgb(tint), background, minimum);
-    [color[0], color[1], color[2], 255]
-}
+/// `appearance`, shared with the text comparison (`midnight_core::text_role_color`).
+pub use midnight_core::text_role_color as role_color;
+
+// The shared role colors name the API's roles by number.
+const _: () = {
+    use midnight_core::text_role;
+    assert!(text_role::KEYWORD == viewer::STYLE_KEYWORD);
+    assert!(text_role::STRING == viewer::STYLE_STRING);
+    assert!(text_role::COMMENT == viewer::STYLE_COMMENT);
+    assert!(text_role::NUMBER == viewer::STYLE_NUMBER);
+    assert!(text_role::TYPE == viewer::STYLE_TYPE);
+    assert!(text_role::FUNCTION == viewer::STYLE_FUNCTION);
+    assert!(text_role::HEADING == viewer::STYLE_HEADING);
+    assert!(text_role::LINK == viewer::STYLE_LINK);
+    assert!(text_role::INVALID == viewer::STYLE_INVALID);
+};
 
 struct Palette {
     roles: [[u8; 4]; 12],

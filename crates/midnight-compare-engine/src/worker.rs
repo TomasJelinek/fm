@@ -10,6 +10,7 @@ use crate::{
     images::Images,
     revalidation::{ComparedSource, Recapture},
     routing::{self, BuiltInPlan, BuiltInTarget, Target},
+    syntax::{Highlighter, Highlighting},
     text::{self, ReadError, TextComparison, TextInput},
     typeface::Typeface,
 };
@@ -31,6 +32,8 @@ struct TextPair {
     text: TextComparison,
     bytes: Option<BinaryComparison>,
     hex: bool,
+    /// The syntax highlighting started for the pair, which stops when the pair goes.
+    highlighting: Option<Highlighting>,
 }
 
 enum Content {
@@ -180,6 +183,8 @@ struct Viewport {
     font_size: f32,
     /// `Input::LineEndings`.
     line_endings: bool,
+    /// `Input::Highlighting`; on until the window turns it off.
+    highlighting: bool,
 }
 
 impl Viewport {
@@ -190,6 +195,7 @@ impl Viewport {
             scrolled: [0.0; 2],
             font_size: font_size(appearance.font_size).unwrap_or(crate::MIN_FONT_SIZE),
             line_endings: false,
+            highlighting: true,
         }
     }
 
@@ -206,6 +212,7 @@ impl Viewport {
             Input::FontSize(size) => font_size(*size)
                 .is_some_and(|size| std::mem::replace(&mut self.font_size, size) != size),
             Input::LineEndings(show) => std::mem::replace(&mut self.line_endings, *show) != *show,
+            Input::Highlighting(on) => std::mem::replace(&mut self.highlighting, *on) != *on,
             _ => false,
         }
     }
@@ -258,6 +265,8 @@ pub(crate) struct Capture<'a> {
     pub storage: Option<&'a StorageHint>,
     pub viewers: &'a ImageViewers,
     pub fonts: &'a Arc<FixedPitchFonts>,
+    /// `None` when the launch disabled the Source viewer plugin.
+    pub syntax: Option<&'a Arc<Highlighter>>,
     pub inbox: &'a Arc<Inbox>,
     pub cancel: &'a Arc<AtomicBool>,
     #[cfg(test)]
@@ -635,6 +644,7 @@ fn compare(
                         text,
                         bytes: None,
                         hex: false,
+                        highlighting: None,
                     }))
                 }
                 Err(reason) => {
@@ -679,6 +689,13 @@ fn compare(
                 }
             }
         }
+        if let Content::Text(pair) = &mut content {
+            let request = pair.highlighting.as_ref().map(|started| started.request);
+            for (side, syntax) in capture.inbox.take_syntax(request) {
+                pair.text.syntax[side] = Some(syntax);
+                dirty |= viewport.highlighting && !pair.hex;
+            }
+        }
         #[cfg(test)]
         capture.turn();
         let find_pending = if let Content::Text(pair) = &mut content {
@@ -704,6 +721,7 @@ fn compare(
                     )?,
                     None => {
                         pair.text.line_endings = viewport.line_endings;
+                        pair.text.highlighting = viewport.highlighting;
                         pair.text
                             .paint(viewport.geometry, appearance, requested.palette, cancel)?
                     }
@@ -783,6 +801,23 @@ fn compare(
                 continue;
             }
             dirty |= apply(command.input, &mut content, viewport, &sources, ssd);
+        }
+        // Syntax colours start once the window took the first frame, which never waits
+        // for them, and read the inputs sent before it; turned on later, they start then.
+        if let (Content::Text(pair), Some(highlighter), false, true) = (
+            &mut content,
+            capture.syntax,
+            first_frame,
+            viewport.highlighting,
+        ) && pair.highlighting.is_none()
+        {
+            let names = paths.each_ref().map(|path| {
+                path.file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            });
+            pair.highlighting =
+                Some(highlighter.start(pair.text.highlight_sources(names), capture.inbox, cancel));
         }
         last_turn = IdentityTurn::Blocked;
         match ready(&mut content, dirty) {

@@ -1,7 +1,10 @@
 use crate::revalidation::ComparedSource;
 use crate::scroll_view::{self, HORIZONTAL_LIMIT, MAX_ROWS, Surface};
 use crate::{
-    Frame, Palette, TextNavigation, check_cancel, identity::DecodedText, typeface::Typeface,
+    Frame, Palette, TextNavigation, check_cancel,
+    identity::DecodedText,
+    syntax::{self, SideSyntax},
+    typeface::Typeface,
 };
 use midnight_core::{ViewerAppearance, ViewerGeometry};
 use midnight_viewer_render::{ColorSpan, TextOptions, TextPage, TextRenderer, Viewport};
@@ -25,6 +28,9 @@ pub(crate) const MAX_BYTES: u64 = 64 * 1024 * 1024;
 pub(crate) const MAX_LINES: usize = 1_000_000;
 /// Each visible row is shaped whole, so this bounds the work of one paint.
 const MAX_LINE_BYTES: usize = 16 * 1024;
+/// A line with more syntax colours than this paints plain: one row's layout takes a
+/// bounded number of colour spans.
+pub(crate) const MAX_SYNTAX_SPANS: usize = 4000;
 const READ_BLOCK: u32 = 256 * 1024;
 /// Reading reports its progress after each such amount.
 const PROGRESS_BYTES: u64 = 4 * 1024 * 1024;
@@ -195,6 +201,10 @@ pub(crate) struct TextComparison {
     approximate: bool,
     /// Show every line's ending (`Input::LineEndings`).
     pub line_endings: bool,
+    /// Paint the syntax colours that arrived (`Input::Highlighting`).
+    pub highlighting: bool,
+    /// Each side's syntax colours, once the Source viewer plugin's were mapped.
+    pub syntax: [Option<SideSyntax>; 2],
 }
 
 /// Each 256 KiB block is admitted by the storage policy: shared on a confirmed local SSD,
@@ -388,6 +398,19 @@ impl TextComparison {
             encodings: None,
             approximate: alignment.approximate,
             line_endings: false,
+            highlighting: false,
+            syntax: [None, None],
+        })
+    }
+
+    /// Each side's file name and decoded text for the syntax colours; a side larger than
+    /// `syntax::MAX_TEXT`, or empty, stays plain.
+    pub fn highlight_sources(&self, names: [String; 2]) -> [Option<(String, Arc<str>)>; 2] {
+        let mut names = names.map(Some);
+        std::array::from_fn(|side| {
+            let text = self.lines[side].text();
+            (!text.is_empty() && text.len() <= syntax::MAX_TEXT)
+                .then(|| (names[side].take().unwrap_or_default(), Arc::from(text)))
         })
     }
 
@@ -634,6 +657,9 @@ impl TextComparison {
         let origin = self.horizontal - surface.margin[0][0] as f32;
         let first = (surface.top() / row) as usize;
         let mut accessible_text = String::new();
+        let roles = RoleColors::new(appearance, palette);
+        #[cfg(test)]
+        let mut syntax_spans = 0;
         for index in first..self.rows.len().min(first + MAX_ROWS as usize) {
             // The row's first pixel row in the surface; the first one may start above it.
             let y = (index as u64 * row) as i64 - surface.top() as i64;
@@ -667,15 +693,27 @@ impl TextComparison {
                 } else {
                     palette.background
                 };
+                let mut marks = self.syntax_marks(
+                    row_value,
+                    side,
+                    prefix..value.len() - ending,
+                    roles.of(row_value.changed, side),
+                );
+                let colored = !marks.is_empty();
+                #[cfg(test)]
+                if shown {
+                    syntax_spans += marks.len();
+                }
                 // A line ending's symbol is drawn dimmer than the text it ends.
-                let marks = [ColorSpan {
-                    range: value.len() - ending..value.len(),
-                    color: ending_color(palette),
-                }];
-                let marks = if ending == 0 { &[][..] } else { &marks[..] };
+                if ending != 0 {
+                    marks.push(ColorSpan {
+                        range: value.len() - ending..value.len(),
+                        color: ending_color(palette),
+                    });
+                }
                 let page = self
                     .renderer
-                    .layout_with_options(&value, &options, marks)
+                    .layout_with_options(&value, &options, &marks)
                     .map_err(|error| format!("Cannot lay out comparison: {error:?}"))?;
                 let (highlight, fill, ink) = if let Some(range) = selection {
                     self.find.horizontal_bounds = Some(shaped_hit_bounds(&page, range.clone())?);
@@ -687,11 +725,12 @@ impl TextComparison {
                         .filter(|span| !span.is_empty())
                         .map(|span| prefix + span.start..prefix + span.end);
                     // Match the hex comparator's stronger tint. The renderer keeps the
-                    // glyph color readable on it, including for high contrast themes.
+                    // glyph color readable on it, including for high contrast themes;
+                    // a transparent ink keeps each glyph's syntax colour.
                     (
                         span,
                         tinted(palette.background, side, 3, 5),
-                        palette.foreground,
+                        if colored { [0; 4] } else { palette.foreground },
                     )
                 };
                 let raster = self
@@ -740,6 +779,8 @@ impl TextComparison {
             fonts: self.typeface.fonts.clone(),
             #[cfg(test)]
             text_family: Some(family.to_owned()),
+            #[cfg(test)]
+            syntax_spans,
             geometry_revision: 0,
             comparison_generation: 0,
             identity: crate::IdentityVerdict::Pending,
@@ -852,6 +893,63 @@ impl TextComparison {
             length,
             ending.len(),
         )
+    }
+
+    /// The syntax colours of `side`'s line in `row`, placed in its shown text, where the
+    /// line's own text is `body`; none while highlighting is off.
+    fn syntax_marks(
+        &self,
+        row: Row,
+        side: usize,
+        body: std::ops::Range<usize>,
+        colors: &[[u8; 4]; ROLES],
+    ) -> Vec<ColorSpan> {
+        let (Some(line), Some(syntax), true) =
+            (row.side(side), &self.syntax[side], self.highlighting)
+        else {
+            return Vec::new();
+        };
+        syntax
+            .line(line)
+            .iter()
+            .filter_map(|span| {
+                let range = body.start + usize::from(span.start)
+                    ..(body.start + usize::from(span.end)).min(body.end);
+                let color = *colors.get(usize::from(span.role))?;
+                (range.start < range.end && color != colors[0])
+                    .then_some(ColorSpan { range, color })
+            })
+            .collect()
+    }
+}
+
+/// The text roles that have a colour of their own lie below this; plain text is 0.
+const ROLES: usize = 12;
+
+/// The syntax role colours on each row background: the view's, and each side's changed
+/// row, so that every colour keeps its contrast where it is painted.
+struct RoleColors([[[u8; 4]; ROLES]; 3]);
+
+impl RoleColors {
+    fn new(appearance: &ViewerAppearance, palette: Palette) -> Self {
+        let on = |background: [u8; 4]| {
+            let appearance = ViewerAppearance {
+                foreground: palette.foreground,
+                background,
+                accent: palette.accent,
+                ..appearance.clone()
+            };
+            std::array::from_fn(|role| midnight_core::text_role_color(role as u16, &appearance))
+        };
+        Self([
+            on(palette.background),
+            on(changed_background(palette.background, 0)),
+            on(changed_background(palette.background, 1)),
+        ])
+    }
+
+    fn of(&self, changed: bool, side: usize) -> &[[u8; 4]; ROLES] {
+        &self.0[if changed { 1 + side } else { 0 }]
     }
 }
 
@@ -1008,7 +1106,7 @@ fn text_control(c: char) -> bool {
 
 /// A line without its one line ending (CRLF or LF), which the row shows as a marker. Any
 /// other carriage return stays in the text, where `visible_controls` shows it.
-fn line_body(line: &str) -> &str {
+pub(crate) fn line_body(line: &str) -> &str {
     line.strip_suffix("\r\n")
         .or_else(|| line.strip_suffix('\n'))
         .unwrap_or(line)
@@ -1020,7 +1118,7 @@ fn line_body(line: &str) -> &str {
 /// bidirectional embedding, override and isolate controls are shown as `\uNNNN` escapes,
 /// so neither file can reorder its displayed lines ("Trojan Source"). Display only: the
 /// diff compares the raw lines.
-fn visible_controls(text: &str) -> std::borrow::Cow<'_, str> {
+pub(crate) fn visible_controls(text: &str) -> std::borrow::Cow<'_, str> {
     if !text.contains(|c| {
         matches!(c, '\r' | '\u{0b}' | '\u{0c}' | '\u{1b}')
             || midnight_core::is_explicit_bidi_control(c)

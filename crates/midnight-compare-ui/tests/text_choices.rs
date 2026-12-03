@@ -1,5 +1,5 @@
-//! The text size and line-ending choices: painted by the worker, saved through the
-//! preference listener, and given to windows opened later.
+//! The text size, line-ending and syntax colour choices: painted by the worker, saved
+//! through the preference listener, and given to windows opened later.
 use midnight_compare_ui::{ComparatorWindow, ComparatorWindows};
 use midnight_core::{
     FileCompareLaunch, FileCompareSource, ViewerAppearance, ViewerPreferenceChange,
@@ -18,7 +18,7 @@ fn rows(window: &ComparatorWindow) -> usize {
 }
 
 #[test]
-fn size_and_line_endings_repaint_are_saved_and_open_later_windows() {
+fn size_line_endings_and_syntax_colours_are_saved_and_open_later_windows() {
     let native = MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer);
     slint::platform::set_platform(Box::new(TestPlatform(native))).unwrap();
     let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -74,6 +74,7 @@ fn size_and_line_endings_repaint_are_saved_and_open_later_windows() {
     wait_for(&first, "show the compared text", || rows(&first) > 10);
     assert_eq!(first.get_text_font_size(), 14);
     assert!(!first.get_line_endings());
+    assert!(first.get_highlighting(), "syntax colours are on by default");
     // Hidden by default: the endings are the same on both sides.
     assert!(!first.get_accessible_text().contains('␍'));
     let small = rows(&first);
@@ -85,6 +86,8 @@ fn size_and_line_endings_repaint_are_saved_and_open_later_windows() {
     });
     assert_eq!(first.get_text_font_size(), 30);
     assert!(first.get_line_endings());
+    first.invoke_highlight_syntax(false);
+    assert!(!first.get_highlighting());
     // Sizes outside the field's range are refused and not saved.
     first.invoke_change_font_size(7);
     first.invoke_change_font_size(49);
@@ -94,6 +97,7 @@ fn size_and_line_endings_repaint_are_saved_and_open_later_windows() {
         [
             ViewerPreferenceChange::ComparisonFontSize(30),
             ViewerPreferenceChange::ComparisonLineEndings(true),
+            ViewerPreferenceChange::ComparisonHighlighting(false),
         ]
     );
 
@@ -101,21 +105,23 @@ fn size_and_line_endings_repaint_are_saved_and_open_later_windows() {
     let second = open();
     assert_eq!(second.get_text_font_size(), 30);
     assert!(second.get_line_endings());
+    assert!(!second.get_highlighting());
     wait_for(&second, "open with the chosen line endings", || {
         second.get_accessible_text().contains("␍␊")
     });
-    assert_eq!(saved.borrow().len(), 2);
+    assert_eq!(saved.borrow().len(), 3);
 
     // Loaded settings apply to the open windows and are not saved.
-    manager.restore_text(Some(16), false);
+    manager.restore_text(Some(16), false, true);
     for window in [&first, &second] {
         assert_eq!(window.get_text_font_size(), 16);
         assert!(!window.get_line_endings());
+        assert!(window.get_highlighting());
         wait_for(window, "paint the restored choices", || {
             !window.get_accessible_text().contains('␍') && rows(window) > small / 2
         });
     }
-    assert_eq!(saved.borrow().len(), 2);
+    assert_eq!(saved.borrow().len(), 3);
     manager.close_all();
     drop(runtime);
     std::fs::remove_dir_all(&directory).unwrap();

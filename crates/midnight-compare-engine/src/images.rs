@@ -153,6 +153,8 @@ impl Images {
             fonts: None,
             #[cfg(test)]
             text_family: None,
+            #[cfg(test)]
+            syntax_spans: 0,
             geometry_revision: 0,
             comparison_generation: 0,
             identity: crate::IdentityVerdict::Pending,

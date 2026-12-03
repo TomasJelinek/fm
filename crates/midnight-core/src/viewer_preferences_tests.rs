@@ -72,8 +72,16 @@ fn defaults_are_readable_and_changes_from_two_windows_do_not_overwrite_each_othe
     prefs
         .apply(&ViewerPreferenceChange::ComparisonLineEndings(true))
         .unwrap();
+    assert!(
+        prefs.comparison_highlighting,
+        "syntax colours are on by default"
+    );
+    prefs
+        .apply(&ViewerPreferenceChange::ComparisonHighlighting(false))
+        .unwrap();
     assert_eq!(prefs.comparison_font_size, Some(20));
     assert!(prefs.comparison_line_endings);
+    assert!(!prefs.comparison_highlighting);
     assert_eq!(prefs.source_font.size, 19);
 }
 

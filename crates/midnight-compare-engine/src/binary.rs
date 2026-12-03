@@ -706,6 +706,8 @@ impl BinaryComparison {
             fonts: self.typeface.fonts.clone(),
             #[cfg(test)]
             text_family: Some(family.clone()),
+            #[cfg(test)]
+            syntax_spans: 0,
             geometry_revision: 0,
             comparison_generation: 0,
             identity: IdentityVerdict::Pending,

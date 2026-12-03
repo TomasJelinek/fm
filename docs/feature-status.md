@@ -468,7 +468,10 @@ How to read it:
   text comparison has a Size field (8 to 48); line endings show as ␍␊ (CRLF) and ␊ (LF),
   on every line with the ¶ button and otherwise only where a changed pair's endings
   differ (before, every CRLF line showed `[CRLF]`); the Find bar closes with its × or
-  Escape; the font, size and ¶ choice are remembered (settings schema 47).
+  Escape; source files of the types the Source viewer colours are coloured as there,
+  read through its plugin after the first frame, with **{ }** to turn the colours off
+  (sides over 4 MiB stay plain; checked against the Source plugin of a 0.7.1 package);
+  the font, size, ¶ and { } choices are remembered (settings schema 47).
 - **Known issue (COMPARE-03, cause unknown):** once reported after a long comparison of
   two git working trees on Windows, the context menu said "Not enough quota is available
   to process this command." and Ctrl+Shift+C did nothing until a restart; not

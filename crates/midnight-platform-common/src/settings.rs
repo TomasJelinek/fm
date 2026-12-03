@@ -703,8 +703,8 @@ fn decode_preferences_impl(
     {
         return Err(invalid("missing schema 36 preferences"));
     }
-    // Version 47 is written only for the text comparator's font size or line endings;
-    // schema 46 fields stay optional in it.
+    // Version 47 is written only for the text comparator's size, line endings or syntax
+    // colours; schema 46 fields stay optional in it.
     if stored.version == 47
         && !stored
             .viewer
@@ -1383,9 +1383,11 @@ fn encode_preferences_impl(preferences: UserPreferences) -> io::Result<Vec<u8>> 
     // Schema 46: Compare directories' choices (written only when not the defaults).
     let compare_choices =
         preferences.compare_directories != midnight_core::CompareDirectoriesPreferences::default();
-    // Schema 47: the text comparator's font size or line endings (viewer fields).
+    // Schema 47: the text comparator's font size, line endings or syntax colours (viewer
+    // fields).
     let comparison_text_choices = preferences.viewer.comparison_font_size.is_some()
-        || preferences.viewer.comparison_line_endings;
+        || preferences.viewer.comparison_line_endings
+        || !preferences.viewer.comparison_highlighting;
     let theme_fields = theme_choices || compare_choices || comparison_text_choices;
     // Later schemas keep the required comparator fields introduced in version 33.
     let comparator_fields = comparator_choices

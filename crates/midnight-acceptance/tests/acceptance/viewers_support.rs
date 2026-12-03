@@ -626,6 +626,7 @@ impl Plugins {
         self.comparators.restore_text(
             preferences.comparison_font_size,
             preferences.comparison_line_endings,
+            preferences.comparison_highlighting,
         );
         self.viewers.restore_preferences(preferences);
     }

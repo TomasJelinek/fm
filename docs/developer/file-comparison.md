@@ -230,7 +230,7 @@ verification starts once the first frame has been taken and publishes its verdic
 new frame, so the chooser list can arrive before, with or after the verdict; every frame
 carries the latest verdict and, once it has arrived, the chooser list.
 
-### Text size, line endings and Find
+### Text size, line endings, syntax colours and Find
 
 Each window's toolbar has a **Size** field beside the font chooser (8 to 48 logical
 pixels, the text viewer's range; in a compact window both are on the second row). The
@@ -249,13 +249,41 @@ inline tint then marks the differing symbol (`TextComparison::formatted_row`, te
 compares the raw lines either way. Up to 0.7.3 every CRLF line showed `[CRLF]` and a
 last line without a break `[no newline]`.
 
-The chosen size and the **¶** state are application preferences
-(`ViewerPreferences::comparison_font_size`, `comparison_line_endings`), saved when they
-change (`ComparatorWindows::set_preference_listener`) and restored after the settings
-read (`ComparatorWindows::restore_text`); windows opened later start with them. Settings
+Text is coloured as the Source viewer colours it, by the installed Source viewer plugin
+(`midnight.viewer.source`) for the file types its manifest lists (`.rs`, `.py`, `.json`,
+`.xml` and others; associations changed in Options › Viewers do not apply here), in
+the viewers' role colours (`midnight_core::text_role_color`, which the viewer engine
+re-exports as `role_color`). The **{ }** button (`Input::Highlighting`, on by default)
+turns the colours off and on. The worker starts the colouring once the window took
+the first frame, which never waits for it, and after the inputs sent before it, so a
+window opened with the colours off reads nothing (`compare` in `worker.rs`).
+A `comparator-syntax` thread then gives each side's decoded text, not the file read
+again, to one plugin session (`syntax::DecodedText`, a `ContentSource`) and reads its
+pages in order from the start, one request at a time, so that every page carries its
+spans. `syntax::map_lines` places the spans on the comparison's lines: the plugin
+breaks lines at LF, CRLF and a lone CR and shows the accepted controls as the same
+pictures, so a line whose shown text equals the plugin's line takes its spans, and a
+line that differs (a lone CR, an escaped bidirectional control) stays plain; spans that
+a page boundary split are joined. The colours reach the worker through its inbox
+(`Inbox::highlighted`, numbered per comparison so that late colours of a replaced one
+are dropped) and repaint the view. A side over 4 MiB stays plain, as does a line with
+more than 4,000 coloured spans; a disabled Source viewer, a missing plugin or a plugin
+that fails or does not answer in 10 seconds leaves the text plain. In a changed row the
+inline tint keeps each glyph's syntax colour (a transparent selection ink, which the
+renderer keeps readable on the tint), and every role colour is computed against the
+row's own background. Tests: `midnight-compare-engine/src/syntax_tests.rs`; the ignored
+`the_installed_source_plugin_colours_every_page_of_the_compared_text` reads 20,000 lines
+through the real plugin of a `MIDNIGHT_VIEWER_TEST_INSTALL` installation.
+
+The chosen size, the **¶** state and the **{ }** state are application preferences
+(`ViewerPreferences::comparison_font_size`, `comparison_line_endings`,
+`comparison_highlighting`), saved when they change
+(`ComparatorWindows::set_preference_listener`) and restored after the settings read
+(`ComparatorWindows::restore_text`); windows opened later start with them. Settings
 schema 47 writes them in `viewer` (`comparison_font_size` once a size was chosen,
-`comparison_line_endings: true` only when shown); older files read as no size and
-hidden endings (`midnight-platform-common/src/settings/comparison_text_tests.rs`).
+`comparison_line_endings: true` only when shown, `comparison_highlighting: false` only
+when off); older files read as no size, hidden endings and colours on
+(`midnight-platform-common/src/settings/comparison_text_tests.rs`).
 
 The Find bar ends with a **×** that closes it; Escape while its field has the keyboard
 does the same, and Escape elsewhere still closes the window. Closing clears the

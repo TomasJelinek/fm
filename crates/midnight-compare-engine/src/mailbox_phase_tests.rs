@@ -55,6 +55,7 @@ fn frame(generation: u64) -> Output {
             find: Arc::default(),
             fonts: None,
             text_family: None,
+            syntax_spans: 0,
             geometry_revision: 0,
             comparison_generation: generation,
             identity: IdentityVerdict::Pending,

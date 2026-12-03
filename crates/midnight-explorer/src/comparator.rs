@@ -38,7 +38,7 @@ pub(crate) fn install(
             commands.as_ref(),
         );
     }));
-    // The text size and line-ending display chosen in a comparison window.
+    // The text size, line-ending display and syntax colours chosen in a comparison window.
     let settings = presenter.clone();
     windows.set_preference_listener(Rc::new(move |change| {
         settings
@@ -88,22 +88,23 @@ pub(crate) fn install(
 }
 
 /// Comparators opened before the initial settings read show the default comparison font,
-/// size and line endings; apply the loaded ones, merged with edits made before the read,
+/// size, line endings and syntax colours; apply the loaded ones, merged with edits made before the read,
 /// as viewers restore their preferences. Call once that read, successful or failed, was
 /// applied.
 pub(crate) fn settings_applied(windows: &ComparatorWindows, presenter: &RefCell<Presenter>) {
-    let (family, font_size, line_endings) = {
+    let (family, font_size, line_endings, highlighting) = {
         let presenter = presenter.borrow();
         let viewer = presenter.viewer_preferences();
         (
             viewer.comparison_font.clone(),
             viewer.comparison_font_size,
             viewer.comparison_line_endings,
+            viewer.comparison_highlighting,
         )
     };
     // No Presenter borrow is held while windows send their inputs.
     windows.restore_font(&family);
-    windows.restore_text(font_size, line_endings);
+    windows.restore_text(font_size, line_endings, highlighting);
 }
 
 pub(crate) fn service(

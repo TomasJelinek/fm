@@ -1,6 +1,6 @@
-//! The compared text's own choices: its font size and whether every line ending shows.
-//! Each window keeps its own; a choice made in one is saved through the preference
-//! listener, and windows opened later start with it.
+//! The compared text's own choices: its font size, whether every line ending shows and
+//! whether its syntax is coloured. Each window keeps its own; a choice made in one is
+//! saved through the preference listener, and windows opened later start with it.
 use super::*;
 use midnight_core::ViewerPreferenceChange;
 
@@ -11,12 +11,23 @@ pub type PreferenceListener = Rc<dyn Fn(ViewerPreferenceChange)>;
 const SIZES: std::ops::RangeInclusive<u16> = 8..=48;
 
 /// What windows opened from now on start with, shared by a manager's windows.
-#[derive(Default)]
 pub(super) struct TextChoices {
     /// The last chosen size; without one a window opens in its appearance's size.
     font_size: Cell<Option<u16>>,
     line_endings: Cell<bool>,
+    highlighting: Cell<bool>,
     listener: RefCell<Option<PreferenceListener>>,
+}
+
+impl Default for TextChoices {
+    fn default() -> Self {
+        Self {
+            font_size: Cell::new(None),
+            line_endings: Cell::new(false),
+            highlighting: Cell::new(true),
+            listener: RefCell::new(None),
+        }
+    }
 }
 
 impl TextChoices {
@@ -25,10 +36,11 @@ impl TextChoices {
     }
 
     /// The loaded choices, for windows opened from now on; nothing is saved.
-    pub(super) fn restore(&self, font_size: Option<u16>, line_endings: bool) {
+    pub(super) fn restore(&self, font_size: Option<u16>, line_endings: bool, highlighting: bool) {
         self.font_size
             .set(font_size.filter(|size| SIZES.contains(size)));
         self.line_endings.set(line_endings);
+        self.highlighting.set(highlighting);
     }
 
     /// The opening window's text size: the last chosen one, else the appearance's.
@@ -48,6 +60,7 @@ impl TextChoices {
 }
 
 /// Show an opening window's choices; its worker paints in `appearance`'s size already.
+/// The window's worker reads them before it starts colouring the syntax.
 pub(super) fn present(open: &OpenWindow, choices: &TextChoices, appearance: &ViewerAppearance) {
     let size = appearance
         .font_size
@@ -55,6 +68,7 @@ pub(super) fn present(open: &OpenWindow, choices: &TextChoices, appearance: &Vie
         .clamp(f32::from(*SIZES.start()), f32::from(*SIZES.end()));
     open.window.set_text_font_size(size as i32);
     show_line_endings(open, choices.line_endings.get());
+    highlight(open, choices.highlighting.get());
 }
 
 /// Apply loaded choices to an open window, as `restore_font` applies the loaded family:
@@ -66,6 +80,7 @@ pub(super) fn restore(open: &OpenWindow, choices: &TextChoices) {
         change_size(open, size);
     }
     show_line_endings(open, choices.line_endings.get());
+    highlight(open, choices.highlighting.get());
 }
 
 /// The Size field is bound to the window's size, so it already holds `size` when it
@@ -83,6 +98,14 @@ fn show_line_endings(open: &OpenWindow, show: bool) {
     open.send(Input::LineEndings(show));
 }
 
+fn highlight(open: &OpenWindow, on: bool) {
+    if open.window.get_highlighting() == on {
+        return;
+    }
+    open.window.set_highlighting(on);
+    open.send(Input::Highlighting(on));
+}
+
 pub(super) fn bind(open: &Rc<OpenWindow>, choices: Rc<TextChoices>) {
     let weak = Rc::downgrade(open);
     let chosen = choices.clone();
@@ -98,12 +121,22 @@ pub(super) fn bind(open: &Rc<OpenWindow>, choices: Rc<TextChoices>) {
         chosen.save(ViewerPreferenceChange::ComparisonFontSize(size));
     });
     let weak = Rc::downgrade(open);
+    let chosen = choices.clone();
     open.window.on_show_line_endings(move |show| {
         let Some(open) = weak.upgrade() else {
             return;
         };
         show_line_endings(&open, show);
-        choices.line_endings.set(show);
-        choices.save(ViewerPreferenceChange::ComparisonLineEndings(show));
+        chosen.line_endings.set(show);
+        chosen.save(ViewerPreferenceChange::ComparisonLineEndings(show));
+    });
+    let weak = Rc::downgrade(open);
+    open.window.on_highlight_syntax(move |on| {
+        let Some(open) = weak.upgrade() else {
+            return;
+        };
+        highlight(&open, on);
+        choices.highlighting.set(on);
+        choices.save(ViewerPreferenceChange::ComparisonHighlighting(on));
     });
 }

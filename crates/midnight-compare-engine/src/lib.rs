@@ -14,6 +14,7 @@ mod policy;
 mod revalidation;
 mod routing;
 mod scroll_view;
+mod syntax;
 mod text;
 mod typeface;
 mod worker;
@@ -155,6 +156,9 @@ pub enum Input {
     /// Show every line's ending as a symbol (`␍␊` CRLF, `␊` LF). Off, a changed pair
     /// still shows the endings where they differ.
     LineEndings(bool),
+    /// Colour a text pair's syntax as the Source viewer does, for the file types its
+    /// plugin highlights. Off, the text is plain.
+    Highlighting(bool),
     /// Show the byte comparison (hex view) of a text pair, or its text again. Pairs
     /// that are not text are always shown as bytes and ignore it.
     Bytes(bool),
@@ -181,6 +185,9 @@ pub struct Frame {
     /// Tests only: the family a text frame was painted in.
     #[cfg(test)]
     pub(crate) text_family: Option<String>,
+    /// Tests only: the syntax colour spans painted in the view's rows.
+    #[cfg(test)]
+    pub(crate) syntax_spans: usize,
     pub geometry_revision: u64,
     /// Checked monotonic identity of this exact comparison attempt, independent of geometry.
     pub comparison_generation: u64,
@@ -353,6 +360,10 @@ struct Signals {
     requests: u64,
     /// A font catalog reply and the number of the request it answers.
     fonts: Option<(u64, FontReply)>,
+    /// The number of the session's latest syntax highlighting.
+    syntax_requests: u64,
+    /// Syntax colours of a side, and the number of the highlighting they come from.
+    syntax: Vec<(u64, usize, syntax::SideSyntax)>,
 }
 
 impl Inbox {
@@ -424,6 +435,37 @@ impl Inbox {
             Some((request, reply)) if Some(request) == awaiting => Some(reply),
             _ => None,
         })
+    }
+
+    /// Numbers a syntax highlighting of the worker's current comparison.
+    pub(crate) fn syntax_request(&self) -> u64 {
+        let mut state = self.state();
+        state.syntax_requests += 1;
+        state.syntax_requests
+    }
+
+    /// A side's syntax colours from highlighting `request`, left for the worker on the
+    /// highlighting thread; those of an earlier highlighting are dropped.
+    pub(crate) fn highlighted(&self, request: u64, side: usize, syntax: syntax::SideSyntax) {
+        {
+            let mut state = self.state();
+            if state.closed || request != state.syntax_requests {
+                return;
+            }
+            state.syntax.retain(|(_, kept, _)| *kept != side);
+            state.syntax.push((request, side, syntax));
+        }
+        self.wake();
+    }
+
+    /// The colours that arrived from highlighting `request`, by side; any others are
+    /// dropped.
+    pub(crate) fn take_syntax(&self, request: Option<u64>) -> Vec<(usize, syntax::SideSyntax)> {
+        std::mem::take(&mut self.state().syntax)
+            .into_iter()
+            .filter(|(from, _, _)| Some(*from) == request)
+            .map(|(_, side, syntax)| (side, syntax))
+            .collect()
     }
 
     /// Tests only: the request whose reply waits to be read.
@@ -703,6 +745,7 @@ pub struct Service {
     storage: Option<StorageHint>,
     viewers: Arc<discovery::ImageViewers>,
     fonts: Arc<discovery::FixedPitchFonts>,
+    syntax: Arc<syntax::Highlighter>,
     #[cfg(test)]
     turns: Option<Arc<AtomicUsize>>,
     /// Session credits alive (`SessionCredit`).
@@ -868,6 +911,7 @@ struct ComparisonWork {
     storage: Option<StorageHint>,
     viewers: Arc<discovery::ImageViewers>,
     fonts: Arc<discovery::FixedPitchFonts>,
+    syntax: Arc<syntax::Highlighter>,
     picker: file_choice::Picker,
     #[cfg(test)]
     turns: Option<Arc<AtomicUsize>>,
@@ -877,6 +921,11 @@ struct ComparisonWork {
 impl ComparisonWork {
     fn run(mut self) {
         let output = &self.input.output;
+        let highlight = !self
+            .launch
+            .disabled_plugins
+            .iter()
+            .any(|id| id == syntax::PLUGIN_ID);
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             worker::run(
                 self.launch,
@@ -891,6 +940,7 @@ impl ComparisonWork {
                         storage: self.storage.as_ref(),
                         viewers: &self.viewers,
                         fonts: &self.fonts,
+                        syntax: highlight.then_some(&self.syntax),
                         inbox: &self.inbox,
                         cancel: &self.stop,
                         #[cfg(test)]
@@ -959,6 +1009,7 @@ impl Service {
             storage: None,
             viewers: Arc::new(discovery::ImageViewers::installed()),
             fonts: Arc::new(discovery::FixedPitchFonts::installed()),
+            syntax: Arc::new(syntax::Highlighter::installed()),
             #[cfg(test)]
             turns: None,
             #[cfg(test)]
@@ -1002,6 +1053,22 @@ impl Service {
     #[cfg(test)]
     fn fonts_mut(&mut self) -> &mut discovery::FixedPitchFonts {
         Arc::get_mut(&mut self.fonts).expect("configure fonts before opening a session")
+    }
+    /// Replaces the Source viewer plugin's reading of a side (`syntax::ReadSyntax`).
+    #[cfg(test)]
+    fn with_syntax_reader(
+        mut self,
+        read: impl Fn(
+            &str,
+            Arc<str>,
+            &dyn Fn() -> bool,
+        ) -> Option<(String, Vec<midnight_plugin_host::api::viewer::Span>)>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self {
+        self.syntax = Arc::new(syntax::Highlighter::with_reader(read));
+        self
     }
     #[cfg(test)]
     fn with_turn_counter(mut self, turns: Arc<AtomicUsize>) -> Self {
@@ -1141,6 +1208,7 @@ impl Service {
             storage: self.storage.clone(),
             viewers: self.viewers.clone(),
             fonts: self.fonts.clone(),
+            syntax: self.syntax.clone(),
             picker,
             #[cfg(test)]
             turns: self.turns.clone(),

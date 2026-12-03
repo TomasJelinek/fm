@@ -89,6 +89,9 @@ pub struct ViewerPreferences {
     pub comparison_font_size: Option<u16>,
     /// The text comparator shows every line's ending, not only those that differ.
     pub comparison_line_endings: bool,
+    /// The text comparator colours the syntax of the file types the Source viewer
+    /// highlights; on by default.
+    pub comparison_highlighting: bool,
     pub markdown_preset: MarkdownPreset,
     pub image_zoom: ViewerZoomPreference,
     pub document_zoom: ViewerZoomPreference,
@@ -114,6 +117,7 @@ impl Default for ViewerPreferences {
             comparison_font: "Consolas".into(),
             comparison_font_size: None,
             comparison_line_endings: false,
+            comparison_highlighting: true,
             markdown_preset: MarkdownPreset::GitHub,
             image_zoom: ViewerZoomPreference::Fit,
             document_zoom: ViewerZoomPreference::Fit,
@@ -132,6 +136,7 @@ pub enum ViewerPreferenceChange {
     ComparisonFont(String),
     ComparisonFontSize(u16),
     ComparisonLineEndings(bool),
+    ComparisonHighlighting(bool),
     MarkdownPreset(MarkdownPreset),
     ImageZoom(ViewerZoomPreference),
     DocumentZoom(ViewerZoomPreference),
@@ -207,6 +212,9 @@ impl ViewerPreferences {
             }
             ViewerPreferenceChange::ComparisonLineEndings(value) => {
                 next.comparison_line_endings = *value
+            }
+            ViewerPreferenceChange::ComparisonHighlighting(value) => {
+                next.comparison_highlighting = *value
             }
             ViewerPreferenceChange::MarkdownPreset(value) => {
                 next.markdown_preset = *value;
