@@ -32,7 +32,8 @@ component LineEndingsToggle inherits ActionButton {
     primary: root.checked;
     accessible-label: "Show line endings";
     accessible-checkable: true; accessible-checked: root.checked;
-    Tooltip { TipBody { text: "Show line endings: ␍␊ is CRLF, ␊ is LF. Off, only endings that differ are shown."; } }
+    // Plain words: the UI font has no control pictures (caption_glyphs test).
+    Tooltip { TipBody { text: "Show every line's ending (CRLF or LF) as a symbol. Off, only endings that differ are shown."; } }
 }
 
 // Colours the compared text's syntax as the Source viewer does, for the file types it
