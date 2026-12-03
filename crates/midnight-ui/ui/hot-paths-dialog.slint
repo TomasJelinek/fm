@@ -57,21 +57,24 @@ export component HotPathsDialog inherits Rectangle {
         root.drag-index = -1;
         root.drop-index = -1;
     }
-    // The height that shows the whole manager without scrolling, with the regular
-    // padding and spacing. It depends only on the width, so EmbeddedHotPaths sizes
+    // The height that shows the whole manager without scrolling, with room for the ten
+    // numbered rows and two more, the regular padding and spacing; spare room stays
+    // below the controls. It depends only on the width, so EmbeddedHotPaths sizes
     // its dialog from it. (The content's own preferred height would not do: its
     // width follows the padding, and the padding follows the dialog's height.)
     out property <length> natural-height: 32px + header.regular-height + 10px
-        + root.list-height + 8px + hint-measure.preferred-height
+        + root.row-height * root.default-rows + 8px + hint-measure.preferred-height
         + 8px + current-path.preferred-height
         + 8px + max(Theme.control-height, add-current.preferred-height)
         + 10px + max(Theme.control-height, bookmark-close.preferred-height);
     // A path line and a note line, or the row's buttons, with a little room around them.
     private property <length> row-height: max(30px, Theme.font-size + Theme.small-font + 8px,
         Theme.control-height + 2px);
-    // Every numbered row shows without scrolling. No saved path: the hint below is the
+    // The rows a default-sized manager shows: the ten numbered ones and two more.
+    private property <int> default-rows: 12;
+    // Up to that many rows show without scrolling. No saved path: the hint below is the
     // empty state, not a blank row.
-    private property <length> list-height: root.row-height * clamp(root.model.length, 0, 10);
+    private property <length> list-height: root.row-height * clamp(root.model.length, 0, root.default-rows);
     // The keys column: as wide as its widest entry needs, at most a quarter of the row.
     private property <length> keys-width: min(max(110px, Theme.small-font * 9.5), root.width / 4);
     // A narrow manager gives the path the room: the row's tooltip and accessible label

@@ -277,8 +277,9 @@ measurement.
   520 and 320 px, both densities and 32 px). The number and keys belong to the row: a
   Hot Path's number is its place (`UserPreferences::number_hot_paths`), and a drag by
   the handle or Alt+Up/Alt+Down moves the path (`Presenter::move_bookmark_to`). The
-  manager is 780 px wide by default (36 em at large fonts) and shows ten rows without
-  scrolling. A move or a removal rebuilds the rows, and Slint 1.18.1 keeps a destroyed
+  manager is 780 px wide by default (36 em at large fonts) and tall enough for twelve
+  rows, the ten numbered ones and two more, without scrolling. A move or a removal
+  rebuilds the rows, and Slint 1.18.1 keeps a destroyed
   item as a focus that no key reaches (Escape included): the moved path's row, or the
   one that takes a removed path's place (else Add current), takes the keyboard when it
   is built again
