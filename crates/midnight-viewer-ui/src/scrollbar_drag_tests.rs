@@ -37,6 +37,7 @@ fn document(revision: u64, surface: u64, position: f64, layout: DocumentLayout) 
             page,
             page_count: PAGES,
             document_layout: Some(layout),
+            photo: None,
         }),
         width: 400,
         height: 240,

@@ -84,12 +84,17 @@ fn session_decodes_once_and_serves_multiple_viewports() {
         .unwrap();
     }
     let mut output = Vec::new();
-    let result = session(&mut Cursor::new(bytes), &mut output, |stream| {
-        let mut byte = [0];
-        stream.read_exact(&mut byte)?;
-        assert_eq!(byte, [1]);
-        Ok(Pixel)
-    });
+    let result = session(
+        &mut Cursor::new(bytes),
+        &mut output,
+        |stream| {
+            let mut byte = [0];
+            stream.read_exact(&mut byte)?;
+            assert_eq!(byte, [1]);
+            Ok(Pixel)
+        },
+        false,
+    );
     assert_eq!(result.unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
     let mut output = Cursor::new(output);
     assert!(matches!(
@@ -120,12 +125,17 @@ fn reason(text: &str) -> api::Message {
 #[test]
 fn a_failed_decode_ends_with_failure_and_its_sanitized_reason() {
     let mut output = Vec::new();
-    session(&mut Cursor::new(open(0)), &mut output, |_| {
-        Err::<Pixel, _>(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "Format error decoding Png:\n CRC mismatch in /private/source.png",
-        ))
-    })
+    session(
+        &mut Cursor::new(open(0)),
+        &mut output,
+        |_| {
+            Err::<Pixel, _>(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Format error decoding Png:\n CRC mismatch in /private/source.png",
+            ))
+        },
+        false,
+    )
     .unwrap();
     let mut written = Cursor::new(output);
     assert_eq!(
@@ -142,9 +152,12 @@ fn a_failed_decode_ends_with_failure_and_its_sanitized_reason() {
 #[test]
 fn a_reason_without_printable_words_leaves_only_failure() {
     let mut output = Vec::new();
-    session(&mut Cursor::new(open(0)), &mut output, |_| {
-        Err::<Pixel, _>(io::Error::other("/a/b \u{202e}\u{1b}"))
-    })
+    session(
+        &mut Cursor::new(open(0)),
+        &mut output,
+        |_| Err::<Pixel, _>(io::Error::other("/a/b \u{202e}\u{1b}")),
+        false,
+    )
     .unwrap();
     let mut written = Cursor::new(output);
     assert_eq!(
@@ -170,7 +183,13 @@ impl Image for Oversized {
 #[test]
 fn invalid_metadata_and_render_errors_explain_themselves() {
     let mut output = Vec::new();
-    session(&mut Cursor::new(open(0)), &mut output, |_| Ok(Oversized)).unwrap();
+    session(
+        &mut Cursor::new(open(0)),
+        &mut output,
+        |_| Ok(Oversized),
+        false,
+    )
+    .unwrap();
     let mut written = Cursor::new(output);
     assert_eq!(
         api::read_message(&mut written).unwrap(),
@@ -206,7 +225,7 @@ fn invalid_metadata_and_render_errors_explain_themselves() {
     )
     .unwrap();
     let mut output = Vec::new();
-    session(&mut Cursor::new(input), &mut output, |_| Ok(Broken)).unwrap();
+    session(&mut Cursor::new(input), &mut output, |_| Ok(Broken), false).unwrap();
     let mut written = Cursor::new(output);
     assert_eq!(
         api::read_message(&mut written).unwrap(),
@@ -219,5 +238,60 @@ fn invalid_metadata_and_render_errors_explain_themselves() {
     assert_eq!(
         api::read_message(&mut written).unwrap(),
         reason("Out of tiles")
+    );
+}
+
+struct Photo;
+impl Image for Photo {
+    fn metadata(&self) -> api::Metadata {
+        Pixel.metadata()
+    }
+    fn render(&self, viewport: api::Viewport) -> io::Result<api::Frame> {
+        Pixel.render(viewport)
+    }
+    fn exif(&self) -> api::Exif {
+        api::Exif {
+            iso: Some(200),
+            ..api::Exif::default()
+        }
+    }
+}
+
+#[test]
+fn a_protocol_3_session_sends_exif_after_the_metadata_and_protocol_1_never_does() {
+    for (exif, expected) in [
+        (
+            true,
+            Some(api::Exif {
+                iso: Some(200),
+                ..api::Exif::default()
+            }),
+        ),
+        (false, None),
+    ] {
+        let mut output = Vec::new();
+        let ended = session(&mut Cursor::new(open(0)), &mut output, |_| Ok(Photo), exif);
+        assert_eq!(ended.unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
+        let mut written = Cursor::new(output);
+        assert_eq!(
+            api::read_message(&mut written).unwrap(),
+            api::Message::Metadata(Pixel.metadata())
+        );
+        match expected {
+            Some(details) => assert_eq!(
+                api::read_message(&mut written).unwrap(),
+                api::Message::Exif(details)
+            ),
+            None => assert!(api::read_message(&mut written).is_err()),
+        }
+    }
+    // An image without details still sends the empty value.
+    let mut output = Vec::new();
+    let _ = session(&mut Cursor::new(open(0)), &mut output, |_| Ok(Pixel), true);
+    let mut written = Cursor::new(output);
+    api::read_message(&mut written).unwrap();
+    assert_eq!(
+        api::read_message(&mut written).unwrap(),
+        api::Message::Exif(api::Exif::default())
     );
 }

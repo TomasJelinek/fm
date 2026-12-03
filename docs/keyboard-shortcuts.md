@@ -534,7 +534,7 @@ Viewer windows have their own configurable shortcut context:
 
 | Keys | Viewer action |
 | --- | --- |
-| Escape | Close the viewer, including when search has focus; while a whole-file copy runs, the first Escape stops it instead |
+| Escape | Close the viewer, including when search has focus; while a whole-file copy runs, the first Escape stops it instead, and an open Exif panel of a photo closes first |
 | Space / Alt+Right in content | Next regular file in captured panel order, wrapping at the end; in very large folders the order is a window around the opened file. In an HTML page with a page to go forward to, Alt+Right goes forward instead |
 | Backspace / Alt+Left in content | Previous regular file in the same captured order, wrapping at the beginning. In an HTML page with a page to go back to, Alt+Left goes back instead |
 | Tab / Shift+Tab in content | Next / previous link of the shown Markdown page, with a focus ring; Tab starts at the first link in view (`viewer.next-link`, `viewer.previous-link`). From the last link Tab moves on to the window's controls, and so does Shift+Tab without a focused link. HTML pages keep these keys |
@@ -555,6 +555,7 @@ Viewer windows have their own configurable shortcut context:
 | Ctrl+1 | Actual image pixels (1:1) |
 | Ctrl+Y | Type a zoom percentage for an image, PDF or HTML page (`viewer.zoom-to`, as Acrobat's Zoom To); also a click on the shown percentage. Enter applies, Escape keeps the zoom |
 | Ctrl+PageUp / Ctrl+PageDown | Previous / next PDF document page; also available as page buttons |
+| Left / Right in a video | Jump back / forward 10 seconds (`viewer.left`, `viewer.right`), from the position shown and stopping at the start and the end; also the −10 s and +10 s buttons beside Play/Pause. Nothing happens for a video that cannot seek. On a focused timeline or volume slider the arrow keys step that control instead |
 | M in a video | Mute or unmute its sound, keeping the level (`viewer.mute`); also the speaker button beside the volume slider. Nothing happens for a video without sound or in other content. Keys go to the video's controls while one of them has the focus: Space or Enter presses a focused Play/Pause or speaker button, and on the timeline or the volume slider the arrow keys step it (Left/Down back, Right/Up forward; the volume by 5%) and Home/End go to its ends. Up and Down stay scrolling keys elsewhere, so the volume has no shortcut of its own |
 | F7, Alt+Down, Alt+Right or N in file comparison | Next difference: changed lines, or the next region of differing bytes in the hex view; configurable as `compare.next-difference` |
 | Shift+F7, Alt+Up, Alt+Left or P in file comparison | Previous difference (lines or byte regions); configurable as `compare.previous-difference` |

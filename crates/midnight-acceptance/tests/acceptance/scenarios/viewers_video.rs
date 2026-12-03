@@ -7,7 +7,9 @@
 //! tile in the thumbnail view (Alt+5) must show the video's colour, not the fallback
 //! icon, and F3 must open the video viewer on its first frame; a click at three quarters
 //! of the position slider shows the later frames, Home on the slider the first ones
-//! again, and the Play button plays to the end. A helper that cannot start (a library it
+//! again, the +10 s button the end (it stops there; that it shows the last frames is
+//! pending a decoder fix), Left in the video the first frames (it stops at the start),
+//! and the Play button plays to the end. A helper that cannot start (a library it
 //! cannot load) fails the scenario with the viewer's own sentence, such as "The video
 //! helper stopped: a required library is missing or cannot be read
 //! (STATUS_DLL_NOT_FOUND, 0xC0000135)"; with dialogs suppressed for every helper, no
@@ -123,7 +125,16 @@ fn run(context: &mut Context) -> Result<(), String> {
     input::chord(app.slint(), &[Key::Alt], "3");
     app.settle();
     for name in &names {
-        failures.check(&format!("F3 on {name}"), playback(&mut app, context, name));
+        let mut last_frame = Ok(());
+        failures.check(
+            &format!("F3 on {name}"),
+            playback(&mut app, context, name, &mut last_frame),
+        );
+        failures.pending(
+            &format!("{name}: the last frame after +10 s"),
+            "a seek to the end presents the last frame",
+            last_frame,
+        );
     }
     app.shutdown()?;
     failures.finish(context)
@@ -203,9 +214,17 @@ fn tile(app: &App, name: &str) -> Option<Canvas> {
     ))
 }
 
-/// F3 opens the video viewer on its first frame; the position slider and the Play
-/// button work by pointer and keyboard.
-fn playback(app: &mut App, context: &mut Context, name: &str) -> Result<(), String> {
+/// F3 opens the video viewer on its first frame; the position slider, the 10-second
+/// jumps and the Play button work by pointer and keyboard. Whether the +10 s jump to
+/// the end shows the last frame goes to `last_frame`: the decoder suppresses every frame
+/// before a seek's target, so a seek to the end (like End on the slider) ends playback
+/// without presenting one.
+fn playback(
+    app: &mut App,
+    context: &mut Context,
+    name: &str,
+    last_frame: &mut Result<(), String>,
+) -> Result<(), String> {
     panel::select_row(app, PaneId::Left, name)?;
     let pressed = Instant::now();
     let viewing = support::view(app, false, OPEN_LIMIT)?;
@@ -247,6 +266,30 @@ fn playback(app: &mut App, context: &mut Context, name: &str) -> Result<(), Stri
             &viewing,
             app,
             "the first frame again after Home",
+            FIRST,
+            |state| state.position <= 0.05,
+        )?;
+        // The clip lasts two seconds: +10 s stops at its end and Left in the video (10 s
+        // back) at its start.
+        input::click_button(viewing.slint(), "Forward 10 seconds")?;
+        viewing.wait(app, "+10 s to reach the end", STEP_LIMIT, |window| {
+            let state = window.get_media_controls();
+            !state.error.is_empty() || state.position >= 0.99
+        })?;
+        media_error(&viewing)?;
+        *last_frame = wait_frame(
+            &viewing,
+            app,
+            "the last frames after +10 s",
+            LATER,
+            |state| state.position >= 0.99,
+        );
+        viewing.click_content(app);
+        input::key(viewing.slint(), Key::LeftArrow);
+        wait_frame(
+            &viewing,
+            app,
+            "the first frame after Left in the video",
             FIRST,
             |state| state.position <= 0.05,
         )?;

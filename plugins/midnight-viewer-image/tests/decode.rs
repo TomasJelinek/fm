@@ -128,6 +128,39 @@ fn exif_orientation_changes_dimensions_before_viewport_sampling() {
     assert_eq!((image.metadata().width, image.metadata().height), (20, 40));
 }
 
+/// A JPEG's APP1 block reaches `Image::exif`; a PNG without one has no details.
+#[test]
+fn a_jpeg_exif_block_becomes_the_images_photo_details() {
+    let original = image::RgbImage::from_pixel(8, 8, image::Rgb([30, 60, 90]));
+    let mut jpeg = Cursor::new(Vec::new());
+    DynamicImage::ImageRgb8(original)
+        .write_to(&mut jpeg, ImageFormat::Jpeg)
+        .unwrap();
+    let jpeg = jpeg.into_inner();
+    // Little-endian IFD0: Model "Example" (ASCII, 8 bytes at offset 38) and an Exif IFD
+    // at offset 46 holding ISO 200.
+    let mut exif = b"Exif\0\0II\x2a\0\x08\0\0\0".to_vec();
+    exif.extend_from_slice(b"\x02\0\x10\x01\x02\0\x08\0\0\0\x26\0\0\0");
+    exif.extend_from_slice(b"\x69\x87\x04\0\x01\0\0\0\x2e\0\0\0\0\0\0\0");
+    exif.extend_from_slice(b"Example\0");
+    exif.extend_from_slice(b"\x01\0\x27\x88\x03\0\x01\0\0\0\xc8\0\0\0\0\0\0\0");
+    let mut tagged = vec![0xff, 0xd8, 0xff, 0xe1];
+    tagged.extend_from_slice(&((exif.len() + 2) as u16).to_be_bytes());
+    tagged.extend_from_slice(&exif);
+    tagged.extend_from_slice(&jpeg[2..]);
+    let image = midnight_viewer_image::decode(&mut Cursor::new(tagged)).unwrap();
+    let details = image.exif();
+    assert_eq!(
+        details.model.as_ref().map(|model| model.as_str()),
+        Some("Example")
+    );
+    assert_eq!(details.iso, Some(200));
+    assert!(details.validate().is_ok());
+
+    let plain = midnight_viewer_image::decode(&mut encoded(colors())).unwrap();
+    assert!(plain.exif().is_empty());
+}
+
 #[test]
 fn invalid_embedded_icc_is_rejected_instead_of_claiming_srgb() {
     let mut bytes = Vec::new();

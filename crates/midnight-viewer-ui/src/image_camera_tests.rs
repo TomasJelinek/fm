@@ -15,6 +15,7 @@ fn info() -> ViewerImageInfo {
         page_count: 1,
         document_layout: None,
         pan_sequence: 0,
+        photo: None,
     }
 }
 fn grid(info: &ViewerImageInfo, origin: [f64; 2]) -> HashSet<[i32; 2]> {

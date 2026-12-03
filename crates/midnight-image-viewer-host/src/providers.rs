@@ -24,6 +24,7 @@ pub struct Provider {
 
 impl Provider {
     /// Paged document workers cannot be treated as a complete single-image input.
+    /// Protocol 3 (API 0.5.0) is a single image that also sends its photo details.
     pub fn is_document(&self) -> bool {
         self.protocol == 2
     }
@@ -87,7 +88,7 @@ struct Manifest {
 fn parse_manifest(bytes: &[u8]) -> io::Result<Manifest> {
     let manifest: Manifest = serde_json::from_slice(bytes)?;
     if manifest.schema != 1
-        || !matches!(manifest.protocol, 1 | 2)
+        || !matches!(manifest.protocol, 1..=3)
         || manifest.target != midnight_plugin_host::host_target()
         || !identifier(&manifest.id, 64)
         || !identifier(&manifest.version, 64)
@@ -313,7 +314,11 @@ mod tests {
         value["protocol"] = 2.into();
         value["extensions"] = serde_json::json!(["pdf"]);
         assert!(parse_manifest(&serde_json::to_vec(&value).unwrap()).is_ok());
-        for unsupported in [0, 3, u32::MAX] {
+        // Protocol 3: a single image with photo details (API 0.5.0).
+        value["protocol"] = 3.into();
+        let details = parse_manifest(&serde_json::to_vec(&value).unwrap()).unwrap();
+        assert_eq!(details.protocol, 3);
+        for unsupported in [0, 4, u32::MAX] {
             value["protocol"] = unsupported.into();
             assert!(parse_manifest(&serde_json::to_vec(&value).unwrap()).is_err());
         }

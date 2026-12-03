@@ -84,6 +84,7 @@ pub(super) fn decode(reader: impl Read, target: Option<(u32, u32)>) -> io::Resul
     Ok(Decoded {
         pixels,
         note: note(&omissions),
+        exif: None,
     })
 }
 

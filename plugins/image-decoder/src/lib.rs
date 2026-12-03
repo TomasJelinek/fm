@@ -31,6 +31,9 @@ pub(crate) const MAX_THUMBNAIL_SOURCE_BYTES: u64 = 128 * 1024 * 1024;
 /// dimensions padded with huge APP or COM segments (a 300 MiB file buffers 512 MiB)
 /// exceeds that worker's limit.
 pub(crate) const MAX_JPEG_FILE_BYTES: u64 = 96 * 1024 * 1024;
+/// Largest EXIF block returned with a full decode. A JPEG's EXIF segment holds at most
+/// 64 KiB; a larger block (PNG eXIf, WebP EXIF chunk) is left out rather than copied.
+pub const MAX_EXIF_BYTES: usize = 1024 * 1024;
 
 fn validate_dimensions(width: u32, height: u32, max_bytes: u64) -> io::Result<()> {
     if width == 0
@@ -57,6 +60,10 @@ pub struct Decoded {
     /// a status line: at most 160 printable ASCII characters without `/` or `\`. `None`
     /// when nothing was skipped, and for raster formats.
     pub note: Option<String>,
+    /// The raw EXIF block (a TIFF structure from its byte-order mark) of a JPEG, PNG or
+    /// WebP original, at most `MAX_EXIF_BYTES`. `None` without one, for other formats and
+    /// for thumbnails, which do not read it.
+    pub exif: Option<Vec<u8>>,
 }
 
 /// Decode a first still frame to oriented straight-alpha sRGB RGBA8.
@@ -115,9 +122,11 @@ pub fn decode_with_note<R: Read + Seek + ?Sized>(
     } else {
         MAX_DECODED_BYTES
     };
+    let (pixels, exif) = raster(reader, thumbnail, budget, thumbnail.is_none())?;
     Ok(Decoded {
-        pixels: raster(reader, thumbnail, budget)?,
+        pixels,
         note: None,
+        exif,
     })
 }
 
@@ -128,7 +137,7 @@ pub(crate) fn embedded_raster(bytes: &[u8], max_bytes: u64) -> io::Result<RgbaIm
     let reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
     match reader.format() {
         Some(ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::Gif | ImageFormat::WebP) => {
-            raster(reader, None, max_bytes)
+            raster(reader, None, max_bytes, false).map(|(pixels, _)| pixels)
         }
         _ => Err(io::Error::new(
             io::ErrorKind::Unsupported,
@@ -137,12 +146,14 @@ pub(crate) fn embedded_raster(bytes: &[u8], max_bytes: u64) -> io::Result<RgbaIm
     }
 }
 
-/// Decode a raster whose native and RGBA8 pixels each fit `max_bytes`.
+/// Decode a raster whose native and RGBA8 pixels each fit `max_bytes`, and its EXIF
+/// block when `exif` asks for it.
 fn raster<R: BufRead + Seek>(
     mut reader: ImageReader<R>,
     thumbnail: Option<(u32, u32)>,
     max_bytes: u64,
-) -> io::Result<RgbaImage> {
+    exif: bool,
+) -> io::Result<(RgbaImage, Option<Vec<u8>>)> {
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(MAX_DECODED_EDGE);
     limits.max_image_height = Some(MAX_DECODED_EDGE);
@@ -162,6 +173,16 @@ fn raster<R: BufRead + Seek>(
         return Err(io::Error::other("Decoded image exceeds allocation budget"));
     }
     let orientation = decoder.orientation().map_err(io::Error::other)?;
+    // Unreadable EXIF leaves the details out; it never fails the image.
+    let exif = if exif {
+        decoder
+            .exif_metadata()
+            .ok()
+            .flatten()
+            .filter(|exif| exif.len() <= MAX_EXIF_BYTES)
+    } else {
+        None
+    };
     let icc = decoder.icc_profile().map_err(io::Error::other)?;
     if icc
         .as_ref()
@@ -195,7 +216,7 @@ fn raster<R: BufRead + Seek>(
     if let Some(conversion) = conversion {
         conversion.apply(&mut pixels)?;
     }
-    Ok(pixels)
+    Ok((pixels, exif))
 }
 
 fn transposes(orientation: Orientation) -> bool {

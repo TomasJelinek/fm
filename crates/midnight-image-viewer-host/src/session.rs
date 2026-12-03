@@ -1,6 +1,6 @@
 //! Killable persistent worker and bounded read-only broker. All entry points run on backend workers.
 use crate::{
-    DocumentMetadata, Frame, Metadata, PreparedImageWorker, Provider, Viewport,
+    DocumentMetadata, Exif, Frame, Metadata, PreparedImageWorker, Provider, Viewport,
     startup::{ProviderIdentity, WorkerOwner, WorkerTransport, attempt, cancelled, check_cancel},
 };
 use midnight_image_viewer_api::{self as api, Message};
@@ -58,6 +58,8 @@ pub struct ImageSession {
     owner: WorkerOwner<CapturedSource>,
     metadata: Metadata,
     document: Option<DocumentMetadata>,
+    /// A protocol-3 image's photo details; None when it has none or for other protocols.
+    exif: Option<Exif>,
     request_id: u64,
     failed: bool,
 }
@@ -162,6 +164,7 @@ impl ImageSession {
             },
             request_id: 0,
             document: None,
+            exif: None,
             failed: false,
         }
     }
@@ -267,11 +270,20 @@ impl ImageSession {
                                 api::write_message(input, &Message::Data(bytes))?;
                             }
                             Message::Metadata(metadata) if provider.protocol == 1 => {
-                                return Ok(Some((metadata, None)));
+                                return Ok(Some((metadata, None, None)));
+                            }
+                            // Protocol 3 sends the image's details right after its size.
+                            Message::Metadata(metadata) if provider.protocol == 3 => {
+                                let Message::Exif(exif) = api::read_message(output)? else {
+                                    return Err(io::Error::other(
+                                        "Image worker sent no photo details",
+                                    ));
+                                };
+                                return Ok(Some((metadata, None, Some(exif))));
                             }
                             Message::DocumentMetadata(document) if provider.protocol == 2 => {
                                 document.validate()?;
-                                return Ok(Some((document.pages[0], Some(document))));
+                                return Ok(Some((document.pages[0], Some(document), None)));
                             }
                             Message::Failure => return Ok(None),
                             _ => return Err(io::Error::other("Unexpected image-open response")),
@@ -292,6 +304,7 @@ impl ImageSession {
             startup.mark("metadata");
             self.metadata = metadata.0;
             self.document = metadata.1;
+            self.exif = metadata.2.filter(|exif| !exif.is_empty());
             self.validate_source()?;
             #[cfg(feature = "startup-diagnostics")]
             startup.mark("complete");
@@ -306,6 +319,12 @@ impl ImageSession {
 
     pub fn metadata(&self) -> Metadata {
         self.metadata
+    }
+
+    /// The image's photo details from its EXIF block, from a protocol-3 provider. None for
+    /// an image without any, and for other providers.
+    pub fn exif(&self) -> Option<&Exif> {
+        self.exif.as_ref()
     }
 
     /// Bounded document pages; ordinary images have one page.

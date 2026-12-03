@@ -557,6 +557,7 @@ fn image_failure_below_selected_layout_generation_keeps_current_route_state() {
         page: 0,
         page_count: 1,
         document_layout: None,
+        photo: None,
     };
     let ViewerOutput::Frame(mut previous) = frame(1, 1, VIEWER_MODE_IMAGE) else {
         unreachable!()
@@ -777,6 +778,7 @@ fn tiled_image_frame(generation: u64, revision: u64, surface: u64) -> ViewerOutp
         page: 0,
         page_count: 1,
         document_layout: None,
+        photo: None,
     });
     value.pixels = Arc::from([]);
     value.tiles = Some(

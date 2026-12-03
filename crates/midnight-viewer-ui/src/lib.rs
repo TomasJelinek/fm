@@ -34,6 +34,7 @@ mod media_layout_tests;
 mod opening_retirement_tests;
 #[cfg(test)]
 mod opening_tests;
+mod photo_panel;
 mod pixel_delivery;
 mod pixel_preparation;
 mod preferences;
@@ -89,7 +90,7 @@ use std::{
 mod generated {
     slint::include_modules!();
 }
-pub use generated::{MediaControlsState, ViewerRasterTile, ViewerWindow};
+pub use generated::{MediaControlsState, PhotoField, ViewerRasterTile, ViewerWindow};
 pub use midnight_ui_input::WindowPlacement;
 
 pub type KeyResolver = Rc<dyn Fn(&ShortcutChord, bool) -> Option<String>>;
@@ -344,6 +345,7 @@ struct OpenWindow {
     preferences_listener: PreferencesRelay,
     motion_preference: MotionPreference,
     image_info: RefCell<Option<ViewerImageInfo>>,
+    photo: photo_panel::Photo,
     document_layout: RefCell<Option<DocumentLayoutIntent>>,
     font_catalog_ready: Cell<bool>,
     image_zoom: RefCell<image_zoom::Intent>,
@@ -753,6 +755,7 @@ impl ViewerWindows {
             preferences_listener: self.preferences_listener.clone(),
             motion_preference: self.motion_preference.clone(),
             image_info: RefCell::new(None),
+            photo: Default::default(),
             document_layout: RefCell::new(None),
             font_catalog_ready: Cell::new(false),
             image_zoom: RefCell::new(Default::default()),
@@ -1544,6 +1547,7 @@ fn present_controlled_outputs(
                 open.frame_generation.set(frame.generation);
                 let image_mode = frame.image.is_some();
                 apply_mode(open, frame.mode, image_mode, false);
+                photo_panel::show(open, frame.image.as_ref());
                 if let Some(info) = &frame.image {
                     // A frame retains its physical viewport while native DPI or
                     // mode-dependent chrome settles. Stretching it to today's
@@ -1827,6 +1831,7 @@ fn bind(open: &Rc<OpenWindow>) {
     bind_image(open);
     web_input::bind(open);
     sandbox_notice::bind(open);
+    photo_panel::bind(open);
     links::bind(open);
     preferences::bind(open);
     let weak = Rc::downgrade(open);
@@ -1889,7 +1894,7 @@ fn bind(open: &Rc<OpenWindow>) {
         }
         if midnight_ui_input::native_escape_pressed(event) {
             // Escape in the typed zoom field keeps the zoom and closes only the field.
-            if !end_zoom_edit(&open) {
+            if !end_zoom_edit(&open) && !photo_panel::close(&open) {
                 close(&open);
             }
             ancillary_scroll.cancel();
@@ -1937,7 +1942,7 @@ fn bind(open: &Rc<OpenWindow>) {
             return false;
         };
         if midnight_ui_input::escape_pressed(&event) {
-            if !end_zoom_edit(&open) {
+            if !end_zoom_edit(&open) && !photo_panel::close(&open) {
                 close(&open);
             }
             return true;
@@ -2003,16 +2008,8 @@ fn dispatch_keyboard_shortcut(open: &OpenWindow, action: &str) -> bool {
 }
 
 fn dispatch_key(open: &OpenWindow, action: &str) -> bool {
-    if action == "viewer.mute" {
-        return open.media_controls.toggle_mute();
-    }
-    if media_controls::is_active(&open.window)
-        && !matches!(
-            action,
-            "viewer.close" | "viewer.next-file" | "viewer.previous-file"
-        )
-    {
-        return false;
+    if let Some(handled) = open.media_controls.shortcut(action) {
+        return handled;
     }
     if raster_rebase::waiting(open) && matches!(action, "viewer.copy" | "viewer.select-page") {
         return true;

@@ -214,6 +214,7 @@ fn raster_native_wheel_delivers_fractional_frames_between_notches() {
                     page: 1,
                     page_count: 3,
                     document_layout: Some(DocumentLayout::Paged),
+                    photo: None,
                 });
             }
         }

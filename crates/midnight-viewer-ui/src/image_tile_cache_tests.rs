@@ -20,6 +20,7 @@ fn info(origin: [f64; 2]) -> ViewerImageInfo {
         page_count: 1,
         document_layout: None,
         pan_sequence: 0,
+        photo: None,
     }
 }
 fn tile(position: [f32; 2]) -> ViewerTile {

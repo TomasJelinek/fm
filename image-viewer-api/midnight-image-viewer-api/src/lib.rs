@@ -3,6 +3,12 @@
 
 use std::io::{self, Read, Write};
 
+mod exif;
+pub use exif::{
+    CaptureTime, Exif, ExifText, GpsPosition, MAX_EXIF_BYTES, MAX_EXIF_TEXT_BYTES, Ratio,
+    SignedRatio, days_in_month,
+};
+
 /// Maximum physical viewport edge.
 pub const MAX_EDGE: u32 = 4096;
 /// Maximum physical pixels in one output, independently of the decoded image size.
@@ -185,6 +191,8 @@ impl FailureReason {
 /// Protocol-2 document packages use the additive document metadata and page viewport messages.
 /// `FailureReason` (API 0.3.0) may only follow `Failure`, as the worker's last message.
 /// Hosts before 0.3.0 stop reading at `Failure`, so the trailer never reaches them.
+/// `Exif` (API 0.5.0) follows `Metadata` from a provider whose manifest declares
+/// protocol 3, and never comes from protocol 1 or 2 providers.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Message {
     Open {
@@ -212,6 +220,7 @@ pub enum Message {
         viewport: Viewport,
     },
     FailureReason(FailureReason),
+    Exif(Exif),
 }
 
 fn invalid() -> io::Error {
@@ -315,6 +324,10 @@ pub fn write_message(writer: &mut impl Write, message: &Message) -> io::Result<(
         Message::FailureReason(reason) => {
             header.push(10);
             bytes = reason.as_str().as_bytes();
+        }
+        Message::Exif(exif) => {
+            header.push(11);
+            exif.encode(&mut header)?;
         }
     }
     writer.write_all(b"MIV1")?;
@@ -431,6 +444,11 @@ pub fn read_message(reader: &mut impl Read) -> io::Result<Message> {
             reader.read_exact(&mut bytes)?;
             let text = std::str::from_utf8(&bytes).map_err(|_| invalid())?;
             Ok(Message::FailureReason(FailureReason::new(text)?))
+        }
+        (11, length) if length <= MAX_EXIF_BYTES + 1 => {
+            let mut bytes = vec![0; length - 1];
+            reader.read_exact(&mut bytes)?;
+            Ok(Message::Exif(Exif::decode(&bytes)?))
         }
         _ => Err(invalid()),
     }

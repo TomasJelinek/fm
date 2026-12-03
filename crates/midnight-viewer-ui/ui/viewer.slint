@@ -10,7 +10,8 @@ import { ThemedLineEdit, ThemedSpinBox } from "../../midnight-ui/ui/content-cont
 import { PositionBar } from "viewer-position-bar.slint";
 import { ViewerFindBar } from "viewer-find-bar.slint";
 import { MediaControls, MediaControlsState } from "viewer-media-controls.slint";
-export { MediaControlsState }
+import { PhotoPanel, PhotoField } from "viewer-photo-panel.slint";
+export { MediaControlsState, PhotoField }
 export struct ViewerRasterTile { image: image, x: float, y: float, width: float, height: float }
 
 // An icon-only action whose tooltip names it and its key. Declared once here: a Tooltip
@@ -91,6 +92,14 @@ export component ViewerWindow inherits Window {
     in property <string> caption: "Viewer — Midnight Explorer";
     in property <string> status: "Opening…";
     in property <MediaControlsState> media-controls;
+    // The shown image's photo details (`photo_panel.rs`): the Exif button shows while there
+    // are any, and opens the panel of them. `photo-located` offers the map.
+    in property <[PhotoField]> photo-fields;
+    in property <bool> photo-located;
+    in-out property <bool> photo-open;
+    // The image's tooltip: its size and, when the photo records it, when it was taken.
+    in property <string> image-tip;
+    callback open-photo-map();
     private property <bool> media-visible: root.media-controls.session != "";
     in property <image> surface;
     in property <bool> tiled;
@@ -257,6 +266,7 @@ export component ViewerWindow inherits Window {
     out property <length> content-top: canvas.absolute-position.y;
     out property <bool> content-focused: content-focus.has-focus;
     callback media-toggle(string);
+    callback media-skip(string, bool);
     callback media-seek(string, float);
     callback media-mute(string);
     callback media-volume(string, float);
@@ -524,6 +534,9 @@ export component ViewerWindow inherits Window {
                     }
                     content-focus := FocusScope {}
                     TouchArea {
+                        if root.image-mode && !root.media-visible && root.image-tip != "": Tooltip {
+                            text: @markdown("\{root.image-tip}");
+                        }
                         property <length> previous-x;
                         property <length> previous-y;
                         mouse-cursor: root.media-visible ? MouseCursor.default
@@ -571,6 +584,15 @@ export component ViewerWindow inherits Window {
                             if root.scroll(-event.delta-x / 1px, -event.delta-y / 1px) { return accept; }
                             reject
                         }
+                    }
+                    if root.photo-open && root.photo-fields.length > 0 && root.image-mode && !root.media-visible: PhotoPanel {
+                        x: canvas.width - self.width - 8px; y: 8px;
+                        fields: root.photo-fields; located: root.photo-located;
+                        font-size: root.effective-ui-size; control-height: root.control-height;
+                        compact: root.compact;
+                        room-width: canvas.width; room-height: canvas.height;
+                        open-map => { root.open-photo-map(); }
+                        close => { root.photo-open = false; content-focus.focus(); }
                     }
                     // In the page's place: a refused sandbox, or a failure with diagnostic
                     // details. Tab from the content reaches its buttons, which follow the
@@ -660,6 +682,7 @@ export component ViewerWindow inherits Window {
                 compact: root.compact; accent: root.accent;
                 font-size: root.effective-ui-size; control-height: root.control-height;
                 toggle(session) => { root.media-toggle(session); }
+                skip(session, forward) => { root.media-skip(session, forward); }
                 seek(session, position) => { root.media-seek(session, position); }
                 mute(session) => { root.media-mute(session); }
                 volume(session, level) => { root.media-volume(session, level); }
@@ -740,6 +763,13 @@ export component ViewerWindow inherits Window {
                                 : root.document-layout >= 0 ? 2 : 1;
                             height: root.control-height;
                             spacing: 3px;
+                            if root.photo-fields.length > 0: TippedActionButton { font-size: root.effective-ui-size; control-height: root.control-height; compact: root.compact;
+                                text: "Exif"; accessible-label: "Photo details";
+                                primary: root.photo-open;
+                                accessible-checkable: true; accessible-checked: root.photo-open;
+                                tip: "Photo details: camera, exposure, date and place";
+                                clicked => { root.photo-open = !root.photo-open; }
+                            }
                             ActionButton { font-size: root.effective-ui-size; control-height: root.control-height; compact: root.compact;
                                 min-width: root.compact ? 34px : 0px;
                                 max-width: root.compact ? 34px : 1000000px;

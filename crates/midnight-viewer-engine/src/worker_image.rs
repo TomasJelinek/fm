@@ -164,7 +164,11 @@ impl Worker {
             return;
         };
         let result = match event {
-            Event::Opened { pages, document } => (|| {
+            Event::Opened {
+                pages,
+                document,
+                photo,
+            } => (|| {
                 if let Some(image) = &mut self.image {
                     let metadata = pages.first().copied().ok_or("Image contains no pages.")?;
                     let document_view = document
@@ -179,6 +183,7 @@ impl Worker {
                     image.pages = pages;
                     image.document = document;
                     image.document_view = document_view;
+                    image.photo = photo;
                     let view = if let Some(document) = &image.document_view {
                         document.geometry.clone()
                     } else {
@@ -305,6 +310,7 @@ impl Worker {
                 },
                 page_count: image.pages.len() as u32,
                 document_layout: image.document_view.as_ref().map(|document| document.layout),
+                photo: image.photo.clone(),
             }),
             raster: None,
             raster_rebase: None,

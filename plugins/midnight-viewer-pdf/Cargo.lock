@@ -373,15 +373,15 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
 name = "midnight-image-viewer-api"
-version = "0.4.0"
+version = "0.5.0"
 source = "registry+https://midnight-explorer.invalid/api-index"
-checksum = "07db8a23324a8081b45713e30637f35e31a647938e70e225d2e028b5fa584be6"
+checksum = "6be13ef53b2767d1647a13d70fae2e3fb3713e3478614e5beb657bd46df8a99c"
 
 [[package]]
 name = "midnight-image-viewer-sdk"
-version = "0.5.0"
+version = "0.6.0"
 source = "registry+https://midnight-explorer.invalid/api-index"
-checksum = "396b9eab14526a0f2d1a1f17f13ea7cd39a1af6a909be5e99a293025491f9081"
+checksum = "5b8537c7f43f67a7beabdc3b563170612d7cdb96298400125667921ca0df9813"
 dependencies = [
  "midnight-image-viewer-api",
  "midnight-worker-sdk",

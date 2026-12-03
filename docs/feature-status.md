@@ -409,8 +409,9 @@ How to read it:
   (each PDF opens in Fit), and no check restarts the application to compare viewer
   choices (VIEW-03); on Windows the HTML provider wakes about 64 times per second while
   a document is open (VIEW-04); some readers still treat a change of the change time
-  alone as a change (VIEW-05); image decode notes and failure kinds need image viewer
-  API 0.5.0 (VIEW-06); each HTML document starts its own browser, about 0.9 s
+  alone as a change (VIEW-05); image decode notes and failure kinds need the next image
+  viewer API version (VIEW-06); a video seek to its end (+10 s near the end, End on the
+  timeline) keeps the frame shown before instead of the last frame (VIEW-13); each HTML document starts its own browser, about 0.9 s
   (VIEW-08); on a loaded machine HTML touchpad momentum can end early, and a wheel glide
   after a stall of over 600 ms (VIEW-09); the HTML
   JavaScript choice lasts for one viewer window, with no Options setting yet, and an
@@ -631,7 +632,7 @@ How to read it:
 
 - **Implemented:** the viewer C ABI 1.0 with plugin API 0.2.0 and SDK 0.2.1; the archive
   worker API 0.5.0; the native filesystem plugin ABI 1.5 with API and SDK 0.2.0; the
-  image viewer API 0.4.0 with SDK 0.5.0; the web viewer API and SDK 0.4.0; the
+  image viewer API 0.5.0 with SDK 0.6.0; the web viewer API and SDK 0.4.0; the
   thumbnail API 0.1.0 with SDK 0.2.0; the worker SDK 0.2.0. The text, source and
   Markdown viewers and the native and Network Neighborhood filesystems load as native
   libraries; the image and PDF viewers, thumbnailers, video playback and the archive

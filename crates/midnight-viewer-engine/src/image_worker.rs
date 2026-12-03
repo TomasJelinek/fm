@@ -1,7 +1,7 @@
 //! One bounded, cancellable image actor per viewer window. Owned and reaped by the backend.
 use crate::document_render::BandPlan;
 use crate::image_tiles::{Charge, EDGE, Key};
-use midnight_core::ViewerPixels;
+use midnight_core::{ViewerPhotoDetails, ViewerPixels};
 use midnight_image_viewer_host::{ImageSession, Metadata, Provider, Source, Viewport};
 use std::{
     sync::{
@@ -35,6 +35,8 @@ pub(crate) enum Event {
     Opened {
         pages: Vec<Metadata>,
         document: bool,
+        /// The image's photo details, formatted here off the UI thread.
+        photo: Option<Arc<ViewerPhotoDetails>>,
     },
     Frame {
         revision: u64,
@@ -136,7 +138,13 @@ impl ImageWorker {
     #[cfg(test)]
     pub(crate) fn opened_for_test(pages: Vec<Metadata>, document: bool) -> Self {
         let (output, events) = mpsc::sync_channel(1);
-        output.send(Event::Opened { pages, document }).unwrap();
+        output
+            .send(Event::Opened {
+                pages,
+                document,
+                photo: None,
+            })
+            .unwrap();
         Self::for_test(events, None)
     }
 
@@ -216,10 +224,16 @@ impl ImageWorker {
                         let pages = (0..session.page_count())
                             .filter_map(|page| session.page_metadata(page))
                             .collect();
+                        let photo = session
+                            .exif()
+                            .filter(|_| !session.is_document())
+                            .and_then(|exif| crate::photo_details::format(exif, session.metadata()))
+                            .map(Arc::new);
                         if output
                             .try_send(Event::Opened {
                                 pages,
                                 document: session.is_document(),
+                                photo,
                             })
                             .is_err()
                         {

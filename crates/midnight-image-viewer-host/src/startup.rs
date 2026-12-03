@@ -225,7 +225,7 @@ struct PinnedManifest {
 impl PinnedManifest {
     fn matches(&self, provider: &Provider) -> bool {
         self.schema == 1
-            && matches!(self.protocol, 1 | 2)
+            && matches!(self.protocol, 1..=3)
             && self.protocol == provider.protocol
             && self.id == provider.id
             && self.name == provider.name

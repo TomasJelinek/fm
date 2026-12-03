@@ -174,6 +174,7 @@ fn info() -> ViewerImageInfo {
         page: 0,
         page_count: 1,
         document_layout: None,
+        photo: None,
     }
 }
 pub(super) fn frame() -> ViewerFrame {

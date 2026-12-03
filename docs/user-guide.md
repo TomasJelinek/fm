@@ -2246,9 +2246,11 @@ including for binary input. The mode selector changes between modes supported by
 the current plugin. Unknown or budget-limited syntax stays readable as plain text.
 [Viewer file types](viewer-associations.md) can be changed in Options › Plugins.
 
-A video plays with a bar of controls below it: Play/Pause, the timeline (click or drag
-to seek; Left/Right and Home/End when it has the focus), the position and duration, a
-speaker button and a volume slider. The speaker button (or M in the video) mutes the
+A video plays with a bar of controls below it: −10 s, Play/Pause and +10 s, the
+timeline (click or drag to seek; Left/Right and Home/End when it has the focus), the
+position and duration, a speaker button and a volume slider. The −10 s and +10 s buttons,
+or Left and Right in the video, jump back or forward 10 seconds from the position shown,
+stopping at the start and the end; a video that cannot seek disables them. The speaker button (or M in the video) mutes the
 sound and unmutes it at the level it had. The slider sets the level from 0 to 100% and
 is heard at once, without a pause or a seek; with the focus on it, the arrow keys
 change it in steps of 5% and Home/End go to silence or full volume, and moving it
@@ -2293,6 +2295,16 @@ pixels decoded once in a restricted worker. Use Fit, 1:1, +/−, Ctrl+mouse whee
 Ctrl+Plus/Equal, Ctrl+Minus, Ctrl+0 and Ctrl+1 to zoom, or Ctrl+Y to type a zoom
 percentage. Drag to pan. Animated images show their first frame. This viewer does not
 require or enlarge a thumbnail.
+Pointing at the image shows its size in pixels and, for a photo, when it was taken. A
+JPEG, PNG or WebP photo with EXIF details has an **Exif** button before the zoom
+controls: it opens a panel with the camera, lens, capture date and time, exposure,
+aperture, ISO, focal length, exposure compensation, flash, dimensions, GPS position and
+altitude, and the writing software, as far as the photo records them. When the photo
+records where it was taken, **Open in Google Maps** shows the place in the default
+browser (`https://www.google.com/maps?q=<latitude>,<longitude>`); the status line says
+whether the browser was started. The panel stays open for the next photo; Escape, Close
+or the Exif button closes it. The details are read in the restricted image worker and
+shown as plain text; a damaged EXIF block only leaves details out.
 A damaged or unsupported image or PDF names the decoder's reason in the status, for
 example "This image is damaged or incomplete: unexpected end of file".
 

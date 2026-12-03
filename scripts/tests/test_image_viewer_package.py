@@ -59,7 +59,7 @@ class ImageViewerPackages(unittest.TestCase):
     def test_malformed_worker_packages_fail_before_staging(self):
         package, original = self.package()
         path = package / "image-viewer.json"
-        cases = [("schema", True), ("protocol", 3), ("protocol", True), ("target", "wrong-target"),
+        cases = [("schema", True), ("protocol", 4), ("protocol", True), ("target", "wrong-target"),
                  ("executable", "../worker"), ("executable", "image-worker.exe"),
                  ("extensions", [".png"]), ("extensions", ["png", "png"]),
                  ("unknown", "ignored?"), ("name", "")]
@@ -69,6 +69,13 @@ class ImageViewerPackages(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     packaging.copy_viewer_packages(self.stage, self.viewers, self.target)
                 self.assertEqual(list(self.stage.iterdir()), [])
+
+    def test_photo_details_protocol_three_is_packaged(self):
+        package, original = self.package()
+        (package / "image-viewer.json").write_text(json.dumps({**original, "protocol": 3}),
+                                                   encoding="utf-8")
+        inventory = packaging.copy_viewer_packages(self.stage, self.viewers, self.target)
+        self.assertEqual(inventory[0]["protocol"], 3)
 
     def test_paginated_pdf_protocol_preserves_executable_and_notices(self):
         package, original = self.package("pdf", "midnight.viewer.pdf")

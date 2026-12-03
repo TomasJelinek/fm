@@ -462,6 +462,7 @@ fn document_band_tiles_reach_the_ui_in_the_buffers_the_image_actor_shared() {
                 height: 600,
             }],
             document: true,
+            photo: None,
         })
         .unwrap();
     worker.image = Some(crate::image_view::ImageView::new(

@@ -106,6 +106,7 @@ pub mod viewers_controls;
 pub mod viewers_files;
 pub mod viewers_office;
 pub mod viewers_passwords;
+pub mod viewers_photo;
 pub mod viewers_presentation;
 pub mod viewers_scroll;
 pub mod viewers_selection;
@@ -643,6 +644,14 @@ pub fn all() -> &'static [Scenario] {
                 summary: "Find bar (Find button, Enter, F3, Shift+F3, Next/Previous buttons in order, Whole words, Aa, Clear, Escape from the field), Source/Text and Markdown/Text modes, Lines, Markdown presets, font size and family kept for the next file, PDF pages, image 1:1/Fit/drag, HTML zoom and policy boxes; typed zoom (Ctrl+Y, a click on the percentage; limits and hints; HTML 10–1000 %; a decimal-comma number format), the PDF layout kept for the next PDF, viewer preferences after a restart.",
                 run: viewers_presentation::presentation,
                 timeout: viewers_presentation::TIMEOUT,
+            },
+            Scenario {
+                name: "viewers_photo",
+                isolation: crate::Isolation::ParallelPlugins,
+                area: "viewers",
+                summary: "A photo's EXIF details in the image viewer: the tooltip gives the size and capture time, the Exif button opens the panel (camera, capture time, aperture, ISO, dimensions, GPS position), Open in Google Maps hands the place's address to the desktop stand-in and the status line says so, Escape closes the panel before the viewer; a PNG without EXIF has no Exif rows.",
+                run: viewers_photo::photo,
+                timeout: viewers_photo::TIMEOUT,
             },
             Scenario {
                 name: "viewers_combinations",

@@ -392,3 +392,88 @@ fn the_mute_key_reaches_the_window_audio_output() {
     assert!(crate::dispatch_key(&open, "viewer.mute"));
     assert_eq!(open.session.media_volume(), (60, true));
 }
+
+#[test]
+fn a_skip_moves_ten_seconds_and_stops_at_the_start_and_the_end() {
+    let duration = Duration::from_secs(120);
+    let at = Duration::from_secs;
+    assert_eq!(skip_position(at(30), duration, true), Some(at(40)));
+    assert_eq!(skip_position(at(30), duration, false), Some(at(20)));
+    assert_eq!(skip_position(at(4), duration, false), Some(at(0)));
+    assert_eq!(skip_position(at(115), duration, true), Some(duration));
+    assert_eq!(skip_position(at(0), duration, false), None);
+    assert_eq!(skip_position(duration, duration, true), None);
+    assert_eq!(
+        skip_position(Duration::from_millis(9_500), duration, false),
+        Some(Duration::ZERO)
+    );
+}
+
+#[test]
+fn skip_buttons_and_keys_seek_from_the_shown_position() {
+    let (window, media, sent, _) = window();
+    let session = MediaSessionId(7);
+    assert!(media.begin(session));
+    window.invoke_media_skip("7".into(), true);
+    assert!(!media.skip(true), "nothing to skip while the video opens");
+    assert!(sent.borrow().is_empty());
+
+    assert!(media.apply(snapshot(session, 0, 1, 30, true)));
+    window.invoke_media_skip("7".into(), true); // Seek 1 to 0:40.
+    // The next skip starts from the pending target, not the older reported position.
+    assert!(media.skip(true)); // Seek 2 to 0:50.
+    window.invoke_media_skip("6".into(), true); // Another session's button is ignored.
+    let seeks: Vec<_> = sent.borrow().iter().map(|control| control.action).collect();
+    assert_eq!(
+        seeks,
+        [
+            MediaAction::Seek(Duration::from_secs(40)),
+            MediaAction::Seek(Duration::from_secs(50)),
+        ]
+    );
+    let shown = window.get_media_controls();
+    assert_eq!(shown.time.as_str(), "0:50 / 2:00");
+    assert!(shown.playing, "a skip keeps playing");
+
+    assert!(media.apply(snapshot(session, 2, 2, 5, false)));
+    assert!(media.skip(false)); // Seek 3 to the start.
+    assert!(media.apply(snapshot(session, 3, 3, 0, false)));
+    assert!(!media.skip(false), "already at the start");
+    assert!(media.apply(snapshot(session, 3, 4, 115, false)));
+    assert!(media.skip(true)); // Seek 4 to the end.
+    let mut ended = snapshot(session, 4, 5, 120, false);
+    ended.phase = MediaPhase::Ended;
+    assert!(media.apply(ended));
+    assert!(!media.skip(true), "already at the end");
+    assert!(media.skip(false)); // Seek 5 back from the end.
+    let seeks: Vec<_> = sent.borrow()[2..]
+        .iter()
+        .map(|control| control.action)
+        .collect();
+    assert_eq!(
+        seeks,
+        [
+            MediaAction::Seek(Duration::ZERO),
+            MediaAction::Seek(Duration::from_secs(120)),
+            MediaAction::Seek(Duration::from_secs(110)),
+        ]
+    );
+}
+
+#[test]
+fn a_video_that_cannot_seek_does_not_skip() {
+    let (window, media, sent, _) = window();
+    let session = MediaSessionId(7);
+    assert!(media.begin(session));
+    let mut live = snapshot(session, 0, 1, 30, true);
+    live.seekable = false;
+    assert!(media.apply(live));
+    assert!(!window.get_media_controls().can_seek);
+    window.invoke_media_skip("7".into(), true);
+    assert!(!media.skip(false));
+    let mut unknown = snapshot(session, 0, 2, 30, true);
+    unknown.duration = None;
+    assert!(media.apply(unknown));
+    assert!(!media.skip(true));
+    assert!(sent.borrow().is_empty());
+}

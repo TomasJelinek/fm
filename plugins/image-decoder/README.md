@@ -7,14 +7,16 @@ parsing. Only opaque seek/read source bytes enter this library.
 
 PNG, JPEG, GIF, WebP, BMP, ICO and TIFF use image-rs 0.25.10 and moxcms 0.8.1.
 Orientation, embedded RGB ICC profiles and gray ICC profiles of gray images are
-honored; output is straight-alpha sRGB RGBA8. image-rs converts CMYK samples to RGB
+honored; output is straight-alpha sRGB RGBA8. A full decode (not a thumbnail) also
+returns the raw EXIF block that image-rs extracts from a JPEG, PNG or WebP
+(`Decoded::exif`), at most 1 MiB (`MAX_EXIF_BYTES`), for the caller to parse. image-rs converts CMYK samples to RGB
 without a profile, so an embedded CMYK profile is not applied, exactly as for CMYK
 files without one. An image whose embedded profile has another color model, or a
 gray profile on a color image, fails to decode with an `Unsupported` error rather
 than being claimed sRGB. CICP-only color signalling (AVIF nclx, PNG cICP) is not
 converted: those pixels are used as sRGB. The first still frame is used. Original
 dimensions are limited to 32768 pixels per edge and 256 MiB of RGBA storage
-(`MAX_DECODED_BYTES` of image viewer API 0.4.0; the decoder's own allocation has the
+(`MAX_DECODED_BYTES` of image viewer API 0.5.0; the decoder's own allocation has the
 same budget), or 128 MiB for the original of a thumbnail, whose workers have 512 MiB.
 A full decode and a thumbnail refuse a JPEG file over 96 MiB ("This JPEG file is larger
 than 96 MiB, the limit for JPEG images."): image-rs holds the whole file while a
@@ -62,7 +64,7 @@ Content that is not drawn is skipped, never refused, and named in the note that
 - Embedded images that are not PNG, JPEG, GIF or WebP (BMP, nested SVG, …), are
   damaged, or exceed a raster limit or the shared budget.
 
-The note is computed and tested, but image viewer API 0.4.0 cannot carry it to the
+The note is computed and tested, but image viewer API 0.5.0 cannot carry it to the
 status line yet (VIEW-06 in the [backlog](../../docs/implementation-backlog.md)).
 
 A document that is malformed or over a bound is refused with the exact reason and

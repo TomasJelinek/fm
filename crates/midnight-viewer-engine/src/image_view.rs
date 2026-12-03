@@ -19,6 +19,8 @@ pub(crate) struct ImageView {
     pub page: usize,
     pub document: bool,
     pub document_view: Option<DocumentView>,
+    /// The image's photo details, shared by each of its frames.
+    pub photo: Option<Arc<midnight_core::ViewerPhotoDetails>>,
     pub scene: Scene,
     pub validated: Option<u64>,
     /// The revision of the latest document camera change other than a pan (a new surface).
@@ -51,6 +53,7 @@ impl ImageView {
             page: 0,
             document: false,
             document_view: None,
+            photo: None,
             scene: Scene::new(ids),
             validated: None,
             surface_revision: 0,

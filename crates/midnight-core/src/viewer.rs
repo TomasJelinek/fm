@@ -19,6 +19,9 @@ pub use associations::ViewerAssociations;
 #[path = "viewer_names.rs"]
 mod names;
 pub use names::viewer_plugin_name;
+#[path = "viewer_photo.rs"]
+mod photo;
+pub use photo::*;
 
 #[derive(Clone, Debug)]
 pub struct ViewerLaunch {
@@ -268,6 +271,9 @@ pub struct ViewerImageInfo {
     pub page_count: u32,
     /// Session-only document layout; None for ordinary images. New documents use Paged + Fit.
     pub document_layout: Option<DocumentLayout>,
+    /// The image's photo details from its EXIF block; None without any and for documents.
+    /// Shared: every frame of one image carries the same details.
+    pub photo: Option<Arc<ViewerPhotoDetails>>,
 }
 
 /// App-private mode of the installed FFmpeg video viewer.

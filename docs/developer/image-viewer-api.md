@@ -1,8 +1,8 @@
 # Restricted image and document viewer API
 
 Image and paginated document viewers are independent executable packages. The public workspace is
-`image-viewer-api/`, containing `midnight-image-viewer-api` version 0.4.0 and
-`midnight-image-viewer-sdk` version 0.5.0. Plugins consume immutable released
+`image-viewer-api/`, containing `midnight-image-viewer-api` version 0.5.0 and
+`midnight-image-viewer-sdk` version 0.6.0. Plugins consume immutable released
 registry packages; they never depend on or patch application crates. The SDK
 uses the shared public `midnight-worker-sdk` (0.2.0) for sandbox startup. The
 separate host crate is `midnight-image-viewer-host`.
@@ -11,11 +11,15 @@ API version 0.2.0 preserves every existing MIV1 image message and adds paginated
 document messages. API 0.3.0 adds the failure reason (tag 10, see
 [Failure reasons](#failure-reasons)); every earlier message is unchanged. API 0.4.0
 raises `MAX_DECODED_BYTES` from 128 MiB to 256 MiB and changes nothing else (see
-[Decoded-size compatibility](#decoded-size-compatibility)). SDK 0.3.0 built on
-`midnight-worker-sdk` 0.2.0; SDK 0.4.0 also sends the reason; SDK 0.5.0 only pins API
-0.4.0, so its worker accepts the larger images. Existing 0.1.0 release archives remain
-immutable; the image viewer (0.4.0) and PDF viewer (0.3.0) plugins explicitly pin SDK
-0.5.0 and its lockfile checksums.
+[Decoded-size compatibility](#decoded-size-compatibility)). API 0.5.0 adds an image's
+photo details (`Exif`, tag 11) for providers of manifest protocol 3 (see
+[Photo details](#photo-details-protocol-3)); every earlier message is unchanged. SDK 0.3.0
+built on `midnight-worker-sdk` 0.2.0; SDK 0.4.0 also sends the reason; SDK 0.5.0 only pins
+API 0.4.0, so its worker accepts the larger images; SDK 0.6.0 pins API 0.5.0 and adds
+`serve_with_exif` and `Image::exif`. Both crates of this version declare
+`license = "GPL-3.0-or-later"`. Existing 0.1.0 release archives remain immutable; the
+image viewer (0.5.0) and PDF viewer (0.3.0) plugins explicitly pin SDK 0.6.0 and its
+lockfile checksums.
 Both public member manifests declare their version explicitly. They must not
 inherit `version.workspace`: Cargo also adopts the API as a host path dependency,
 where the root application workspace has an independent version. Release archive
@@ -33,10 +37,10 @@ packages give every Markdown file a lowercase name):
 ```json
 {
   "schema": 1,
-  "protocol": 1,
+  "protocol": 3,
   "id": "midnight.viewer.image",
   "name": "Image viewer",
-  "version": "0.3.0",
+  "version": "0.5.0",
   "target": "x86_64-pc-windows-msvc",
   "executable": "midnight-viewer-image.exe",
   "extensions": ["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "tif", "tiff", "svg", "avif"]
@@ -64,9 +68,12 @@ providers unless they explicitly support selecting a document page.
 
 The PDF package uses the same manifest schema, with `protocol: 2`, ID
 `midnight.viewer.pdf`, extension `pdf`, and executable `midnight-viewer-pdf.exe`
-(or `midnight-viewer-pdf` on Linux). Image packages retain protocol 1. Discovery
-requires document metadata from protocol 2 and single-image metadata from
-protocol 1, so a provider cannot silently change its declared role.
+(or `midnight-viewer-pdf` on Linux). Image packages declare protocol 1, or protocol 3 for
+a single image that also sends its photo details (API 0.5.0; the bundled image viewer
+does). Discovery requires document metadata from protocol 2 and single-image metadata
+from protocols 1 and 3, and from protocol 3 the `Exif` message after it, so a provider
+cannot silently change its declared role. Hosts before API 0.5.0 refuse a protocol 3
+manifest as unsupported, so they never receive the new message.
 
 Discovery reads at most 128 package candidates, a 16 KiB manifest, and 512 entries
 per package with depth at most 8. Every package entry and ancestor passes the
@@ -102,7 +109,7 @@ images embedded as `data:` URIs (PNG, JPEG, GIF, WebP, decoded by the raster pat
 with its limits). Scripts and event attributes are never run, `foreignObject` is
 skipped (a `switch` draws its SVG fallback), and links to files or URLs (images,
 `use`, paint and effect references) are never opened. The decoder names skipped
-content in a note (`decode_with_note`); API 0.4.0 cannot carry it to the status line
+content in a note (`decode_with_note`); API 0.5.0 cannot carry it to the status line
 yet (VIEW-06 in the [backlog](../implementation-backlog.md)). Entity declarations (a
 DOCTYPE internal subset), reference cycles and documents over a bound are refused
 with the exact reason and bound: 4 MiB of source, 262,144 XML nodes, depth 64, an
@@ -360,7 +367,7 @@ changes, cancellation, CRC failure and exhausted spool storage.
 
 Each message starts with `MIV1`, a little-endian u32 payload length and a u8 tag.
 Image protocol 1 uses `Open`, `Metadata`, `Viewport`, `Rgba`, `Read`, `Data`
-and `Failure` (tags 1–7). Document protocol 2 adds `DocumentMetadata` (tag 8:
+and `Failure` (tags 1–7); image protocol 3 adds `Exif` (tag 11) after `Metadata`. Document protocol 2 adds `DocumentMetadata` (tag 8:
 u32 count then u32 width/height for each page) and `PageViewport` (tag 9:
 u64 request ID, u32 zero-based page, then the existing viewport fields).
 The `MIV1` envelope and existing tag encoding are unchanged. Protocol 2 uses
@@ -380,6 +387,7 @@ Windows AppContainer or Linux restriction succeeds. API 0.3.0 adds `FailureReaso
 | PDF encoded source | 128 MiB, checked before allocation or source reads |
 | Broker read/reply | `MAX_READ_BYTES = 256 * 1024` |
 | Failure reason | `MAX_REASON_BYTES = 160` printable ASCII bytes, at most one, after `Failure` |
+| Photo details | `MAX_EXIF_BYTES = 4096` bytes of fields, once after `Metadata` (protocol 3); text fields `MAX_EXIF_TEXT_BYTES = 128` |
 | Total source reads during Open | 1 GiB and at most 32,768 response-loop iterations (host) |
 | Embedded ICC profile | 4 MiB |
 | Worker process | 1 GiB memory (the worker SDK maximum), 60 cumulative CPU seconds |
@@ -420,6 +428,49 @@ unsupported rendering warnings reject the page and full PDF fidelity is not
 claimed. A render that Hayro abandons with a panic fails that page with "The page
 contains content this viewer cannot draw" (a reason, not a worker crash) and drops
 that render's caches. See the plugin README and bundled license notices for exact limits.
+
+### Photo details (protocol 3)
+
+API 0.5.0 adds `Exif` (tag 11): the photo details of one image, sent once by a provider
+whose manifest declares protocol 3, directly after `Metadata`, in the same write. The
+SDK's `serve_with_exif(decode)` sends `Image::exif()` there (the default is the empty
+value); `serve` stays protocol 1 and never sends it. An image without details sends an
+empty `Exif`. The host keeps a non-empty value with the session
+(`ImageSession::exif()`); the viewer worker formats it for the Exif panel
+(`photo_details.rs`), off the UI thread.
+
+Every field is optional: camera maker, model and lens model, the writing software
+(`ExifText`), the capture time (DateTimeOriginal with OffsetTimeOriginal), exposure time,
+f-number and focal length (`Ratio`), ISO speed, the 35 mm film focal length, exposure
+compensation (`SignedRatio`), the EXIF Flash value and a GPS position (WGS 84 degrees
+and an optional altitude in meters). The wire form is a list of fields, each a one-byte
+ID, a one-byte length and its little-endian value, in any order; IDs 1 to 13 are
+defined. A reader skips an ID it does not know, so a later minor version can add a field
+without negotiation; a known field with a wrong length or an out-of-range value, a
+repeated field, or a payload over `MAX_EXIF_BYTES = 4096` makes the message invalid.
+
+| Field | Bound |
+|---|---|
+| Text (`ExifText`) | 1 to 128 bytes of UTF-8, trimmed, without control or Unicode direction characters; `ExifText::sanitize` reduces EXIF strings to it |
+| Ratios | Nonzero denominator |
+| ISO, 35 mm focal length | Positive |
+| Capture time | A real Gregorian date of years 1 to 9999, 00:00:00 to 23:59:60, an offset within ±18 hours |
+| GPS | Latitude −90 to 90, longitude −180 to 180, finite; altitude within ±100,000 m |
+
+The values come from untrusted content and are shown as plain text only. Coordinates
+never become an address in the worker: the host builds the Google Maps address
+(`https://www.google.com/maps?q=<lat>,<lon>`, six decimals) from the checked numbers
+and hands it to the system's browser through its desktop service, as it does for a web
+link in a document.
+
+The image viewer reads the EXIF block that image-rs extracts from a JPEG (APP1), PNG
+(eXIf) or WebP (EXIF chunk) original, at most 1 MiB (`MAX_EXIF_BYTES` of the shared
+decoder; thumbnails do not read it), with its own bounded reader (`exif.rs`; no
+third-party EXIF library): IFD0 and the Exif and GPS directories it points to, each
+read once, at most 512 entries each, every count and offset checked against the block.
+A field that is missing, malformed or out of range is left out and the others are kept;
+an unreadable block gives no details and never fails the image. TIFF, GIF, BMP, ICO,
+SVG and AVIF images have no details.
 
 ### Decoded-size compatibility
 

@@ -14,6 +14,11 @@ impl<T: Read + Seek> ReadSeek for T {}
 pub trait Image {
     fn metadata(&self) -> api::Metadata;
     fn render(&self, viewport: api::Viewport) -> io::Result<api::Frame>;
+    /// Photo details for [`serve_with_exif`] (SDK 0.6.0); `serve` never sends them. The
+    /// default is none, the empty value.
+    fn exif(&self) -> api::Exif {
+        api::Exif::default()
+    }
 }
 
 struct Broker<'a, R, W> {
@@ -84,17 +89,31 @@ impl<R: Read, W: Write> Seek for Broker<'_, R, W> {
 
 /// Enter the required native sandbox, decode once, then render bounded viewports until EOF.
 /// Sandbox startup failure is terminal and occurs before any untrusted content is parsed.
+/// For packages whose manifest declares protocol 1.
 pub fn serve<I: Image>(decode: impl FnOnce(&mut dyn ReadSeek) -> io::Result<I>) -> io::Result<()> {
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
     midnight_worker_sdk::enter(&mut input, &mut output)?;
-    session(&mut input, &mut output, decode)
+    session(&mut input, &mut output, decode, false)
+}
+
+/// [`serve`] for packages whose manifest declares protocol 3 (SDK 0.6.0): after the
+/// metadata, the session also sends [`Image::exif`], an empty value when there is none.
+/// Hosts before API 0.5.0 refuse protocol 3 packages at discovery.
+pub fn serve_with_exif<I: Image>(
+    decode: impl FnOnce(&mut dyn ReadSeek) -> io::Result<I>,
+) -> io::Result<()> {
+    let mut input = io::stdin().lock();
+    let mut output = io::stdout().lock();
+    midnight_worker_sdk::enter(&mut input, &mut output)?;
+    session(&mut input, &mut output, decode, true)
 }
 
 fn session<R: Read, W: Write, I: Image>(
     input: &mut R,
     output: &mut W,
     decode: impl FnOnce(&mut dyn ReadSeek) -> io::Result<I>,
+    exif: bool,
 ) -> io::Result<()> {
     let api::Message::Open { source_length } = api::read_message(input)? else {
         return Err(io::Error::new(
@@ -107,7 +126,20 @@ fn session<R: Read, W: Write, I: Image>(
         Ok(_) => return fail(output, "The image dimensions exceed the viewer's limits"),
         Err(error) => return fail(output, &error.to_string()),
     };
-    api::write_message(output, &api::Message::Metadata(image.metadata()))?;
+    if exif {
+        // One write, so the host reads both or the stream ends; details that fail their
+        // own validation are left out rather than failing the image.
+        let mut opened = Vec::new();
+        api::write_message(&mut opened, &api::Message::Metadata(image.metadata()))?;
+        let details = Some(image.exif())
+            .filter(|details| details.validate().is_ok())
+            .unwrap_or_default();
+        api::write_message(&mut opened, &api::Message::Exif(details))?;
+        output.write_all(&opened)?;
+        output.flush()?;
+    } else {
+        api::write_message(output, &api::Message::Metadata(image.metadata()))?;
+    }
     loop {
         let api::Message::Viewport { id, viewport } = api::read_message(input)? else {
             return Err(io::Error::new(

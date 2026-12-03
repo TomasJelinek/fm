@@ -269,6 +269,11 @@ def copy_viewer_packages(stage, viewers, target, required_ids=(), *, validate_on
     return inventory
 
 
+# Image viewer protocols the host accepts: 1 a single image, 2 a paginated document and 3
+# a single image with its photo details (midnight-image-viewer-host `providers.rs`).
+IMAGE_VIEWER_PROTOCOLS = (1, 2, 3)
+
+
 def image_viewer_manifest(package, files, target, *, web=False):
     if package / "plugin.toml" in files:
         raise ValueError("A viewer package cannot contain both native and process entry manifests")
@@ -278,7 +283,7 @@ def image_viewer_manifest(package, files, target, *, web=False):
     extensions = manifest.get("extensions")
     if (set(manifest) != fields or type(manifest.get("schema")) is not int
             or manifest["schema"] != 1 or type(manifest.get("protocol")) is not int
-            or manifest["protocol"] not in ((1,) if web else (1, 2)) or manifest.get("target") != target
+            or manifest["protocol"] not in ((1,) if web else IMAGE_VIEWER_PROTOCOLS) or manifest.get("target") != target
             or not isinstance(manifest.get("name"), str) or not 1 <= len(manifest["name"]) <= 128
             or not isinstance(extensions, list) or not 1 <= len(extensions) <= 64
             or any(not isinstance(value, str) or not re.fullmatch(r"[a-z0-9]{1,32}", value)

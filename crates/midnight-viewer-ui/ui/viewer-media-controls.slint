@@ -168,6 +168,16 @@ component MuteButton inherits ActionButton {
     Tooltip { text: @markdown("\{root.tip}"); }
 }
 
+// Ten seconds back or forward, as in VLC; Left and Right do the same while the video
+// has the keyboard. The caption is its own symbol; the label and tooltip say it in words.
+component SkipButton inherits ActionButton {
+    in property <bool> forward;
+    text: root.forward ? "+10 s" : "−10 s";
+    accessible-label: root.forward ? "Forward 10 seconds" : "Back 10 seconds";
+    private property <string> tip: root.forward ? "Forward 10 seconds (Right)" : "Back 10 seconds (Left)";
+    Tooltip { text: @markdown("\{root.tip}"); }
+}
+
 export component MediaControls inherits Rectangle {
     in property <MediaControlsState> state;
     in property <bool> compact;
@@ -175,6 +185,8 @@ export component MediaControls inherits Rectangle {
     in property <length> font-size;
     in property <length> control-height;
     callback toggle(string);
+    // Ten seconds forward (true) or back.
+    callback skip(string, bool);
     callback seek(string, float);
     callback mute(string);
     callback volume(string, float);
@@ -193,6 +205,13 @@ export component MediaControls inherits Rectangle {
         HorizontalLayout {
             height: root.control-height;
             spacing: 6px;
+            SkipButton {
+                forward: false;
+                font-size: root.font-size; compact: true;
+                control-height: root.control-height; minimum-control-height: root.control-height;
+                enabled: root.state.can-seek;
+                clicked => { root.skip(root.state.session, false); }
+            }
             ActionButton {
                 width: max(50px, root.font-size * 4 + (root.compact ? 10px : 24px));
                 font-size: root.font-size; compact: root.compact;
@@ -200,6 +219,13 @@ export component MediaControls inherits Rectangle {
                 text: root.state.playing ? "Pause" : "Play";
                 enabled: root.state.can-play-pause;
                 clicked => { root.toggle(root.state.session); }
+            }
+            SkipButton {
+                forward: true;
+                font-size: root.font-size; compact: true;
+                control-height: root.control-height; minimum-control-height: root.control-height;
+                enabled: root.state.can-seek;
+                clicked => { root.skip(root.state.session, true); }
             }
             MediaSlider {
                 session: root.state.session;
