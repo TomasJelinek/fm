@@ -650,13 +650,24 @@ impl<P: RestrictedVideoPipe, S: VideoSource> Drop for Channel<P, S> {
     }
 }
 
+/// Zeros that `grow` copies in blocks.
+static ZEROS: [u8; 64 * 1024] = [0; 64 * 1024];
+
+/// Lengthen `bytes` to `length` zeros, reporting a failed allocation as an error. The zeros
+/// are copied in 64 KiB blocks: `resize` fills byte by byte where this crate is unoptimized,
+/// which took 17 ms for each 1080p frame (8 MiB) in the development build; block copies take
+/// about 2 ms in either build (docs/verification/2026-12-03-video-playback-cpu.md).
 fn grow(bytes: &mut Vec<u8>, length: usize) -> io::Result<()> {
     bytes
         .try_reserve_exact(length.saturating_sub(bytes.len()))
         .map_err(|_| {
             io::Error::new(io::ErrorKind::OutOfMemory, "Media buffer allocation failed")
         })?;
-    bytes.resize(length, 0);
+    bytes.truncate(length);
+    while bytes.len() < length {
+        let block = (length - bytes.len()).min(ZEROS.len());
+        bytes.extend_from_slice(&ZEROS[..block]);
+    }
     Ok(())
 }
 

@@ -1,14 +1,10 @@
 //! Decoder output to oriented sRGB RGBA within the output bounds, with the bundled profile's
 //! rules: never enlarged, quarter-turn orientation, BT.709/BT.601/SD gamuts shown without
 //! gamut mapping, the BT.709 camera transfer decoded to sRGB, wide gamut and HDR refused.
+pub(super) use crate::colour::Pixels;
 use crate::media::{OutputBounds, output_length};
-use std::{io, sync::OnceLock};
-
-pub(super) struct Pixels {
-    pub(super) width: u32,
-    pub(super) height: u32,
-    pub(super) rgba: Vec<u8>,
-}
+use crate::orient::{Alpha, orient};
+use std::io;
 
 /// A frame's colour description in FFmpeg's (ISO/IEC 23091-2) code points.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,28 +83,9 @@ pub(super) fn fit(
     Ok((scaled_width, scaled_height))
 }
 
-fn transfer_table() -> &'static [u8; 256] {
-    static TABLE: OnceLock<[u8; 256]> = OnceLock::new();
-    TABLE.get_or_init(|| {
-        std::array::from_fn(|value| {
-            let encoded = value as f64 / 255.0;
-            let linear = if encoded < 0.081 {
-                encoded / 4.5
-            } else {
-                ((encoded + 0.099) / 1.099).powf(1.0 / 0.45)
-            };
-            let srgb = if linear <= 0.0031308 {
-                linear * 12.92
-            } else {
-                1.055 * linear.powf(1.0 / 2.4) - 0.055
-            };
-            (srgb * 255.0).round().clamp(0.0, 255.0) as u8
-        })
-    })
-}
-
 /// Rotate `scaled` (rows of `stride` bytes, `width` x `height` RGBA) clockwise by `rotation`
-/// into a tight buffer, decoding the BT.709 transfer to sRGB when asked. Alpha is opaque.
+/// into a tight buffer, decoding the BT.709 transfer to sRGB when asked. Alpha is opaque: the
+/// fourth byte of the scaler's and GStreamer's formats is undefined.
 pub(super) fn finish(
     scaled: &[u8],
     stride: usize,
@@ -117,43 +94,15 @@ pub(super) fn finish(
     rotation: i32,
     transfer_709: bool,
 ) -> io::Result<Pixels> {
-    let (output_width, output_height) = if matches!(rotation, 90 | 270) {
-        (height, width)
-    } else {
-        (width, height)
-    };
-    let mut rgba = vec![0; output_length(output_width, output_height)?];
-    let (width, height) = (width as usize, height as usize);
-    if stride < width * 4 || scaled.len() < stride * (height - 1) + width * 4 {
-        return Err(io::Error::other("Invalid scaled video stride"));
-    }
-    let table = transfer_table();
-    for y in 0..height {
-        let row = &scaled[y * stride..y * stride + width * 4];
-        for (x, source) in row.as_chunks::<4>().0.iter().enumerate() {
-            let (out_x, out_y) = match rotation {
-                90 => (height - y - 1, x),
-                180 => (width - x - 1, height - y - 1),
-                270 => (y, width - x - 1),
-                _ => (x, y),
-            };
-            let target = (out_y * output_width as usize + out_x) * 4;
-            let pixel = &mut rgba[target..target + 4];
-            if transfer_709 {
-                pixel[0] = table[usize::from(source[0])];
-                pixel[1] = table[usize::from(source[1])];
-                pixel[2] = table[usize::from(source[2])];
-            } else {
-                pixel[..3].copy_from_slice(&source[..3]);
-            }
-            pixel[3] = 255;
-        }
-    }
-    Ok(Pixels {
-        width: output_width,
-        height: output_height,
-        rgba,
-    })
+    orient(
+        scaled,
+        stride,
+        width,
+        height,
+        rotation,
+        transfer_709,
+        Alpha::Opaque,
+    )
 }
 
 #[cfg(test)]
@@ -181,25 +130,6 @@ mod tests {
                 0
             )
             .is_err()
-        );
-    }
-
-    #[test]
-    fn rotation_moves_pixels_clockwise_and_the_transfer_maps_to_srgb() {
-        // 2x1: red, green.
-        let scaled = [255, 0, 0, 0, 0, 255, 0, 0];
-        let turned = finish(&scaled, 8, 2, 1, 90, false).unwrap();
-        assert_eq!((turned.width, turned.height), (1, 2));
-        assert_eq!(turned.rgba, [255, 0, 0, 255, 0, 255, 0, 255]);
-        let flipped = finish(&scaled, 8, 2, 1, 180, false).unwrap();
-        assert_eq!(flipped.rgba, [0, 255, 0, 255, 255, 0, 0, 255]);
-        let mid = finish(&[128, 128, 128, 0], 4, 1, 1, 0, true).unwrap();
-        assert!(mid.rgba[0] > 128 && mid.rgba[0] == mid.rgba[1]);
-        assert_eq!(
-            finish(&[0, 0, 0, 0, 255, 255, 255, 0], 8, 2, 1, 0, true)
-                .unwrap()
-                .rgba,
-            [0, 0, 0, 255, 255, 255, 255, 255]
         );
     }
 

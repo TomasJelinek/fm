@@ -110,7 +110,13 @@ or the extension.
   its stated BT.601 or BT.709 matrix and range, each output pixel averaging its whole
   box of source samples, then turned upright from the track's rotation; BT.709 and
   BT.601 transfers are re-encoded as sRGB as in the bundled profile, and HDR or
-  BT.2020 video is refused like there.
+  BT.2020 video is refused like there. The conversion runs row by row in fixed point,
+  with table lookups for a frame shown at its own size: about 6.6 ms for a 1080p frame in
+  a release build, about a fifth of a core at 30 frames a second
+  ([measurements](../../docs/verification/2026-12-03-video-playback-cpu.md)). Every
+  family shares the last step that turns the picture upright and applies the transfer
+  (`src/orient.rs`). The development profile optimizes the helpers too, since an
+  unoptimized conversion cannot keep up with playback.
 - Audio: Media Foundation converts to 48 kHz stereo 16-bit PCM; `system::pcm` drops
   the preroll before a seek target and fills gaps and the tail with silence.
 - Images: before reading any content the helpers switch on Windows' binary signature

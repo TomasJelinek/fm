@@ -370,3 +370,20 @@ fn a_codec_on_any_other_failure_or_the_old_failure_length_is_refused() {
     let failure = open(pipe, source, control(&stop)).err().unwrap();
     assert_eq!(failure.kind(), io::ErrorKind::InvalidData);
 }
+
+#[test]
+fn grow_lengthens_with_zeros_in_blocks_and_shortens_a_reused_buffer() {
+    for length in [0, 1, ZEROS.len() - 1, ZEROS.len(), 3 * ZEROS.len() + 17] {
+        let mut bytes = Vec::new();
+        grow(&mut bytes, length).unwrap();
+        assert_eq!(bytes.len(), length);
+        assert!(bytes.iter().all(|&byte| byte == 0), "{length}");
+    }
+    // A reused read buffer keeps its earlier bytes (each read overwrites them) and only
+    // changes length, as `Vec::resize` did.
+    let mut reused = vec![7; 10];
+    grow(&mut reused, 4).unwrap();
+    assert_eq!(reused, [7; 4]);
+    grow(&mut reused, 6).unwrap();
+    assert_eq!(reused, [7, 7, 7, 7, 0, 0]);
+}

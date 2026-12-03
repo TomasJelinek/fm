@@ -12,9 +12,16 @@ mod bundled;
     feature = "bundled",
     all(feature = "system", any(windows, target_os = "linux"))
 ))]
+mod colour;
+#[cfg(any(
+    feature = "bundled",
+    all(feature = "system", any(windows, target_os = "linux"))
+))]
 mod decode_budget;
 #[cfg(feature = "bundled")]
 mod native;
+#[cfg(any(feature = "bundled", all(feature = "system", target_os = "linux")))]
+mod orient;
 #[cfg(feature = "bundled")]
 pub mod playback;
 #[cfg(feature = "bundled")]

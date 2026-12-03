@@ -6,6 +6,7 @@ use crate::playback;
 use crate::{
     media::{Codec, NoDecoder, Tried, output_length},
     native,
+    orient::{Alpha, orient},
 };
 pub(crate) use ffmpeg_next as ffmpeg;
 use midnight_thumbnail_sdk::{
@@ -252,11 +253,7 @@ fn thumbnail_pixels(
     })
 }
 
-pub(crate) struct Pixels {
-    pub(crate) width: u32,
-    pub(crate) height: u32,
-    pub(crate) rgba: Vec<u8>,
-}
+pub(crate) use crate::colour::Pixels;
 
 pub(crate) fn pixels(
     decoded: &ffmpeg::frame::Video,
@@ -296,59 +293,14 @@ pub(crate) fn pixels(
     scaling
         .run(decoded, &mut resized)
         .map_err(io::Error::other)?;
-    let output_w = if rotation == 90 || rotation == 270 {
-        height
-    } else {
-        width
-    };
-    let output_h = if rotation == 90 || rotation == 270 {
-        width
-    } else {
-        height
-    };
-    let mut rgba = vec![0; output_length(output_w, output_h)?];
-    let stride = resized.stride(0);
-    let data = resized.data(0);
-    for y in 0..height as usize {
-        for x in 0..width as usize {
-            let (out_x, out_y) = match rotation {
-                90 => (height as usize - y - 1, x),
-                180 => (width as usize - x - 1, height as usize - y - 1),
-                270 => (y, width as usize - x - 1),
-                _ => (x, y),
-            };
-            let source = y * stride + x * 4;
-            let target = (out_y * output_w as usize + out_x) * 4;
-            rgba[target..target + 4].copy_from_slice(
-                data.get(source..source + 4)
-                    .ok_or_else(|| io::Error::other("Invalid scaled video stride"))?,
-            );
-        }
-    }
-    if transfer_709 {
-        let table: [u8; 256] = std::array::from_fn(|value| {
-            let encoded = value as f64 / 255.0;
-            let linear = if encoded < 0.081 {
-                encoded / 4.5
-            } else {
-                ((encoded + 0.099) / 1.099).powf(1.0 / 0.45)
-            };
-            let srgb = if linear <= 0.0031308 {
-                linear * 12.92
-            } else {
-                1.055 * linear.powf(1.0 / 2.4) - 0.055
-            };
-            (srgb * 255.0).round().clamp(0.0, 255.0) as u8
-        });
-        for pixel in rgba.as_chunks_mut::<4>().0 {
-            for component in &mut pixel[..3] {
-                *component = table[usize::from(*component)];
-            }
-        }
-    }
-    Ok(Pixels {
-        width: output_w,
-        height: output_h,
-        rgba,
-    })
+    // The scaler's alpha is kept: the frames are straight-alpha RGBA.
+    orient(
+        resized.data(0),
+        resized.stride(0),
+        width,
+        height,
+        rotation,
+        transfer_709,
+        Alpha::Source,
+    )
 }

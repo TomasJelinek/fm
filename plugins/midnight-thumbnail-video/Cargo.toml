@@ -76,6 +76,17 @@ libc = { version = "=0.2.191", default-features = false, features = ["std"], opt
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 
+# The development application loads development helper builds, which convert every played
+# frame. Unoptimized, the Media Foundation helper's conversion of one 1080p frame took
+# 177 ms, so debug playback fell to about five frames a second and used a whole core.
+# This crate's own loops get level 2 and keep their debug assertions; dependencies get 3.
+# Measurements: docs/verification/2026-12-03-video-playback-cpu.md.
+[profile.dev]
+opt-level = 2
+
+[profile.dev.package."*"]
+opt-level = 3
+
 [profile.release]
 debug = false
 strip = "symbols"
