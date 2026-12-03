@@ -1,9 +1,14 @@
 //! The embedded Hot Paths manager keeps stable IDs, numbered edits and separate
 //! management actions; it is driven through its presentation global.
-use super::{embedded_form::Host, key};
+use super::{
+    embedded_form::{Host, assert_unclipped},
+    key,
+};
 use i_slint_core::{
-    item_tree::ItemRc,
+    accessibility::AccessibleStringProperty,
+    item_tree::{ItemRc, ParentItemTraversalMode},
     items::{AccessibleRole, ComplexText, SimpleText},
+    window::WindowInner,
 };
 use midnight_ui::{BookmarkRow, HotPathsPresentation};
 use slint::{
@@ -39,12 +44,17 @@ fn embedded_hotpaths_manager_preserves_identity_selection_and_numbered_shortcuts
     presentation.on_add_bookmark(move |_| out.borrow_mut().push("add".into()));
     let out = events.clone();
     presentation.on_remove_bookmark(move |_, id| out.borrow_mut().push(format!("remove:{id}")));
+    // The moves leave the rows as they are: -1.
     let out = events.clone();
-    presentation
-        .on_move_bookmark(move |_, id, down| out.borrow_mut().push(format!("move:{id}:{down}")));
+    presentation.on_move_bookmark(move |_, id, down| {
+        out.borrow_mut().push(format!("move:{id}:{down}"));
+        -1
+    });
     let out = events.clone();
-    presentation
-        .on_move_bookmark_to(move |_, id, place| out.borrow_mut().push(format!("to:{id}:{place}")));
+    presentation.on_move_bookmark_to(move |_, id, place| {
+        out.borrow_mut().push(format!("to:{id}:{place}"));
+        -1
+    });
     let weak = host.main.as_weak();
     presentation.on_dismiss(move |_| {
         if let Some(main) = weak.upgrade() {
@@ -133,6 +143,143 @@ fn embedded_hotpaths_manager_preserves_identity_selection_and_numbered_shortcuts
     assert!(host.is_open());
     host.click("Close");
     assert!(!host.is_open());
+}
+
+/// Alt+`arrow`, as the user presses it.
+fn alt(host: &Host, arrow: Key) {
+    let window = host.native.window();
+    window.dispatch_event(WindowEvent::KeyPressed {
+        text: Key::Alt.into(),
+    });
+    key(&host.native, arrow);
+    window.dispatch_event(WindowEvent::KeyReleased {
+        text: Key::Alt.into(),
+    });
+}
+
+/// The label of the button (a manager row, or a button) that holds the keyboard.
+fn focused_button(host: &Host) -> Option<String> {
+    let mut item = WindowInner::from_pub(host.native.window())
+        .focus_item
+        .borrow()
+        .upgrade()?;
+    loop {
+        if item.accessible_role() == AccessibleRole::Button {
+            return item
+                .accessible_string_property(AccessibleStringProperty::Label)
+                .map(|label| label.to_string());
+        }
+        item = item.parent_item(ParentItemTraversalMode::StopAtPopups)?;
+    }
+}
+
+/// Every move rebuilds the rows, which destroys the row that had the keyboard. With
+/// more paths than the list shows, Alt+Down on the last row in view moves the path
+/// out of view: the list brings it back into view and its row takes the keyboard, so
+/// Escape still closes the manager. A path that cannot move keeps its row's keyboard,
+/// and a later rebuild (Add current) does not hand the keyboard to it.
+#[test]
+fn embedded_hotpaths_keyboard_moves_keep_the_keyboard_beyond_the_rows_in_view() {
+    let host = Host::new();
+    let presentation = host.main.global::<HotPathsPresentation>();
+    fn path(number: usize) -> String {
+        format!(r"D:\paths\p{number:02}")
+    }
+    fn row(number: usize) -> BookmarkRow {
+        BookmarkRow {
+            identity: number.to_string().into(),
+            label: format!("p{number:02}").into(),
+            path: path(number).into(),
+            path_tail: format!(r"\p{number:02}").into(),
+            slot: 0,
+            note: Default::default(),
+        }
+    }
+    // The presenter's rows: every change sets a new model, as the adapter does.
+    let rows = Rc::new(RefCell::new((1..=14).map(row).collect::<Vec<_>>()));
+    let show = {
+        let rows = rows.clone();
+        let weak = host.main.as_weak();
+        move || {
+            if let Some(main) = weak.upgrade() {
+                let model = VecModel::from(rows.borrow().clone());
+                let presentation = main.global::<HotPathsPresentation>();
+                presentation.set_native_count(rows.borrow().len() as i32);
+                presentation.set_model(ModelRc::new(model));
+            }
+        }
+    };
+    show();
+    {
+        let rows = rows.clone();
+        let show = show.clone();
+        presentation.on_move_bookmark(move |_, identity, down| {
+            let mut list = rows.borrow_mut();
+            let Some(from) = list.iter().position(|row| row.identity == identity) else {
+                return -1;
+            };
+            let to = if down { from + 1 } else { from.wrapping_sub(1) };
+            if to >= list.len() {
+                return -1;
+            }
+            list.swap(from, to);
+            drop(list);
+            show();
+            to as i32
+        });
+    }
+    {
+        let rows = rows.clone();
+        let show = show.clone();
+        presentation.on_add_bookmark(move |_| {
+            let next = rows.borrow().len() + 1;
+            rows.borrow_mut().push(row(next));
+            show();
+        });
+    }
+    let weak = host.main.as_weak();
+    presentation.on_dismiss(move |_| {
+        if let Some(main) = weak.upgrade() {
+            main.global::<HotPathsPresentation>().set_token("".into());
+        }
+    });
+    presentation.set_token("manager".into());
+    host.draw(1340, 820, "embedded-hotpaths-many");
+
+    // Alt+Up on the first path changes nothing: its row keeps the keyboard, and the
+    // rows Add current rebuilds do not take the keyboard for it.
+    let first = format!("{}\nHot Path 1", path(1));
+    host.click(&first);
+    alt(&host, Key::UpArrow);
+    assert_eq!(focused_button(&host).as_deref(), Some(first.as_str()));
+    host.click("Add current");
+    host.draw(1340, 820, "embedded-hotpaths-many-added");
+    assert_eq!(rows.borrow().len(), 15);
+    assert_ne!(
+        focused_button(&host).as_deref(),
+        Some(first.as_str()),
+        "a path that did not move must not take the keyboard later"
+    );
+
+    // The twelfth row is the last one in view; Alt+Down moves its path below them.
+    host.click(&path(12));
+    alt(&host, Key::DownArrow);
+    assert_eq!(rows.borrow()[12].path.as_str(), path(12));
+    host.draw(1340, 820, "embedded-hotpaths-moved-out-of-view");
+    assert_eq!(
+        focused_button(&host).as_deref(),
+        Some(path(12).as_str()),
+        "the moved path's row has the keyboard"
+    );
+    assert_unclipped(
+        &host.item(AccessibleRole::Button, &path(12)),
+        "the moved path's row",
+    );
+    alt(&host, Key::DownArrow);
+    assert_eq!(rows.borrow()[13].path.as_str(), path(12));
+    assert_eq!(focused_button(&host).as_deref(), Some(path(12).as_str()));
+    key(&host.native, Key::Escape);
+    assert!(!host.is_open(), "Escape still closes the manager");
 }
 
 /// Window rectangle of an item: x, y, width, height.

@@ -233,6 +233,59 @@ fn the_find_log_opens_raises_once_and_focus_shows_its_path_in_the_origin_panel()
 }
 
 #[test]
+fn focus_on_a_message_about_an_archive_member_shows_the_archive() {
+    // Where Focus goes for a member's path, with `archives` archives opened.
+    let reveal = |archives: u64, path: &dyn Fn(&Path) -> PathBuf| {
+        let mut p = presenter();
+        let id = p.create_find(PaneId::Right).unwrap();
+        p.finds.sessions.get_mut(&id).unwrap().progress.archives = archives;
+        let root = p.finds.sessions[&id].roots[0].path.clone();
+        let target = path(&root);
+        let navigated = std::cell::RefCell::new(None);
+        let send = |command| {
+            if let Command::Navigate { path, .. } = command {
+                *navigated.borrow_mut() = Some(path);
+            }
+            true
+        };
+        assert!(p.reveal_find_path(id, &target, &send));
+        let cursor = p.panes[1].pending.as_ref().unwrap().wanted_cursor.clone();
+        (root, navigated.into_inner(), cursor)
+    };
+    let member = |root: &Path| {
+        root.join("photos")
+            .join("old.zip")
+            .join("2019")
+            .join("a.jpg")
+    };
+    // The search opened an archive: its member's folder is no native folder, so the
+    // archive is shown in its folder.
+    let (root, folder, cursor) = reveal(1, &member);
+    assert_eq!(folder, Some(root.join("photos")));
+    assert_eq!(cursor, Some(root.join("photos").join("old.zip")));
+    // A search that opened none names native paths only, whatever their names.
+    let (root, folder, cursor) = reveal(0, &member);
+    assert_eq!(
+        folder,
+        Some(root.join("photos").join("old.zip").join("2019"))
+    );
+    assert_eq!(cursor, Some(member(&root)));
+    // A searched folder named like an archive is no member's archive.
+    let mut p = presenter();
+    let id = p.create_find(PaneId::Right).unwrap();
+    let session = p.finds.sessions.get_mut(&id).unwrap();
+    session.progress.archives = 1;
+    let searched = session.roots[0].path.join("b.zip");
+    session.roots[0].path = searched.clone();
+    let file = searched.join("c.txt");
+    assert!(p.reveal_find_path(id, &file, &|_| true));
+    assert_eq!(
+        p.panes[1].pending.as_ref().unwrap().wanted_cursor,
+        Some(file)
+    );
+}
+
+#[test]
 fn invalid_root_and_query_edits_never_start_a_search_or_erase_captured_roots() {
     let mut p = presenter();
     let id = p.create_find(PaneId::Left).unwrap();

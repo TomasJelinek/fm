@@ -558,6 +558,89 @@ fn the_result_line_survives_silent_rereads_and_selection_changes() {
         rows[0].metadata.size = Some(17)
     });
     assert_eq!(compared_line(&p), None);
+    assert!(
+        p.comparison.reported.is_none(),
+        "a result no panel can show again goes, with the compared rows it holds"
+    );
+}
+
+/// A panel filter hid a row from the comparison: a silent re-read that changes only
+/// that row changes nothing compared, and the line stays. A compared row's change
+/// still ends it.
+#[test]
+fn a_reread_that_changes_only_a_row_the_filter_hid_keeps_the_result() {
+    let entries = [
+        ("f.txt", EntryKind::File, 200_000),
+        ("g.log", EntryKind::File, 1),
+    ];
+    // The right panel shows *.txt only, so its view as compared holds f.txt alone.
+    let filtered = |p: &mut Presenter| {
+        let pane = &mut p.panes[1];
+        let row = |source_row| SearchMatch {
+            source_row,
+            display_prefix_end: 0,
+        };
+        pane.search.panel_filter.enabled = true;
+        pane.search.result = Some(Arc::new(SearchResult {
+            source: pane.entries.clone(),
+            matches: (0..pane.entries.len()).map(row).collect(),
+            index: pane.index.clone(),
+            filtered: vec![row(0)].into(),
+            filtered_index: Arc::new(DirectoryIndex::from_entries(&pane.entries[..1])),
+        }));
+        assert_eq!(pane.display_index().by_path.len(), 1);
+    };
+    let resize = |row: usize| move |rows: &mut [Entry]| rows[row].metadata.size = Some(17);
+
+    let mut p = listed(&entries);
+    filtered(&mut p);
+    compared(&mut p, 1, marks_with_newer_left());
+    let line = compared_line(&p).unwrap();
+    reread(&mut p, PaneId::Right, resize(1));
+    assert_eq!(compared_line(&p).as_ref(), Some(&line), "g.log was hidden");
+
+    let mut p = listed(&entries);
+    filtered(&mut p);
+    compared(&mut p, 1, marks_with_newer_left());
+    reread(&mut p, PaneId::Right, resize(0));
+    assert_eq!(compared_line(&p), None, "f.txt was compared");
+}
+
+/// Select differences while a folder watch re-reads the panel selects once the
+/// re-read is done and the panel's selection settled on its new rows, without a
+/// notice asking to try again.
+#[test]
+fn select_differences_waits_for_a_silent_reread() {
+    let mut p = listed(&[("f", EntryKind::File, 200_000), ("g", EntryKind::File, 1)]);
+    compared(&mut p, 1, marks_with_newer_left());
+    let pane = PaneId::Right;
+    let previous = p.panes[1].successful_generation.unwrap();
+    let entries: Arc<[Entry]> = p.panes[1].entries.to_vec().into();
+    assert!(p.refresh_if_changed(pane, previous, &|_| true));
+    p.flush_comparison(&|_| true);
+    assert!(p.panes[1].loading && compared_line(&p).is_some());
+    assert!(p.select_comparison_differences(pane, &|_| true));
+    assert!(p.desktop.notice.is_none(), "no notice asks to try again");
+    assert!(p.panes[1].selected.is_empty(), "the re-read runs");
+    let navigation = NavigationId(p.panes[1].generation);
+    p.apply(Event::ListingFinished {
+        pane,
+        navigation,
+        index: Arc::new(DirectoryIndex::from_entries(&entries)),
+        entries,
+    });
+    p.panes[1].selection_rebase_pending = true;
+    p.flush_comparison(&|_| true);
+    assert!(
+        p.panes[1].selected.is_empty(),
+        "the selection settles first"
+    );
+    p.panes[1].selection_rebase_pending = false;
+    p.flush_comparison(&|_| true);
+    let shown = &p.panes[1];
+    assert_eq!(shown.selected.len(), 1, "the difference is selected");
+    assert!(Arc::ptr_eq(shown.selected.basis(), shown.display_index()));
+    assert!(p.desktop.notice.is_none());
 }
 
 /// Windows acceptance (`tools_compare_dirs`, 1 December 2026): right after the fixture
@@ -666,7 +749,7 @@ fn the_line_below_each_panel_counts_its_own_differences() {
         Some([2, 2])
     );
     // The user selects something else: both lines stay.
-    p.panes[0].selected = Arc::new(SelectionSnapshot::default());
+    super::tests::select_row(&mut p, PaneId::Left, 1);
     assert_eq!(p.comparison_note(PaneId::Right).unwrap().0, right);
     assert!(p.comparison_note(PaneId::Left).is_some());
 }

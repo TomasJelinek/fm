@@ -1092,8 +1092,11 @@ current keys. Terms such as [panel](glossary.md#panel), [tab](glossary.md#tab) a
   that digit in a focused panel opens it. Editors and filename search keep normal
   digit input. Ctrl+number and Shift+number are aliases; Ctrl+Alt+number and
   Alt+Shift+number open the path in the other panel. Ctrl+Shift+Plus or
-  Ctrl+Shift+= adds the current folder, and Ctrl+Shift+0 assigns it number 0. Adding
-  one shows "Added to Hot Paths" (or "Already in Hot Paths") with the path just below
+  Ctrl+Shift+= adds the current folder, and Ctrl+Shift+0 saves it on the tenth row,
+  number 0, and moves the paths from there down a row; in a list of fewer than ten
+  paths it goes last and takes the next number. A folder saved already moves to that
+  row. Adding one shows "Added to Hot Paths" (or "Already in Hot Paths", or "Moved to
+  Hot Path" and its new number) with the path just below
   the Hot Paths button. The message stays visible for three seconds before fading and
   leaves keyboard focus in place. A Hot Path's number is its place in the list:
   **Manage Hot Paths** shows numbers 1 to 9 and 0 in front of the first ten rows and
@@ -1507,7 +1510,8 @@ current keys. Terms such as [panel](glossary.md#panel), [tab](glossary.md#tab) a
   window of its own: the "!" beside Found: N, shown from the first message on while the
   search runs, or a click on the status line opens it. It lists each message's type,
   text and file or folder, shows the chosen one's full details, **Focus** shows its
-  file or folder in the panel and **Copy** copies them all. See
+  file or folder in the panel (for a file inside a searched archive, the archive) and
+  **Copy** copies them all. See
   [Find](developer/find.md).
 - Ctrl+F12 opens a saved per-panel file filter. Choose wildcard masks, a Rust
   regular expression, or the supported metadata expression language, with explicit

@@ -36,12 +36,21 @@ impl Reported {
 }
 
 /// Whether the rows `after` of a silent re-read still show what a comparison found in
-/// `before`: the same names and kinds, and for every file the same metadata. A
-/// folder's own metadata counts only when subfolders were compared; otherwise folders
-/// are not compared, and their modification time follows any change inside them (on
-/// Windows, endpoint protection touching a file just written). Linear in the listing;
-/// it runs only for re-reads that changed a row while a comparison is shown.
-fn rows_still_compared(before: &[Entry], after: &[Entry], recursive: bool) -> bool {
+/// `before`: the same names and kinds, and for every file it compared the same
+/// metadata. `compared` is the panel's view as compared (every row when unknown): a
+/// row its filter hid was not compared, so its metadata may change; its kind may not,
+/// as a mask filter shows every folder, and a row added or removed may be one the view
+/// shows. A folder's own metadata counts only when subfolders were compared;
+/// otherwise folders are not compared, and their modification time follows any change
+/// inside them (on Windows, endpoint protection touching a file just written). Linear
+/// in the listing; it runs only for re-reads that changed a row while a comparison is
+/// shown.
+fn rows_still_compared(
+    before: &[Entry],
+    after: &[Entry],
+    compared: Option<&DirectoryIndex>,
+    recursive: bool,
+) -> bool {
     if before.len() != after.len()
         || before
             .iter()
@@ -54,11 +63,14 @@ fn rows_still_compared(before: &[Entry], after: &[Entry], recursive: bool) -> bo
         .iter()
         .map(|entry| (entry.path.as_path(), entry))
         .collect();
+    let covered =
+        |entry: &Entry| compared.is_none_or(|view| view.by_path.contains_key(&entry.path));
     shown.len() == before.len()
         && after.iter().all(|entry| {
             shown.get(entry.path.as_path()).is_some_and(|old| {
                 old.kind == entry.kind
                     && (old.metadata == entry.metadata
+                        || !covered(entry)
                         || (!recursive
                             && matches!(
                                 entry.kind,
@@ -97,13 +109,18 @@ pub(crate) struct ComparisonState {
     pub(crate) marks: Option<ShownMarks>,
     /// The running comparison's latest progress sample.
     pub(crate) progress: Option<CompareProgress>,
+    /// Per panel, Select differences asked for while the panel re-read its folder in
+    /// the background or settled its selection: it selects once the panel is ready
+    /// (`run_waiting_selections`), as Ctrl+F2 waits for a re-read.
+    select_waiting: [bool; 2],
 }
 
 impl ComparisonState {
-    /// Carry the badges and the result line to a silent re-read's navigation when its
-    /// rows still show what the comparison compared: the backend reuses the very
-    /// entry snapshot when no displayed row changed, and otherwise
-    /// `rows_still_compared` decides.
+    /// Carry the badges and the result line to a silent re-read's navigation when they
+    /// describe the listing it replaces (`previous`) and its rows still show what the
+    /// comparison compared: the backend reuses the very entry snapshot when no
+    /// displayed row changed, and otherwise `rows_still_compared` decides. Badges and
+    /// a line of another listing stay behind without a look at the rows.
     pub(super) fn carry_compared_rows(
         &mut self,
         pane: PaneId,
@@ -112,26 +129,35 @@ impl ComparisonState {
         before: &Arc<[Entry]>,
         after: &Arc<[Entry]>,
     ) {
-        let Some(recursive) = self
+        let slot = pane.index();
+        let Some(NavigationId(previous)) = previous else {
+            return;
+        };
+        let marks = self
+            .marks
+            .as_ref()
+            .filter(|shown| shown.generations[slot] == previous);
+        let reported = self
             .reported
             .as_ref()
+            .filter(|reported| reported.listings[slot] == previous);
+        let Some(recursive) = reported
             .map(|reported| reported.recursive)
-            .or_else(|| self.marks.as_ref().map(|shown| shown.options.recursive))
+            .or_else(|| marks.map(|shown| shown.options.recursive))
         else {
             return;
         };
-        if !Arc::ptr_eq(before, after) && !rows_still_compared(before, after, recursive) {
+        // The panel's view as compared: Select differences selects in it.
+        let compared = reported.map(|reported| reported.differences[slot].basis().as_ref());
+        if !Arc::ptr_eq(before, after) && !rows_still_compared(before, after, compared, recursive) {
             return;
         }
-        if let Some(shown) = &mut self.marks
-            && previous == Some(NavigationId(shown.generations[pane.index()]))
-        {
-            shown.generations[pane.index()] = next.0;
+        let (marks, reported) = (marks.is_some(), reported.is_some());
+        if let Some(shown) = self.marks.as_mut().filter(|_| marks) {
+            shown.generations[slot] = next.0;
         }
-        if let Some(reported) = &mut self.reported
-            && previous == Some(NavigationId(reported.listings[pane.index()]))
-        {
-            reported.listings[pane.index()] = next.0;
+        if let Some(found) = self.reported.as_mut().filter(|_| reported) {
+            found.listings[slot] = next.0;
         }
     }
 
@@ -156,6 +182,23 @@ impl ComparisonState {
 }
 
 impl Pane {
+    /// Whether this panel may still show a comparison of `listing`: it shows that
+    /// listing or navigates from it (`comparison_listing_generation` is one of the
+    /// two). Both identities only grow, so once neither is `listing`, it never shows
+    /// that comparison again.
+    fn may_show_comparison_of(&self, listing: u64) -> bool {
+        self.generation == listing || self.successful_generation == Some(NavigationId(listing))
+    }
+
+    /// Whether the panel takes a new selection now: no load, search or selection
+    /// change of its own is under way.
+    fn takes_comparison_selection(&self) -> bool {
+        !self.loading
+            && !self.search.pending
+            && !self.search_view_waiting()
+            && tree::selection_ready(self)
+    }
+
     /// A watch hint starts a new navigation while the user is still looking at
     /// the last committed listing. Its badges describe those visible rows.
     fn comparison_listing_generation(&self) -> u64 {
@@ -276,8 +319,10 @@ impl Presenter {
 
     /// Select differences below `pane`: its selection becomes the rows the last
     /// comparison found different there. The rows are the ones compared, carried by
-    /// path to a silent re-read or an inline tree expanded since. False when there is
-    /// nothing to select or the panel cannot take a selection now (it says why).
+    /// path to a silent re-read or an inline tree expanded since. A panel that re-reads
+    /// its folder or settles its selection takes them once it is done
+    /// (`run_waiting_selections`). False when there is nothing to select, or they
+    /// cannot be selected (it says why).
     pub(crate) fn select_comparison_differences(
         &mut self,
         pane: PaneId,
@@ -293,13 +338,14 @@ impl Presenter {
             return false;
         }
         let p = &self.panes[slot];
-        if p.loading || p.search.pending || p.search_view_waiting() || !tree::selection_ready(p) {
-            self.desktop.report(
-                "Select differences",
-                "The panel is still loading or changing its selection. Try Select differences again in a moment.".into(),
-            );
-            return false;
+        if !p.takes_comparison_selection() {
+            // While the result line shows, only a re-read keeps the compared rows on
+            // screen as it loads; it ends within moments, as a selection change does:
+            // wait for it instead of asking the user to try again.
+            self.comparison.select_waiting[slot] = true;
+            return true;
         }
+        self.comparison.select_waiting[slot] = false;
         if let Some(view) = p.tree_view().cloned() {
             let replacement = match compared_tree {
                 Some((compared, replacement)) if Arc::ptr_eq(&compared, &view) => Ok(replacement),
@@ -367,6 +413,7 @@ impl Presenter {
         let shown = self.comparison_shown();
         self.retired.push(Box::new(self.comparison.reported.take()));
         self.retired.push(Box::new(self.comparison.marks.take()));
+        self.comparison.select_waiting = [false; 2];
         shown
     }
 
@@ -391,7 +438,9 @@ impl Presenter {
         self.comparison_badge(pane, entry, &entry.metadata).0
     }
 
-    /// Marks that no longer describe both panels' listings are dropped.
+    /// Marks that no longer describe both panels' listings are dropped, and so is a
+    /// result that a panel can never show again: it holds the compared rows'
+    /// selections.
     fn observe_comparison_marks(&mut self) {
         if self.comparison.marks.as_ref().is_some_and(|shown| {
             self.panes
@@ -400,6 +449,30 @@ impl Presenter {
                 .any(|(pane, generation)| pane.comparison_listing_generation() != generation)
         }) {
             self.retired.push(Box::new(self.comparison.marks.take()));
+        }
+        if self.comparison.reported.as_ref().is_some_and(|reported| {
+            self.panes
+                .iter()
+                .zip(reported.listings)
+                .any(|(pane, listing)| !pane.may_show_comparison_of(listing))
+        }) {
+            self.retired.push(Box::new(self.comparison.reported.take()));
+        }
+    }
+
+    /// Select differences that waited for its panel (`select_waiting`) selects once
+    /// the panel is ready, and is dropped when the result line went.
+    fn run_waiting_selections(&mut self, send: &dyn Fn(Command) -> bool) {
+        for pane in [PaneId::Left, PaneId::Right] {
+            let slot = pane.index();
+            if !self.comparison.select_waiting[slot] {
+                continue;
+            }
+            if self.shown_comparison().is_none() {
+                self.comparison.select_waiting[slot] = false;
+            } else if self.panes[slot].takes_comparison_selection() {
+                self.select_comparison_differences(pane, send);
+            }
         }
     }
 
@@ -464,6 +537,7 @@ impl Presenter {
         self.comparison.summary.clear();
         self.retired.push(Box::new(self.comparison.reported.take()));
         self.retired.push(Box::new(self.comparison.marks.take()));
+        self.comparison.select_waiting = [false; 2];
         for pane in [PaneId::Left, PaneId::Right] {
             self.change_search_query(pane, "", send);
         }
@@ -537,6 +611,7 @@ impl Presenter {
 
     pub fn flush_comparison(&mut self, send: &dyn Fn(Command) -> bool) {
         self.observe_comparison_marks();
+        self.run_waiting_selections(send);
         if self
             .comparison
             .pending
@@ -588,7 +663,6 @@ impl Presenter {
                 tree: p.tree_view().cloned(),
                 view: p.display_index().clone(),
                 view_revision: p.search.view_revision,
-                selection_revision: tree::selection_revision(p),
             });
         }
         let Some(next) = self.comparison.next.checked_add(1) else {

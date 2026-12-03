@@ -331,9 +331,12 @@ denied. (os error 5)"); the box under the list shows the chosen message's full s
 message, path and operation, and a line the search's counts. **Focus** (Enter, double
 click) shows the message's file or folder in the panel that opened the Find
 (`Presenter::reveal_find_path`, read-only navigation to its folder with the cursor on
-it) and brings the main window to the front; **Copy** (Ctrl+C) copies the counts and
-every message with its details. The engine flushes the failures sampled since the last
-progress sample with each sample (at most every 250 ms), so the log fills while the
+it; for a member of a searched archive, which has no native folder, the archive in its
+folder) and brings the main window to the front; **Copy** (Ctrl+C) copies the counts and
+every message with its details. Opened from its Find window, which has the keyboard
+then, the log takes the keyboard (`DialogHost::create_tool_from`). Like its Find
+window, it follows the main window's theme and fonts, also while the search is idle.
+The engine flushes the failures sampled since the last progress sample with each sample (at most every 250 ms), so the log fills while the
 search runs. Salamander's Ignore… (a list of paths a search skips) has no counterpart
 yet.
 

@@ -77,15 +77,47 @@ fn installed_hot_paths_keep_opening_location_and_ignore_retired_callbacks() {
         main.invoke_open_hot_paths_window(1);
         let current = presentation.get_token();
         assert_ne!(old, current);
+        presentation.invoke_add_bookmark(current.clone());
+        let saved = || {
+            state
+                .borrow()
+                .bookmarks()
+                .iter()
+                .map(|bookmark| bookmark.path.clone())
+                .collect::<Vec<_>>()
+        };
+        let order = vec![root.join("first"), root.join("second")];
+        assert_eq!(saved(), order);
+        // The retired occurrence edits nothing: two paths, so a move would show.
         presentation.invoke_add_bookmark(old.clone());
         presentation.invoke_remove_bookmark(old.clone(), "1".into());
-        presentation.invoke_move_bookmark(old.clone(), "1".into(), true);
-        presentation.invoke_move_bookmark_to(old.clone(), "1".into(), 0);
+        assert_eq!(
+            presentation.invoke_move_bookmark(old.clone(), "1".into(), true),
+            -1
+        );
+        assert_eq!(
+            presentation.invoke_move_bookmark_to(old.clone(), "2".into(), 0),
+            -1
+        );
         presentation.invoke_dismiss(old);
-        assert_eq!(state.borrow().bookmarks().len(), 1);
+        assert_eq!(saved(), order);
         assert_eq!(presentation.get_token(), current);
-        presentation.invoke_add_bookmark(current.clone());
-        assert_eq!(state.borrow().bookmarks()[1].path, root.join("second"));
+        // The current one moves: the path's new row, or -1 where it stays.
+        assert_eq!(
+            presentation.invoke_move_bookmark(current.clone(), "1".into(), false),
+            -1,
+            "the first path stays first"
+        );
+        assert_eq!(
+            presentation.invoke_move_bookmark(current.clone(), "1".into(), true),
+            1
+        );
+        assert_eq!(saved(), [root.join("second"), root.join("first")]);
+        assert_eq!(
+            presentation.invoke_move_bookmark_to(current.clone(), "1".into(), 0),
+            0
+        );
+        assert_eq!(saved(), order);
         presentation.invoke_dismiss(current.clone());
         assert_eq!(
             state.borrow().bookmarks().len(),

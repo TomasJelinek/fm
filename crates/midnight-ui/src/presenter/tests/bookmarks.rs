@@ -204,6 +204,11 @@ fn moving_an_existing_hot_path_to_an_occupied_slot_keeps_both_paths() {
     assert_eq!(p.bookmarks()[1].id, first.id);
     assert_eq!(p.bookmarks()[1].path, first.path);
     assert_eq!(p.bookmarks()[1].slot, Some(2));
+    // The message says where the path went, not that it was saved already.
+    let label = first.display_text();
+    assert_eq!(p.desktop.toast, format!("Moved to Hot Path 2: {label}"));
+    assert!(p.assign_bookmark_slot(PaneId::Left, 2, &|_| true));
+    assert_eq!(p.desktop.toast, format!("Already in Hot Paths: {label}"));
 }
 
 #[test]

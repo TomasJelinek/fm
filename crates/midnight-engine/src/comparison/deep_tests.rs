@@ -279,7 +279,6 @@ fn request(fake: &Fake, options: CompareOptions) -> Arc<CompareRequest> {
                 entries: entries.into(),
             },
             view_revision: 0,
-            selection_revision: SelectionRevision(0),
         }
     });
     Arc::new(CompareRequest {
@@ -1299,7 +1298,6 @@ fn generated_request(tree: &Generated, options: CompareOptions) -> Arc<CompareRe
                 entries: entries.into(),
             },
             view_revision: 0,
-            selection_revision: SelectionRevision(0),
         }
     });
     Arc::new(CompareRequest {

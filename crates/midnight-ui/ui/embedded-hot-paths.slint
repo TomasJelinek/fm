@@ -13,10 +13,12 @@ export global HotPathsPresentation {
     in-out property <string> path-tail;
     // This system's paths, which the list shows first.
     in-out property <int> native-count;
-    // The occurrence, the identity, and true to move it down, false up.
-    callback move-bookmark(string, string, bool);
+    // The occurrence, the identity, and true to move it down, false up. Both moves
+    // return the row that shows the path once the rows were rebuilt, or -1 when they
+    // were left as they were.
+    callback move-bookmark(string, string, bool) -> int;
     // The occurrence, the identity and the row it moves to.
-    callback move-bookmark-to(string, string, int);
+    callback move-bookmark-to(string, string, int) -> int;
     callback remove-bookmark(string, string);
     callback add-bookmark(string);
     callback dismiss(string);
@@ -76,8 +78,8 @@ export component EmbeddedHotPaths inherits Rectangle {
                 init => { self.occurrence = HotPathsPresentation.token; self.begin(); }
                 move-dialog(dx, dy) => { manager-frame.move-by(dx, dy); }
                 remove-bookmark(identity) => { HotPathsPresentation.remove-bookmark(self.occurrence, identity); }
-                move-bookmark(identity, down) => { HotPathsPresentation.move-bookmark(self.occurrence, identity, down); }
-                move-bookmark-to(identity, place) => { HotPathsPresentation.move-bookmark-to(self.occurrence, identity, place); }
+                move-bookmark(identity, down) => { HotPathsPresentation.move-bookmark(self.occurrence, identity, down) }
+                move-bookmark-to(identity, place) => { HotPathsPresentation.move-bookmark-to(self.occurrence, identity, place) }
                 add-bookmark => { HotPathsPresentation.add-bookmark(self.occurrence); }
                 dismiss => { HotPathsPresentation.dismiss(self.occurrence); }
             }

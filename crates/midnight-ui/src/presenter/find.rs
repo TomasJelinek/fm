@@ -121,6 +121,23 @@ impl FindSession {
     }
 }
 
+/// The archive that holds `path`, when `s` searched inside archives: a member's path is
+/// the archive's path with the member's folders and name after it, where no native
+/// folder is, so Focus shows the archive. Only the names tell an archive from a
+/// folder, so the outermost one named like an archive below the searched folders is
+/// taken: a native folder named so is then shown in its own folder, which opens.
+fn containing_archive(s: &FindSession, path: &Path) -> Option<PathBuf> {
+    if s.progress.archives == 0 {
+        return None;
+    }
+    path.ancestors()
+        .skip(1)
+        .take_while(|folder| !s.roots.iter().any(|root| root.path.starts_with(folder)))
+        .filter(|folder| archive_format(folder).is_some())
+        .last()
+        .map(Path::to_owned)
+}
+
 impl FindState {
     pub(super) fn take_retired_orders(&mut self) -> Vec<Arc<FindOrder>> {
         std::mem::take(self.retired_orders.get_mut())
@@ -167,7 +184,9 @@ impl Presenter {
 
     /// Focus in the Find Log: the file or folder a message names, shown in the panel
     /// that opened the Find (its folder opens with the cursor on it; a volume root
-    /// opens itself), and the main window comes to the front. Read-only navigation.
+    /// opens itself), and the main window comes to the front. A message about a
+    /// member of a searched archive shows the archive (see [`containing_archive`]).
+    /// Read-only navigation.
     pub(crate) fn reveal_find_path(
         &mut self,
         id: FindSessionId,
@@ -181,6 +200,8 @@ impl Presenter {
             return false;
         }
         let pane = s.origin;
+        let archive = containing_archive(s, path);
+        let path = archive.as_deref().unwrap_or(path);
         let (folder, cursor) = match path.parent() {
             Some(parent) if !parent.as_os_str().is_empty() => {
                 (parent.to_owned(), Some(path.to_owned()))

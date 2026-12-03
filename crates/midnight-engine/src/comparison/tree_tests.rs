@@ -79,7 +79,6 @@ fn side(pane: PaneId, size: u64) -> CompareSide {
         view: tree.index.directory.clone(),
         tree: Some(tree),
         view_revision: 0,
-        selection_revision: SelectionRevision(0),
     }
 }
 pub(super) fn request() -> Arc<CompareRequest> {

@@ -81,6 +81,40 @@ fn outcome(request: Arc<CompareRequest>, bits: u64) -> CompareResult {
     }
 }
 
+/// The user selects row `row` of `pane` through its selection worker: a selection
+/// that is not empty, under a new selection revision.
+pub(super) fn select_row(p: &mut Presenter, pane: PaneId, row: usize) {
+    let slot = pane.index();
+    let path = p.panes[slot].entries[row].path.clone();
+    let sent = RefCell::new(None);
+    assert!(
+        p.send_selection(pane, SelectionAction::Toggle(path), &|command| {
+            if let Command::Selection(request) = command {
+                *sent.borrow_mut() = Some(request);
+            }
+            true
+        })
+    );
+    let request = sent.into_inner().expect("a selection request");
+    let view = request.view.clone().expect("the listed rows");
+    p.apply_with_sender(
+        Event::SelectionChanged {
+            pane,
+            navigation: request.navigation,
+            revision: request.revision,
+            selection: Arc::new(SelectionSnapshot::from_bits(view, vec![1 << row]).unwrap()),
+            deferred: SelectionDefaults::NONE,
+        },
+        &|_| true,
+    );
+    let shown = &p.panes[slot];
+    assert_eq!(
+        (shown.selected.len(), shown.selection_applied),
+        (1, request.revision),
+        "the row is selected"
+    );
+}
+
 /// The result of `request`, with `bits` as both panels' selection of their one row.
 fn result_with(request: Arc<CompareRequest>, bits: u64) -> Event {
     Event::DirectoriesCompared {
@@ -470,8 +504,7 @@ fn the_result_is_a_line_below_both_panels_while_they_show_the_compared_listings(
         "Compared: 1 difference here, 1 in the right panel"
     );
     // A selection change keeps the line: the comparison never made the selection.
-    p.panes[0].selected = Arc::new(SelectionSnapshot::default());
-    p.flush_comparison(&|_| true);
+    select_row(&mut p, PaneId::Left, 0);
     assert!(p.comparison_note(PaneId::Right).is_some());
     // Another listing of either panel ends it.
     p.panes[0].generation = 7;

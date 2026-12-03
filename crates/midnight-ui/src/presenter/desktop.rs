@@ -126,7 +126,7 @@ impl DesktopState {
         self.notice = Some((title.into(), body));
     }
     /// Confirm a gesture that changed nothing visible, such as adding a Hot Path: a
-    /// message that floats above the panels for two seconds and takes no focus.
+    /// message shown below the Hot Paths button for three seconds that takes no focus.
     pub(crate) fn confirm(&mut self, text: String) {
         self.toast = text;
         // Zero means none yet, so the window ignores it.

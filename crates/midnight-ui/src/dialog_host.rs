@@ -48,7 +48,7 @@ pub(crate) enum CloseDisposition {
 }
 
 /// When a new dialog is shown active: it takes the keyboard and comes to the front.
-#[derive(Clone, Copy, Eq, PartialEq)]
+#[derive(Clone)]
 pub(crate) enum Activation {
     /// While its owner has the keyboard: a window the user opened from its owner.
     WithOwner,
@@ -56,6 +56,9 @@ pub(crate) enum Activation {
     /// asks, wherever the user works in the application. Another application's
     /// foreground is never taken.
     WithApplication,
+    /// While this window has the keyboard: a window the user opened from another
+    /// window than its owner (the Find Log, opened from its Find window).
+    FromOpener(DialogOwner),
 }
 
 type WindowAccess = dyn Fn(&mut dyn FnMut(&slint::Window));
@@ -356,6 +359,25 @@ impl DialogHost {
         )
     }
 
+    /// A working tool the user opens from `opener`, another window of the application
+    /// than its owner: it takes the keyboard while `opener` has it, as one opened from
+    /// its owner does while the owner has it.
+    pub(crate) fn create_tool_from<C: ComponentHandle + 'static>(
+        session: DialogSession,
+        owner: DialogOwner,
+        opener: DialogOwner,
+        create: impl FnOnce() -> Result<C, PlatformError>,
+    ) -> Result<(C, Self), PlatformError> {
+        Self::create_with_role(
+            session,
+            owner,
+            DialogModality::Modeless,
+            dialog_native::WindowRole::WorkingTool,
+            Activation::FromOpener(opener),
+            create,
+        )
+    }
+
     fn create_with_role<C: ComponentHandle + 'static>(
         session: DialogSession,
         owner: DialogOwner,
@@ -374,6 +396,9 @@ impl DialogHost {
         let active = match activation {
             Activation::WithOwner => owner.with_window(dialog_native::has_focus) == Some(true),
             Activation::WithApplication => application_has_focus(),
+            Activation::FromOpener(opener) => {
+                opener.with_window(dialog_native::has_focus) == Some(true)
+            }
         };
         let creation = dialog_native::Creation {
             owner: owner.clone(),

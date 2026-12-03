@@ -119,20 +119,19 @@ pub(crate) fn install(
     let ctx = context.clone();
     main.global::<HotPathsPresentation>()
         .on_move_bookmark(move |token, identity, down| {
-            act(&ctx, &token, |p, _, send| {
-                if let Ok(id) = identity.parse::<u64>() {
-                    p.move_bookmark(BookmarkId(id), down, send);
-                }
-            });
+            move_and_place(&ctx, &token, &identity, |p, id, send| {
+                p.move_bookmark(id, down, send);
+            })
         });
     let ctx = context.clone();
     main.global::<HotPathsPresentation>()
         .on_move_bookmark_to(move |token, identity, place| {
-            act(&ctx, &token, |p, _, send| {
-                if let (Ok(id), Ok(place)) = (identity.parse::<u64>(), usize::try_from(place)) {
-                    p.move_bookmark_to(BookmarkId(id), place, send);
-                }
-            });
+            let Ok(place) = usize::try_from(place) else {
+                return -1;
+            };
+            move_and_place(&ctx, &token, &identity, |p, id, send| {
+                p.move_bookmark_to(id, place, send);
+            })
         });
     let ctx = context.clone();
     main.global::<HotPathsPresentation>()
@@ -191,6 +190,34 @@ fn act(
     };
     action(&mut state.borrow_mut(), &record, ctx.send.as_ref());
     crate::refresh(&main, &state.borrow());
+}
+
+/// Move the path `identity` and return the row that shows it in the rebuilt rows (the
+/// first row should it be gone), for the manager to bring into view and give the
+/// keyboard: the focused row was destroyed with the old rows. -1 when the rows were
+/// left as they were (a path at either end of its list, a retired occurrence), so the
+/// focused row is still there.
+fn move_and_place(
+    ctx: &Context,
+    token: &str,
+    identity: &str,
+    action: impl FnOnce(&mut Presenter, BookmarkId, &dyn Fn(Command) -> bool),
+) -> i32 {
+    let (Some(main), Ok(id)) = (ctx.main.upgrade(), identity.parse::<u64>()) else {
+        return -1;
+    };
+    let presentation = main.global::<HotPathsPresentation>();
+    let before = presentation.get_model();
+    act(ctx, token, |p, _, send| action(p, BookmarkId(id), send));
+    let after = presentation.get_model();
+    if after == before {
+        return -1;
+    }
+    after
+        .iter()
+        .position(|row| row.identity == identity)
+        .and_then(|row| i32::try_from(row).ok())
+        .unwrap_or(0)
 }
 
 fn retire(ctx: &Rc<Context>, main: &MainWindow) {

@@ -39,7 +39,6 @@ fn request(left: Vec<Entry>, mut right: Vec<Entry>) -> Arc<CompareRequest> {
             },
             view,
             view_revision: 0,
-            selection_revision: SelectionRevision(0),
         }
     });
     Arc::new(CompareRequest {

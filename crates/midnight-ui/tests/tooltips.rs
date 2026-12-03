@@ -17,6 +17,7 @@ use slint::{
 };
 use std::{
     cell::{Cell, RefCell},
+    path::PathBuf,
     rc::Rc,
     time::Duration,
 };
@@ -369,7 +370,13 @@ fn shared_tooltips_keep_cursor_clear_in_panels_dropdowns_and_options() {
         let window = MainWindow::new().unwrap();
         window.set_preferences_ready(true);
         let native = natives.borrow().last().unwrap().clone();
-        let path = std::env::temp_dir().join("midnight-tooltip-ui");
+        // A fixed path, never read: the path bar's tooltip wraps it, so a longer TEMP
+        // would make the tip taller than the placements below expect.
+        let path = PathBuf::from(if cfg!(windows) {
+            r"C:\Users\runner\AppData\Local\Temp\midnight-tooltip-ui"
+        } else {
+            "/tmp/midnight-tooltip-ui"
+        });
         let home = path.join("文档😀".repeat(40));
         let presenter = Rc::new(RefCell::new(Presenter::new(path.clone(), path)));
         presenter.borrow_mut().set_host_dark(!scheme.is_light());

@@ -54,7 +54,6 @@ fn request(root: &Path, id: u64) -> Arc<CompareRequest> {
                 entries: entries.into(),
             },
             view_revision: 0,
-            selection_revision: SelectionRevision(0),
         }
     });
     Arc::new(CompareRequest {

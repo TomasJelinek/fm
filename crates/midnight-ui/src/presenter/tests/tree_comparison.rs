@@ -275,7 +275,7 @@ fn waiting_comparison_dispatches_on_the_last_tree_selection_receipt() {
     p.apply_with_sender(
         Event::Tree(Box::new(TreeEvent::SelectionChanged {
             selection: Arc::new(TreeSelectionSnapshot::from_bits(view.clone(), vec![1]).unwrap()),
-            view,
+            view: view.clone(),
             revision,
         })),
         &|command| {
@@ -296,7 +296,13 @@ fn waiting_comparison_dispatches_on_the_last_tree_selection_receipt() {
         1,
         "the final tree receipt must unblock comparison"
     );
-    assert_eq!(comparisons[0].sides[0].selection_revision, revision);
+    // It compares the tree whose selection the receipt settled.
+    assert!(
+        comparisons[0].sides[0]
+            .tree
+            .as_ref()
+            .is_some_and(|tree| Arc::ptr_eq(tree, &view))
+    );
 }
 
 fn reprojected(request: TreeReprojectRequest) -> Event {

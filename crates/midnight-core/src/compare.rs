@@ -4,7 +4,7 @@
 //! contents; the content criterion reads both files of a pair byte by byte on
 //! backend workers. With subfolders, a per-entry outcome (`CompareMarks`) lets the
 //! panels show which subfolders and files match.
-use crate::{DirectoryIndex, FsError, SelectionRevision, SelectionSnapshot, VisibleDirectory};
+use crate::{DirectoryIndex, FsError, SelectionSnapshot, VisibleDirectory};
 use std::{
     collections::HashMap,
     ffi::{OsStr, OsString},
@@ -216,7 +216,6 @@ pub struct CompareSide {
     pub tree: Option<Arc<crate::TreeProjection>>,
     pub view: Arc<DirectoryIndex>,
     pub view_revision: u64,
-    pub selection_revision: SelectionRevision,
 }
 
 #[derive(Clone, Debug)]

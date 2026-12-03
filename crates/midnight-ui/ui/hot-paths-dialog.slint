@@ -45,10 +45,11 @@ export component HotPathsDialog inherits Rectangle {
     private property <int> drag-index: -1;
     private property <int> drop-index: -1;
     callback remove-bookmark(string);
-    // The identity and true to move it down, false up.
-    callback move-bookmark(string, bool);
+    // The identity and true to move it down, false up. Both moves return the row that
+    // shows the path once the rows were rebuilt, or -1 when they were left as they were.
+    callback move-bookmark(string, bool) -> int;
     // The identity and the row it moves to.
-    callback move-bookmark-to(string, int);
+    callback move-bookmark-to(string, int) -> int;
     callback add-bookmark();
     callback dismiss();
     callback move-dialog(length, length);
@@ -127,7 +128,24 @@ export component HotPathsDialog inherits Rectangle {
     function move-selected(down: bool) {
         if root.selected-identity != "" {
             root.focus-identity = root.selected-identity;
-            root.move-bookmark(root.selected-identity, down);
+            root.after-move(root.move-bookmark(root.selected-identity, down));
+        }
+    }
+    // The list builds only the rows in view, so the moved path's row, which takes the
+    // keyboard when it is built, is brought into view. Until it is built the key
+    // router holds the keyboard, so Escape and Alt+arrows still arrive. A path that
+    // stayed (`place` -1) keeps its row and the keyboard, and no row built later takes
+    // the keyboard for it.
+    function after-move(place: int) {
+        if place < 0 { root.focus-identity = ""; return; }
+        root.reveal-row(place);
+        if root.focus-identity != "" { keys.focus(); }
+    }
+    function reveal-row(index: int) {
+        let top = index * root.row-height;
+        if top < -hot-list.viewport-y { hot-list.viewport-y = -top; }
+        else if top + root.row-height > -hot-list.viewport-y + hot-list.visible-height {
+            hot-list.viewport-y = min(0px, hot-list.visible-height - top - root.row-height);
         }
     }
     background: Theme.surface; border-radius: 8px; border-color: Theme.active-frame; border-width: 1px;
@@ -139,10 +157,14 @@ export component HotPathsDialog inherits Rectangle {
         width: max(1px, root.width - 32px);
         text: root.hint; font-size: Theme.small-font; wrap: word-wrap;
     }
-    FocusScope {
+    keys := FocusScope {
         // A key router, not a Tab stop.
         focus-on-tab-navigation: false;
         capture-key-pressed(event) => {
+            // Slint builds the rows before it delivers a key: a row still waiting to
+            // take the keyboard was not built, and must not take it when scrolling
+            // builds it later.
+            root.focus-identity = "";
             if event.text == Key.Escape {
                 // Escape ends a drag without moving anything, else closes the manager.
                 if root.drag-index >= 0 { root.drag-index = -1; root.drop-index = -1; }
@@ -169,7 +191,7 @@ export component HotPathsDialog inherits Rectangle {
                 // Spare height of a taller dialog stays below the controls instead of
                 // opening gaps between them.
                 VerticalLayout { spacing: 8px; alignment: start;
-                    ListView {
+                    hot-list := ListView {
                         height: root.list-height;
                         for bookmark[index] in root.model : hot-row := Rectangle {
                             height: root.row-height;
@@ -257,7 +279,7 @@ export component HotPathsDialog inherits Rectangle {
                                             if place >= 0 && place != index && self.pressed-revision == root.revision {
                                                 root.select-bookmark(bookmark.identity);
                                                 root.focus-identity = bookmark.identity;
-                                                root.move-bookmark-to(bookmark.identity, place);
+                                                root.after-move(root.move-bookmark-to(bookmark.identity, place));
                                             }
                                         }
                                         if event.kind == PointerEventKind.cancel { root.drag-index = -1; root.drop-index = -1; }

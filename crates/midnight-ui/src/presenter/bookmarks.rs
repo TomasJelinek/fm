@@ -108,7 +108,7 @@ impl Presenter {
         }) {
             let mut preferences = self.preferences.values.clone();
             let mut saved = preferences.bookmarks.remove(index);
-            let already = format!("Already in Hot Paths: {}", saved.display_text());
+            let label = saved.display_text();
             // Re-adding a freshly opened revision refreshes the locator while keeping its
             // identity and name.
             let refreshed = saved.archive != archive || saved.network != network;
@@ -121,10 +121,17 @@ impl Presenter {
             };
             preferences.bookmarks.insert(target, saved);
             preferences.number_hot_paths();
+            // A path that took another place took that place's number: say which.
+            let message = match preferences.bookmarks[target].slot {
+                Some(number) if target != index => {
+                    format!("Moved to Hot Path {}: {label}", number % 10)
+                }
+                _ => format!("Already in Hot Paths: {label}"),
+            };
             if refreshed || target != index {
                 self.update_preferences(preferences, send);
             }
-            self.desktop.confirm(already);
+            self.desktop.confirm(message);
             return true;
         }
         if self.bookmarks().len() + self.foreign_hot_paths().len() >= MAX_BOOKMARKS {

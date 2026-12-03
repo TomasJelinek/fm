@@ -505,7 +505,7 @@ fn hot_path_rows_keep_their_buttons_clear_of_their_texts() {
             hot_paths.set_model(ModelRc::new(VecModel::from(model.clone())));
             hot_paths.set_native_count(2);
             hot_paths.set_path(GATE_FOLDER.into());
-            hot_paths.set_path_tail("\review".into());
+            hot_paths.set_path_tail("\\review".into());
             hot_paths.set_token("hot-paths".into());
             host.layout(width, height);
             let at = format!("{look} at {width}×{height}");

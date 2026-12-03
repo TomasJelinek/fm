@@ -1,14 +1,6 @@
 //! Read-only comparison selections retain exact tree occurrence identity.
 use super::*;
 
-pub(super) fn selection_revision(pane: &Pane) -> SelectionRevision {
-    if pane.tree_view().is_some() {
-        pane.tree.revision
-    } else {
-        pane.selection_revision
-    }
-}
-
 pub(super) fn selection_ready(pane: &Pane) -> bool {
     if pane.tree_view().is_some() {
         pane.tree_input_ready()

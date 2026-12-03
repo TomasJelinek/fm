@@ -207,30 +207,22 @@ pub(super) fn sync(
     }
 }
 
+/// Restyle the open log of a search that did not change since its last refresh: the
+/// log lists the same messages, but follows the main window's theme, density and
+/// fonts as its Find window does.
+pub(super) fn restyle(main: &MainWindow, log: &mut Option<LogRecord>) {
+    if let Some(record) = log {
+        apply_theme(main, record);
+    }
+}
+
 fn update(
     main: &MainWindow,
     record: &mut LogRecord,
     id: FindSessionId,
     state: &Rc<RefCell<Presenter>>,
 ) {
-    let theme = main.global::<Theme>();
-    let current = (
-        theme.get_scheme(),
-        theme.get_density(),
-        theme.get_font_family(),
-        theme.get_desktop_font_size(),
-        theme.get_touch_font_size(),
-    );
-    if record.theme.as_ref() != Some(&current) {
-        record.window.invoke_apply_preferences(
-            current.0,
-            current.1,
-            current.2.clone(),
-            current.3,
-            current.4,
-        );
-        record.theme = Some(current);
-    }
+    apply_theme(main, record);
     let p = state.borrow();
     let Some(s) = p.finds.sessions.get(&id) else {
         return;
@@ -259,6 +251,28 @@ fn update(
     record.shown = messages;
 }
 
+/// Give the log the main window's theme, density and fonts when they changed.
+fn apply_theme(main: &MainWindow, record: &mut LogRecord) {
+    let theme = main.global::<Theme>();
+    let current = (
+        theme.get_scheme(),
+        theme.get_density(),
+        theme.get_font_family(),
+        theme.get_desktop_font_size(),
+        theme.get_touch_font_size(),
+    );
+    if record.theme.as_ref() != Some(&current) {
+        record.window.invoke_apply_preferences(
+            current.0,
+            current.1,
+            current.2.clone(),
+            current.3,
+            current.4,
+        );
+        record.theme = Some(current);
+    }
+}
+
 fn create(
     main: &MainWindow,
     find: &FindWindow,
@@ -271,8 +285,14 @@ fn create(
         .borrow_mut()
         .allocate()
         .map_err(slint::PlatformError::from)?;
-    let (window, host) =
-        DialogHost::create_tool(session, DialogOwner::new(main), FindLogWindow::new)?;
+    // Owned by the main window like its Find window, but opened from the Find window,
+    // which has the keyboard then: the log takes it.
+    let (window, host) = DialogHost::create_tool_from(
+        session,
+        DialogOwner::new(main),
+        DialogOwner::new(find),
+        FindLogWindow::new,
+    )?;
     let host = Rc::new(host);
     crate::tooltip::install_find_log(&window)?;
     let rows = Rc::new(VecModel::default());

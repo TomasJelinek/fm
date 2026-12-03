@@ -27,6 +27,9 @@ mod geometry;
 #[path = "find_log.rs"]
 mod log;
 #[cfg(test)]
+#[path = "find_log_window_tests.rs"]
+mod log_tests;
+#[cfg(test)]
 #[path = "find_window_order_tests.rs"]
 mod order_tests;
 #[cfg(test)]
@@ -407,6 +410,8 @@ fn refresh(
         let selection_changed = record.marks.shown.get() != Some(s.selection_revision);
         if record.revision == Some(s.revision) && !selection_changed {
             crate::tooltip::synchronize_find(w);
+            // Its log shows the same messages, but restyles with the Find window.
+            log::restyle(main, &mut record.log);
             continue;
         }
         let retired = if record.revision == Some(s.revision) {
