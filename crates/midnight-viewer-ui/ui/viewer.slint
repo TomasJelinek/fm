@@ -97,6 +97,14 @@ export component ViewerWindow inherits Window {
     in property <[PhotoField]> photo-fields;
     in property <bool> photo-located;
     in-out property <bool> photo-open;
+    // Where the open panel lies over the image, its top right corner `photo-panel-margin`
+    // inside the image area: the native wheel routing (`image_motion::content_target`)
+    // leaves a wheel there to the panel's rows instead of moving the image.
+    out property <bool> photo-panel-shown: root.photo-open && root.photo-fields.length > 0
+        && root.image-mode && !root.media-visible;
+    out property <length> photo-panel-margin: 8px;
+    out property <length> photo-panel-width;
+    out property <length> photo-panel-height;
     // The Exif button's tooltip: the most important details, one per line (when, camera
     // and lens, exposure, dimensions, place), as the viewer worker summarises them.
     in property <string> photo-tip;
@@ -590,8 +598,15 @@ export component ViewerWindow inherits Window {
                             reject
                         }
                     }
-                    if root.photo-open && root.photo-fields.length > 0 && root.image-mode && !root.media-visible: PhotoPanel {
-                        x: canvas.width - self.width - 8px; y: 8px;
+                    if root.photo-panel-shown: PhotoPanel {
+                        x: canvas.width - self.width - root.photo-panel-margin;
+                        y: root.photo-panel-margin;
+                        init => {
+                            root.photo-panel-width = self.width;
+                            root.photo-panel-height = self.height;
+                        }
+                        changed width => { root.photo-panel-width = self.width; }
+                        changed height => { root.photo-panel-height = self.height; }
                         fields: root.photo-fields; located: root.photo-located;
                         font-size: root.effective-ui-size; control-height: root.control-height;
                         compact: root.compact;

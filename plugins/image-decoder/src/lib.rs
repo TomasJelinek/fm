@@ -172,17 +172,7 @@ fn raster<R: BufRead + Seek>(
     if decoder.total_bytes() > max_bytes {
         return Err(io::Error::other("Decoded image exceeds allocation budget"));
     }
-    let orientation = decoder.orientation().map_err(io::Error::other)?;
-    // Unreadable EXIF leaves the details out; it never fails the image.
-    let exif = if exif {
-        decoder
-            .exif_metadata()
-            .ok()
-            .flatten()
-            .filter(|exif| exif.len() <= MAX_EXIF_BYTES)
-    } else {
-        None
-    };
+    let (orientation, exif) = orientation_and_exif(&mut decoder, exif)?;
     let icc = decoder.icc_profile().map_err(io::Error::other)?;
     if icc
         .as_ref()
@@ -217,6 +207,29 @@ fn raster<R: BufRead + Seek>(
         conversion.apply(&mut pixels)?;
     }
     Ok((pixels, exif))
+}
+
+/// The orientation, and the EXIF block when `exif` asks for it. The block is read
+/// first: image-rs's JPEG and WebP decoders find the orientation by reading the block
+/// and keep it, so asking for the orientation afterwards reads nothing more. In the
+/// other order a JPEG's headers are parsed twice and a WebP's EXIF chunk is read twice
+/// through the brokered source. Unreadable EXIF leaves the details out and never fails
+/// the image; the orientation then reads it again and fails as before.
+fn orientation_and_exif<D: ImageDecoder + ?Sized>(
+    decoder: &mut D,
+    exif: bool,
+) -> io::Result<(Orientation, Option<Vec<u8>>)> {
+    let exif = if exif {
+        decoder
+            .exif_metadata()
+            .ok()
+            .flatten()
+            .filter(|exif| exif.len() <= MAX_EXIF_BYTES)
+    } else {
+        None
+    };
+    let orientation = decoder.orientation().map_err(io::Error::other)?;
+    Ok((orientation, exif))
 }
 
 fn transposes(orientation: Orientation) -> bool {
@@ -400,5 +413,62 @@ mod tests {
             image::LumaA([40_000u16, 300]),
         ));
         assert_eq!(reduce(gray.clone(), 8, 8), gray);
+    }
+
+    /// A decoder that, like image-rs's JPEG and WebP decoders, reads its EXIF block for the
+    /// orientation unless it has read it already, and counts the reads.
+    struct ExifReads {
+        reads: usize,
+        orientation: Option<Orientation>,
+    }
+
+    /// A little-endian TIFF structure with one entry: Orientation 6 (rotate 90°).
+    const ROTATED: [u8; 26] = [
+        b'I', b'I', 42, 0, 8, 0, 0, 0, 1, 0, 0x12, 0x01, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0,
+    ];
+
+    impl ImageDecoder for ExifReads {
+        fn dimensions(&self) -> (u32, u32) {
+            (1, 1)
+        }
+
+        fn color_type(&self) -> image::ColorType {
+            image::ColorType::Rgba8
+        }
+
+        fn read_image(self, _: &mut [u8]) -> image::ImageResult<()> {
+            unreachable!("only metadata is read")
+        }
+
+        fn read_image_boxed(self: Box<Self>, _: &mut [u8]) -> image::ImageResult<()> {
+            unreachable!("only metadata is read")
+        }
+
+        fn exif_metadata(&mut self) -> image::ImageResult<Option<Vec<u8>>> {
+            self.reads += 1;
+            self.orientation = Orientation::from_exif_chunk(&ROTATED);
+            Ok(Some(ROTATED.to_vec()))
+        }
+
+        fn orientation(&mut self) -> image::ImageResult<Orientation> {
+            if self.orientation.is_none() {
+                self.exif_metadata()?;
+            }
+            Ok(self.orientation.expect("read with the block"))
+        }
+    }
+
+    #[test]
+    fn the_exif_block_is_read_once_for_details_and_orientation() {
+        for details in [true, false] {
+            let mut decoder = ExifReads {
+                reads: 0,
+                orientation: None,
+            };
+            let (orientation, exif) = orientation_and_exif(&mut decoder, details).unwrap();
+            assert_eq!(orientation, Orientation::Rotate90);
+            assert_eq!(exif, details.then(|| ROTATED.to_vec()));
+            assert_eq!(decoder.reads, 1);
+        }
     }
 }

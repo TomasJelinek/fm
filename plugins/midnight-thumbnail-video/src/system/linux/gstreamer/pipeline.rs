@@ -462,10 +462,12 @@ impl<'s> Pipeline<'s> {
     }
 
     /// Drop decoded output earlier than `nanos` of stream time before it is copied or
-    /// queued, until the next call. Playback sets it to its seek target.
+    /// queued, until the next call, and drop such output already queued. Playback sets it to
+    /// its seek target.
     pub(super) fn set_minimum(&mut self, nanos: u64) {
         let mut state = self.shared.state.borrow_mut();
         state.minimum_nanos = nanos;
+        state.queue.drop_video_before(nanos);
     }
 
     /// Push the next part of the source, or the end of stream once.

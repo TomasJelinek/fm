@@ -210,7 +210,11 @@ fn altitude(meters: f64) -> String {
 
 /// At most one decimal, without a trailing `.0`: `2.8`, `11`, `0.3`.
 fn decimal(value: f64) -> String {
-    let text = format!("{:.1}", (value * 10.0).round() / 10.0);
+    // A value that rounds to zero from below (an altitude of 0 m below sea level, or
+    // -0.04 m) is negative zero, which would print as `-0`.
+    let rounded = (value * 10.0).round() / 10.0;
+    let rounded = if rounded == 0.0 { 0.0 } else { rounded };
+    let text = format!("{rounded:.1}");
     text.strip_suffix(".0").map_or(text.clone(), Into::into)
 }
 

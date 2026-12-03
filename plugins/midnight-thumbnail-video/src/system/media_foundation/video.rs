@@ -69,6 +69,10 @@ pub(super) struct VideoReader {
     /// The latest preroll sample since the last seek (a reference, not a copy): shown at the
     /// target when the stream ends before it.
     held: Option<IMFSample>,
+    /// A frame was returned since the last seek. Preroll that follows it (timestamps that run
+    /// backwards) is dropped, not held: the end of the stream must not show it after the
+    /// frames already played.
+    shown: bool,
     times: PresentationTimes,
     ended: bool,
 }
@@ -105,6 +109,7 @@ impl VideoReader {
                 output: (output.width, output.height),
                 minimum: 0,
                 held: None,
+                shown: false,
                 times: PresentationTimes::default(),
                 ended: false,
             })
@@ -142,9 +147,12 @@ impl VideoReader {
             };
             if time >= self.minimum {
                 self.held = None;
+                self.shown = true;
                 return self.timed(&sample, time).map(Some);
             }
-            self.held = Some(sample);
+            if !self.shown {
+                self.held = Some(sample);
+            }
             budget.skip()?;
         }
     }
@@ -162,6 +170,7 @@ impl VideoReader {
         seek(&self.reader, target)?;
         self.minimum = target;
         self.held = None;
+        self.shown = false;
         self.times.seek();
         self.ended = false;
         Ok(())

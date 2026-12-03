@@ -471,6 +471,10 @@ pub(in super::super) struct Video<'s> {
     /// The time of the latest frame skipped before the seek target, which the decoder keeps
     /// (`keep_earlier`): shown at the target when the video ends before it.
     held_time: Option<i64>,
+    /// A frame was returned since the last seek. Frames before the target that follow it
+    /// (timestamps that run backwards) are dropped, not kept: the end of the video must not
+    /// show one of them after the frames already played.
+    shown: bool,
     times: PresentationTimes,
     pending: bool,
     phase: Phase,
@@ -508,6 +512,7 @@ impl<'s> Video<'s> {
             start,
             minimum_time: 0,
             held_time: None,
+            shown: false,
             times: PresentationTimes::default(),
             pending: false,
             phase: Phase::Reading,
@@ -555,11 +560,14 @@ impl<'s> Video<'s> {
                 let time = self.presentation_time()?;
                 if time < self.minimum_time {
                     budget.skip()?;
-                    self.decoder.keep_earlier();
-                    self.held_time = Some(time);
+                    if !self.shown {
+                        self.decoder.keep_earlier();
+                        self.held_time = Some(time);
+                    }
                     continue;
                 }
                 self.release_held();
+                self.shown = true;
                 let pixels = self.decoder.pixels(self.bounds, self.rotation)?;
                 return Ok(Some(self.timed(pixels, time)));
             }
@@ -687,6 +695,7 @@ impl<'s> Video<'s> {
             self.pending = false;
         }
         self.release_held();
+        self.shown = false;
         self.minimum_time = target.0;
         self.times.seek();
         self.phase = Phase::Reading;

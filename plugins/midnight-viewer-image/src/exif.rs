@@ -86,23 +86,10 @@ pub fn parse(block: &[u8]) -> Exif {
     {
         exif.gps = position(&gps);
     }
-    // Each field was checked on its own; this keeps a value that the wire refuses (a
-    // zero denominator, an impossible date) from failing the whole message.
-    for clear in [
-        |exif: &mut Exif| exif.exposure_time = None,
-        |exif: &mut Exif| exif.f_number = None,
-        |exif: &mut Exif| exif.focal_length = None,
-        |exif: &mut Exif| exif.exposure_bias = None,
-        |exif: &mut Exif| exif.captured = None,
-        |exif: &mut Exif| exif.gps = None,
-    ] {
-        if exif.validate().is_err() {
-            clear(&mut exif);
-        }
-    }
-    if exif.validate().is_err() {
-        return Exif::default();
-    }
+    // Each field is checked where it is read (a ratio's denominator, a positive number,
+    // a real date, a place in range), so a value the wire refuses never reaches the
+    // message.
+    debug_assert!(exif.validate().is_ok(), "unchecked EXIF field: {exif:?}");
     exif
 }
 

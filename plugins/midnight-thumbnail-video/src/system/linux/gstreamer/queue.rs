@@ -44,6 +44,18 @@ impl Queue {
         self.bytes = 0;
     }
 
+    /// Drop queued video output earlier than `nanos` of stream time; audio stays.
+    pub(super) fn drop_video_before(&mut self, nanos: u64) {
+        let bytes = &mut self.bytes;
+        self.outputs.retain(|output| {
+            let keep = !matches!(output, Output::Video { nanos: time, .. } if *time < nanos);
+            if !keep {
+                *bytes -= bytes_of(output);
+            }
+            keep
+        });
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         self.outputs.is_empty()
     }
@@ -83,8 +95,12 @@ mod tests {
     use super::*;
 
     fn frame(bytes: usize) -> Output {
+        timed_frame(0, bytes)
+    }
+
+    fn timed_frame(nanos: u64, bytes: usize) -> Output {
         Output::Video {
-            nanos: 0,
+            nanos,
             width: 1,
             height: 1,
             rgba: vec![0; bytes],
@@ -110,6 +126,29 @@ mod tests {
         queue.clear();
         assert!(queue.offer(frame(QUEUE_BYTES)));
         assert!(!queue.offer(frame(1)));
+    }
+
+    #[test]
+    fn video_before_a_new_minimum_leaves_the_queue_and_its_bytes() {
+        let mut queue = Queue::default();
+        for nanos in [300, 100, 500, 200] {
+            assert!(queue.offer(timed_frame(nanos, 1024)));
+        }
+        assert!(queue.offer(Output::Audio {
+            nanos: 0,
+            samples: vec![0; 8],
+        }));
+        queue.drop_video_before(300);
+        let mut left = Vec::new();
+        while let Some(output) = queue.pop_front() {
+            left.push(match output {
+                Output::Video { nanos, .. } => nanos,
+                Output::Audio { .. } => u64::MAX,
+            });
+        }
+        assert_eq!(left, [300, 500, u64::MAX]);
+        // Emptied, the queue counts no bytes: it takes its whole bound again.
+        assert_eq!(queue.bytes, 0);
     }
 
     #[test]

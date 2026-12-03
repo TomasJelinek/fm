@@ -286,7 +286,7 @@ fn offsets_outside_the_block_and_oversized_counts_are_refused() {
     let exif = parse(&block);
     assert_eq!(exif.make, None);
     assert_eq!(exif.model, text("Example X100"));
-    // A directory count past the block, and a directory with more than 512 entries.
+    // Directory counts whose entry tables would run past the block.
     for count in [600u16, 0xffff] {
         let mut block = writer.photo();
         block[8..10].copy_from_slice(&count.to_le_bytes());
@@ -309,6 +309,23 @@ fn offsets_outside_the_block_and_oversized_counts_are_refused() {
     let exif = parse(&looped);
     assert_eq!(exif.make, text("Example"));
     assert_eq!(exif.iso, None);
+}
+
+#[test]
+fn a_directory_of_more_than_512_entries_is_refused_even_inside_the_block() {
+    let writer = Writer { big_endian: false };
+    // `entries` entries in IFD0: fillers with a tag no reader asks for, then Make, so a
+    // lookup walks the whole table.
+    let block = |entries: usize| {
+        let mut ifd0: Vec<Entry> = (1..entries).map(|_| writer.short(0xfffe, 0)).collect();
+        ifd0.push(writer.ascii(MAKE, "Example"));
+        writer.block(ifd0, None, None)
+    };
+    assert_eq!(parse(&block(512)).make, text("Example"));
+    // One more entry still lies inside the block; the count alone refuses the directory.
+    let oversized = block(513);
+    assert!(oversized.len() >= 8 + 2 + 513 * 12);
+    assert!(parse(&oversized).is_empty());
 }
 
 #[test]

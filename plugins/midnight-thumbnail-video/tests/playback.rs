@@ -467,6 +467,33 @@ fn video_timestamps_that_run_backwards_keep_the_previous_frame_time() {
 }
 
 #[test]
+fn a_last_frame_that_runs_back_before_the_seek_target_is_not_shown_at_the_end() {
+    // The last frame (1,900 ms) claims 900 ms. After a seek to 1 s, frames 10 to 18 play;
+    // the last is preroll, and the end must not show it after them as if the seek had
+    // passed the last frame.
+    let movie = matroska::Movie {
+        video_frames: 20,
+        fps: 10,
+        key_frame_interval: 10,
+        audio_millis: 0,
+    };
+    let crafted = matroska::Crafted {
+        video_back: vec![(19, 1_000)],
+        ..matroska::Crafted::default()
+    };
+    let sources = Memory(matroska::crafted(&movie, &crafted));
+    let mut after_seek = Vec::new();
+    playback::open(&sources, SMALL, &mut |decoder| {
+        decoder.seek(1_000_000)?;
+        after_seek = frame_times(decoder)?;
+        Ok(())
+    })
+    .unwrap();
+    let expected: Vec<i64> = (10..19).map(|frame| frame * 100_000).collect();
+    assert_eq!(after_seek, expected);
+}
+
+#[test]
 fn an_audio_cluster_far_past_the_duration_ends_the_audio_and_the_session() {
     // One second of audio, then one more second in a cluster at 10^12 ms (31 years): the
     // audio ends where the jump starts, the silent tail reaches the 2 s duration and the

@@ -137,6 +137,7 @@ pub fn with_cursor<T>(
                 decoded: ffmpeg::frame::Video::empty(),
                 held: ffmpeg::frame::Video::empty(),
                 held_time: None,
+                shown: false,
                 pending: None,
                 phase: Phase::Reading,
                 eof_sent: false,
@@ -199,6 +200,10 @@ pub struct Cursor<'a> {
     /// than copying, with its time: shown at the target when the video ends before it.
     held: ffmpeg::frame::Video,
     held_time: Option<i64>,
+    /// A frame was returned since the last seek. Frames before the target that follow it
+    /// (timestamps that run backwards) are dropped, not held: the end of the video must
+    /// not show one of them after the frames already played.
+    shown: bool,
     pending: Option<ffmpeg::Packet>,
     phase: Phase,
     eof_sent: bool,
@@ -281,6 +286,7 @@ impl Cursor<'_> {
         self.pending = None;
         self.decoded = ffmpeg::frame::Video::empty();
         self.release_held();
+        self.shown = false;
         self.minimum_time = target.0;
         self.times.seek();
         self.phase = Phase::Reading;
@@ -299,11 +305,14 @@ impl Cursor<'_> {
                     let time = self.presentation_time()?;
                     if time < self.minimum_time {
                         budget.skip()?;
-                        std::mem::swap(&mut self.decoded, &mut self.held);
-                        self.held_time = Some(time);
+                        if !self.shown {
+                            std::mem::swap(&mut self.decoded, &mut self.held);
+                            self.held_time = Some(time);
+                        }
                         continue;
                     }
                     self.release_held();
+                    self.shown = true;
                     return self.frame(false, time).map(Some);
                 }
                 Err(ffmpeg::Error::Eof) => {

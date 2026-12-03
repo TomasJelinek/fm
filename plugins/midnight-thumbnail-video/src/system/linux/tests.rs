@@ -1568,3 +1568,72 @@ fn a_seek_to_the_end_shows_the_last_frame_at_the_target_then_ends() {
         Ok("played".into())
     });
 }
+
+#[test]
+fn a_seek_to_the_end_of_a_group_of_pictures_longer_than_4096_frames_shows_its_last_frame() {
+    // One key frame for 5,000 frames (50 s at 100 per second), each its own grey: the last
+    // frame lies 4,999 frames after the key frame. A seek to the end must show that frame,
+    // not one from the middle of the group, and then end.
+    let movie = matroska::Movie {
+        video_frames: 5_000,
+        fps: 100,
+        key_frame_interval: 100_000,
+        audio_millis: 0,
+    };
+    in_each_family(&matroska::movie(&movie), |decoder| {
+        let end = decoder.metadata().duration_micros.unwrap_or(50_000_000);
+        decoder.seek(end)?;
+        let shown = decoder
+            .next_frame()?
+            .ok_or_else(|| io::Error::other("no frame after a seek to the end"))?;
+        let target = i64::try_from(end).map_err(io::Error::other)?;
+        expect(
+            "time after a seek to the end",
+            shown.presentation_micros,
+            target,
+        )?;
+        expect("the end follows", decoder.next_frame()?.is_none(), true)?;
+        // The last frame itself, from a seek to its time.
+        decoder.seek(49_990_000)?;
+        let last = decoder
+            .next_frame()?
+            .ok_or_else(|| io::Error::other("no frame at 49.99 s"))?;
+        expect(
+            "time of the last frame",
+            last.presentation_micros,
+            49_990_000,
+        )?;
+        expect(
+            "the end shows the last frame",
+            shown.rgba == last.rgba,
+            true,
+        )?;
+        Ok("played".into())
+    });
+}
+
+#[test]
+fn a_last_frame_that_runs_back_before_the_seek_target_is_not_shown_at_the_end() {
+    // The last frame (1,900 ms) claims 900 ms. After a seek to 1 s, frames 10 to 18 play;
+    // the last is preroll, and the end must not show it after them as if the seek had
+    // passed the last frame.
+    let movie = matroska::Movie {
+        video_frames: 20,
+        fps: 10,
+        key_frame_interval: 10,
+        audio_millis: 0,
+    };
+    let crafted = matroska::Crafted {
+        video_back: vec![(19, 1_000)],
+        ..matroska::Crafted::default()
+    };
+    in_each_family(&matroska::crafted(&movie, &crafted), |decoder| {
+        decoder.seek(1_000_000)?;
+        expect(
+            "times after a seek to 1 s",
+            frame_times(decoder)?,
+            (10..19).map(|frame| frame * 100_000).collect(),
+        )?;
+        Ok("played".into())
+    });
+}

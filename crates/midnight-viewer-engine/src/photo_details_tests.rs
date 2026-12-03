@@ -124,6 +124,11 @@ fn values_read_naturally_at_their_edges() {
     assert_eq!(flash(0x20), "No flash");
     assert_eq!(altitude(12.46), "12.5 m above sea level");
     assert_eq!(altitude(0.0), "0 m above sea level");
+    // Zero below sea level (GPSAltitudeRef 1 with 0/1) and depths that round to zero
+    // have no sign.
+    assert_eq!(altitude(-0.0), "0 m above sea level");
+    assert_eq!(altitude(-0.04), "0 m above sea level");
+    assert_eq!(altitude(-0.06), "0.1 m below sea level");
     assert_eq!(
         location(GpsPosition {
             latitude: 51.5,

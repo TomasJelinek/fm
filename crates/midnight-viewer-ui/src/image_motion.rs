@@ -366,12 +366,26 @@ fn content_target(open: &OpenWindow) -> bool {
         f64::from(open.window.get_content_left()),
         f64::from(open.window.get_content_top()),
     ];
+    let right = left + f64::from(open.window.get_content_width());
     if x_pointer < left
         || y_pointer < top
-        || x_pointer >= left + f64::from(open.window.get_content_width())
+        || x_pointer >= right
         || y_pointer >= top + f64::from(open.window.get_content_height())
     {
         return false;
+    }
+    // The Exif panel lies over the image: a wheel there scrolls its rows.
+    if open.window.get_photo_panel_shown() {
+        let margin = f64::from(open.window.get_photo_panel_margin());
+        let panel_right = right - margin;
+        let panel_top = top + margin;
+        if x_pointer >= panel_right - f64::from(open.window.get_photo_panel_width())
+            && x_pointer < panel_right
+            && y_pointer >= panel_top
+            && y_pointer < panel_top + f64::from(open.window.get_photo_panel_height())
+        {
+            return false;
+        }
     }
     if WindowInner::from_pub(open.window.window())
         .active_popups()

@@ -96,8 +96,11 @@ fn the_panel_shows_the_frames_details_and_opens_the_map_through_the_link_listene
         ["https://www.google.com/maps?q=-33.856784,151.215297"]
     );
     // Escape hides the panel first; the viewer stays open.
-    assert!(close(&open));
-    assert!(!window.get_photo_open() && !close(&open));
+    let mut escape = i_slint_core::input::KeyEvent::default();
+    escape.text = slint::platform::Key::Escape.into();
+    window.invoke_input_key(escape, false);
+    assert!(!window.get_photo_open() && !open.closed.get());
+    assert!(!close(&open));
 
     // Another photo keeps the panel open; an image without details closes it.
     window.set_photo_open(true);
@@ -115,4 +118,60 @@ fn the_panel_shows_the_frames_details_and_opens_the_map_through_the_link_listene
     assert_eq!(window.get_photo_fields().row_count(), 0);
     assert_eq!(window.get_photo_tip(), "");
     super::close(&open);
+}
+
+/// On a native window the wheel reaches the image's motion first
+/// (`image_motion::route`); over the open panel it is left to the panel's rows.
+#[test]
+fn a_wheel_over_the_open_panel_is_left_to_its_rows() {
+    use slint::winit_030::winit::{
+        dpi::PhysicalPosition,
+        event::{DeviceId, MouseScrollDelta, TouchPhase, WindowEvent},
+    };
+    let (_runtime, _manager, open, service) = image_presentation_tests::open();
+    present(&open, &service, &|_| {}, vec![frame(None, 1)]);
+    present(
+        &open,
+        &service,
+        &|_| {},
+        vec![frame(Some(details(None)), 2)],
+    );
+    let window = &open.window;
+    window.set_photo_open(true);
+    // Drawing builds the panel, which reports its size.
+    image_presentation_tests::bitmap();
+    assert!(window.get_photo_panel_shown());
+    let (width, height) = (
+        window.get_photo_panel_width(),
+        window.get_photo_panel_height(),
+    );
+    assert!(width > 0.0 && height > 0.0, "{width} × {height}");
+    let scale = window.window().scale_factor();
+    let wheel_at = |x: f32, y: f32| {
+        image_motion::bookkeeping(
+            &open,
+            &WindowEvent::CursorMoved {
+                device_id: DeviceId::dummy(),
+                position: PhysicalPosition::new((x * scale).into(), (y * scale).into()),
+            },
+        );
+        image_motion::route(
+            &open,
+            &WindowEvent::MouseWheel {
+                device_id: DeviceId::dummy(),
+                delta: MouseScrollDelta::LineDelta(0.0, -1.0),
+                phase: TouchPhase::Moved,
+            },
+            false,
+        )
+    };
+    let margin = window.get_photo_panel_margin();
+    let right = window.get_content_left() + window.get_content_width() - margin;
+    let top = window.get_content_top() + margin;
+    assert!(!wheel_at(right - width / 2.0, top + height / 2.0));
+    // Beside the panel the image takes it.
+    assert!(wheel_at(
+        window.get_content_left() + 4.0,
+        window.get_content_top() + window.get_content_height() - 4.0,
+    ));
 }

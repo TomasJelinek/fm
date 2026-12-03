@@ -23,6 +23,7 @@ use super::{
     picture,
 };
 use crate::{
+    decode_budget::DecodeBudget,
     media::{AudioTrack, Block, Frame, Metadata, OutputBounds, PresentationTimes},
     system::pcm::{Clip, Timeline},
 };
@@ -539,8 +540,8 @@ impl<'s> Playback<'s> {
 
     /// A seek past the last frame ended the graph without one: it dropped every frame before
     /// the target, uncopied. Seek again without dropping and keep the last frame before the
-    /// target, as a thumbnail does; the graph then ends after it again. Once per seek: dropping
-    /// in the graph keeps an ordinary seek free of copies.
+    /// target; the graph then ends after it again. Once per seek: dropping in the graph keeps
+    /// an ordinary seek free of copies.
     fn last_before_target(&mut self) -> io::Result<Option<Output>> {
         if self.shown || self.target_nanos == 0 {
             return Ok(None);
@@ -550,19 +551,25 @@ impl<'s> Playback<'s> {
         self.video.set_minimum(0);
         let found = (|| {
             self.video.seek(target)?;
+            // The frames from the key frame on, bounded as the other families bound them: a
+            // longer group of pictures fails the pull rather than ending on a frame from its
+            // middle.
+            let mut budget = DecodeBudget::default();
             let mut earlier = None;
-            for _ in 0..4096 {
+            loop {
                 match self.video.next()? {
                     Some(output @ Output::Video { nanos, .. }) if nanos < target => {
+                        budget.skip()?;
                         earlier = Some(output);
                     }
                     // A frame at the target after all: the graph goes on from it.
                     Some(output) => return Ok(Some(output)),
-                    None => break,
+                    None => return Ok(earlier),
                 }
             }
-            Ok(earlier)
         })();
+        // Also drops what the graph queued before the target, which the next pull would
+        // otherwise return at the target's time.
         self.video.set_minimum(target);
         found
     }
