@@ -1143,6 +1143,7 @@ impl Presenter {
         self.flush_find_feed_builds(send);
         self.flush_feed_projections(send);
         self.flush_size_order(send);
+        self.flush_waiting_folder_sizes(send);
         // A manifest destination was just chosen: save to it now.
         self.begin_pending_checksum_saves(send);
         self.flush_settings_file(send);

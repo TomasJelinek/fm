@@ -1162,7 +1162,8 @@ current keys. Terms such as [panel](glossary.md#panel), [tab](glossary.md#tab) a
   Custom Commands.
 - Ctrl+Shift+S or Ctrl+Shift+F10: calculate selected folder sizes, or all folders when
   none are selected; press again to cancel. Partial/running values are marked; links
-  inside the folders are not followed.
+  inside the folders are not followed. Pressed while the panel re-reads its folder (a
+  change on disk, a refresh), the calculation starts when the re-read ends.
 - Ctrl+[ / Ctrl+]: insert the left/right path at the caret or replace the selection.
   The physical bracket keys also work with Shift and with non-US layouts.
   Ctrl+P inserts the active path. Directory insertions end with a native path

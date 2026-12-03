@@ -239,3 +239,62 @@ fn progress_never_reorders_rows_and_completion_requests_one_backend_resort() {
     assert_eq!(p.panes[0].folder_sizes[&root.join("a")].bytes, 100);
     assert_eq!(p.panes[0].folder_sizes[&root.join("b")].bytes, 1);
 }
+
+/// Calculate folder sizes during a re-read of the shown folder (a change on disk, a
+/// refresh) waits for the re-read rows instead of doing nothing; pressed again it is
+/// taken back.
+#[test]
+fn folder_sizes_asked_during_a_reread_start_when_the_rows_arrive() {
+    for (background, presses) in [(true, 1), (false, 1), (false, 2)] {
+        let root = test_root().join("panel");
+        let rows = vec![Entry::new(
+            EntryId(7),
+            root.join("folder"),
+            EntryKind::Directory,
+        )];
+        let mut p = Presenter::new(root.clone(), test_root());
+        let navigation = begin(&mut p, PaneId::Left, root.to_str().unwrap());
+        finish(&mut p, PaneId::Left, navigation, rows.clone());
+        if background {
+            assert!(p.refresh_if_changed(PaneId::Left, navigation, &|_| true));
+        } else {
+            assert!(p.navigate(PaneId::Left, root.clone(), None, &|_| true));
+        }
+        assert!(p.panes[0].loading);
+        let sent = RefCell::new(Vec::new());
+        let send = |command| {
+            sent.borrow_mut().push(command);
+            true
+        };
+        for _ in 0..presses {
+            p.folder_sizes(PaneId::Left, &send);
+        }
+        assert!(
+            sent.borrow().is_empty(),
+            "nothing to scan before the rows arrive"
+        );
+        let reread = NavigationId(p.panes[0].generation);
+        p.apply_with_sender(
+            Event::ListingFinished {
+                pane: PaneId::Left,
+                navigation: reread,
+                entries: rows.clone().into(),
+                index: Arc::new(DirectoryIndex::from_entries(&rows)),
+            },
+            &send,
+        );
+        // The scan starts as the key starts it: from the panel's selection.
+        let started = p.selection_actions[0].as_ref().is_some_and(|action| {
+            matches!(action.intent, selection_actions::SelectionIntent::FolderSizes(_))
+        }) || sent
+            .borrow()
+            .iter()
+            .any(|command| matches!(command, Command::ComputeFolderSizes { navigation, .. } if *navigation == reread));
+        assert_eq!(
+            started,
+            presses == 1,
+            "background {background}, pressed {presses}: {}",
+            p.desktop.status
+        );
+    }
+}

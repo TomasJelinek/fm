@@ -359,9 +359,25 @@ struct SizeRequest {
 }
 
 impl SizeRequest {
-    fn cancel(self) {
+    /// Stops the scan and answers it: the UI keeps a scan running until a
+    /// `FolderSizesFinished` names it, so a scan dropped without one would leave
+    /// the panel's Calculate folder sizes only ever cancelling a scan that no
+    /// longer exists. A scan that already finished has had its answer.
+    async fn cancel(self, pane: PaneId, outbox: &Outbox) {
+        let unanswered = !self.task.is_finished();
+        let (navigation, scan) = (self.navigation, self.scan);
         self.cancel.cancel();
         self.task.abort();
+        if unanswered {
+            outbox
+                .send(Event::FolderSizesFinished {
+                    pane,
+                    navigation,
+                    scan,
+                    cancelled: true,
+                })
+                .await;
+        }
     }
 }
 
@@ -1042,8 +1058,8 @@ impl EngineServices {
                             if requests[pane.index()].as_ref().is_some_and(|old| navigation <= old.navigation) { continue; }
                             trees.invalidate(pane, navigation, sort);
                             if let Some(old) = requests[pane.index()].take() { old.cancel(); }
-                            if let Some(old) = size_requests[pane.index()].take() { old.cancel(); }
-                            entry_sizes.cancel_all(pane);
+                            if let Some(old) = size_requests[pane.index()].take() { old.cancel(pane, &self.outbox).await; }
+                            entry_sizes.cancel_all(pane).await;
                             search.invalidate(pane);
                             comparison.invalidate(pane);
                             archives.cancel(pane);
@@ -1059,8 +1075,8 @@ impl EngineServices {
                             neighborhood.cancel(pane);
                             trees.invalidate(pane, navigation, sort);
                             if let Some(old) = requests[pane.index()].take() { old.cancel(); }
-                            if let Some(old) = size_requests[pane.index()].take() { old.cancel(); }
-                            entry_sizes.cancel_all(pane);
+                            if let Some(old) = size_requests[pane.index()].take() { old.cancel(pane, &self.outbox).await; }
+                            entry_sizes.cancel_all(pane).await;
                             search.invalidate(pane);
                             comparison.invalidate(pane);
                             archives.navigate_replacing(pane, navigation, action, sort, replaces, &mut tasks).await;
@@ -1284,8 +1300,8 @@ impl EngineServices {
                                 self.outbox.send(Event::FolderSizesFinished { pane, navigation, scan, cancelled: true }).await;
                                 continue;
                             };
-                            if let Some(old) = size_requests[pane.index()].take() { old.cancel(); }
-                            entry_sizes.cancel_all(pane);
+                            if let Some(old) = size_requests[pane.index()].take() { old.cancel(pane, &self.outbox).await; }
+                            entry_sizes.cancel_all(pane).await;
                             let snapshot = {
                                 let old_sizes = entries.sizes.clone();
                                 let selected = scan_cache::prepare(entries, &snapshots, pane, selection.as_deref());
@@ -1350,9 +1366,7 @@ impl EngineServices {
                             entry_sizes.cancel(pane, scan).await;
                             if size_requests[pane.index()].as_ref().is_some_and(|request| request.scan == scan)
                                 && let Some(old) = size_requests[pane.index()].take() {
-                                let navigation = old.navigation;
-                                old.cancel();
-                                self.outbox.send(Event::FolderSizesFinished { pane, navigation, scan, cancelled: true }).await;
+                                old.cancel(pane, &self.outbox).await;
                             }
                         }
                         Some(Command::QueryVolumeInformation(request)) => volume_information.query(request),
@@ -1373,13 +1387,13 @@ impl EngineServices {
                             neighborhood.cancel(pane);
                             let continued_entry_sizes = (refresh || resort)
                                 .then(|| entry_sizes.continued_sizes(pane, &path, continued_scan)).flatten();
-                            entry_sizes.navigate(pane, &path, refresh || resort);
+                            entry_sizes.navigate(pane, &path, refresh || resort).await;
                             search.invalidate(pane);
                             comparison.invalidate(pane);
                             let keep_scan = size_requests[pane.index()].as_ref().is_some_and(|request|
                                 request.path == path && (resort || (refresh && continued_scan == Some(request.scan))));
                             let continued_sizes = keep_scan.then(|| size_requests[pane.index()].as_ref().expect("validated scan").sizes.clone()).or(continued_entry_sizes);
-                            if !keep_scan && let Some(old) = size_requests[pane.index()].take() { old.cancel(); }
+                            if !keep_scan && let Some(old) = size_requests[pane.index()].take() { old.cancel(pane, &self.outbox).await; }
                             if let Some(old) = requests[pane.index()].take() { old.cancel(); }
                             let (source, shown, hide_hidden, source_hidden) = {
                                 let mut snapshots = snapshots.lock().unwrap_or_else(|error| error.into_inner());
@@ -1478,9 +1492,8 @@ impl EngineServices {
             request.cancel();
         }
         drop(authorized_sessions.end_all());
-        for request in size_requests.into_iter().flatten() {
-            request.cancel();
-        }
+        // Shutting down: no answers, dropping a request stops its scan.
+        drop(size_requests);
         if let Some(watcher) = watcher {
             watcher.shutdown();
         }

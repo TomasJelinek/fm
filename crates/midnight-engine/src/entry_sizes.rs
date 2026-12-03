@@ -6,6 +6,7 @@ use midnight_core::{
     Cancellation, EntryId, EntryKind, Event, FileSystem, FolderSizeScanId, NavigationId, PaneId,
 };
 use std::{
+    mem,
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -239,16 +240,12 @@ impl Controller {
         }
     }
 
-    pub(crate) fn navigate(&mut self, pane: PaneId, path: &Path, same_context: bool) {
-        let mut retained = Vec::new();
-        for request in self.pending[pane.index()].drain(..) {
-            if same_context && request.path == path {
-                retained.push(request);
-            } else {
-                request.cancel();
-            }
-        }
+    pub(crate) async fn navigate(&mut self, pane: PaneId, path: &Path, same_context: bool) {
+        let (retained, dropped) = self.pending[pane.index()]
+            .drain(..)
+            .partition(|request| same_context && request.path == path);
         self.pending[pane.index()] = retained;
+        self.cancel_answered(pane, dropped).await;
     }
 
     /// Pin the live cache before a same-location refresh starts. A target can finish
@@ -285,9 +282,21 @@ impl Controller {
     }
 
     /// A newly accepted full-panel scan supersedes every earlier single-entry scan.
-    pub(crate) fn cancel_all(&mut self, pane: PaneId) {
-        for request in self.pending[pane.index()].drain(..) {
+    pub(crate) async fn cancel_all(&mut self, pane: PaneId) {
+        let dropped = mem::take(&mut self.pending[pane.index()]);
+        self.cancel_answered(pane, dropped).await;
+    }
+
+    /// Stops dropped scans and answers each that has not answered yet: the UI keeps
+    /// a scan running until a `FolderSizesFinished` names it.
+    async fn cancel_answered(&self, pane: PaneId, dropped: Vec<Request>) {
+        for request in dropped {
+            let unanswered = !request.finished.load(Ordering::Acquire);
+            let (navigation, scan) = (request.navigation, request.scan);
             request.cancel();
+            if unanswered {
+                self.finished(pane, navigation, scan, true).await;
+            }
         }
     }
 

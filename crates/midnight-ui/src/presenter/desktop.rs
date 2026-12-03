@@ -86,6 +86,9 @@ pub(crate) struct DesktopState {
     pub(crate) draft_nonempty: bool,
     pub(crate) draft_shell: Option<ShellFlavor>,
     pub(crate) command_history_cursor: Option<String>,
+    /// Calculate folder sizes asked for during a re-read of the shown folder, by
+    /// pane: the scan starts on the re-read rows (`flush_waiting_folder_sizes`).
+    pub(super) folder_sizes_waiting: [Option<PathBuf>; 2],
     /// Keyed at `IconKey::DEFAULT_EDGE`; each icon's bitmaps by ascending edge.
     images: HashMap<IconKey, Vec<IconVariant>>,
     /// Icons in the order of their first delivery.
@@ -752,7 +755,21 @@ impl Presenter {
             }
             return;
         }
-        if p.loading || p.successful_generation.is_none() {
+        if p.successful_generation.is_none() {
+            return;
+        }
+        if p.loading {
+            // A re-read of the shown folder (a change on disk, a refresh) keeps its rows
+            // on screen, so the key must not do nothing: the scan waits for the rows,
+            // and the key pressed again takes the request back.
+            let path = p.display_path().to_path_buf();
+            let waiting = &mut self.desktop.folder_sizes_waiting[pane.index()];
+            if waiting.take().is_some() {
+                self.desktop.status = "Folder size scan cancelled".into();
+            } else if p.pending.as_ref().is_some_and(|request| request.keep_rows) {
+                *waiting = Some(path);
+                self.desktop.status = "Folder sizes: waiting for the folder to be read…".into();
+            }
             return;
         }
         self.request_selection_action(
@@ -760,6 +777,26 @@ impl Presenter {
             selection_actions::SelectionIntent::FolderSizes(pane),
             send,
         );
+    }
+
+    /// Starts the folder sizes asked for during a re-read of the shown folder once the
+    /// re-read has ended, if the panel still shows that folder.
+    pub(super) fn flush_waiting_folder_sizes(&mut self, send: &dyn Fn(Command) -> bool) {
+        for pane in [PaneId::Left, PaneId::Right] {
+            let p = &self.panes[pane.index()];
+            if p.loading {
+                continue;
+            }
+            let Some(path) = self.desktop.folder_sizes_waiting[pane.index()].take() else {
+                continue;
+            };
+            if p.successful_generation.is_some()
+                && p.display_path() == path
+                && p.size_scan.is_none()
+            {
+                self.folder_sizes(pane, send);
+            }
+        }
     }
 
     pub(super) fn start_captured_folder_sizes(

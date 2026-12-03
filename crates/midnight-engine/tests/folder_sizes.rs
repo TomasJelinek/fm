@@ -104,6 +104,46 @@ async fn individual_directory_scans_keep_other_results_and_ignore_file_rows() {
     task.await.unwrap();
 }
 
+/// Waits for the listing of `generation` and for the answer to the scan it dropped:
+/// the UI keeps a scan running until a `FolderSizesFinished` names it, so a dropped
+/// scan unanswered would leave the panel only ever cancelling a scan that is gone.
+async fn listing_answering_dropped_scan(
+    events: &mut mpsc::Receiver<Event>,
+    pane: PaneId,
+    generation: u64,
+    dropped: u64,
+) {
+    let (mut listed, mut answered) = (false, false);
+    while !(listed && answered) {
+        match next(events).await {
+            Event::ListingFinished {
+                pane: actual,
+                navigation: NavigationId(id),
+                ..
+            } if actual == pane && id == generation => listed = true,
+            Event::ListingFailed { error, .. } => panic!("Test listing failed: {error}"),
+            Event::FolderSizeUpdated {
+                scan: FolderSizeScanId(scan),
+                size,
+                ..
+            } if scan == dropped && size.finished => {
+                panic!("the dropped scan emitted a final result")
+            }
+            Event::FolderSizesFinished {
+                pane: actual,
+                scan: FolderSizeScanId(scan),
+                cancelled,
+                ..
+            } if actual == pane && scan == dropped => {
+                assert!(cancelled, "the dropped scan reported success");
+                assert!(!answered, "the dropped scan was answered twice");
+                answered = true;
+            }
+            _ => {}
+        }
+    }
+}
+
 async fn listing(
     events: &mut mpsc::Receiver<Event>,
     pane: PaneId,
@@ -1076,7 +1116,9 @@ async fn same_path_new_context_navigation_still_cancels_the_old_scan() {
         .send(navigate(PaneId::Left, 2, Path::new("active")))
         .await
         .unwrap();
-    listing(&mut events, PaneId::Left, 2).await;
+    // The UI keeps its scan over a re-read of the same folder, so the engine must say
+    // that it dropped it.
+    listing_answering_dropped_scan(&mut events, PaneId::Left, 2, 1).await;
     assert!(
         filesystem.was_cancelled(),
         "a new tab is not an in-place refresh"
@@ -1329,7 +1371,7 @@ async fn cancellation_for_another_scan_id_does_not_cancel_current_scan() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn replacing_navigation_cancels_old_scan_and_suppresses_its_completion() {
+async fn replacing_navigation_cancels_old_scan_and_answers_it_as_cancelled() {
     let filesystem = Arc::new(ControlledTree::new(false));
     let _release = ReleaseOnDrop(filesystem.clone());
 
@@ -1352,7 +1394,7 @@ async fn replacing_navigation_cancels_old_scan_and_suppresses_its_completion() {
         .send(navigate(PaneId::Left, 2, Path::new("other")))
         .await
         .unwrap();
-    listing(&mut events, PaneId::Left, 2).await;
+    listing_answering_dropped_scan(&mut events, PaneId::Left, 2, 1).await;
     assert!(filesystem.was_cancelled());
     filesystem.release();
     commands.send(scan(PaneId::Left, 2, 2)).await.unwrap();
@@ -1366,7 +1408,7 @@ async fn replacing_navigation_cancels_old_scan_and_suppresses_its_completion() {
             Event::FolderSizesFinished {
                 scan: FolderSizeScanId(1),
                 ..
-            } => panic!("Cancelled old scan emitted completion after new navigation"),
+            } => panic!("the cancelled old scan was answered again"),
             Event::FolderSizesFinished {
                 scan: FolderSizeScanId(2),
                 cancelled,
