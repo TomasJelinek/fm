@@ -1100,7 +1100,8 @@ current keys. Terms such as [panel](glossary.md#panel), [tab](glossary.md#tab) a
   the other keys of each number in the right column, and they stay there. To give a
   path another number, drag it by the handle in front of it to another row, or select
   it and press Alt+Up or Alt+Down; the paths between move by one row and take the
-  numbers of their new rows.
+  numbers of their new rows. While you drag, the rows show the new order before you
+  release, and no tooltip covers them.
   × removes a path (the folder is kept) and the paths below it move up a number. A new
   path goes last and takes the next number. Saved paths also appear in the full drive
   dropdown, without extra buttons on the drive toolbar.

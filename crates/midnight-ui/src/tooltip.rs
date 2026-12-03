@@ -136,6 +136,12 @@ fn register(target: Target) -> Result<(), PlatformError> {
     let callback = target.clone();
     host.placement()
         .on_synchronize(move || callback.upgrade().is_some_and(|host| host.synchronize()));
+    let callback = target.clone();
+    host.placement().on_close_shown(move || {
+        if let Some(host) = callback.upgrade() {
+            close_shown(host.window());
+        }
+    });
     let first = REGISTRY.with(|registry| {
         let mut registry = registry.borrow_mut();
         registry.targets.retain(|target| target.upgrade().is_some());
@@ -253,6 +259,12 @@ pub(crate) fn dismiss(window: &slint::Window) {
     // Also retire hover observers and their pending timers. Closing only visible
     // popups lets a due timer recreate a hint before the next layout pass.
     window.dispatch_event(WindowEvent::PointerExited);
+    close_shown(window);
+}
+
+/// Close the tooltips on screen and nothing else: the pointer, a press and its
+/// drag go on (`TooltipPlacement.close-shown`).
+fn close_shown(window: &slint::Window) {
     let inner = WindowInner::from_pub(window);
     let tooltips = inner
         .active_popups()

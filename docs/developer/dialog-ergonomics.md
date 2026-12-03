@@ -276,13 +276,16 @@ measurement.
   (`minimum_dialogs::hot_path_rows_keep_their_buttons_clear_of_their_texts`, at 1340,
   520 and 320 px, both densities and 32 px). The number and keys belong to the row: a
   Hot Path's number is its place (`UserPreferences::number_hot_paths`), and a drag by
-  the handle or Alt+Up/Alt+Down moves the path (`Presenter::move_bookmark_to`). The
-  manager is 780 px wide by default (36 em at large fonts) and tall enough for twelve
-  rows, the ten numbered ones and two more, without scrolling. A move or a removal
-  rebuilds the rows, and Slint 1.18.1 keeps a destroyed
-  item as a focus that no key reaches (Escape included): the moved path's row, or the
-  one that takes a removed path's place (else Add current), takes the keyboard when it
-  is built again
+  the handle or Alt+Up/Alt+Down moves the path (`Presenter::move_bookmark_to`). A drag
+  previews the order it makes: each row shows the path it will have, the landing row
+  selected, while the numbers stay. Its hints close when it starts
+  (`TooltipPlacement.close-shown`: Slint 1.18.1 panics when a popup's shown tooltip is
+  destroyed) and stay off until it ends. The manager is 780 px wide by default (36 em
+  at large fonts) and tall enough for twelve rows, the ten numbered ones and two more,
+  without scrolling. A move or a removal rebuilds the rows, and Slint 1.18.1 keeps a
+  destroyed item as a focus that no key reaches (Escape included): the moved path's
+  row, or the one that takes a removed path's place (else Add current), takes the
+  keyboard when it is built again
   (`hot_path_numbers_follow_the_rows_and_a_handle_drags_a_path_to_another`). The
   Options pages' one-line captions and empty-state notes wrap, so 20–24 px fonts at
   320 px cut none of them.

@@ -95,6 +95,13 @@ fn embedded_hotpaths_manager_preserves_identity_selection_and_numbered_shortcuts
         });
     }
     host.draw(700, 600, "embedded-hotpaths-dragging");
+    // The drag shows the order it makes: the dragged path on the row it lands on, the
+    // other one row down; the numbers stay with the rows.
+    let path_y = |path: &str| bounds(&host.item(AccessibleRole::Text, path)).1;
+    assert!(
+        path_y(r"D:\other") < path_y(r"D:\文档\work"),
+        "the dragged path shows on its landing row"
+    );
     native
         .window()
         .dispatch_event(WindowEvent::PointerReleased {
@@ -119,6 +126,10 @@ fn embedded_hotpaths_manager_preserves_identity_selection_and_numbered_shortcuts
             button,
         });
     assert_eq!(events.borrow().len(), count, "an ended drag moves nothing");
+    assert!(
+        path_y(r"D:\other") > path_y(r"D:\文档\work"),
+        "an ended drag shows the paths where they are"
+    );
     assert!(host.is_open());
     host.click("Close");
     assert!(!host.is_open());

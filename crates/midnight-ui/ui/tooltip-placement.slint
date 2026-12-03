@@ -2,6 +2,10 @@
 // popups are embedded in this surface; placement does not affect input routing.
 export global TooltipPlacement {
     callback synchronize() -> bool;
+    // Closes the hint on screen, for a control that is about to change or drop its
+    // hints while the pointer stays (a drag): Slint 1.18.1 panics when a popup's
+    // shown tooltip is destroyed. The pointer and its press are left alone.
+    callback close-shown();
     in-out property <length> surface-width: 1040px;
     in-out property <length> surface-height: 800px;
     in-out property <length> cursor-x;
