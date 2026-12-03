@@ -159,7 +159,7 @@ async fn native_publication_retires_previous_archive_outside_state_lock() {
     let retirement = remember_old_root(&snapshots);
     let (sender, mut events) = tokio::sync::mpsc::channel(1);
     tokio::task::spawn_blocking(move || {
-        crate::publish_listing(
+        crate::directory_listing::publish_listing(
             &Outbox {
                 sender,
                 wakeup: Arc::new(|| {}),

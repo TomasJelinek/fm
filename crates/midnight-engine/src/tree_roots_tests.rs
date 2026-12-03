@@ -1,5 +1,5 @@
 use super::*;
-use crate::{CommittedSnapshot, Outbox, Snapshots, publish_listing};
+use crate::{CommittedSnapshot, Outbox, Snapshots, directory_listing::publish_listing};
 use midnight_core::{
     ArchiveAddress, ArchiveFormat, ArchiveMount, ArchiveNode, DirectoryIndex, DirectoryService,
     Entry, EntryId, EntryKind, EntryMetadata, Event, FsError, NavigationId, PaneId, SortSpec,
