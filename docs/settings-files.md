@@ -212,7 +212,7 @@ saves to the current location; it never changes the old file.
   at most 4 MiB. A leading UTF-8 byte order mark, as some text editors add, is
   ignored.
 - `version` is the number of the settings schema. This version reads schema
-  versions 1 to 46. Saves and exports use the lowest version that can hold the
+  versions 1 to 47. Saves and exports use the lowest version that can hold the
   settings, at least 10.
 - The other top-level fields belong to that schema version
   ([Top-level fields](#top-level-fields)). A field that the version does not define
@@ -225,9 +225,9 @@ folder ([update-state.json](developer/updates.md#update-statejson)).
 
 ### Recent schema versions
 
-Historical schemas 34 through 44 and schema 46 require at least one of the fields each
+Historical schemas 34 through 44, 46 and 47 require at least one of the fields each
 introduced, because a save uses such a schema only for those fields. Schema 45 requires
-both theme choices, and schema 46 keeps them. A file without a field that the table names, including every file of an
+both theme choices, and schemas 46 and 47 keep them. A file without a field that the table names, including every file of an
 earlier schema, reads as its default.
 
 | Schema | Field it adds | Value | Written only when | Default |
@@ -248,6 +248,7 @@ earlier schema, reads as its default.
 | 44 | `app_icon` | **Options › Appearance › Application icon** accepts `"origami-trail"`, `"interleave"`, `"charcoal"` or `"porcelain"` | an alternate icon is selected | Harvest Navigator by default. Existing `"harvest-navigator"` and legacy `"moon"` values both load as Harvest Navigator. |
 | 45 | `dark_theme`, `light_theme` (replacing `theme`) | the palettes for dark and light appearance, for example `"blue"`, `"light"` | a custom dark or light palette is chosen; both are then saved | Dark for dark appearance and Light for light appearance |
 | 46 | `compare_directories` | the Compare directories dialog's last choices: `{"size", "time", "tolerance_seconds", "ignore_daylight_saving", "attributes", "content", "subfolders", "folder_attributes", "one_sided_folders", "exact_case", "ignore_files", "ignore_files_masks", "ignore_folders", "ignore_folders_masks"}`, every field required; booleans, the tolerance a number from 0 to 86400, each masks text at most 1024 bytes without control characters (kept while its box is off) | they are not the defaults; Compare saves them when they changed | Size and Date and time on, tolerance 2 s, the rest off, Match exact case off on Windows and on elsewhere, no masks; so every earlier file opens the dialog with these |
+| 47 | `viewer.comparison_font_size`, `viewer.comparison_line_endings` | the text comparator's **Size** (a whole number from 8 to 48 logical pixels) and its **¶** line-ending display (`true`) | a size was chosen in a comparison window; the line endings are shown | no size (comparisons follow the application's font size, at least 11), endings shown only where a changed pair's endings differ |
 
 The former per-dialog "Preserve exact modified time" choice was never saved, so
 schema 43 migrates nothing else ([transfer options](developer/transfer-options.md)).

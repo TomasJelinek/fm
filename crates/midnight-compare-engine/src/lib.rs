@@ -149,6 +149,12 @@ pub enum Input {
         revision: u64,
     },
     FontFamily(String),
+    /// The text and Hex views' font size in logical pixels, kept within
+    /// [`MIN_FONT_SIZE`]..=[`MAX_FONT_SIZE`] for every later comparison in the window.
+    FontSize(f32),
+    /// Show every line's ending as a symbol (`␍␊` CRLF, `␊` LF). Off, a changed pair
+    /// still shows the endings where they differ.
+    LineEndings(bool),
     /// Show the byte comparison (hex view) of a text pair, or its text again. Pairs
     /// that are not text are always shown as bytes and ignore it.
     Bytes(bool),
@@ -311,6 +317,11 @@ pub struct FileChoice {
 
 /// Maximum number of commands and wake messages queued for a session's worker.
 pub const INPUT_QUEUE: usize = 32;
+
+/// The font sizes a comparison paints text and bytes in (`Input::FontSize`), in logical
+/// pixels: the viewers' range.
+pub const MIN_FONT_SIZE: f32 = 8.0;
+pub const MAX_FONT_SIZE: f32 = 48.0;
 
 /// The input queue carries commands and signals to recheck shared state.
 enum Message {

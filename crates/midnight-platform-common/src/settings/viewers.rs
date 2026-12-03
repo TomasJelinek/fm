@@ -1,5 +1,6 @@
-//! Bounded viewer choices; schema 22 adds the independent text comparator font and
-//! schema 36 the PDF layout chosen last.
+//! Bounded viewer choices; schema 22 adds the independent text comparator font,
+//! schema 36 the PDF layout chosen last and schema 47 the text comparator's font size
+//! and line-ending display.
 use midnight_core::{
     DocumentLayout, MarkdownPreset, ViewerFontPreferences, ViewerPreferences, ViewerZoomPreference,
 };
@@ -21,6 +22,20 @@ pub(super) struct StoredViewerPreferences {
         skip_serializing_if = "Option::is_none"
     )]
     comparison_font: Option<String>,
+    /// Schema 47: written once a comparison window chose a size.
+    #[serde(
+        default,
+        deserialize_with = "super::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    comparison_font_size: Option<u16>,
+    /// Schema 47: written only when every line ending shows.
+    #[serde(
+        default,
+        deserialize_with = "super::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    comparison_line_endings: Option<bool>,
     markdown_preset: String,
     image_zoom: StoredZoom,
     document_zoom: StoredZoom,
@@ -97,6 +112,8 @@ impl TryFrom<&ViewerPreferences> for StoredViewerPreferences {
             comparison_font: (value.comparison_font
                 != ViewerPreferences::default().comparison_font)
                 .then(|| value.comparison_font.clone()),
+            comparison_font_size: value.comparison_font_size,
+            comparison_line_endings: value.comparison_line_endings.then_some(true),
             markdown_preset: value.markdown_preset.storage_name().into(),
             image_zoom: value.image_zoom.into(),
             document_zoom: value.document_zoom.into(),
@@ -119,6 +136,12 @@ impl TryFrom<StoredViewerPreferences> for ViewerPreferences {
             comparison_font: value
                 .comparison_font
                 .unwrap_or_else(|| ViewerPreferences::default().comparison_font),
+            comparison_font_size: value.comparison_font_size,
+            comparison_line_endings: match value.comparison_line_endings {
+                None => false,
+                Some(true) => true,
+                Some(false) => return Err(invalid("Line endings are written only when shown.")),
+            },
             markdown_preset: MarkdownPreset::from_storage_name(&value.markdown_preset)
                 .ok_or_else(|| invalid("Invalid Markdown rendering preset."))?,
             image_zoom: value.image_zoom.into(),
@@ -145,7 +168,17 @@ impl StoredViewerPreferences {
         if version < 36 && self.document_layout.is_some() {
             return Err(invalid("Document layout requires preferences version 36."));
         }
+        if version < 47 && self.has_comparison_text() {
+            return Err(invalid(
+                "Comparison font size and line endings require preferences version 47.",
+            ));
+        }
         Ok(())
+    }
+
+    /// Schema 47 is written only for the text comparator's size or line endings.
+    pub(super) fn has_comparison_text(&self) -> bool {
+        self.comparison_font_size.is_some() || self.comparison_line_endings.is_some()
     }
 
     /// Schema 36 is written only for a document layout choice.

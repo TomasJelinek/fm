@@ -64,6 +64,17 @@ fn defaults_are_readable_and_changes_from_two_windows_do_not_overwrite_each_othe
         .unwrap();
     assert_eq!(prefs.comparison_font, "Cascadia Mono");
     assert_eq!(prefs.source_font.size, 19);
+    // The comparator's size follows the application's font until one is chosen.
+    assert_eq!(prefs.comparison_font_size, None);
+    prefs
+        .apply(&ViewerPreferenceChange::ComparisonFontSize(20))
+        .unwrap();
+    prefs
+        .apply(&ViewerPreferenceChange::ComparisonLineEndings(true))
+        .unwrap();
+    assert_eq!(prefs.comparison_font_size, Some(20));
+    assert!(prefs.comparison_line_endings);
+    assert_eq!(prefs.source_font.size, 19);
 }
 
 #[test]
@@ -75,6 +86,8 @@ fn invalid_changes_never_replace_accepted_preferences() {
         ViewerPreferenceChange::ComparisonFont(String::new()),
         ViewerPreferenceChange::FontFamily(ViewerFontKind::Source, "x".repeat(257)),
         ViewerPreferenceChange::FontSize(ViewerFontKind::Markdown, 49),
+        ViewerPreferenceChange::ComparisonFontSize(7),
+        ViewerPreferenceChange::ComparisonFontSize(49),
         ViewerPreferenceChange::ImageZoom(ViewerZoomPreference::ScaleBasisPoints(0)),
         ViewerPreferenceChange::DocumentZoom(ViewerZoomPreference::ScaleBasisPoints(640_001)),
     ] {

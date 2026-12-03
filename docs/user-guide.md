@@ -1534,7 +1534,11 @@ current keys. Terms such as [panel](glossary.md#panel), [tab](glossary.md#tab) a
   Any number of comparison windows can be open; at most two prepare a comparison at
   once, and the others show *Waiting for other comparisons to finish…* until their
   turn. Text comparison supports files up to 64 MiB and 1,000,000 lines of at most
-  16 KiB each. **Find…** (Ctrl+F) searches both files. Image pairs provide
+  16 KiB each. **Find…** (Ctrl+F) searches both files; the × at the end of the Find
+  bar, or Escape in its field, closes it. Beside the font, **Size** sets the text size
+  (8 to 48). A line ending shows as a dim symbol, ␍␊ for CRLF and ␊ for LF: by default
+  only where the two files' endings differ, on every line with the **¶** button. The
+  font, size and **¶** choice are remembered for later comparisons. Image pairs provide
   **Side by side**, **Swipe** and **Onion skin** controls. Binary files, larger text
   files and other pairs are compared byte by byte in a side-by-side hex view
   (offsets, hex bytes and characters, differing bytes marked) with a summary of the

@@ -31,11 +31,19 @@ pub(crate) fn install(
     windows.set_motion_preference(Rc::new(midnight_ui::system_reduces_motion));
     let settings = presenter.clone();
     let compare_commands = commands.clone();
+    let text_commands = commands.clone();
     windows.set_font_listener(Rc::new(move |family| {
         settings.borrow_mut().save_viewer_preferences(
             midnight_core::ViewerPreferenceChange::ComparisonFont(family),
             commands.as_ref(),
         );
+    }));
+    // The text size and line-ending display chosen in a comparison window.
+    let settings = presenter.clone();
+    windows.set_preference_listener(Rc::new(move |change| {
+        settings
+            .borrow_mut()
+            .save_viewer_preferences(change, text_commands.as_ref());
     }));
     let manager = windows.clone();
     let weak = window.as_weak();
@@ -79,17 +87,23 @@ pub(crate) fn install(
     windows
 }
 
-/// Comparators opened before the initial settings read show the default comparison font;
-/// apply the loaded one, merged with edits made before the read, as viewers restore their
-/// preferences. Call once that read, successful or failed, was applied.
+/// Comparators opened before the initial settings read show the default comparison font,
+/// size and line endings; apply the loaded ones, merged with edits made before the read,
+/// as viewers restore their preferences. Call once that read, successful or failed, was
+/// applied.
 pub(crate) fn settings_applied(windows: &ComparatorWindows, presenter: &RefCell<Presenter>) {
-    let family = presenter
-        .borrow()
-        .viewer_preferences()
-        .comparison_font
-        .clone();
+    let (family, font_size, line_endings) = {
+        let presenter = presenter.borrow();
+        let viewer = presenter.viewer_preferences();
+        (
+            viewer.comparison_font.clone(),
+            viewer.comparison_font_size,
+            viewer.comparison_line_endings,
+        )
+    };
     // No Presenter borrow is held while windows send their inputs.
     windows.restore_font(&family);
+    windows.restore_text(font_size, line_endings);
 }
 
 pub(crate) fn service(

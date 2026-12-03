@@ -84,6 +84,11 @@ pub struct ViewerPreferences {
     pub markdown_font: ViewerFontPreferences,
     /// Text comparator family; unavailable or proportional families use a monospace fallback.
     pub comparison_font: String,
+    /// The text comparator's font size once chosen in a comparison window (8–48 logical
+    /// pixels); until then comparisons follow the application's font size.
+    pub comparison_font_size: Option<u16>,
+    /// The text comparator shows every line's ending, not only those that differ.
+    pub comparison_line_endings: bool,
     pub markdown_preset: MarkdownPreset,
     pub image_zoom: ViewerZoomPreference,
     pub document_zoom: ViewerZoomPreference,
@@ -107,6 +112,8 @@ impl Default for ViewerPreferences {
             },
             markdown_font: github_font(),
             comparison_font: "Consolas".into(),
+            comparison_font_size: None,
+            comparison_line_endings: false,
             markdown_preset: MarkdownPreset::GitHub,
             image_zoom: ViewerZoomPreference::Fit,
             document_zoom: ViewerZoomPreference::Fit,
@@ -123,6 +130,8 @@ pub enum ViewerPreferenceChange {
     FontFamily(ViewerFontKind, String),
     FontSize(ViewerFontKind, u16),
     ComparisonFont(String),
+    ComparisonFontSize(u16),
+    ComparisonLineEndings(bool),
     MarkdownPreset(MarkdownPreset),
     ImageZoom(ViewerZoomPreference),
     DocumentZoom(ViewerZoomPreference),
@@ -132,6 +141,12 @@ pub enum ViewerPreferenceChange {
 impl ViewerPreferences {
     pub fn validate(&self) -> Result<(), &'static str> {
         validate_family(&self.comparison_font)?;
+        if self
+            .comparison_font_size
+            .is_some_and(|size| !(8..=48).contains(&size))
+        {
+            return Err("Viewer font size must be between 8 and 48 logical pixels.");
+        }
         for font in [&self.text_font, &self.source_font, &self.markdown_font] {
             validate_family(&font.family)?;
             if !(8..=48).contains(&font.size) {
@@ -167,7 +182,10 @@ impl ViewerPreferences {
             | ViewerPreferenceChange::ComparisonFont(value) => {
                 validate_family(value)?;
             }
-            ViewerPreferenceChange::FontSize(_, value) if !(8..=48).contains(value) => {
+            ViewerPreferenceChange::FontSize(_, value)
+            | ViewerPreferenceChange::ComparisonFontSize(value)
+                if !(8..=48).contains(value) =>
+            {
                 return Err("Viewer font size must be between 8 and 48 logical pixels.");
             }
             ViewerPreferenceChange::ImageZoom(value)
@@ -184,6 +202,12 @@ impl ViewerPreferences {
             }
             ViewerPreferenceChange::FontSize(kind, value) => next.font_mut(*kind).size = *value,
             ViewerPreferenceChange::ComparisonFont(value) => next.comparison_font.clone_from(value),
+            ViewerPreferenceChange::ComparisonFontSize(value) => {
+                next.comparison_font_size = Some(*value)
+            }
+            ViewerPreferenceChange::ComparisonLineEndings(value) => {
+                next.comparison_line_endings = *value
+            }
             ViewerPreferenceChange::MarkdownPreset(value) => {
                 next.markdown_preset = *value;
                 if *value == MarkdownPreset::GitHub {

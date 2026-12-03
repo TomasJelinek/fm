@@ -1,5 +1,6 @@
-import { ActionButton } from "../../midnight-ui/ui/action-icons.slint";
+import { ActionButton, FallbackIcons } from "../../midnight-ui/ui/action-icons.slint";
 import { ThemedLineEdit } from "../../midnight-ui/ui/content-controls.slint";
+import { TipBody } from "../../midnight-ui/ui/controls.slint";
 import { WrappingCheckBox } from "../../midnight-ui/ui/wrapping-check-box.slint";
 import { Theme } from "../../midnight-ui/ui/theme.slint";
 
@@ -16,6 +17,8 @@ export component CompareFindBar inherits VerticalLayout {
     callback edited();
     callback options-changed();
     callback clear();
+    // The × at the end of the bar: Find closes (Escape in the bar does the same).
+    callback close();
     public function focus-query() { edit.focus-value(); edit.select-all(); }
     init => { root.focus-query(); }
     changed focus-request => { root.focus-query(); }
@@ -38,13 +41,6 @@ export component CompareFindBar inherits VerticalLayout {
         }
         ActionButton {
             font-size: root.font-size; control-height: root.control-height;
-            compact: true; text: "×"; accessible-label: "Clear Find";
-            min-width: root.control-height; max-width: root.control-height;
-            enabled: root.query != "";
-            clicked => { root.query = ""; root.clear(); edit.focus-value(); }
-        }
-        ActionButton {
-            font-size: root.font-size; control-height: root.control-height;
             compact: root.compact; text: root.compact ? "‹" : "Previous";
             accessible-label: "Previous match (Shift+F3)";
             horizontal-stretch: 0; enabled: root.query != "";
@@ -56,6 +52,16 @@ export component CompareFindBar inherits VerticalLayout {
             accessible-label: "Next match (F3)";
             horizontal-stretch: 0; enabled: root.query != "";
             clicked => { root.search(false); }
+        }
+        // The field's own × clears the query; this one closes Find.
+        ActionButton {
+            font-size: root.font-size; control-height: root.control-height;
+            compact: true; fallback-icon: FallbackIcons.close;
+            min-width: root.control-height; max-width: root.control-height;
+            horizontal-stretch: 0;
+            accessible-label: "Close Find";
+            Tooltip { TipBody { text: "Close Find (Escape). Ctrl+F opens it again."; } }
+            clicked => { root.close(); }
         }
     }
     HorizontalLayout {

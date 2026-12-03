@@ -464,6 +464,11 @@ How to read it:
   46); "Both panels show the same folder" and other refusals show at the dialog's top;
   the running comparison's dialog is as tall as its progress
   ([record](verification/2026-12-02-compare-directories-fixes.md)).
+- **Windows, after 0.7.3 (unit- and window-tested; Linux and acceptance not run):** the
+  text comparison has a Size field (8 to 48); line endings show as ␍␊ (CRLF) and ␊ (LF),
+  on every line with the ¶ button and otherwise only where a changed pair's endings
+  differ (before, every CRLF line showed `[CRLF]`); the Find bar closes with its × or
+  Escape; the font, size and ¶ choice are remembered (settings schema 47).
 - **Known issue (COMPARE-03, cause unknown):** once reported after a long comparison of
   two git working trees on Windows, the context menu said "Not enough quota is available
   to process this command." and Ctrl+Shift+C did nothing until a restart; not

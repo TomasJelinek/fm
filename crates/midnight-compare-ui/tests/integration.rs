@@ -17,6 +17,7 @@ mod hex_comparison;
 mod image_composition;
 mod keyboard;
 mod path_elision;
+mod text_choices;
 mod ui_polish;
 
 #[test]

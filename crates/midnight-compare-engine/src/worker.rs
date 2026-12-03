@@ -169,22 +169,60 @@ fn read_texts(
     Ok(Ok([left, right]))
 }
 
+/// The window's view, kept across the comparisons it shows: its geometry and the text
+/// choices of its controls.
 struct Viewport {
     geometry: ViewerGeometry,
     revision: u64,
     /// Every `Input::Scroll` taken, summed per axis (`ScrollView::scrolled`).
     scrolled: [f64; 2],
+    /// Text and bytes paint in this size (`Input::FontSize`).
+    font_size: f32,
+    /// `Input::LineEndings`.
+    line_endings: bool,
 }
 
 impl Viewport {
-    /// Count a scroll input whether or not it applies, so the window knows which of the
-    /// scrolling it sent a frame includes.
-    fn take(&mut self, input: &Input) {
-        if let Input::Scroll { x, y } = input {
-            self.scrolled[0] += f64::from(*x);
-            self.scrolled[1] += f64::from(*y);
+    fn new(geometry: ViewerGeometry, appearance: &ViewerAppearance) -> Self {
+        Self {
+            geometry,
+            revision: 0,
+            scrolled: [0.0; 2],
+            font_size: font_size(appearance.font_size).unwrap_or(crate::MIN_FONT_SIZE),
+            line_endings: false,
         }
     }
+
+    /// Count a scroll input whether or not it applies, so the window knows which of the
+    /// scrolling it sent a frame includes, and keep the text choices whatever the
+    /// comparison. True when a text choice changed: the content paints again.
+    fn take(&mut self, input: &Input) -> bool {
+        match input {
+            Input::Scroll { x, y } => {
+                self.scrolled[0] += f64::from(*x);
+                self.scrolled[1] += f64::from(*y);
+                false
+            }
+            Input::FontSize(size) => font_size(*size)
+                .is_some_and(|size| std::mem::replace(&mut self.font_size, size) != size),
+            Input::LineEndings(show) => std::mem::replace(&mut self.line_endings, *show) != *show,
+            _ => false,
+        }
+    }
+
+    /// `appearance` in the window's font size.
+    fn appearance(&self, appearance: &ViewerAppearance) -> ViewerAppearance {
+        ViewerAppearance {
+            font_size: self.font_size,
+            ..appearance.clone()
+        }
+    }
+}
+
+/// A finite size within the comparison's range; anything else is refused.
+fn font_size(size: f32) -> Option<f32> {
+    size.is_finite()
+        .then(|| size.clamp(crate::MIN_FONT_SIZE, crate::MAX_FONT_SIZE))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -335,11 +373,7 @@ pub(crate) fn run(
         Output::Status("Preparing file identities…".into()),
     );
     let mut pair = resolve(&launch, cancel);
-    let mut viewport = Viewport {
-        geometry,
-        revision: 0,
-        scrolled: [0.0; 2],
-    };
+    let mut viewport = Viewport::new(geometry, &appearance);
     loop {
         check_cancel(cancel)?;
         pair = match pair {
@@ -444,6 +478,7 @@ fn wait_replacement(
             return Ok(None);
         };
         if let Message::Input(command) = &message {
+            // A choice made while no comparison shows applies to the next one.
             viewport.take(&command.input);
         }
         match message {
@@ -657,6 +692,7 @@ fn compare(
         if dirty && output.is_current(generation) {
             revalidate(&sources, cancel)?;
             let hex_shown = matches!(&content, Content::Text(pair) if pair.hex);
+            let appearance = &viewport.appearance(appearance);
             let mut frame = match &mut content {
                 Content::Text(pair) => match pair.bytes.as_mut().filter(|_| hex_shown) {
                     Some(bytes) => bytes.paint(
@@ -667,6 +703,7 @@ fn compare(
                         cancel,
                     )?,
                     None => {
+                        pair.text.line_endings = viewport.line_endings;
                         pair.text
                             .paint(viewport.geometry, appearance, requested.palette, cancel)?
                     }
@@ -733,7 +770,7 @@ fn compare(
             let Message::Input(command) = message else {
                 continue;
             };
-            viewport.take(&command.input);
+            dirty |= viewport.take(&command.input);
             if matches!(command.input, Input::Close) {
                 return Ok(None);
             }

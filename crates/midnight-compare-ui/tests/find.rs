@@ -61,7 +61,7 @@ fn chord(window: &ComparatorWindow, modifier: Option<Key>, value: slint::SharedS
 }
 
 #[test]
-fn find_keys_search_both_files_center_hits_and_clear_stale_results_without_a_close_button() {
+fn find_keys_search_both_files_center_hits_clear_stale_results_and_close_with_the_cross() {
     let native = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
     slint::platform::set_platform(Box::new(support::TestPlatform(native.clone()))).unwrap();
     let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -332,11 +332,14 @@ fn find_keys_search_both_files_center_hits_and_clear_stale_results_without_a_clo
         "header tooltip exceeds its 360x320 host: {containment:?}"
     );
     window.window().dispatch_event(WindowEvent::PointerExited);
+    // The bar's × closes Find: its result goes, the query stays.
     let root = ItemRc::new_root(WindowInner::from_pub(window.window()).component());
-    item(root, "Clear Find")
+    item(root, "Close Find")
         .unwrap()
         .accessible_action(&AccessibilityAction::Default);
-    assert!(window.get_query().is_empty());
+    assert!(!window.get_search_visible());
+    assert!(window.get_content_focused());
+    assert_eq!(window.get_query(), "needle");
     assert!(window.get_search_summary().is_empty());
     // An unread frame from the old search must not bring the count back.
     for _ in 0..8 {
@@ -344,6 +347,15 @@ fn find_keys_search_both_files_center_hits_and_clear_stale_results_without_a_clo
         slint::platform::update_timers_and_animations();
     }
     assert!(window.get_search_summary().is_empty());
+    // Ctrl+F opens it again with the query; Escape in its field closes only Find.
+    chord(&window, Some(Key::Control), "f".into());
+    assert!(window.get_search_visible());
+    assert_eq!(window.get_query(), "needle");
+    assert!(!window.get_content_focused());
+    chord(&window, None, Key::Escape.into());
+    assert!(!window.get_search_visible());
+    assert!(window.window().is_visible());
+    // With the compared text focused, Escape closes the window.
     chord(&window, None, Key::Escape.into());
     assert!(!window.window().is_visible());
     manager.close_all();

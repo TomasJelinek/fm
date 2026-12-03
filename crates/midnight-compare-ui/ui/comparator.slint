@@ -1,7 +1,7 @@
 import { Button as NativeButton, Palette } from "std-widgets.slint";
 import { ActionButton } from "../../midnight-ui/ui/action-icons.slint";
 import { CompactPicker, TipBody, TooltipPlacement } from "../../midnight-ui/ui/controls.slint";
-import { ThemedSlider } from "../../midnight-ui/ui/content-controls.slint";
+import { ThemedSlider, ThemedSpinBox } from "../../midnight-ui/ui/content-controls.slint";
 import { Theme } from "../../midnight-ui/ui/theme.slint";
 import { FileChoiceForm } from "file-choice.slint";
 import { PathText } from "../../midnight-ui/ui/path-text.slint";
@@ -16,6 +16,23 @@ component FontChoice inherits CompactPicker {
     min-width: 96px;
     max-width: 220px;
     horizontal-stretch: 1;
+}
+
+// The text and Hex views' font size, as the text viewer's Size field.
+component FontSizeChoice inherits ThemedSpinBox {
+    minimum: 8; maximum: 48;
+    min-width: 70px; max-width: 80px; horizontal-stretch: 0;
+    accessible-label: "Text comparison font size";
+}
+
+// Shows every line's ending as a symbol; off, only endings that differ in a changed pair.
+component LineEndingsToggle inherits ActionButton {
+    in property <bool> checked;
+    horizontal-stretch: 0; text: "¶";
+    primary: root.checked;
+    accessible-label: "Show line endings";
+    accessible-checkable: true; accessible-checked: root.checked;
+    Tooltip { TipBody { text: "Show line endings: ␍␊ is CRLF, ␊ is LF. Off, only endings that differ are shown."; } }
 }
 
 component AmountBar inherits Rectangle {
@@ -113,6 +130,9 @@ export component ComparatorWindow inherits Window {
     callback search-edited();
     callback search-options-changed();
     callback clear-search();
+    // The Find bar's ×, or Escape while the compared text does not have the keyboard:
+    // the bar closes and its matches go.
+    callback close-search();
     private property <int> search-focus-request;
     public function focus-search() {
         root.search-visible = true;
@@ -123,6 +143,11 @@ export component ComparatorWindow inherits Window {
     // The picker emits choices without writing to this binding.
     in property <int> font-index;
     callback change-font(int);
+    // Logical pixels of the compared text and bytes.
+    in-out property <int> text-font-size: 14;
+    callback change-font-size(int);
+    in-out property <bool> line-endings;
+    callback show-line-endings(bool);
     in property <float> position;
     // A text or byte frame's surface holds content painted around the view: each pane shows
     // its clip of it (surface pixels), moved at once by scrolling (`text_view.rs`).
@@ -239,7 +264,17 @@ export component ComparatorWindow inherits Window {
                     enabled: root.fonts-ready;
                     selected(index) => { root.change-font(index); content.focus(); }
                 }
+                if !root.image-mode && !root.compact: FontSizeChoice {
+                    font-size: root.effective-ui-size; control-height: root.control-height;
+                    value <=> root.text-font-size;
+                    edited(value) => { root.change-font-size(value); }
+                }
                 Rectangle { horizontal-stretch: 1; }
+                if !root.image-mode && !root.compact: LineEndingsToggle {
+                    font-size: root.effective-ui-size; control-height: root.control-height;
+                    compact: root.compact; checked: root.line-endings; enabled: !root.bytes-mode;
+                    clicked => { root.show-line-endings(!root.line-endings); content.focus(); }
+                }
                 // Switches a text pair between its lines and its bytes; checked and disabled
                 // for a pair that is only compared as bytes.
                 if !root.image-mode: ActionButton {
@@ -278,11 +313,22 @@ export component ComparatorWindow inherits Window {
             }
             if !root.image-mode && root.compact && !root.search-visible: HorizontalLayout {
                 height: root.control-height;
+                spacing: 5px;
                 FontChoice {
                     font-size: root.effective-ui-size; control-height: root.control-height;
                     model: root.font-families; current-index: root.font-index;
                     enabled: root.fonts-ready;
                     selected(index) => { root.change-font(index); content.focus(); }
+                }
+                FontSizeChoice {
+                    font-size: root.effective-ui-size; control-height: root.control-height;
+                    value <=> root.text-font-size;
+                    edited(value) => { root.change-font-size(value); }
+                }
+                LineEndingsToggle {
+                    font-size: root.effective-ui-size; control-height: root.control-height;
+                    compact: root.compact; checked: root.line-endings; enabled: !root.bytes-mode;
+                    clicked => { root.show-line-endings(!root.line-endings); content.focus(); }
                 }
                 Rectangle { horizontal-stretch: 1; }
             }
@@ -297,6 +343,7 @@ export component ComparatorWindow inherits Window {
                 edited => { root.search-edited(); }
                 options-changed => { root.search-options-changed(); }
                 clear => { root.clear-search(); }
+                close => { root.close-search(); }
             }
             HorizontalLayout {
                 spacing: 4px;

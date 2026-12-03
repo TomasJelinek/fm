@@ -167,7 +167,8 @@ comparison discovers again.
 
 Text must be UTF-8, or UTF-16 with a byte order mark. Tab, line breaks, vertical tab,
 form feed (page breaks in sources) and escape (coloured logs) are text; the last three
-are shown as the control pictures ␋, ␌ and ␛. The explicit bidirectional embedding,
+are shown as the control pictures ␋, ␌ and ␛, and a carriage return that does not end
+a line as ␍. The explicit bidirectional embedding,
 override and isolate controls (U+202A-U+202E, U+2066-U+2069) are shown as escapes such
 as `\u202E`, so neither file can reorder its displayed lines; the diff still compares
 the raw lines. NUL and other control characters mark the file as binary.
@@ -228,6 +229,38 @@ without a chooser list, and the next comparison scans again. Whole-input identit
 verification starts once the first frame has been taken and publishes its verdict in a
 new frame, so the chooser list can arrive before, with or after the verdict; every frame
 carries the latest verdict and, once it has arrived, the chooser list.
+
+### Text size, line endings and Find
+
+Each window's toolbar has a **Size** field beside the font chooser (8 to 48 logical
+pixels, the text viewer's range; in a compact window both are on the second row). The
+window sends `Input::FontSize`, and the worker paints text and the Hex view in that
+size for this and every later comparison in the window (`Viewport::font_size` in
+`worker.rs`; the worker clamps any size it is sent to `MIN_FONT_SIZE`..=`MAX_FONT_SIZE`).
+Until a size is chosen, a window opens in the application's UI font size, at least
+11 pixels, as before.
+
+A line's ending is drawn as a dimmed symbol after its text: `␍␊` for CRLF and `␊` for
+LF; the last line of a file without a final line break has none. The **¶** button
+(`Input::LineEndings`) shows every line's ending. With it off, endings show only on a
+changed pair whose endings differ, which may be all that differs in the pair; the
+inline tint then marks the differing symbol (`TextComparison::formatted_row`, test
+`line_endings_show_on_request_and_where_a_changed_pair_differs_only_in_them`). The diff
+compares the raw lines either way. Up to 0.7.3 every CRLF line showed `[CRLF]` and a
+last line without a break `[no newline]`.
+
+The chosen size and the **¶** state are application preferences
+(`ViewerPreferences::comparison_font_size`, `comparison_line_endings`), saved when they
+change (`ComparatorWindows::set_preference_listener`) and restored after the settings
+read (`ComparatorWindows::restore_text`); windows opened later start with them. Settings
+schema 47 writes them in `viewer` (`comparison_font_size` once a size was chosen,
+`comparison_line_endings: true` only when shown); older files read as no size and
+hidden endings (`midnight-platform-common/src/settings/comparison_text_tests.rs`).
+
+The Find bar ends with a **×** that closes it; Escape while its field has the keyboard
+does the same, and Escape elsewhere still closes the window. Closing clears the
+highlighted match and keeps the query, selected when Ctrl+F opens the bar again; the
+field's own × clears the query (`OpenWindow::close_find`, `escape`).
 
 ### Scrolling text and bytes
 

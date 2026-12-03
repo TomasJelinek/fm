@@ -37,8 +37,9 @@ mod tests {
             ("e\u{301} /", "e\u{302} /", ["e\u{301}", "e\u{302}"]),
             ("👩‍💻 /", "👨‍💻 /", ["👩‍💻", "👨‍💻"]),
             ("🇫🇮x", "🇫🇷x", ["🇫🇮", "🇫🇷"]),
-            ("one", "one  [CRLF]", ["", "  [CRLF]"]),
-            ("one  [no newline]", "one", ["  [no newline]", ""]),
+            // Line-ending symbols: LF against CRLF, LF against no final line break.
+            ("one\u{240A}", "one\u{240D}\u{240A}", ["", "\u{240D}"]),
+            ("one\u{240A}", "one", ["\u{240A}", ""]),
             ("identical", "identical", ["", ""]),
         ] {
             let [a, b] = changed_ranges(left, right);

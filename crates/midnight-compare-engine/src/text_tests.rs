@@ -154,6 +154,55 @@ fn lines_that_differ_only_in_a_bidi_control_show_both_escapes_in_one_changed_row
     );
 }
 
+#[test]
+fn line_endings_show_on_request_and_where_a_changed_pair_differs_only_in_them() {
+    let cancel = AtomicBool::new(false);
+    let shown = |diff: &mut TextComparison| {
+        let geometry = ViewerGeometry {
+            width: 600,
+            height: 200,
+            scale: 1.0,
+        };
+        let palette = Palette::from(&appearance(12.0));
+        diff.paint(geometry, &appearance(12.0), palette, &cancel)
+            .unwrap()
+            .accessible_text
+    };
+    // Same text, CRLF against LF in the second line, no final break on the left.
+    let mut diff =
+        TextComparison::new("same\r\nend\r\nlast", "same\r\nend\nlast\n", &cancel).unwrap();
+    let text = shown(&mut diff);
+    // Hidden: only the changed pairs whose endings differ show theirs.
+    assert!(
+        text.contains("same\t") && !text.contains("same␍␊"),
+        "{text}"
+    );
+    assert!(
+        text.contains("end␍␊\t") && text.contains("end␊\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("last\t") && text.contains("last␊\n"),
+        "{text}"
+    );
+    diff.line_endings = true;
+    let text = shown(&mut diff);
+    assert!(
+        text.contains("same␍␊\t") && text.contains("same␍␊\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("end␍␊\t") && text.contains("end␊\n"),
+        "{text}"
+    );
+    // A line without a final break has no symbol.
+    assert!(
+        text.contains("last\t") && text.contains("last␊\n"),
+        "{text}"
+    );
+    assert!(!text.contains("[CRLF]") && !text.contains("[no newline]"));
+}
+
 pub(crate) fn appearance(font_size: f32) -> ViewerAppearance {
     ViewerAppearance {
         family: "monospace".into(),

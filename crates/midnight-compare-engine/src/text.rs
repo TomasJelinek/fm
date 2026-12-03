@@ -4,7 +4,7 @@ use crate::{
     Frame, Palette, TextNavigation, check_cancel, identity::DecodedText, typeface::Typeface,
 };
 use midnight_core::{ViewerAppearance, ViewerGeometry};
-use midnight_viewer_render::{TextOptions, TextPage, TextRenderer, Viewport};
+use midnight_viewer_render::{ColorSpan, TextOptions, TextPage, TextRenderer, Viewport};
 use similar::{DiffOp, DiffTag};
 use std::sync::{Arc, atomic::AtomicBool};
 
@@ -193,6 +193,8 @@ pub(crate) struct TextComparison {
     pub encodings: Option<[TextEncoding; 2]>,
     /// The line alignment ran out of time: some unchanged lines may show as changed.
     approximate: bool,
+    /// Show every line's ending (`Input::LineEndings`).
+    pub line_endings: bool,
 }
 
 /// Each 256 KiB block is admitted by the storage policy: shared on a confirmed local SSD,
@@ -385,6 +387,7 @@ impl TextComparison {
             decoded_identity: DecodedText::default(),
             encodings: None,
             approximate: alignment.approximate,
+            line_endings: false,
         })
     }
 
@@ -572,8 +575,8 @@ impl TextComparison {
             if let Some(hit) = &self.find.selected {
                 self.top = hit.row.saturating_sub(self.page_rows / 2);
                 self.fraction = 0.0;
-                let row = &self.rows[hit.row];
-                let (value, prefix) = self.formatted_line(hit.side, hit.line, row.changed);
+                let [left, right] = self.formatted_row(self.rows[hit.row]);
+                let (value, prefix, _) = if hit.side == 0 { left } else { right };
                 let page = self
                     .renderer
                     .layout_with_options(&value, &options, &[])
@@ -644,10 +647,10 @@ impl TextComparison {
             let changed_ranges =
                 (row_value.changed && row_value.left().is_some() && row_value.right().is_some())
                     .then(|| {
-                        let [(left, a), (right, b)] = &formatted;
+                        let [(left, a, _), (right, b, _)] = &formatted;
                         inline::changed_ranges(&left[*a..], &right[*b..])
                     });
-            for (side, (value, prefix)) in formatted.into_iter().enumerate() {
+            for (side, (value, prefix, ending)) in formatted.into_iter().enumerate() {
                 let (left, side_width) = surface.region(side);
                 let selection = self
                     .find
@@ -664,9 +667,15 @@ impl TextComparison {
                 } else {
                     palette.background
                 };
+                // A line ending's symbol is drawn dimmer than the text it ends.
+                let marks = [ColorSpan {
+                    range: value.len() - ending..value.len(),
+                    color: ending_color(palette),
+                }];
+                let marks = if ending == 0 { &[][..] } else { &marks[..] };
                 let page = self
                     .renderer
-                    .layout_with_options(&value, &options, &[])
+                    .layout_with_options(&value, &options, marks)
                     .map_err(|error| format!("Cannot lay out comparison: {error:?}"))?;
                 let (highlight, fill, ink) = if let Some(range) = selection {
                     self.find.horizontal_bounds = Some(shaped_hit_bounds(&page, range.clone())?);
@@ -767,10 +776,10 @@ impl TextComparison {
             return Ok(());
         }
         let formatted = self.formatted_row(row);
-        let [(left, a), (right, b)] = &formatted;
+        let [(left, a, _), (right, b, _)] = &formatted;
         let ranges = inline::changed_ranges(&left[*a..], &right[*b..]);
         let side = usize::from(ranges[0].is_empty());
-        let (value, prefix) = &formatted[side];
+        let (value, prefix, _) = &formatted[side];
         let start = ranges[side].start;
         if ranges[side].is_empty() {
             return Ok(());
@@ -797,22 +806,39 @@ impl TextComparison {
         Ok(())
     }
 
-    fn formatted_row(&self, row: Row) -> [(String, usize); 2] {
+    /// Each side's shown text, the length of its line-number gutter and of its
+    /// line-ending symbol at the end. Endings show on every line with `line_endings`;
+    /// without it only on a changed pair whose endings differ, which may be all that
+    /// differs in it.
+    fn formatted_row(&self, row: Row) -> [(String, usize, usize); 2] {
+        let endings = [0, 1].map(|side| {
+            row.side(side)
+                .map(|line| Ending::of(self.lines[side].line(line)))
+        });
+        let shown = self.line_endings
+            || (row.changed
+                && endings[0].is_some()
+                && endings[1].is_some()
+                && endings[0] != endings[1]);
         [0, 1].map(|side| {
             row.side(side)
-                .map(|line| self.formatted_line(side, line, row.changed))
+                .map(|line| self.formatted_line(side, line, row.changed, shown))
                 .unwrap_or_default()
         })
     }
 
-    fn formatted_line(&self, side: usize, index: usize, changed: bool) -> (String, usize) {
+    fn formatted_line(
+        &self,
+        side: usize,
+        index: usize,
+        changed: bool,
+        ending: bool,
+    ) -> (String, usize, usize) {
         let text = self.lines[side].line(index);
-        let ending = if text.ends_with("\r\n") {
-            "  [CRLF]"
-        } else if text.ends_with('\n') {
-            ""
+        let ending = if ending {
+            Ending::of(text).symbol()
         } else {
-            "  [no newline]"
+            ""
         };
         let marker = if changed {
             if side == 0 { "−" } else { "+" }
@@ -824,8 +850,48 @@ impl TextComparison {
         (
             format!("{prefix}{}{ending}", visible_controls(line_body(text))),
             length,
+            ending.len(),
         )
     }
+}
+
+/// How a line ends: the comparison shows it as a symbol after the line's text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ending {
+    Crlf,
+    Lf,
+    /// The last line of a file without a final line break.
+    None,
+}
+
+impl Ending {
+    fn of(line: &str) -> Self {
+        if line.ends_with("\r\n") {
+            Self::Crlf
+        } else if line.ends_with('\n') {
+            Self::Lf
+        } else {
+            Self::None
+        }
+    }
+
+    /// Unicode control pictures, as other controls in the text show; a line without a
+    /// break shows none.
+    fn symbol(self) -> &'static str {
+        match self {
+            Self::Crlf => "\u{240D}\u{240A}",
+            Self::Lf => "\u{240A}",
+            Self::None => "",
+        }
+    }
+}
+
+/// Line-ending symbols: the foreground halfway to the background, readable but
+/// quieter than the text.
+fn ending_color(palette: Palette) -> [u8; 4] {
+    let [f, b] = [palette.foreground, palette.background];
+    let mix = |index: usize| ((u16::from(f[index]) + u16::from(b[index])) / 2) as u8;
+    [mix(0), mix(1), mix(2), 255]
 }
 
 fn push_rows(op: &DiffOp, rows: &mut Vec<Row>, differences: &mut Vec<usize>) {

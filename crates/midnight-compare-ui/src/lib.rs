@@ -29,6 +29,7 @@ mod raw_paths;
 mod scroll_parity_tests;
 #[cfg(test)]
 mod scroll_tests;
+mod text_choices;
 mod text_view;
 // The shared integration-test support names this crate by its public path.
 #[cfg(test)]
@@ -67,6 +68,7 @@ pub type KeyResolver = Rc<dyn Fn(&ShortcutChord, bool) -> Option<String>>;
 type NativeObserver =
     Rc<RefCell<dyn FnMut(&slint::winit_030::winit::event::WindowEvent) -> EventResult>>;
 pub type FontListener = Rc<dyn Fn(String)>;
+pub use text_choices::PreferenceListener;
 
 /// The open comparison windows of one manager (any number), shared weakly with each
 /// window so that a closed one can leave the list (`OpenWindow::release`).
@@ -78,6 +80,7 @@ pub struct ComparatorWindows {
     app_icon: RefCell<slint::Image>,
     picker_owner: file_choice::PickerOwner,
     font_listener: Rc<RefCell<Option<FontListener>>>,
+    text_choices: Rc<text_choices::TextChoices>,
     appearance: RefCell<Option<appearance::Presentation>>,
     scroll_preferences: ScrollPreferences,
     #[cfg(test)]
@@ -423,6 +426,7 @@ impl ComparatorWindows {
             app_icon: RefCell::default(),
             picker_owner: |_| midnight_core::PathPickerOwner::None,
             font_listener: Rc::new(RefCell::new(None)),
+            text_choices: Rc::default(),
             appearance: RefCell::new(None),
             scroll_preferences: ScrollPreferences::default(),
             #[cfg(test)]
@@ -454,6 +458,11 @@ impl ComparatorWindows {
     /// Persist an explicitly chosen family through the application's preferences backend.
     pub fn set_font_listener(&self, listener: FontListener) {
         *self.font_listener.borrow_mut() = Some(listener);
+    }
+    /// Persist a chosen text size or line-ending display
+    /// (`ViewerPreferenceChange::ComparisonFontSize`, `ComparisonLineEndings`).
+    pub fn set_preference_listener(&self, listener: PreferenceListener) {
+        self.text_choices.set_listener(listener);
     }
     /// Set the host's icon on current comparators and those opened later.
     pub fn set_app_icon(&self, icon: slint::Image) {
@@ -506,6 +515,7 @@ impl ComparatorWindows {
             .unwrap_or_else(|| appearance::Presentation::legacy(&appearance));
         presentation.apply_window(&window);
         presentation.opening_palette(&mut appearance);
+        self.text_choices.opening_size(&mut appearance);
         window.set_picker_available(self.service.has_path_picker());
         // The worker wakes the event loop once per output burst using a weak window handle.
         let ready = window.as_weak();
@@ -541,6 +551,8 @@ impl ComparatorWindows {
         open.appearance.presented(presentation);
         bind(&open, keys, self.service.clone());
         fonts::bind(&open, self.font_listener.clone());
+        text_choices::bind(&open, self.text_choices.clone());
+        text_choices::present(&open, &self.text_choices, &appearance);
         file_choice::bind(&open, self.picker_owner);
         *open.tooltip_observer.borrow_mut() =
             Some(tooltip::install(&open).map_err(|error| error.to_string())?);
@@ -590,6 +602,20 @@ impl ComparatorWindows {
             .filter(|open| !open.closed.get())
         {
             fonts::restore(open, family);
+        }
+    }
+    /// Apply the loaded text size (none: each window keeps its own) and line-ending
+    /// display to the open windows and those opened later, as `restore_font` does:
+    /// nothing is saved.
+    pub fn restore_text(&self, font_size: Option<u16>, line_endings: bool) {
+        self.text_choices.restore(font_size, line_endings);
+        for open in self
+            .windows
+            .borrow()
+            .iter()
+            .filter(|open| !open.closed.get())
+        {
+            text_choices::restore(open, &self.text_choices);
         }
     }
 }
@@ -667,6 +693,12 @@ fn bind(open: &Rc<OpenWindow>, keys: KeyResolver, service: Service) {
     open.window.on_clear_search(move || {
         if let Some(open) = weak.upgrade() {
             open.clear_find();
+        }
+    });
+    let weak = Rc::downgrade(open);
+    open.window.on_close_search(move || {
+        if let Some(open) = weak.upgrade() {
+            open.close_find();
         }
     });
     let weak = Rc::downgrade(open);
@@ -792,7 +824,7 @@ fn bind(open: &Rc<OpenWindow>, keys: KeyResolver, service: Service) {
         ]);
         let scrolled = scroll.observe(open.window.window(), event, None);
         if midnight_ui_input::native_escape_pressed(event) {
-            open.close();
+            open.escape();
             return EventResult::PreventDefault;
         }
         if state.borrow_mut().handle(event, |chord| {
@@ -820,7 +852,7 @@ fn bind(open: &Rc<OpenWindow>, keys: KeyResolver, service: Service) {
             return false;
         };
         if midnight_ui_input::escape_pressed(&event) {
-            open.close();
+            open.escape();
             return true;
         }
         native
@@ -882,6 +914,8 @@ fn same_state(old: &Input, new: &Input) -> bool {
             | (Input::Mode(_), Input::Mode(_))
             | (Input::Bytes(_), Input::Bytes(_))
             | (Input::FontFamily(_), Input::FontFamily(_))
+            | (Input::FontSize(_), Input::FontSize(_))
+            | (Input::LineEndings(_), Input::LineEndings(_))
             | (Input::Find { .. }, Input::Find { .. })
             | (Input::FindStep { .. }, Input::FindStep { .. })
             | (

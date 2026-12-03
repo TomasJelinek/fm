@@ -512,6 +512,12 @@ impl Plugins {
                 fonts_send.as_ref(),
             );
         }));
+        let (texts, texts_send) = (presenter.clone(), send.clone());
+        comparators.set_preference_listener(Rc::new(move |change| {
+            texts
+                .borrow_mut()
+                .save_viewer_preferences(change, texts_send.as_ref());
+        }));
         let compared: Rc<RefCell<Vec<Compared>>> = Rc::default();
         {
             let (manager, state, record, weak) = (
@@ -605,20 +611,23 @@ impl Plugins {
     /// The initial settings read was applied: prepare the image spare once and restore
     /// the loaded viewer and comparison preferences, as `SettingsLoaded::applied` does.
     pub fn settings_applied(&self, presenter: &RefCell<Presenter>) {
-        let (policy, preferences, font) = {
+        let (policy, preferences) = {
             let state = presenter.borrow();
             (
                 state.viewer_startup_policy(),
                 Arc::new(state.viewer_preferences().clone()),
-                state.viewer_preferences().comparison_font.clone(),
             )
         };
         if let Some((disabled, associations)) = policy {
             self.viewer_service
                 .prepare_image_workers(Some(disabled), associations);
         }
+        self.comparators.restore_font(&preferences.comparison_font);
+        self.comparators.restore_text(
+            preferences.comparison_font_size,
+            preferences.comparison_line_endings,
+        );
         self.viewers.restore_preferences(preferences);
-        self.comparators.restore_font(&font);
     }
 
     /// Close every content window and stop background work (UI thread, before the
