@@ -126,6 +126,10 @@ fn install_routing(window: &MainWindow, bindings: Bindings) {
         ))
     });
     let state = bindings.clone();
+    hints.on_lookup_keys_besides(move |action, shown| {
+        state.borrow().keys_besides(action.as_str(), shown.as_str())
+    });
+    let state = bindings.clone();
     hints.on_lookup_help(move || state.borrow().help.clone());
     let state = bindings.clone();
     hints.on_lookup_function(move |index, modifiers, searching| {

@@ -155,4 +155,28 @@ mod tests {
         assert!(cache.function_slot(-1, 1, false).action.is_empty());
         assert!(cache.function_slot(12, 1, false).action.is_empty());
     }
+
+    /// A Hot Paths row shows its number, so its keys column lists the other chords.
+    #[test]
+    fn keys_besides_leave_out_the_chord_a_label_already_shows() {
+        let cache = KeyboardBindings::new(&[], &Arc::default(), 1).unwrap();
+        assert_eq!(
+            cache.keys_besides("bookmark.open.1", "1"),
+            "Ctrl+1 / Shift+1"
+        );
+        assert_eq!(
+            cache.keys_besides("bookmark.open.10", "0"),
+            "Ctrl+0 / Shift+0"
+        );
+        let overrides = [ShortcutBinding {
+            action: "bookmark.open.2".into(),
+            keys: vec!["Ctrl+Alt+Shift+F11".into()],
+        }];
+        let cache = KeyboardBindings::new(&overrides, &Arc::default(), 2).unwrap();
+        assert_eq!(
+            cache.keys_besides("bookmark.open.2", "2"),
+            "Ctrl+Alt+Shift+F11"
+        );
+        assert_eq!(cache.keys_besides("unknown.action", "2"), "");
+    }
 }

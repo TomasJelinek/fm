@@ -104,6 +104,18 @@ impl KeyboardBindings {
         self.chords.get(action).map_or(&[], Vec::as_slice)
     }
 
+    /// The chords bound to `action` but `shown`, joined as `hint(action, true)` joins
+    /// them: the keys a label lists beside a key it already shows.
+    pub(crate) fn keys_besides(&self, action: &str, shown: &str) -> SharedString {
+        self.chords(action)
+            .iter()
+            .filter(|chord| chord.as_str() != shown)
+            .map(SharedString::as_str)
+            .collect::<Vec<_>>()
+            .join(" / ")
+            .into()
+    }
+
     pub(crate) fn hint_owned(&self, action: &str, all: bool) -> SharedString {
         self.hints
             .get(action)

@@ -66,14 +66,17 @@ export component HotPathsDialog inherits Rectangle {
         + 8px + current-path.preferred-height
         + 8px + max(Theme.control-height, add-current.preferred-height)
         + 10px + max(Theme.control-height, bookmark-close.preferred-height);
-    // A path line and a note line, or the row's buttons with room around them.
-    private property <length> row-height: max(40px, Theme.font-size + Theme.small-font + 14px,
-        Theme.control-height + 8px);
+    // A path line and a note line, or the row's buttons, with a little room around them.
+    private property <length> row-height: max(30px, Theme.font-size + Theme.small-font + 8px,
+        Theme.control-height + 2px);
     // Every numbered row shows without scrolling. No saved path: the hint below is the
     // empty state, not a blank row.
     private property <length> list-height: root.row-height * clamp(root.model.length, 0, 10);
-    // The keys column: as wide as its widest entry needs, at most a third of the row.
-    private property <length> keys-width: min(max(150px, Theme.small-font * 13), root.width / 3);
+    // The keys column: as wide as its widest entry needs, at most a quarter of the row.
+    private property <length> keys-width: min(max(110px, Theme.small-font * 9.5), root.width / 4);
+    // A narrow manager gives the path the room: the row's tooltip and accessible label
+    // still name its keys.
+    private property <bool> show-keys: root.width >= max(480px, Theme.font-size * 24);
     private property <string> hint: root.model.length == 0
         ? "Add the current folder to create your first Hot Path."
         : "A path's number is its row. Drag a path by its handle, or select it and press Alt+Up or Alt+Down, to give it another number.";
@@ -89,8 +92,10 @@ export component HotPathsDialog inherits Rectangle {
     pure function slot-label(slot: int) -> string {
         return ShortcutHints.hint("Hot Path " + (slot == 10 ? 0 : slot), "bookmark.open." + slot);
     }
+    // The row's other keys: its number badge already shows the plain digit.
     pure function row-keys(index: int) -> string {
-        return index >= 10 ? "No number" : ShortcutHints.keys("bookmark.open." + (index + 1));
+        return index >= 10 ? "No number"
+            : ShortcutHints.keys-besides("bookmark.open." + (index + 1), root.row-number(index));
     }
     pure function row-number(index: int) -> string {
         return index >= 10 ? "" : index == 9 ? "0" : "\{index + 1}";
@@ -186,7 +191,7 @@ export component HotPathsDialog inherits Rectangle {
                                 }
                                 // A click selects the row; its handle drags it.
                                 row-area := TouchArea {
-                                    Tip { text: bookmark.path; }
+                                    Tip { text: bookmark.path + (index < 10 ? "\n" + root.slot-label(index + 1) : ""); }
                                     width: parent.width; height: parent.height;
                                     private property <string> pressed-id;
                                     private property <int> pressed-revision;
@@ -257,6 +262,21 @@ export component HotPathsDialog inherits Rectangle {
                                         }
                                     }
                                 }
+                                // The row's number: the digit that opens it, 0 for the tenth.
+                                VerticalLayout { alignment: center;
+                                    Rectangle {
+                                        width: max(22px, Theme.font-size * 1.6); height: self.width;
+                                        border-radius: 4px; border-width: 1px;
+                                        border-color: index < 10 ? Theme.accent : Theme.secondary-text;
+                                        accessible-role: none;
+                                        Text {
+                                            text: index < 10 ? root.row-number(index) : "–";
+                                            color: index < 10 ? Theme.text : Theme.secondary-text;
+                                            font-size: Theme.font-size; font-weight: 600;
+                                            horizontal-alignment: center; vertical-alignment: center;
+                                        }
+                                    }
+                                }
                                 VerticalLayout {
                                     alignment: center; horizontal-stretch: 1; min-width: 0px;
                                     // Long paths omit their middle: saved folders often share a parent.
@@ -285,30 +305,13 @@ export component HotPathsDialog inherits Rectangle {
                                         }
                                     }
                                 }
-                                // The row's number and keys: they belong to the row, not to
-                                // the path on it.
-                                HorizontalLayout {
-                                    width: root.keys-width; spacing: 8px;
-                                    VerticalLayout { alignment: center;
-                                        Rectangle {
-                                            width: max(22px, Theme.font-size * 1.6); height: self.width;
-                                            border-radius: 4px; border-width: 1px;
-                                            border-color: index < 10 ? Theme.accent : Theme.secondary-text;
-                                            accessible-role: none;
-                                            Text {
-                                                text: index < 10 ? root.row-number(index) : "–";
-                                                color: index < 10 ? Theme.text : Theme.secondary-text;
-                                                font-size: Theme.font-size; font-weight: 600;
-                                                horizontal-alignment: center; vertical-alignment: center;
-                                            }
-                                        }
-                                    }
-                                    Text {
-                                        text: root.row-keys(index);
-                                        color: Theme.secondary-text; font-size: Theme.small-font;
-                                        vertical-alignment: center; overflow: elide; min-width: 0px;
-                                        horizontal-stretch: 1;
-                                    }
+                                // The row's other keys; like its number, they belong to the
+                                // row, not to the path on it.
+                                if root.show-keys: Text {
+                                    width: root.keys-width;
+                                    text: root.row-keys(index);
+                                    color: Theme.secondary-text; font-size: Theme.small-font;
+                                    vertical-alignment: center; overflow: elide;
                                 }
                             }
                             // Where a dragged path lands: a line above or below this row.

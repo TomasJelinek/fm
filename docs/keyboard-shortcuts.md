@@ -396,8 +396,9 @@ or a Network location. A Hot Path
 saved on the other operating system stays inactive: it keeps its number, opening it
 only explains why, and Manage Hot Paths can remove it.
 Manage shows full folder paths without custom names, in the menus' order. A path's
-number is its row: the first ten rows have Hot Path 1 to 9 and 0, whose keys the right
-column shows, and moving a path gives it the number of its new row. Drag a path by its
+number is its row: the first ten rows show Hot Path 1 to 9 and 0 in front, the right
+column the number's other keys (Ctrl+digit, Shift+digit), and moving a path gives it
+the number of its new row. Drag a path by its
 handle, or select it and press Alt+Up or Alt+Down; no path or folder is removed.
 The drive dropdown's As Other Panel item
 also works by mouse and uses the current
