@@ -394,59 +394,88 @@ fn the_mute_key_reaches_the_window_audio_output() {
 }
 
 #[test]
-fn a_skip_moves_ten_seconds_and_stops_at_the_start_and_the_end() {
+fn a_skip_moves_its_step_and_stops_at_the_start_and_the_end() {
     let duration = Duration::from_secs(120);
     let at = Duration::from_secs;
-    assert_eq!(skip_position(at(30), duration, true), Some(at(40)));
-    assert_eq!(skip_position(at(30), duration, false), Some(at(20)));
-    assert_eq!(skip_position(at(4), duration, false), Some(at(0)));
-    assert_eq!(skip_position(at(115), duration, true), Some(duration));
-    assert_eq!(skip_position(at(0), duration, false), None);
-    assert_eq!(skip_position(duration, duration, true), None);
+    assert_eq!((SKIP_STEP, KEY_STEP), (at(10), at(3)));
     assert_eq!(
-        skip_position(Duration::from_millis(9_500), duration, false),
+        skip_position(at(30), duration, SKIP_STEP, true),
+        Some(at(40))
+    );
+    assert_eq!(
+        skip_position(at(30), duration, SKIP_STEP, false),
+        Some(at(20))
+    );
+    assert_eq!(
+        skip_position(at(30), duration, KEY_STEP, true),
+        Some(at(33))
+    );
+    assert_eq!(
+        skip_position(at(30), duration, KEY_STEP, false),
+        Some(at(27))
+    );
+    assert_eq!(
+        skip_position(at(4), duration, SKIP_STEP, false),
+        Some(at(0))
+    );
+    assert_eq!(skip_position(at(2), duration, KEY_STEP, false), Some(at(0)));
+    assert_eq!(
+        skip_position(at(115), duration, SKIP_STEP, true),
+        Some(duration)
+    );
+    assert_eq!(
+        skip_position(at(118), duration, KEY_STEP, true),
+        Some(duration)
+    );
+    assert_eq!(skip_position(at(0), duration, KEY_STEP, false), None);
+    assert_eq!(skip_position(duration, duration, KEY_STEP, true), None);
+    assert_eq!(
+        skip_position(Duration::from_millis(9_500), duration, SKIP_STEP, false),
         Some(Duration::ZERO)
     );
 }
 
 #[test]
-fn skip_buttons_and_keys_seek_from_the_shown_position() {
+fn skip_buttons_move_ten_seconds_and_arrow_keys_three_from_the_shown_position() {
     let (window, media, sent, _) = window();
     let session = MediaSessionId(7);
     assert!(media.begin(session));
     window.invoke_media_skip("7".into(), true);
-    assert!(!media.skip(true), "nothing to skip while the video opens");
+    assert!(!media.step(true), "nothing to step while the video opens");
     assert!(sent.borrow().is_empty());
 
     assert!(media.apply(snapshot(session, 0, 1, 30, true)));
     window.invoke_media_skip("7".into(), true); // Seek 1 to 0:40.
-    // The next skip starts from the pending target, not the older reported position.
-    assert!(media.skip(true)); // Seek 2 to 0:50.
+    // The next step starts from the pending target, not the older reported position.
+    assert!(media.step(true)); // Seek 2: Right in the video, to 0:43.
+    window.invoke_media_step("7".into(), true); // Seek 3: Right on the timeline, 0:46.
     window.invoke_media_skip("6".into(), true); // Another session's button is ignored.
+    window.invoke_media_step("6".into(), true);
     let seeks: Vec<_> = sent.borrow().iter().map(|control| control.action).collect();
     assert_eq!(
         seeks,
         [
             MediaAction::Seek(Duration::from_secs(40)),
-            MediaAction::Seek(Duration::from_secs(50)),
+            MediaAction::Seek(Duration::from_secs(43)),
+            MediaAction::Seek(Duration::from_secs(46)),
         ]
     );
     let shown = window.get_media_controls();
-    assert_eq!(shown.time.as_str(), "0:50 / 2:00");
+    assert_eq!(shown.time.as_str(), "0:46 / 2:00");
     assert!(shown.playing, "a skip keeps playing");
 
-    assert!(media.apply(snapshot(session, 2, 2, 5, false)));
-    assert!(media.skip(false)); // Seek 3 to the start.
-    assert!(media.apply(snapshot(session, 3, 3, 0, false)));
-    assert!(!media.skip(false), "already at the start");
-    assert!(media.apply(snapshot(session, 3, 4, 115, false)));
-    assert!(media.skip(true)); // Seek 4 to the end.
-    let mut ended = snapshot(session, 4, 5, 120, false);
+    assert!(media.apply(snapshot(session, 3, 2, 2, false)));
+    assert!(media.step(false)); // Seek 4 to the start.
+    assert!(media.apply(snapshot(session, 4, 3, 0, false)));
+    assert!(!media.step(false), "already at the start");
+    assert!(media.apply(snapshot(session, 4, 4, 118, false)));
+    assert!(media.step(true)); // Seek 5 to the end.
+    let mut ended = snapshot(session, 5, 5, 120, false);
     ended.phase = MediaPhase::Ended;
     assert!(media.apply(ended));
-    assert!(!media.skip(true), "already at the end");
-    assert!(media.skip(false)); // Seek 5 back from the end.
-    let seeks: Vec<_> = sent.borrow()[2..]
+    assert!(!media.step(true), "already at the end");
+    assert!(media.step(false)); // Seek 6 back from the end.
+    let seeks: Vec<_> = sent.borrow()[3..]
         .iter()
         .map(|control| control.action)
         .collect();
@@ -455,7 +484,7 @@ fn skip_buttons_and_keys_seek_from_the_shown_position() {
         [
             MediaAction::Seek(Duration::ZERO),
             MediaAction::Seek(Duration::from_secs(120)),
-            MediaAction::Seek(Duration::from_secs(110)),
+            MediaAction::Seek(Duration::from_secs(117)),
         ]
     );
 }
@@ -470,10 +499,11 @@ fn a_video_that_cannot_seek_does_not_skip() {
     assert!(media.apply(live));
     assert!(!window.get_media_controls().can_seek);
     window.invoke_media_skip("7".into(), true);
-    assert!(!media.skip(false));
+    window.invoke_media_step("7".into(), true);
+    assert!(!media.step(false));
     let mut unknown = snapshot(session, 0, 2, 30, true);
     unknown.duration = None;
     assert!(media.apply(unknown));
-    assert!(!media.skip(true));
+    assert!(!media.step(true));
     assert!(sent.borrow().is_empty());
 }

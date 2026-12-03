@@ -14,15 +14,20 @@ pub(super) fn is_active(window: &ViewerWindow) -> bool {
     !window.get_media_controls().session.is_empty()
 }
 
-/// How far a skip button or the Left and Right keys move a video: ten seconds, as
-/// in VLC.
+/// How far a skip button moves a video: ten seconds, as in VLC.
 pub(super) const SKIP_STEP: Duration = Duration::from_secs(10);
+/// How far the Left and Right keys move a video, in the video and on its focused
+/// timeline: three seconds, finer than the buttons.
+pub(super) const KEY_STEP: Duration = Duration::from_secs(3);
 
 enum Input {
     Toggle,
     Seek(f32),
-    /// Ten seconds forward (true) or back, kept between the start and the end.
-    Skip(bool),
+    /// `step` forward or back, kept between the start and the end.
+    Skip {
+        forward: bool,
+        step: Duration,
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -88,9 +93,10 @@ impl Active {
             Input::Seek(fraction) => {
                 MediaAction::Seek(seek_position(self.seek_duration()?, fraction)?)
             }
-            Input::Skip(forward) => MediaAction::Seek(skip_position(
+            Input::Skip { forward, step } => MediaAction::Seek(skip_position(
                 self.shown_position(),
                 self.seek_duration()?,
+                step,
                 forward,
             )?),
         };
@@ -218,13 +224,18 @@ fn seek_position(duration: Duration, fraction: f32) -> Option<Duration> {
         .map(|position| position.min(duration))
 }
 
-/// One skip from `position`, kept between the start and `duration`. None when the
-/// skip would not move: already at the start going back, or at the end going forward.
-fn skip_position(position: Duration, duration: Duration, forward: bool) -> Option<Duration> {
+/// One `step` from `position`, kept between the start and `duration`. None when the
+/// step would not move: already at the start going back, or at the end going forward.
+fn skip_position(
+    position: Duration,
+    duration: Duration,
+    step: Duration,
+    forward: bool,
+) -> Option<Duration> {
     let target = if forward {
-        position.saturating_add(SKIP_STEP).min(duration)
+        position.saturating_add(step).min(duration)
     } else {
-        position.saturating_sub(SKIP_STEP)
+        position.saturating_sub(step)
     };
     (target != position).then_some(target)
 }
@@ -384,7 +395,25 @@ impl MediaControls {
         let toggle = dispatch.clone();
         window.on_media_toggle(move |session| toggle(session, Input::Toggle));
         let skip = dispatch.clone();
-        window.on_media_skip(move |session, forward| skip(session, Input::Skip(forward)));
+        window.on_media_skip(move |session, forward| {
+            skip(
+                session,
+                Input::Skip {
+                    forward,
+                    step: SKIP_STEP,
+                },
+            )
+        });
+        let step = dispatch.clone();
+        window.on_media_step(move |session, forward| {
+            step(
+                session,
+                Input::Skip {
+                    forward,
+                    step: KEY_STEP,
+                },
+            )
+        });
         window.on_media_seek(move |session, value| dispatch(session, Input::Seek(value)));
         let sound = {
             let weak = binding.window.clone();
@@ -421,8 +450,8 @@ impl MediaControls {
         changed
     }
 
-    /// A viewer shortcut while a video is shown: M mutes, Left and Right skip ten seconds
-    /// as in VLC (`SKIP_STEP`), and only closing and changing files keep their meaning;
+    /// A viewer shortcut while a video is shown: M mutes, Left and Right step three
+    /// seconds (`KEY_STEP`), and only closing and changing files keep their meaning;
     /// the video ignores every other action. None lets the viewer handle the action.
     pub(super) fn shortcut(&self, action: &str) -> Option<bool> {
         if action == "viewer.mute" {
@@ -433,16 +462,16 @@ impl MediaControls {
             return None;
         }
         match action {
-            "viewer.left" | "viewer.right" => Some(self.skip(action == "viewer.right")),
+            "viewer.left" | "viewer.right" => Some(self.step(action == "viewer.right")),
             "viewer.close" | "viewer.next-file" | "viewer.previous-file" => None,
             _ => Some(false),
         }
     }
 
-    /// Skip the active video ten seconds forward or back from the keyboard
-    /// (`viewer.right` and `viewer.left`). False when no seekable video is shown or the
-    /// skip would not move it.
-    pub(super) fn skip(&self, forward: bool) -> bool {
+    /// Step the active video three seconds forward or back from the keyboard
+    /// (`viewer.right` and `viewer.left`, `KEY_STEP`), as its focused timeline does.
+    /// False when no seekable video is shown or the step would not move it.
+    pub(super) fn step(&self, forward: bool) -> bool {
         let Some(window) = self.window.upgrade() else {
             return false;
         };
@@ -452,10 +481,18 @@ impl MediaControls {
             .borrow()
             .active
             .as_ref()
-            .and_then(|active| active.plan(session.as_str(), Input::Skip(forward)))
+            .and_then(|active| {
+                active.plan(
+                    session.as_str(),
+                    Input::Skip {
+                        forward,
+                        step: KEY_STEP,
+                    },
+                )
+            })
             .is_some();
         if planned {
-            window.invoke_media_skip(session, forward);
+            window.invoke_media_step(session, forward);
         }
         planned
     }

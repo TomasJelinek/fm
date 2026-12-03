@@ -7,8 +7,9 @@
 //! tile in the thumbnail view (Alt+5) must show the video's colour, not the fallback
 //! icon, and F3 must open the video viewer on its first frame; a click at three quarters
 //! of the position slider shows the later frames, Home on the slider the first ones
-//! again, the +10 s button the last frame (it stops at the end), Left in the video the
-//! first frames (it stops at the start), and the Play button plays to the end. A helper that cannot start (a library it
+//! again, Right and Left on the slider (3 s steps) the last and the first frame, the
+//! +10 s button the last frame (it stops at the end), Left in the video the first frames
+//! (it stops at the start), and the Play button plays to the end. A helper that cannot start (a library it
 //! cannot load) fails the scenario with the viewer's own sentence, such as "The video
 //! helper stopped: a required library is missing or cannot be read
 //! (STATUS_DLL_NOT_FOUND, 0xC0000135)"; with dialogs suppressed for every helper, no
@@ -251,8 +252,27 @@ fn playback(app: &mut App, context: &mut Context, name: &str) -> Result<(), Stri
             FIRST,
             |state| state.position <= 0.05,
         )?;
-        // The clip lasts two seconds: +10 s stops at its end, which shows the last frame,
-        // and Left in the video (10 s back) stops at its start.
+        // The clip lasts two seconds. Right on the timeline steps 3 s and stops at the
+        // end, which shows the last frame (a step of 1% of the length would not reach
+        // it); Left on it stops at the start.
+        input::key(viewing.slint(), Key::RightArrow);
+        wait_frame(
+            &viewing,
+            app,
+            "the last frame after Right on the timeline",
+            LATER,
+            |state| state.position >= 0.99,
+        )?;
+        input::key(viewing.slint(), Key::LeftArrow);
+        wait_frame(
+            &viewing,
+            app,
+            "the first frame after Left on the timeline",
+            FIRST,
+            |state| state.position <= 0.05,
+        )?;
+        // +10 s stops at the end, which shows the last frame, and Left in the video
+        // (3 s back) stops at its start.
         input::click_button(viewing.slint(), "Forward 10 seconds")?;
         wait_frame(
             &viewing,

@@ -2249,9 +2249,10 @@ the current plugin. Unknown or budget-limited syntax stays readable as plain tex
 
 A video plays with a bar of controls below it: −10 s, Play/Pause and +10 s, the
 timeline (click or drag to seek; Left/Right and Home/End when it has the focus), the
-position and duration, a speaker button and a volume slider. The −10 s and +10 s buttons,
-or Left and Right in the video, jump back or forward 10 seconds from the position shown,
-stopping at the start and the end; a video that cannot seek disables them. The speaker button (or M in the video) mutes the
+position and duration, a speaker button and a volume slider. The −10 s and +10 s buttons
+jump back or forward 10 seconds from the position shown; Left and Right, in the video or
+on the focused timeline, step 3 seconds. Both stop at the start and the end; a video that
+cannot seek disables them. The speaker button (or M in the video) mutes the
 sound and unmutes it at the level it had. The slider sets the level from 0 to 100% and
 is heard at once, without a pause or a seek; with the focus on it, the arrow keys
 change it in steps of 5% and Home/End go to silence or full volume, and moving it

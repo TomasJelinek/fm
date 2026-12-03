@@ -28,6 +28,9 @@ component MediaSlider inherits Rectangle {
     in property <bool> dimmed;
     in property <bool> live;
     in property <float> step: 0.01;
+    // The arrow keys and a screen reader's increment and decrement step by time instead
+    // of by `step` (the timeline): `timed-step` asks for one step forward or back.
+    in property <bool> timed-steps;
     in property <string> label;
     in property <string> description;
     // The accessible value runs from 0 to this (100 for a percentage).
@@ -37,6 +40,7 @@ component MediaSlider inherits Rectangle {
     in property <length> preferred: 160px;
     in property <float> stretch: 1;
     callback seek(string, float);
+    callback timed-step(string, bool);
 
     private property <float> current-position: clamp(root.position, 0, 1);
     private property <string> pressed-session;
@@ -66,8 +70,8 @@ component MediaSlider inherits Rectangle {
     accessible-action-set-value(value) => {
         if value.is-float() { root.adjust(value.to-float() / root.value-scale); }
     }
-    accessible-action-increment => { root.adjust(root.current-position + root.step); }
-    accessible-action-decrement => { root.adjust(root.current-position - root.step); }
+    accessible-action-increment => { root.step-by(true); }
+    accessible-action-decrement => { root.step-by(false); }
 
     changed session => { root.pressed-session = ""; }
     changed enabled => { if !root.enabled { root.pressed-session = ""; } }
@@ -75,6 +79,14 @@ component MediaSlider inherits Rectangle {
 
     pure function position-at(x: length) -> float {
         return clamp((x - root.grab-offset) / root.track-width, 0, 1);
+    }
+
+    function step-by(forward: bool) {
+        if root.timed-steps {
+            if root.enabled && !root.scrubbing { root.timed-step(root.session, forward); }
+        } else {
+            root.adjust(root.current-position + (forward ? root.step : -root.step));
+        }
     }
 
     function adjust(position: float) {
@@ -116,9 +128,9 @@ component MediaSlider inherits Rectangle {
                 return reject;
             }
             if event.text == Key.LeftArrow || event.text == Key.DownArrow {
-                root.adjust(root.current-position - root.step);
+                root.step-by(false);
             } else if event.text == Key.RightArrow || event.text == Key.UpArrow {
-                root.adjust(root.current-position + root.step);
+                root.step-by(true);
             }
             else if event.text == Key.Home { root.adjust(0); }
             else if event.text == Key.End { root.adjust(1); }
@@ -168,13 +180,14 @@ component MuteButton inherits ActionButton {
     Tooltip { text: @markdown("\{root.tip}"); }
 }
 
-// Ten seconds back or forward, as in VLC; Left and Right do the same while the video
-// has the keyboard. The caption is its own symbol; the label and tooltip say it in words.
+// Ten seconds back or forward, as in VLC; Left and Right step three seconds instead
+// (`KEY_STEP`). The caption is its own symbol; the label and tooltip say it in words.
 component SkipButton inherits ActionButton {
     in property <bool> forward;
     text: root.forward ? "+10 s" : "−10 s";
     accessible-label: root.forward ? "Forward 10 seconds" : "Back 10 seconds";
-    private property <string> tip: root.forward ? "Forward 10 seconds (Right)" : "Back 10 seconds (Left)";
+    private property <string> tip: root.forward
+        ? "Forward 10 seconds (Right: 3 seconds)" : "Back 10 seconds (Left: 3 seconds)";
     Tooltip { text: @markdown("\{root.tip}"); }
 }
 
@@ -187,6 +200,8 @@ export component MediaControls inherits Rectangle {
     callback toggle(string);
     // Ten seconds forward (true) or back.
     callback skip(string, bool);
+    // Three seconds forward (true) or back: the timeline's arrow keys.
+    callback step(string, bool);
     callback seek(string, float);
     callback mute(string);
     callback volume(string, float);
@@ -233,6 +248,8 @@ export component MediaControls inherits Rectangle {
                 position: root.state.position;
                 label: "Playback position";
                 description: root.state.time;
+                timed-steps: true;
+                timed-step(session, forward) => { root.step(session, forward); }
                 accent: root.accent; control-height: root.control-height;
                 seek(session, position) => { root.seek(session, position); }
             }
