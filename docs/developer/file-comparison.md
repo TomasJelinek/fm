@@ -210,10 +210,11 @@ and takes its inputs between steps: frames, the byte scan and whole-input verifi
 wait for the recovery, after 250 ms the window shows *File A's change time moved:
 checking the bytes compared so far…*, and Close or another pair is taken up at once.
 The text read before the first frame recovers in place, waiting for each step's
-admission. An image decoder session ends on any failed read, so a drift during one of
-its calls recovers in place under the session's admission; the worker checks both
-sources before every paint, which bounds that to what the session read of the two
-files.
+admission. An image decoder session ends on any failed read or validation, so a drift
+during one of its calls recovers in place: beside a read under that read's admission,
+and in the session's own checks when it opens and around each render
+(`Source::validate_unadmitted`) with an admission per step. The worker checks both
+sources before every paint, recovering in its own turns.
 
 A fresh capture is refused, and the comparison reports that a compared file changed,
 when its revision differs in more than the change time, when a witnessed range differs or

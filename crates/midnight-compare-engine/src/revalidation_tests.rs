@@ -448,6 +448,30 @@ fn the_text_reads_final_recovery_takes_its_own_admissions() {
     assert_eq!(side.file.unadmitted.load(Ordering::Acquire), 0);
 }
 
+/// An image session's own checks, when it opens and around each render, hold no I/O
+/// admission: a recovery there admits each of its steps (`Source::validate_unadmitted`).
+#[test]
+fn an_image_sessions_check_outside_its_reads_admits_each_recovery_step() {
+    const BLOCK: u32 = 256 * 1024;
+    let content = (0..4 * BLOCK).map(|index| index as u8).collect::<Vec<_>>();
+    let side = Side::new(&content);
+    let image = crate::images::source(side.source.clone(), false);
+    for block in 0..4 {
+        image.read_at(u64::from(block * BLOCK), BLOCK).unwrap();
+    }
+    side.drift(&content, 1);
+    side.file.watch.store(true, Ordering::Release);
+    let before = side.file.reads();
+    image.validate_unadmitted().unwrap();
+    assert_eq!(side.recaptures(), 1);
+    assert!(
+        side.file.reads() - before >= 4,
+        "every block was read again"
+    );
+    assert_eq!(side.file.unadmitted.load(Ordering::Acquire), 0);
+    assert!(!side.source.recovering());
+}
+
 /// The byte scan of a pair continues across a recovery: it keys on the first capture,
 /// and every block it compared is proven unchanged before the fresh capture is used. The
 /// scan's turn that notices the drift ends; the worker's next turns recover the source.

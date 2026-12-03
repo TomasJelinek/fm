@@ -284,9 +284,10 @@ impl ComparedSource {
     }
 
     /// `operation`, recovering at once from a drift that it leaves pending and trying it
-    /// again. For readers that cannot wait for the worker's turns: the text read (`held`
-    /// false: each step queues for its own I/O admission) and the image sessions (`held`
-    /// true: they read under their own admission and end on any failure).
+    /// again. For readers that cannot wait for the worker's turns: the text read and an
+    /// image session's validation outside its reads (`held` false: each step queues for
+    /// its own I/O admission), and an image session's reads and the checks beside them
+    /// (`held` true: under the read's admission; a session ends on any failure).
     pub fn with_recovery<T>(
         &self,
         held: bool,

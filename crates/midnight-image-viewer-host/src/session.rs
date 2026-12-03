@@ -20,7 +20,14 @@ use std::{
 pub trait Source: Send + Sync {
     fn length(&self) -> u64;
     fn version(&self) -> Vec<u8>;
+    /// Validation beside a read, while the session holds that read's I/O admission.
     fn validate(&self) -> io::Result<()>;
+    /// Validation where the session holds no I/O admission: when it opens and around each
+    /// render. A source whose validation may read (a file comparison's change-time
+    /// recovery) takes admissions of its own here; inside a read it would wait on itself.
+    fn validate_unadmitted(&self) -> io::Result<()> {
+        self.validate()
+    }
     fn read_at(&self, offset: u64, length: u32) -> io::Result<Vec<u8>>;
     fn confirmed_local_ssd(&self) -> bool {
         false
@@ -460,7 +467,7 @@ impl ImageSession {
 
     fn validate_source(&self) -> io::Result<()> {
         let source = self.owner.source();
-        source.source.validate()?;
+        source.source.validate_unadmitted()?;
         if source.source.length() != source.length || source.source.version() != source.version {
             return Err(io::Error::other("Image source version changed"));
         }
@@ -509,7 +516,7 @@ impl CapturedSource {
     }
 
     fn capture(&mut self) -> io::Result<()> {
-        self.source.validate()?;
+        self.source.validate_unadmitted()?;
         self.length = self.source.length();
         self.version = self.source.version();
         Ok(())

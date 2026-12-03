@@ -28,12 +28,9 @@ pub(crate) struct Images {
 /// every byte the decoder read is proven unchanged (`revalidation`).
 ///
 /// A session ends on any failed read or validation, so a drift recovers at once, within
-/// the call, without an admission of its own: inside the session's reads its admission
-/// covers the recovery, and a nested one could wait on itself. The session also validates
-/// outside its reads (when it opens and around each render), where the session gives no
-/// sign of it; the worker checks both sources before every paint, recovering in its own
-/// admitted turns, so only a drift during the session's call recovers there unadmitted,
-/// re-reading at most what was read of the two image files.
+/// the call. Beside a read the session holds that read's admission, which covers the
+/// recovery (a nested one could wait on itself); where it holds none (`validate_unadmitted`:
+/// when it opens and around each render) each recovery step takes an admission of its own.
 struct StorageSource {
     file: ComparedSource,
     confirmed_ssd: bool,
@@ -50,6 +47,11 @@ impl Source for StorageSource {
             .with_recovery(true, ComparedSource::revalidate)
             .map_err(io::Error::other)
     }
+    fn validate_unadmitted(&self) -> io::Result<()> {
+        self.file
+            .with_recovery(false, ComparedSource::revalidate)
+            .map_err(io::Error::other)
+    }
     fn read_at(&self, offset: u64, length: u32) -> io::Result<Vec<u8>> {
         self.file
             .with_recovery(true, |file| file.read_at(offset, length))
@@ -58,6 +60,15 @@ impl Source for StorageSource {
     fn confirmed_local_ssd(&self) -> bool {
         self.confirmed_ssd
     }
+}
+
+/// The decoder's source of one compared side (tests).
+#[cfg(test)]
+pub(crate) fn source(file: ComparedSource, confirmed_ssd: bool) -> Arc<dyn Source> {
+    Arc::new(StorageSource {
+        file,
+        confirmed_ssd,
+    })
 }
 
 impl Images {

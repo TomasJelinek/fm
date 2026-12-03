@@ -36,7 +36,7 @@ Severity is that of the defect before the fix.
 | Severity | Where | Finding | State |
 | --- | --- | --- | --- |
 | Medium | `revalidation.rs` | A change-time recovery ran inside the failed read: under the caller's I/O admission and the source's lock, with a re-read of every witnessed range in one go, so its length had no bound. | Fixed: a read or revalidation never recovers itself; it leaves a recovery pending and returns `Failure::Recovering`. The recovery runs in bounded steps outside the caller's admission and the lock: first revalidation and a fresh capture, then at most 512 KiB of witnessed ranges per step, each step under an admission of its own. The comparison worker runs one step per turn and takes its inputs between steps. After 250 ms the window says why the view waits. A read error on a capture that still validates is reported as it is, without a recapture. |
-| Low | `text.rs`, `images.rs` | The text read's final revalidation could recover without an I/O admission. | Fixed for text: each recovery step takes its own admission. For images, a drift during an image session's call still recovers within that call under the session's admission. The worker revalidates both sources before every paint and recovers in its own turns, so this covers only what the session read of the two image files. A complete fix needs the image host to tell a source whether its admission is held. |
+| Low | `text.rs`, `images.rs` | The text read's final revalidation, and an image session's validations when it opens and around each render, could recover without an I/O admission. | Fixed: each recovery step there takes its own admission. The image session now says where it holds none (`Source::validate_unadmitted`); beside its reads, the read's own admission covers a recovery. |
 | Low | `revalidation.rs` | Every read was hashed (SHA-256) while the source's lock was held, including reads of sources that can never recover. | Fixed: the hash is computed before the lock is taken, and a source that cannot recover (a provider source, or one without a native revision layout) records no witness. Measured below. |
 | Low | `compare-find-bar.slint`, `comparator.slint`, `lib.rs` | The Find bar's `clear` callback was wired, but nothing raised it. | Removed. |
 | Low | `identity_lifecycle_tests.rs` | A test name said verification restarts; it continues. | Renamed `change_time_drift_during_whole_input_io_with_unchanged_text_continues_verification`. |
@@ -90,7 +90,7 @@ Severity is that of the defect before the fix.
 ## Open items
 
 - **Snap licence.** `packaging/linux/snap.yaml` says `license: GPL-3.0-only`. Cargo, the RPM spec and the AppStream metadata say `GPL-3.0-or-later`. This is left for the owner to decide.
-- **Image recovery admission.** A change-time recovery during an image session's call runs under that session's admission, as described above.
+- **Image recovery inside a read.** A change-time recovery that starts beside an image session's read re-reads the witnessed ranges under that one read's admission, as the session cannot release it. This is bounded by what was read of the two image files.
 - **Frames during a recovery.** While a source recovers, frames wait. A long exclusive I/O holder, such as a large copy, delays the comparison's repaint. The window says why after 250 ms and still takes Close and a new pair.
 
 ## Measurements
@@ -145,7 +145,8 @@ All commands ran on Windows from the worktree root, with `TEMP` and `TMP` under
   | `midnight-engine --test integration -- find_ folder_sizes selected_folder_sizes` | 147 passed |
   | `midnight-platform-common --test integration -- filter_expression` | 17 passed |
   | `midnight-platform-common --lib -- comparison_text` | 4 passed |
-  | `midnight-compare-engine --lib` | 208 passed, 5 ignored |
+  | `midnight-compare-engine --lib` | 209 passed, 5 ignored |
+  | `midnight-image-viewer-host --lib` | 44 passed, 4 ignored |
   | `midnight-compare-ui --test integration` | 20 passed |
   | `midnight-viewer-ui --lib -- photo_panel` | 3 passed |
   | `midnight-viewer-engine --lib`, the photo-details tests | 5 passed |
@@ -159,8 +160,9 @@ All commands ran on Windows from the worktree root, with `TEMP` and `TMP` under
   The `midnight-ui` integration binary also ran once in full: 1309 passed. The only
   failure was the tooltip test fixed above, which then passed.
 - **Fails without the fix:** checked by reverting the fix, for the Exif panel's wheel,
-  the long-path access check and the main-window behaviour fixes (Hot Paths keyboard,
-  Find Log keyboard, Focus and restyling, and the three Compare directories fixes).
+  the long-path access check, the image session's admitted recovery and the
+  main-window behaviour fixes (Hot Paths keyboard, Find Log keyboard, Focus and
+  restyling, and the three Compare directories fixes).
   The other new tests were not run against the old code. What they assert shows what
   the old code did differently.
 - **Linux:** in WSL, `cargo test --locked -p midnight-platform-linux --lib -- desktop_entry`
