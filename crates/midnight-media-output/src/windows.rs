@@ -385,6 +385,22 @@ fn wasapi<T>(operation: &'static str, result: WindowsResult<T>) -> io::Result<T>
     })
 }
 
+/// Ask for 1 ms timer resolution for this process; `true` when granted, and then balanced by
+/// [`restore_timer_resolution`].
+pub(crate) fn raise_timer_resolution() -> bool {
+    // SAFETY: a plain call with a constant period.
+    unsafe {
+        ::windows::Win32::Media::timeBeginPeriod(1) == ::windows::Win32::Media::TIMERR_NOERROR
+    }
+}
+
+pub(crate) fn restore_timer_resolution() {
+    // SAFETY: balances a granted `timeBeginPeriod(1)`.
+    unsafe {
+        ::windows::Win32::Media::timeEndPeriod(1);
+    }
+}
+
 #[cfg(test)]
 #[path = "windows_tests.rs"]
 mod tests;

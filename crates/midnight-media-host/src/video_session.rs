@@ -40,6 +40,9 @@ pub struct VideoTick {
     pub epoch: PlaybackEpoch,
     pub playback: PlaybackSnapshot,
     pub frame: Option<VideoFrame>,
+    /// While playing, how far the next queued frame lies ahead of the clock: the worker can
+    /// sleep until it is due instead of polling.
+    pub next_frame: Option<Duration>,
     pub buffering: bool,
     pub finished: bool,
 }
@@ -371,11 +374,17 @@ impl VideoSession {
                 }
             }
         }
+        let next_frame = self
+            .queued
+            .front()
+            .filter(|_| playback.state == PlaybackState::Playing && !self.finished)
+            .map(|front| front.presentation.saturating_sub(playback.position));
         Ok(VideoTick {
             identity: self.identity,
             epoch: playback.epoch,
             playback,
             frame,
+            next_frame,
             buffering: !self.finished && self.preview && playback.state == PlaybackState::Playing,
             finished: self.finished,
         })

@@ -27,3 +27,31 @@ pub fn open_default() -> io::Result<Box<dyn AudioSink>> {
         "native audio output is unavailable on this platform",
     ))
 }
+
+/// Millisecond timers for this process while held. A playing video's worker sleeps until its
+/// next frame is due, but Windows rounds each wait up to the system timer's period, 15.6 ms
+/// unless a process asks for less, so a 60 fps video (a frame every 16.7 ms) showed some
+/// frames late and skipped others. Elsewhere this does nothing: Linux waits are already
+/// precise.
+pub struct PreciseTimers {
+    #[cfg(windows)]
+    raised: bool,
+}
+
+impl PreciseTimers {
+    pub fn acquire() -> Self {
+        Self {
+            #[cfg(windows)]
+            raised: windows::raise_timer_resolution(),
+        }
+    }
+}
+
+impl Drop for PreciseTimers {
+    fn drop(&mut self) {
+        #[cfg(windows)]
+        if self.raised {
+            windows::restore_timer_resolution();
+        }
+    }
+}

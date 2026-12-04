@@ -168,6 +168,35 @@ fn exhausted_audio_advances_the_clock_before_the_video_queue_reaches_eof() {
     assert!(!later.finished);
 }
 
+#[test]
+fn a_playing_tick_tells_how_far_ahead_the_next_frame_is() {
+    let start = Instant::now();
+    let cancelled = AtomicBool::new(false);
+    let mut session = session();
+    session.next_request().unwrap();
+    session
+        .accept(pull(identity(2, 1), frame_at(0)), start)
+        .unwrap();
+    let preview = session.tick(start, &cancelled).unwrap();
+    assert!(preview.frame.is_some());
+    assert_eq!(preview.next_frame, None, "nothing is due while paused");
+    session.play(start).unwrap();
+    session.next_request().unwrap();
+    session
+        .accept(pull(identity(2, 1), frame_at(1)), start)
+        .unwrap();
+    let waiting = session
+        .tick(start + Duration::from_millis(250), &cancelled)
+        .unwrap();
+    assert!(waiting.frame.is_none());
+    assert_eq!(waiting.next_frame, Some(Duration::from_millis(750)));
+    let shown = session
+        .tick(start + Duration::from_secs(1), &cancelled)
+        .unwrap();
+    assert_eq!(shown.frame.unwrap().presentation, Duration::from_secs(1));
+    assert_eq!(shown.next_frame, None, "no frame is queued");
+}
+
 fn one_second_preview(now: Instant) -> VideoSession {
     let mut session = session();
     session.metadata.duration = Some(Duration::from_secs(1));
