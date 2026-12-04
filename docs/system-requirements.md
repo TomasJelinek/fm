@@ -269,8 +269,10 @@ On Windows, every other video plays and gets thumbnails through Windows' own dec
 MPEG-4 Part 2, VC-1 and Windows Media Video, Motion JPEG and H.263 with AAC, MP3 or
 Windows Media Audio, in MP4/M4V/MOV/3GP, ASF/WMV, AVI or Matroska files. Some codecs
 need a free or paid Microsoft Store extension: HEVC (HEVC Video Extensions), AV1 (AV1
-Video Extension), VP9 in MP4 (VP9 Video Extensions) and MPEG-2 (MPEG-2 Video
-Extension); Windows N and KN editions need the Media Feature Pack for any of them.
+Video Extension) and MPEG-2 (MPEG-2 Video Extension); Windows N and KN editions need
+the Media Feature Pack for any of them. VP9 in MP4 plays without the VP9 Video
+Extensions: when Windows cannot open such a file, the viewer hands it to the bundled
+profile.
 Without the decoder, the viewer names the codec and what provides it.
 
 On Linux, every other video plays and gets thumbnails through the distribution's own

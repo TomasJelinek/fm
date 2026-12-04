@@ -243,6 +243,8 @@ Primary sources checked 6 November 2026:
 
 After a change to the bundled profile, check an eligible VP9 and Opus MP4 on Windows
 and Linux through both installed bundled helpers: its thumbnail, then playback, pause,
-seek, source revocation, end of file and closing through F3.
+seek, source revocation, end of file and closing through F3. On Windows an MP4 is
+played by the Media Foundation helper first, so check playback where the VP9 Video
+Extensions are not installed, or the bundled playback helper is not the one tested.
 
 [FFmpeg license and configuration guidance](https://ffmpeg.org/legal.html)
