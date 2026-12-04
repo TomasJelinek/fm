@@ -77,9 +77,11 @@ pub(crate) fn window(
     slide: SlideId,
     start: u32,
 ) -> Result<crate::document::Window, OfficeError> {
+    let mut output = crate::document::Collector::new(start)?;
     crate::presentation::scan(
         package.xml("content.xml")?,
         crate::presentation::Dialect::Odf(slide),
-        start,
-    )
+        &mut output,
+    )?;
+    output.finish()
 }

@@ -262,6 +262,10 @@ impl Collector {
         }
         Ok(self.window.next.is_none())
     }
+    /// False once the window is complete and another window is known to follow.
+    pub fn open(&self) -> bool {
+        self.window.next.is_none()
+    }
     pub fn omit(&mut self) {
         // Belongs to the pending paragraph/row, including every repeated occurrence.
         // A rejected lookahead block must never mutate the admitted window.

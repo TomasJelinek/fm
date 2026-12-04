@@ -204,7 +204,7 @@ pub(crate) fn numbered(element: &Element, numbering: &mut Numbered) {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Format {
+pub(crate) enum Format {
     Decimal,
     DecimalZero,
     UpperRoman,
@@ -469,7 +469,7 @@ fn format(value: &str) -> Format {
     }
 }
 
-fn counter(value: u32, format: Format) -> String {
+pub(crate) fn counter(value: u32, format: Format) -> String {
     match format {
         Format::Decimal => value.to_string(),
         Format::DecimalZero => format!("{value:02}"),

@@ -1,6 +1,7 @@
 //! Pages compared with what Excel, Word and PowerPoint show for the same parts.
 use crate::{
     Cancellation, DocumentId, OfficeFormat, OfficeSession, OfficeSource, OfficeTarget, SheetId,
+    SlideId,
 };
 use std::{
     io::{self, Cursor, Write},
@@ -362,5 +363,196 @@ fn odt_fields_show_their_values_and_nested_lists_their_level() {
     assert!(
         html.contains("<p style=\"white-space:pre-wrap;margin-left:2em\">\u{2022} Inner</p>"),
         "{html}"
+    );
+}
+
+const PRESENTATION: &str = "http://schemas.openxmlformats.org/presentationml/2006/main";
+const DRAWING: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
+
+fn slide_part(root: &str, shapes: &str) -> String {
+    format!(
+        r#"<p:{root} xmlns:a="{DRAWING}" xmlns:r="{RELATION}" xmlns:p="{PRESENTATION}"><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>{shapes}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:{root}>"#
+    )
+}
+
+/// A text shape; `placeholder` is its `p:ph` element, empty for a text box.
+fn shape(placeholder: &str, paragraphs: &str) -> String {
+    format!(
+        r#"<p:sp><p:nvSpPr><p:cNvPr id="2" name="Shape"/><p:cNvSpPr/><p:nvPr>{placeholder}</p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/>{paragraphs}</p:txBody></p:sp>"#
+    )
+}
+
+fn slide_paragraph(level: u8, properties: &str, text: &str) -> String {
+    let level = if level > 0 {
+        format!(r#" lvl="{level}""#)
+    } else {
+        String::new()
+    };
+    let run = if text.is_empty() {
+        String::new()
+    } else {
+        format!(r#"<a:r><a:rPr lang="en-US" dirty="0"/><a:t>{text}</a:t></a:r>"#)
+    };
+    format!(r#"<a:p><a:pPr{level}>{properties}</a:pPr>{run}<a:endParaRPr lang="en-US"/></a:p>"#)
+}
+
+/// A one-slide deck; `notes` is the shape tree of its notes page.
+fn deck(shapes: &str, notes: Option<&str>) -> OfficeSession {
+    let mut parts = main_part("ppt/presentation.xml", "presentationml.presentation").to_vec();
+    parts.extend([
+        (
+            "ppt/presentation.xml",
+            format!(
+                r#"<p:presentation xmlns:p="{PRESENTATION}" xmlns:r="{RELATION}"><p:sldIdLst><p:sldId id="256" r:id="s1"/></p:sldIdLst></p:presentation>"#
+            ),
+        ),
+        (
+            "ppt/_rels/presentation.xml.rels",
+            relationships(&[("s1", "slide", "slides/slide1.xml")]),
+        ),
+        ("ppt/slides/slide1.xml", slide_part("sld", shapes)),
+    ]);
+    if let Some(notes) = notes {
+        parts.extend([
+            (
+                "ppt/slides/_rels/slide1.xml.rels",
+                relationships(&[("n1", "notesSlide", "../notesSlides/notesSlide1.xml")]),
+            ),
+            (
+                "ppt/notesSlides/notesSlide1.xml",
+                slide_part("notes", notes),
+            ),
+        ]);
+    }
+    open(&parts, OfficeFormat::Pptx)
+}
+
+fn slide_page(session: &mut OfficeSession, block: u32) -> String {
+    page(
+        session,
+        OfficeTarget::SlideWindow {
+            slide: SlideId(0),
+            block,
+        },
+    )
+}
+
+const SLIDE_NUMBER: &str = r#"<p:ph type="sldNum" sz="quarter" idx="12"/>"#;
+
+#[test]
+fn pptx_titles_come_first_and_bullets_numbers_and_levels_show_as_in_powerpoint() {
+    let number =
+        |kind: &str| format!(r#"<a:buFont typeface="+mj-lt"/><a:buAutoNum type="{kind}"/>"#);
+    let content = [
+        slide_paragraph(0, "", "Results"),
+        slide_paragraph(1, "", "Revenue up"),
+        slide_paragraph(1, "", ""),
+        slide_paragraph(0, "<a:buNone/>", "No bullet here"),
+        slide_paragraph(0, &number("arabicPeriod"), "Step one"),
+        slide_paragraph(0, &number("arabicPeriod"), "Step two"),
+        slide_paragraph(1, &number("alphaLcParenR"), "Sub-step"),
+        slide_paragraph(0, &number("arabicPeriod"), "Step three"),
+        slide_paragraph(
+            0,
+            r#"<a:buFont typeface="Wingdings"/><a:buChar char="&#xF0A7;"/>"#,
+            "Square",
+        ),
+        slide_paragraph(
+            0,
+            r#"<a:buAutoNum type="romanUcParenBoth" startAt="4"/>"#,
+            "Fourth",
+        ),
+    ]
+    .concat();
+    // The title is last in the shape tree, as after "Bring to Front" on it.
+    let shapes = [
+        shape(r#"<p:ph idx="1"/>"#, &content),
+        shape("", &slide_paragraph(0, "", "Draft only")),
+        shape(SLIDE_NUMBER, &slide_paragraph(0, "", "7")),
+        shape(
+            r#"<p:ph type="title"/>"#,
+            &[
+                slide_paragraph(0, "", "Process"),
+                slide_paragraph(0, "", ""),
+            ]
+            .concat(),
+        ),
+    ]
+    .concat();
+    let html = slide_page(&mut deck(&shapes, None), 0);
+    let order = [
+        "<h2 style=\"white-space:pre-wrap\">Process</h2>",
+        "<p style=\"white-space:pre-wrap\">\u{2022} Results</p>",
+        "<p style=\"white-space:pre-wrap;margin-left:2em\">\u{2022} Revenue up</p>",
+        "<p style=\"white-space:pre-wrap;margin-left:2em\"></p>",
+        "<p style=\"white-space:pre-wrap\">No bullet here</p>",
+        "<p style=\"white-space:pre-wrap\">1. Step one</p>",
+        "<p style=\"white-space:pre-wrap\">2. Step two</p>",
+        "<p style=\"white-space:pre-wrap;margin-left:2em\">a) Sub-step</p>",
+        "<p style=\"white-space:pre-wrap\">3. Step three</p>",
+        "<p style=\"white-space:pre-wrap\">\u{25aa} Square</p>",
+        "<p style=\"white-space:pre-wrap\">(IV) Fourth</p>",
+        "<p style=\"white-space:pre-wrap\">Draft only</p>",
+    ];
+    let mut rest = html.as_str();
+    for shown in order {
+        let at = rest
+            .find(shown)
+            .unwrap_or_else(|| panic!("{shown} in order in {html}"));
+        rest = &rest[at + shown.len()..];
+    }
+    assert!(!html.contains(">7</p>"), "slide number: {html}");
+    assert!(!html.contains("Speaker notes"), "{html}");
+}
+
+#[test]
+fn pptx_speaker_notes_follow_the_slide_in_every_window() {
+    let lines: String = (1..=70)
+        .map(|line| slide_paragraph(0, "", &format!("Line {line}")))
+        .collect();
+    let shapes = [
+        shape(r#"<p:ph type="title"/>"#, &slide_paragraph(0, "", "Agenda")),
+        shape("", &lines),
+    ]
+    .concat();
+    let notes = [
+        shape(r#"<p:ph type="sldImg"/>"#, ""),
+        shape(
+            r#"<p:ph type="body" idx="1"/>"#,
+            &[
+                slide_paragraph(0, "", ""),
+                slide_paragraph(0, "", "Say hello"),
+                slide_paragraph(0, "", ""),
+                slide_paragraph(0, "", "Then the numbers"),
+            ]
+            .concat(),
+        ),
+        shape(SLIDE_NUMBER, &slide_paragraph(0, "", "1")),
+    ]
+    .concat();
+    let mut session = deck(&shapes, Some(&notes));
+    let first = slide_page(&mut session, 0);
+    assert!(
+        first.contains("<h2 style=\"white-space:pre-wrap\">Agenda</h2>"),
+        "{first}"
+    );
+    assert!(
+        first.contains(">Line 63</p>") && !first.contains(">Line 64</p>"),
+        "{first}"
+    );
+    assert!(
+        first.contains("/office/v1/slide/0/block/64.html"),
+        "{first}"
+    );
+    let second = slide_page(&mut session, 64);
+    assert!(
+        !second.contains("Agenda") && !second.contains(">Line 63</p>"),
+        "{second}"
+    );
+    let notes = "<p style=\"white-space:pre-wrap\">Line 70</p><h2 style=\"white-space:pre-wrap\">Speaker notes</h2><p style=\"white-space:pre-wrap\">Say hello</p><p style=\"white-space:pre-wrap\"></p><p style=\"white-space:pre-wrap\">Then the numbers</p>";
+    assert!(second.contains(notes), "{second}");
+    assert!(
+        !second.contains(">1</p>") && !second.contains("omitted"),
+        "{second}"
     );
 }

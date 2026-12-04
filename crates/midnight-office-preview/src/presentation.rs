@@ -1,23 +1,29 @@
 //! Text/table extraction from one slide. No drawing geometry or external resources.
 use crate::{
     OfficeError, SlideId,
-    document::{Block, Collector, Row, Text, Window},
+    document::{Block, Collector, Row, Text},
     odt::{repeat, scalar, spaces},
+    pptx::{Pass, Shapes},
     xml::{Namespace, Token, Xml},
 };
 use std::io::Read;
 #[derive(Clone, Copy)]
 pub(crate) enum Dialect {
-    Drawing,
+    /// One pass over a PowerPoint slide or its notes.
+    Drawing(Pass),
     Odf(SlideId),
 }
 
+/// Adds the slide's blocks to `output`; stops once its window is complete.
 pub(crate) fn scan<R: Read>(
     mut xml: Xml<R>,
     dialect: Dialect,
-    start: u32,
-) -> Result<Window, OfficeError> {
-    let mut output = Collector::new(start)?;
+    output: &mut Collector,
+) -> Result<(), OfficeError> {
+    let mut shapes = match dialect {
+        Dialect::Drawing(pass) => Some(Shapes::new(pass)),
+        Dialect::Odf(_) => None,
+    };
     let mut stack: Vec<(Namespace, String)> = Vec::new();
     let odf = matches!(dialect, Dialect::Odf(_));
     let text_ns = if odf {
@@ -45,10 +51,9 @@ pub(crate) fn scan<R: Read>(
         match xml.next()? {
             Token::Start(element) => {
                 if stack.is_empty() {
-                    let valid = if odf {
-                        element.is(Namespace::OdfOffice, "document-content")
-                    } else {
-                        element.is(Namespace::Presentation, "sld")
+                    let valid = match &shapes {
+                        None => element.is(Namespace::OdfOffice, "document-content"),
+                        Some(shapes) => element.is(Namespace::Presentation, shapes.root()),
                     };
                     if !valid {
                         return Err(OfficeError::Malformed("slide root"));
@@ -69,7 +74,12 @@ pub(crate) fn scan<R: Read>(
                     pages += 1;
                 }
                 if active.is_some() && skip.is_none() {
-                    if (!odf && layout_only(&element, stack.len()))
+                    if let Some(shapes) = &mut shapes
+                        && shapes.start(&element, &stack)
+                    {
+                        // Not part of this pass: skipped without an "omitted" notice.
+                        skip = Some(stack.len());
+                    } else if (!odf && layout_only(&element, stack.len()))
                         || (odf && not_slide_content(&element))
                     {
                         // Not content: skipped without an "omitted" notice.
@@ -87,7 +97,8 @@ pub(crate) fn scan<R: Read>(
                             text.clear();
                             cell_paragraph = true;
                         }
-                        paragraph = Some(Text::new(output.selected() && !table));
+                        let shown = shapes.as_ref().is_none_or(Shapes::shows_paragraph);
+                        paragraph = Some(Text::new(output.selected() && !table && shown));
                     } else if element.ns == table_ns
                         && element.name == if odf { "table" } else { "tbl" }
                     {
@@ -158,7 +169,9 @@ pub(crate) fn scan<R: Read>(
                                 )
                             ))
                     {
-                        output.omit();
+                        if shapes.as_ref().is_none_or(Shapes::shows_objects) {
+                            output.omit();
+                        }
                         skip = Some(stack.len());
                     }
                 }
@@ -175,11 +188,20 @@ pub(crate) fn scan<R: Read>(
                     && (odf || drawing_text)
                     && let Some(text) = cell.as_mut().or(paragraph.as_mut())
                 {
+                    if let Some(shapes) = &mut shapes {
+                        shapes.text(&value);
+                    }
                     text.push(&value);
                 }
             }
             Token::End(ns, name) => {
                 stack.pop();
+                if let Some(shapes) = &mut shapes {
+                    shapes.end(stack.len());
+                    if shapes.finished() {
+                        return Ok(());
+                    }
+                }
                 if let Some(depth) = skip {
                     if stack.len() == depth {
                         skip = None;
@@ -195,17 +217,23 @@ pub(crate) fn scan<R: Read>(
                         .ok_or(OfficeError::Malformed("slide paragraph end"))?;
                     if let Some(cell) = &mut cell {
                         cell.push("\n");
-                    } else if !table
-                        && !output.push(
-                            Block::Paragraph {
-                                text: text.finish(),
-                                heading: 0,
-                                list: None,
-                            },
-                            1,
-                        )?
-                    {
-                        break;
+                    } else if !table {
+                        let blocks = match &mut shapes {
+                            Some(shapes) => shapes.paragraph(text.finish()),
+                            None => [
+                                None,
+                                Some(Block::Paragraph {
+                                    text: text.finish(),
+                                    heading: 0,
+                                    list: None,
+                                }),
+                            ],
+                        };
+                        for block in blocks.into_iter().flatten() {
+                            if !output.push(block, 1)? {
+                                return Ok(());
+                            }
+                        }
                     }
                 } else if ns == table_ns
                     && (name == if odf { "table-cell" } else { "tc" }
@@ -239,7 +267,7 @@ pub(crate) fn scan<R: Read>(
     if active.is_none() {
         return Err(OfficeError::InvalidTarget);
     }
-    output.finish()
+    Ok(())
 }
 
 /// PresentationML markup that carries no slide content: extension lists (creation
@@ -251,8 +279,8 @@ fn layout_only(element: &crate::xml::Element, depth: usize) -> bool {
         || (depth == 1 && !element.is(Namespace::Presentation, "cSld"))
 }
 
-/// OpenDocument page children that are not slide contents: speaker notes (a PPTX
-/// keeps them in another part, which the preview does not read) and animations.
+/// OpenDocument page children that are not slide contents: speaker notes, which the
+/// ODP preview does not show (a PPTX page shows its notes part), and animations.
 fn not_slide_content(element: &crate::xml::Element) -> bool {
     element.is(Namespace::OdfPresentation, "notes") || element.ns == Namespace::OdfAnimation
 }
