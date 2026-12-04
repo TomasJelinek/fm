@@ -199,7 +199,7 @@ from 0.7.0 a `.deb`, an `.rpm` and an AppImage made from the tar.gz
 [0.6.5](releases/0.6.5.md), [0.6.6](releases/0.6.6.md), [0.6.7](releases/0.6.7.md),
 [0.7.0](releases/0.7.0.md), the first to offer `.deb`, `.rpm` and AppImage packages,
 [0.7.1](releases/0.7.1.md), [0.7.2](releases/0.7.2.md), [0.7.3](releases/0.7.3.md),
-[0.7.4](releases/0.7.4.md), the current one, and [0.7.5](releases/0.7.5.md), the next one. Linux archives
+[0.7.4](releases/0.7.4.md), [0.7.5](releases/0.7.5.md), the current one. Linux archives
 are built on Ubuntu 24.04; native Fedora, openSUSE and other desktop tests are pending
 (PLAT-02). The Windows executable and the MSI are unsigned (REL-03): the checksums
 establish download integrity, not code signing.

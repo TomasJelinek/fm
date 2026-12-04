@@ -8,20 +8,22 @@ remain in the Git history (`git log -p -- docs/active-work.md`).
 
 ## Current checkpoint
 
-Main of 4 December 2026, after the [0.7.4 preview](releases/0.7.4.md), published on
+Main of 4 December 2026, after the [0.7.5 preview](releases/0.7.5.md), published on
+4 December from `0f5859cb` (tag `v0.7.5`, with a signed `SHA256SUMS`;
+[release record](verification/2026-12-04-release-0.7.5.md)): full screen in every viewer
+(its button, Alt+Enter and a double click on an image, a PDF page or a video), video at
+its own rate with less processor time and GPU decoding on Windows, sound that no longer
+breaks up, every CommonMark and GFM construct and a Full width switch in the Markdown
+viewer, an Office preview closer to Office, and size fields that show their whole value;
+COMPARE-03 is a known issue. The Linux packages were not install-tested for this release
+and no whole-suite acceptance run was made (see the record).
+The [0.7.4 preview](releases/0.7.4.md) was published on
 4 December from `4cab4c6e` (tag `v0.7.4`, with a signed `SHA256SUMS`;
 [release record](verification/2026-12-04-release-0.7.4.md)): a new name for one copied
 file and a question before a missing destination folder is made, the text comparison's
 size, line-ending symbols and colours, no summary window for a job with warnings alone,
 a video that keeps playing when its sound device goes away, archive marks that wait for
-the selection request before them, and the fixes of the plugin and interface review;
-COMPARE-03 is a known issue.
-Main's version is 0.7.5, not yet published; its [notes](releases/0.7.5.md) list what
-main holds since 0.7.4: full screen in every viewer (its button, Alt+Enter and a double
-click on an image, a PDF page or a video), video at its own rate with less processor
-time and GPU decoding on Windows, sound that no longer breaks up, every CommonMark and
-GFM construct and a Full width switch in the Markdown viewer, an Office preview closer
-to Office, and size fields that show their whole value.
+the selection request before them, and the fixes of the plugin and interface review.
 The [0.7.3 preview](releases/0.7.3.md) was published on
 3 December from `5f3d494f` (tag `v0.7.3`, with a signed `SHA256SUMS`;
 [release record](verification/2026-12-03-release-0.7.3.md)): Hot Path numbers that
