@@ -182,28 +182,37 @@ fn copy_move_and_delete_windows_offer_no_details_button() {
 #[test]
 fn notes_are_counted_and_only_copy_details_lists_them() {
     let h = Harness::new();
+    let finished = |id: u64| {
+        let mut done = CopyProgress::queued(
+            OperationId(id),
+            "destination".into(),
+            1,
+            TransferIntent::Copy,
+        );
+        done.state = CopyOperationState::Completed;
+        done.files_completed = 30;
+        done.skipped = 1;
+        for index in 0..20 {
+            done.add_note(format!(
+                "/source/{}/link-{index} was copied as a link because its target does not exist.",
+                "a long folder name".repeat(6)
+            ));
+        }
+        Event::Copy(CopyEvent::Progress(Arc::new(done)))
+    };
     h.start(1);
     h.copy_progress(1, TransferIntent::Copy, CopyOperationState::Running, None);
     let progress = h.children(1).remove(0);
-    let mut done = CopyProgress::queued(
-        OperationId(1),
-        "destination".into(),
-        1,
-        TransferIntent::Copy,
-    );
-    done.state = CopyOperationState::Completed;
-    done.files_completed = 30;
-    done.skipped = 1;
-    let note = |index: usize| {
-        format!(
-            "/source/{}/link-{index} was copied as a link because its target does not exist.",
-            "a long folder name".repeat(6)
-        )
-    };
-    for index in 0..20 {
-        done.add_note(note(index));
-    }
-    h.apply(Event::Copy(CopyEvent::Progress(Arc::new(done))));
+    h.main.invoke_open_job_progress("copy-job:1".into());
+    assert!(Rc::ptr_eq(&progress, &h.children(1)[0]));
+    // Warnings alone (notes, a skip) close a window that opened by itself...
+    h.start(2);
+    h.copy_progress(2, TransferIntent::Copy, CopyOperationState::Running, None);
+    h.children(2);
+    h.apply(finished(2));
+    assert!(Rc::ptr_eq(&progress, &h.children(1)[0]));
+    // ...while one opened from Jobs stays and counts the notes.
+    h.apply(finished(1));
     assert!(Rc::ptr_eq(&progress, &h.children(1)[0]));
     assert!(shows(&progress, "20 links were copied as links"));
     assert!(
