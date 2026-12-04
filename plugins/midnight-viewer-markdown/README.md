@@ -28,11 +28,13 @@ pulldown-cmark, and shows every construct of both without its markers:
 | Footnotes (`[^1]` and `[^1]: …`) | The label in brackets where referenced (`[1]`) and before its definition, which is shown where it is written. |
 | Backslash escapes, entity and numeric character references | The escaped or referenced character. |
 | Thematic breaks | A rule. |
-| HTML blocks | Their literal text in a code block. |
+| HTML blocks | Inert, with the inline HTML rules below and block structure: `<p>`, `<div>`, `<details>`, `<summary>` and other block tags separate paragraphs; `<h1>` to `<h6>` become headings, `<ul>`, `<ol start>` and `<li>` list items, `<blockquote>` a quote, `<pre>` a code block and `<hr>` a rule; `<table>`, `<tr>`, `<th>` and `<td align>` become table rows whose first row sets the columns (extra cells join the last cell, a short row gets empty cells, `<th>` makes the first row the header and is bold elsewhere). Whitespace collapses outside `<pre>`, character references decode, and comments, declarations and processing instructions are hidden. As CommonMark specifies, no Markdown is parsed inside one, and a list, quote or table it opens ends with it. `<script>`, `<style>` and `<textarea>` blocks show their source text in a code block. |
 | Inline HTML | Inert. `<b>`/`<strong>`, `<i>`/`<em>`/`<cite>`/`<dfn>`/`<var>`, `<s>`/`<del>`/`<strike>`, `<u>`/`<ins>` and `<code>`/`<kbd>`/`<samp>`/`<tt>` style their text; `<br>` breaks the line; `<a href>` and `<img src alt>` become links like their Markdown forms; layout tags (`<span>`, `<div>`, `<p>`, `<sup>`, `<sub>`, `<details>`, `<summary>` and similar) and comments are hidden while their text shows; every other tag (`<script>`, `<iframe>`, unknown ones) stays literal text. A style or `<a>` left open ends with its block. |
 
-No HTML renderer, browser, JavaScript, network request, image/font/style fetch or
-automatic link launch exists. Link metadata carries every target of 1 to 8192
+No browser engine, JavaScript, network request, image/font/style fetch or
+automatic link launch exists: HTML is only mapped onto the same inert blocks,
+styles and links as Markdown, reading no attribute but `href`, `src`, `alt`,
+`start` and `align`. Link metadata carries every target of 1 to 8192
 bytes without control characters, in its source range; an email autolink
 (`<someone@example.com>`) gets a `mailto:` target. The host's single link policy
 decides on an explicit user action what a target does, and names what it refuses
@@ -235,8 +237,8 @@ fenced logs between ordinary sections, ordered lists, controls from character
 references, stale generations, superseded requests waiting for reads, jumps
 far into a document (catch-up, a found match, a dead end), lists longer than a
 read (bullet, numbered and lazily numbered), units of many parser events, deep
-nesting, wide tables and every CommonMark and GFM construct with spec
-examples.
+nesting, wide tables, HTML blocks and every CommonMark and GFM construct with
+spec examples.
 Heap-metered test binaries serialize their tests through the meter's lock.
 
 ## Dependencies and license

@@ -279,8 +279,9 @@ URL schemes; plugins and any explicit host action must apply appropriate intent
 and scheme policy. A link target is inert metadata and is never an automatic
 launch, fetch or shell action: the host follows a link only on an explicit user
 activation, through its one link policy ([links](viewer-preferences.md#links)). The
-Markdown plugin additionally limits schemes, renders HTML as literal text and images as
-alternative text. Those are plugin behaviors, not HTML/browser facilities in the public
+Markdown plugin additionally limits schemes, maps an allowlist of HTML tags onto inert
+blocks and styles, keeps other HTML as literal text and shows images as alternative
+text. Those are plugin behaviors, not HTML/browser facilities in the public
 API.
 
 ## Limits

@@ -518,15 +518,8 @@ fn footnotes_show_their_labels_where_referenced_and_defined() {
 }
 
 #[test]
-fn html_blocks_stay_literal_and_inline_html_is_an_inert_subset() {
-    // HTML blocks are shown as their literal text.
-    let html = page("<div align=\"center\">\n  <b>bold</b>\n</div>\n\n<script>alert(1)</script>\n");
-    assert!(html.blocks.iter().all(|block| block.kind == BLOCK_CODE));
-    assert_eq!(
-        html.blocks[0].text.text,
-        "<div align=\"center\">\n  <b>bold</b>\n</div>\n"
-    );
-    assert_eq!(html.blocks[1].text.text, "<script>alert(1)</script>\n");
+fn inline_html_is_an_inert_subset() {
+    // HTML blocks are rendered too: tests/html_blocks.rs.
     // Inline formatting tags become styles, <br> a line break; layout markup and
     // comments are hidden; anything else stays literal text.
     let input = "Press <kbd>Ctrl</kbd>+<b>C</b><br><span class=\"x\">then</span> <!-- note --><i>wait</i> <u>u</u> <del>d</del> <script>x()</script>";

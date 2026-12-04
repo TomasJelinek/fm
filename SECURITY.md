@@ -1952,9 +1952,12 @@ classifications.
   on an explicit action, through the host link policy of
   [Links in viewed documents](#links-in-viewed-documents). The host does not
   execute HTML/scripts or load remote images, styles or fonts. The plugin maps a fixed
-  allowlist of inline HTML tags to text styles, line breaks and links, hides layout tags
-  and comments while their text shows, and keeps every other tag (`<script>`,
-  `<iframe>`, unknown tags) and every HTML block as literal text; an image becomes a link
+  allowlist of HTML tags, inline and in HTML blocks, to text styles, line breaks, links
+  and the same paragraphs, headings, lists, quotes, code blocks, rules and table rows
+  as Markdown; hides layout tags and comments while their text shows; reads no
+  attribute but `href`, `src`, `alt`, `start` and `align`; and keeps every other tag
+  (`<iframe>`, unknown tags) as literal text and `<script>`, `<style>` and
+  `<textarea>` blocks as their source text in a code block. An image becomes a link
   to its source and is never fetched. Source syntax definitions
   are packaged code, never executable configuration from the opened folder.
 - Archive browsing is read-only. Names, links and declared sizes are untrusted.

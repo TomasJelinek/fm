@@ -77,8 +77,10 @@ are documented in the [plugin README](../../plugins/midnight-viewer-markdown/REA
 with the [Markdown it supports](../../plugins/midnight-viewer-markdown/README.md#supported-markdown):
 every CommonMark and GitHub Flavored Markdown construct, footnotes and GitHub alerts.
 An image shows its alternative text as a link to its source and is never loaded; a
-fixed set of inline HTML tags styles text, and other HTML stays literal text. HTML
-execution, mathematics and diagrams are not implemented.
+fixed set of HTML tags styles text and, in HTML blocks, makes paragraphs, headings,
+lists, quotes, code blocks, rules and tables; other tags stay literal text, and
+`<script>`, `<style>` and `<textarea>` blocks show their source. HTML execution,
+mathematics and diagrams are not implemented.
 
 Selected text, decided per glyph cluster, is painted in the theme's selection text
 color (`ViewerAppearance::selection_text`, the Theme's `selection-text`), syntax and

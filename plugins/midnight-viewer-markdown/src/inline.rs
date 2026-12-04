@@ -119,7 +119,7 @@ pub(crate) fn html(raw: &str) -> Html {
 
 /// The value of attribute `name` in a tag's attribute text: quoted with `"` or
 /// `'`, or unquoted up to whitespace.
-fn attribute(attributes: &str, name: &str) -> Option<String> {
+pub(crate) fn attribute(attributes: &str, name: &str) -> Option<String> {
     let bytes = attributes.as_bytes();
     let mut at = 0;
     while at < bytes.len() {

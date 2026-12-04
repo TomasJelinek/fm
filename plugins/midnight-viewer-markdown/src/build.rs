@@ -11,6 +11,8 @@ use pulldown_cmark::{
 };
 use std::ops::Range;
 
+mod html_block;
+
 /// Parser events built per parse: four per byte of the 64 KiB a read decodes
 /// at most. The parser emits about two per byte for the densest input (a GFM
 /// table of empty cells), so a real document never reaches it; if one did,
@@ -314,6 +316,8 @@ struct Builder<'a> {
     /// The next cell's column in the current table row.
     cell: usize,
     pending_link: Option<(u32, String)>,
+    /// The lines of the HTML block being read, rendered at its end.
+    html_block: Option<html_block::Lines>,
 }
 
 impl<'a> Builder<'a> {
@@ -348,6 +352,7 @@ impl<'a> Builder<'a> {
             wide: false,
             cell: 0,
             pending_link: None,
+            html_block: None,
         }
     }
 
@@ -367,6 +372,10 @@ impl<'a> Builder<'a> {
                 self.page.blocks.push(rule);
             }
             Event::InlineHtml(text) => self.inline_html(&text, range)?,
+            Event::Html(text) if self.html_block.is_some() => {
+                let decoded = self.decoded;
+                self.html_block.as_mut()?.push(decoded, &text, range);
+            }
             Event::Text(text) | Event::Html(text) => self.text(&text, range)?,
             Event::Code(text) => {
                 let decoded = self.decoded;
@@ -528,10 +537,21 @@ impl<'a> Builder<'a> {
                 self.child_block()?;
                 self.active = Some(self.block(BLOCK_HEADING, level as u8, self.origin));
             }
-            Tag::CodeBlock(_) | Tag::HtmlBlock => {
+            Tag::CodeBlock(_) => {
                 self.flush();
                 self.child_block()?;
                 self.active = Some(self.block(BLOCK_CODE, 0, self.origin));
+            }
+            Tag::HtmlBlock => {
+                self.flush();
+                if html_block::shown_as_source(self.decoded.text.get(range.start..)?) {
+                    // `<script>`, `<style>` and `<textarea>` blocks keep their
+                    // source text, as inert code.
+                    self.child_block()?;
+                    self.active = Some(self.block(BLOCK_CODE, 0, self.origin));
+                } else {
+                    self.html_block = Some(html_block::Lines::new(self));
+                }
             }
             Tag::Strong => self.strong = self.strong.saturating_add(1),
             Tag::Emphasis => self.emphasis = self.emphasis.saturating_add(1),
@@ -601,7 +621,11 @@ impl<'a> Builder<'a> {
                 self.columns.clear();
                 self.wide = false;
             }
-            TagEnd::Paragraph | TagEnd::Heading(_) | TagEnd::CodeBlock | TagEnd::HtmlBlock => {
+            TagEnd::Paragraph | TagEnd::Heading(_) | TagEnd::CodeBlock => self.flush(),
+            TagEnd::HtmlBlock => {
+                if let Some(lines) = self.html_block.take() {
+                    self.html_block_end(lines)?;
+                }
                 self.flush();
             }
             TagEnd::Item | TagEnd::BlockQuote(_) | TagEnd::FootnoteDefinition => {
@@ -892,6 +916,7 @@ impl<'a> Builder<'a> {
         self.wide = false;
         self.cell = 0;
         self.pending_link = None;
+        self.html_block = None;
     }
 
     /// Drop a unit's partial blocks before it is shown literally.
