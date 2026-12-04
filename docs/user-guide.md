@@ -1173,10 +1173,13 @@ current keys. Terms such as [panel](glossary.md#panel), [tab](glossary.md#tab) a
   Ctrl+P inserts the active path. Directory insertions end with a native path
   separator, without doubling an existing one.
 - Ctrl+Enter appends the focused filename and a space to the command draft, ready
-  for the next argument; on Linux the name starts with `./`. In a Find results
-  panel, Ctrl+Enter appends the focused result's absolute path, without a space. Ctrl+Shift+P appends
-  the full native path. Insertion preserves the name's exact spelling and never
-  submits the command.
+  for the next argument. On Linux a file that starts the command (the draft is
+  empty or ends with `;`, `|`, `&` or `(`) is written `./name`, so the program in
+  this folder runs, and a name that begins with `-` is always written `./-name`;
+  folders and files in argument position are written as they are. In a Find
+  results panel, Ctrl+Enter appends the focused result's absolute path, without a
+  space. Ctrl+Shift+P appends the full native path. Insertion preserves the name's
+  exact spelling and never submits the command.
 - Alt+F1 / Alt+F2: open the left / right panel's drive choices. Ctrl+F3 / F4 / F5 / F6
   sort by name / extension / modified time / size; repeat to reverse the order.
 - Ctrl+F1 or Ctrl+L describes the volume that holds the active panel's folder (inside

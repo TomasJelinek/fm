@@ -46,6 +46,35 @@ pub(crate) fn command_path_text(path: &Path) -> Result<&str, &'static str> {
     Ok(text)
 }
 
+/// Whether a word appended to `draft` starts a command: the draft is blank or
+/// ends, after any spaces, with `;`, `|`, `&` or `(`.
+pub(crate) fn appends_a_command(draft: &str) -> bool {
+    draft
+        .trim_end()
+        .chars()
+        .next_back()
+        .is_none_or(|last| matches!(last, ';' | '|' | '&' | '('))
+}
+
+/// A basename followed by a space, ready for the next argument. With `posix`
+/// (Linux), a file that starts a command is written `./name`, so the program of
+/// the current folder runs rather than one found on the search path, and a name
+/// that begins with `-` is written `./-name`, so no program reads it as an
+/// option. Folders, `..` and files in argument position are written as they are.
+pub(crate) fn command_name_text(
+    name: &str,
+    file: bool,
+    starts_command: bool,
+    posix: bool,
+) -> String {
+    let prefix = if posix && (name.starts_with('-') || (file && starts_command)) {
+        "./"
+    } else {
+        ""
+    };
+    format!("{prefix}{name} ")
+}
+
 /// A directory insertion leaves the caret ready for a filename. Preserve native
 /// spelling, including an existing separator, without querying the filesystem.
 pub(crate) fn command_directory_text(path: &Path) -> Result<Cow<'_, str>, &'static str> {
@@ -70,6 +99,47 @@ mod tests {
         let (text, caret) = replace_command_selection("prefix", 6, 6, name);
         assert_eq!(text, format!("prefix{name}"));
         assert_eq!(caret as usize, text.len());
+    }
+
+    #[test]
+    fn a_name_has_the_current_folder_prefix_only_where_a_posix_shell_needs_it() {
+        // (name, file, starts a command) and the Linux text.
+        for (name, file, first, linux) in [
+            ("run.sh", true, true, "./run.sh "),
+            ("run.sh", true, false, "run.sh "),
+            ("photos", false, true, "photos "),
+            ("photos", false, false, "photos "),
+            ("..", false, true, ".. "),
+            ("-rf", true, false, "./-rf "),
+            ("-rf", false, false, "./-rf "),
+            ("-n.txt", true, true, "./-n.txt "),
+        ] {
+            assert_eq!(command_name_text(name, file, first, true), linux, "{name}");
+            assert_eq!(
+                command_name_text(name, file, first, false),
+                format!("{name} "),
+                "Windows inserts {name} as it is"
+            );
+        }
+    }
+
+    #[test]
+    fn a_word_starts_a_command_on_a_blank_line_or_after_a_separator() {
+        for draft in [
+            "",
+            "   ",
+            "make;",
+            "make && ",
+            "ls | ",
+            "sleep 1 &",
+            "( ",
+            "a || ",
+        ] {
+            assert!(appends_a_command(draft), "{draft:?}");
+        }
+        for draft in ["echo ", "tar czf x.tgz ", "cp", "./run.sh ", "2>&1 x "] {
+            assert!(!appends_a_command(draft), "{draft:?}");
+        }
     }
 
     #[test]

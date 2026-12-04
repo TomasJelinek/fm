@@ -231,6 +231,28 @@ fn focused_name_represents_parent_but_not_an_empty_root() {
 }
 
 #[test]
+fn only_files_and_file_links_are_files_for_name_insertion() {
+    for (kind, file) in [
+        (EntryKind::File, true),
+        (EntryKind::Symlink, true),
+        (EntryKind::Directory, false),
+        (EntryKind::DirectoryLink, false),
+        (EntryKind::Other, false),
+    ] {
+        let (p, _) = focused(kind, "entry");
+        assert_eq!(p.focused_name(PaneId::Left), Some(PathBuf::from("entry")));
+        assert_eq!(p.focused_is_file(PaneId::Left), file, "{kind:?}");
+    }
+    let (mut p, _) = focused(EntryKind::File, "entry");
+    select_row(&mut p, PaneId::Left, 0, false);
+    assert_eq!(p.focused_name(PaneId::Left), Some(PathBuf::from("..")));
+    assert!(
+        !p.focused_is_file(PaneId::Left),
+        "the parent entry is a folder"
+    );
+}
+
+#[test]
 fn tree_command_insertion_uses_focused_raw_native_descendants_in_both_panes() {
     let names = [
         "文档 ' & $() ; [🦀] 👩🏽‍💻.txt".to_owned(),

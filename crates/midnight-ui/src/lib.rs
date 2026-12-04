@@ -162,7 +162,10 @@ pub use thumbnail_content::ThumbnailContent;
 pub use thumbnail_presentation::{THUMBNAIL_CYCLE_STEP, ThumbnailTarget};
 mod drive_information_presentation;
 mod volume_presentation;
-use command_line::{command_directory_text, command_path_text, replace_command_selection};
+use command_line::{
+    appends_a_command, command_directory_text, command_name_text, command_path_text,
+    replace_command_selection,
+};
 use midnight_core::*;
 pub(crate) use presenter::IconPlace;
 pub use presenter::{DeferredDrop, IconView, Presenter, TabSummary};
@@ -1837,8 +1840,12 @@ pub fn install_with_owned(
             return;
         }
         let active = p.active;
-        if let Some(name) = p.panel_command(active, s, |p| p.focused_name(active)) {
-            insert_literal(&w, p, &name, CommandInsertion::Basename);
+        let focused = p.panel_command(active, s, |p| {
+            p.focused_name(active)
+                .map(|name| (name, p.focused_is_file(active)))
+        });
+        if let Some((name, file)) = focused {
+            insert_literal(&w, p, &name, CommandInsertion::Basename { file });
         }
     });
     callback!(on_insert_full_path, |w, p, s| {
@@ -2086,7 +2093,11 @@ pub fn install_with_owned(
 
 enum CommandInsertion {
     Directory,
-    Basename,
+    /// The focused name; `file` says it is a file, which on Linux decides whether
+    /// it is written `./name` at the start of a command.
+    Basename {
+        file: bool,
+    },
     FullPath,
 }
 
@@ -2112,11 +2123,15 @@ fn insert_literal(
     };
     let token = match insertion {
         CommandInsertion::Directory => command_directory_text(path),
-        // A name is followed by a space, ready for the next argument; on Linux it is
-        // `./name`, so a program of the current folder runs. A full path is not.
-        CommandInsertion::Basename => command_path_text(path).map(|name| {
-            let prefix = if cfg!(target_os = "linux") { "./" } else { "" };
-            std::borrow::Cow::Owned(format!("{prefix}{name} "))
+        // A name is appended, so the draft before it decides whether it starts a
+        // command. A full path is inserted as it is.
+        CommandInsertion::Basename { file } => command_path_text(path).map(|name| {
+            std::borrow::Cow::Owned(command_name_text(
+                name,
+                file,
+                appends_a_command(&draft),
+                cfg!(target_os = "linux"),
+            ))
         }),
         CommandInsertion::FullPath => command_path_text(path).map(std::borrow::Cow::Borrowed),
     };

@@ -498,7 +498,11 @@ it behind the job's progress window.
 ## Command-line insertion
 
 Ctrl+Enter appends the focused filename and a space and focuses the command line.
-On Linux, it inserts `./` before the basename. A Find results panel supplies the
+On Linux, `./` goes before a file that starts a command (the draft is blank or
+ends with `;`, `|`, `&` or `(`) and before any name that begins with `-`, so the
+shell runs the file of this folder and no program reads the name as an option;
+folders, `..` and files in argument position are inserted as they are
+(`command_line::command_name_text`). A Find results panel supplies the
 focused result's absolute path, and path insertions (Ctrl+Shift+P, Ctrl+P) add no
 space.
 Ctrl+P and the left/right path shortcuts insert the path at the caret or replace

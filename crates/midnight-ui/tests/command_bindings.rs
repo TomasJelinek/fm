@@ -222,6 +222,7 @@ fn control_enter_appends_literal_basename_and_control_p_uses_active_panel() {
     });
     window.invoke_row_click(0, 0, false, false);
     commands.borrow_mut().clear();
+    // A file that starts the command is `./name` on Linux; as an argument it is plain.
     let token = if cfg!(target_os = "linux") {
         format!("./{name} ")
     } else {
@@ -233,7 +234,7 @@ fn control_enter_appends_literal_basename_and_control_p_uses_active_panel() {
 
     window.invoke_set_command("echo ".into(), 0);
     control(&window, Key::Return);
-    let expected = format!("echo {token}");
+    let expected = format!("echo {name} ");
     assert_eq!(window.get_command_text().as_str(), expected);
     assert_eq!(window.get_command_cursor() as usize, expected.len());
     assert!(window.get_command_focused());

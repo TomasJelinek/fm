@@ -219,7 +219,7 @@ or remove that assignment in Options › Keyboard to free the number.
 | 1…9/0, Ctrl+1…9/0 or Shift+1…9/0 | Open the numbered Hot Path in the focused panel |
 | Ctrl+Alt+number or Alt+Shift+number | Open the numbered Hot Path in the other panel |
 | Ctrl+Shift+Plus or Ctrl+Shift+Equal | Add the current folder once, using the first free numbered slot |
-| Ctrl+Enter in files or command editor | Append the focused basename and focus the command editor. Linux adds `./` and a trailing space. A Find results panel uses the focused result's absolute path |
+| Ctrl+Enter in files or command editor | Append the focused basename and a space and focus the command editor. On Linux a file that starts the command, and any name that begins with `-`, is written `./name`; folders and arguments are written as they are. A Find results panel uses the focused result's absolute path |
 | Ctrl+Shift+P in files or command editor | Append the focused native item's complete path, including filename, and focus the command editor; no added quotes or spaces |
 | Ctrl+P in files or command editor | Insert the active panel path, ending in a native path separator, at the command selection |
 | Ctrl+[ / Ctrl+], also Ctrl+Shift+[ / Ctrl+Shift+] | Insert the left / right panel path, ending in a native path separator, at the command selection |

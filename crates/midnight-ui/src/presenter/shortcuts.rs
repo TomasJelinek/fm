@@ -284,10 +284,19 @@ impl Presenter {
             .and_then(Path::file_name)
             .map(PathBuf::from)
     }
+
+    /// Whether the name [`Self::focused_name`] returns is a file: a regular file
+    /// or a link that is not known to lead to a folder. False for folders, folder
+    /// links, other entries and `..`.
+    pub(crate) fn focused_is_file(&self, pane: PaneId) -> bool {
+        self.feed(pane).is_none()
+            && focused_native_entry(&self.panes[pane.index()])
+                .is_some_and(|entry| matches!(entry.kind, EntryKind::File | EntryKind::Symlink))
+    }
 }
 
 /// Borrow only a ready visible native occurrence; insertion performs no provider work.
-fn focused_native_path(pane: &Pane) -> Option<&Path> {
+fn focused_native_entry(pane: &Pane) -> Option<&Entry> {
     if pane.loading || !pane.native_capabilities() || pane.parent_cursor || !pane.focus_actionable()
     {
         return None;
@@ -297,5 +306,9 @@ fn focused_native_path(pane: &Pane) -> Option<&Path> {
     } else {
         pane.entry_by_id(pane.cursor?)?
     };
-    entry.native_path()
+    entry.native_path().is_some().then_some(entry)
+}
+
+fn focused_native_path(pane: &Pane) -> Option<&Path> {
+    focused_native_entry(pane)?.native_path()
 }
