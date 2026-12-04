@@ -1,14 +1,33 @@
 use crate::{
     OfficeError, OfficeTarget,
-    model::WINDOW_TEXT_LIMIT,
+    html::escaped_character_len,
+    model::WORK_LIMIT,
     package::Package,
+    workbook::{kind, relationships_path},
     xml::{Namespace, Token},
 };
 use std::collections::{BTreeMap, BTreeSet};
 
 const CELL_BYTES: usize = 32 * 1024;
+/// Escaped text of one window: see [`Budget`].
 const WINDOW_BYTES: usize = 512 * 1024;
+/// Selected shared strings retained for one page: see `shared_strings`.
+const SHARED_BYTES: usize = 8 * 1024 * 1024;
+const WINDOW_ROWS: u32 = 128;
 const TRUNCATION: &str = " [truncated]";
+/// Relationship types of what a worksheet holds besides cells: charts, pictures and
+/// shapes; VML drawings (comments, form controls, header and footer pictures); a
+/// background picture; OLE objects and embedded packages; controls; comments.
+const OBJECTS: &[&str] = &[
+    "drawing",
+    "vmlDrawing",
+    "image",
+    "oleObject",
+    "package",
+    "ctrlProp",
+    "control",
+    "comments",
+];
 
 pub(crate) struct Cell {
     pub row: u32,
@@ -35,17 +54,32 @@ struct Pending {
     has_formula: bool,
     has_inline: bool,
 }
-#[derive(Default)]
 struct Text {
     text: String,
     truncated: bool,
+    limit: usize,
+}
+impl Default for Text {
+    fn default() -> Self {
+        Self::with_limit(CELL_BYTES)
+    }
 }
 impl Text {
+    fn with_limit(limit: usize) -> Self {
+        Self {
+            text: String::new(),
+            truncated: false,
+            limit,
+        }
+    }
     fn push(&mut self, text: &str) {
         if self.truncated {
             return;
         }
-        let available = (CELL_BYTES - TRUNCATION.len()).saturating_sub(self.text.len());
+        let available = self
+            .limit
+            .saturating_sub(TRUNCATION.len())
+            .saturating_sub(self.text.len());
         let mut length = text.len().min(available);
         while !text.is_char_boundary(length) {
             length -= 1;
@@ -63,10 +97,51 @@ impl Text {
     }
 }
 
+/// The escaped HTML bytes of one window's cell texts, in cell order. A text is kept
+/// whole while it fits in `WINDOW_BYTES` (512 KiB); past that a cell keeps the longest
+/// prefix that fits, possibly none, and " [truncated]". A window of at most 4,096 cells
+/// thus holds at most 512 KiB of escaped text plus one 12-byte label per cell (48 KiB),
+/// and its page, whose other markup stays under 64 KiB, under the 1 MiB HTML limit.
+#[derive(Clone, Copy)]
+pub(crate) struct Budget(usize);
+impl Default for Budget {
+    fn default() -> Self {
+        Self(WINDOW_BYTES)
+    }
+}
+impl Budget {
+    pub fn admit(&mut self, text: String) -> String {
+        let cost: usize = text.chars().map(escaped_character_len).sum();
+        if cost <= self.0 {
+            self.0 -= cost;
+            return text;
+        }
+        // A label the text already carries is replaced, not repeated.
+        let body = text.strip_suffix(TRUNCATION).unwrap_or(&text);
+        let room = self.0.saturating_sub(TRUNCATION.len());
+        let (mut end, mut used) = (0, 0);
+        for (offset, character) in body.char_indices() {
+            let next = used + escaped_character_len(character);
+            if next > room {
+                break;
+            }
+            (end, used) = (offset + character.len_utf8(), next);
+        }
+        self.0 = self.0.saturating_sub(used + TRUNCATION.len());
+        format!("{}{TRUNCATION}", &body[..end])
+    }
+}
+
 /// Cells of one worksheet window. Only worksheet/sheetData/row/c and the cell's
 /// value, formula and inline text are read; views, formatting, print settings and
 /// extension lists are skipped whole. Objects anchored on the sheet and unknown
 /// markup in the cell path are skipped too, and the page says so.
+///
+/// Cell coordinates only increase, so reading stops at the first cell below the window
+/// once the next region is known (the first populated cell after the anchor outside
+/// the window, which may be that cell): no later cell can enter the window or change
+/// the next region. The rest of the worksheet is never read, so a long sheet costs
+/// each page only the rows down to its window, and its unread tail is not checked.
 pub(crate) fn load(
     package: &mut Package,
     part: &str,
@@ -90,7 +165,8 @@ pub(crate) fn load(
     let mut row_number = None;
     // The row of the current `<row>`: its `r`, or the row after the previous one.
     let mut row_index = 0u32;
-    let mut text_bytes = 0usize;
+    // Shared-string cells cost nothing here; their texts are budgeted after the loop.
+    let mut budget = Budget::default();
     let mut sheet_data = false;
     loop {
         match xml.next()? {
@@ -266,10 +342,8 @@ pub(crate) fn load(
                     if populated {
                         let (start_row, start_column) =
                             *anchor.get_or_insert((cell.row, cell.column));
+                        // Coordinates are unique, so at most 128 by 32 cells are inside.
                         if inside(cell.row, cell.column, start_row, start_column) {
-                            if cells.len() >= 4096 {
-                                return Err(OfficeError::LimitExceeded("materialized cells"));
-                            }
                             let text = if cell.kind == "s" && !cell.value.text.is_empty() {
                                 if cell.value.truncated {
                                     return Err(OfficeError::Malformed("shared-string ID"));
@@ -307,20 +381,22 @@ pub(crate) fn load(
                                 }
                                 text.finish()
                             };
-                            text_bytes += text.len();
-                            if text_bytes > WINDOW_BYTES {
-                                return Err(OfficeError::LimitExceeded(WINDOW_TEXT_LIMIT));
-                            }
                             cells.push(Cell {
                                 row: cell.row,
                                 column: cell.column,
-                                text,
+                                text: budget.admit(text),
                             });
                         } else if (cell.row, cell.column) > (start_row, start_column)
                             && next.is_none()
                         {
                             next = Some((cell.row, cell.column));
                         }
+                    }
+                    if next.is_some()
+                        && anchor
+                            .is_some_and(|(row, _)| cell.row >= row.saturating_add(WINDOW_ROWS))
+                    {
+                        break;
                     }
                 }
                 if name == "row" {
@@ -335,19 +411,23 @@ pub(crate) fn load(
         return Err(OfficeError::Malformed("worksheet has no sheetData"));
     }
     drop(xml);
+    // The markup that refers to these may come after the cells where reading stopped.
+    omitted |= related_objects(package, part)?;
     if !selected_ids.is_empty() {
         let part = shared.ok_or(OfficeError::Malformed("missing shared-string table"))?;
         let needed: BTreeSet<u32> = selected_ids.values().copied().collect();
         let strings = shared_strings(package, part, &needed)?;
-        for (cell, id) in selected_ids {
-            let value = strings
-                .get(&id)
-                .ok_or(OfficeError::Malformed("shared-string ID outside table"))?;
-            text_bytes += value.len();
-            if text_bytes > WINDOW_BYTES {
-                return Err(OfficeError::LimitExceeded(WINDOW_TEXT_LIMIT));
-            }
-            cells[cell].text = value.clone();
+        // The window budget starts over, in cell order, with every cell's final text.
+        let mut budget = Budget::default();
+        for (index, cell) in cells.iter_mut().enumerate() {
+            let text = match selected_ids.get(&index) {
+                Some(id) => strings
+                    .get(id)
+                    .ok_or(OfficeError::Malformed("shared-string ID outside table"))?
+                    .clone(),
+                None => std::mem::take(&mut cell.text),
+            };
+            cell.text = budget.admit(text);
         }
     }
     let (row, column) = anchor.unwrap_or((1, 1));
@@ -360,6 +440,55 @@ pub(crate) fn load(
     })
 }
 
+/// Whether the worksheet's relationships name contents that the page does not show.
+/// Only their types are read: no target is resolved or opened, and any number of
+/// hyperlinks is fine. Without a relationships part there are none. A part that cannot
+/// be read as relationships could name anything, so the page says that contents are
+/// not shown; cancellation, a failing source and the page's work limit still end it.
+fn related_objects(package: &mut Package, part: &str) -> Result<bool, OfficeError> {
+    let path = relationships_path(part);
+    if !package.contains(&path) {
+        return Ok(false);
+    }
+    match object_relationship(package, &path) {
+        Err(
+            error @ (OfficeError::Cancelled
+            | OfficeError::Source(_)
+            | OfficeError::LimitExceeded(WORK_LIMIT)),
+        ) => Err(error),
+        Err(_) => Ok(true),
+        found => found,
+    }
+}
+fn object_relationship(package: &mut Package, path: &str) -> Result<bool, OfficeError> {
+    let mut xml = package.xml(path)?;
+    let mut depth = 0usize;
+    loop {
+        match xml.next()? {
+            Token::Start(element) => {
+                depth += 1;
+                if depth == 1 && !element.is(Namespace::PackageRelationships, "Relationships") {
+                    return Err(OfficeError::Malformed("relationship root"));
+                }
+                if depth == 2
+                    && element.is(Namespace::PackageRelationships, "Relationship")
+                    && element
+                        .attr("Type")
+                        .is_some_and(|value| OBJECTS.iter().any(|suffix| kind(value, suffix)))
+                {
+                    return Ok(true);
+                }
+            }
+            Token::End(_, _) => depth -= 1,
+            Token::Text(_) => (),
+            Token::Eof => return Ok(false),
+        }
+    }
+}
+
+/// The needed strings, each at most `CELL_BYTES`. Past `SHARED_BYTES` (8 MiB) retained
+/// in all, further strings keep only what remains of it and are labelled truncated;
+/// the window budget then shortens most of them anyway.
 fn shared_strings(
     package: &mut Package,
     part: &str,
@@ -385,7 +514,10 @@ fn shared_strings(
                 match (stack.last().map(String::as_str), name) {
                     (None, Some("sst")) => (),
                     (None, _) => return Err(OfficeError::Malformed("shared-string table root")),
-                    (Some("sst"), Some("si")) => current = Text::default(),
+                    (Some("sst"), Some("si")) => {
+                        current =
+                            Text::with_limit(CELL_BYTES.min(SHARED_BYTES.saturating_sub(retained)));
+                    }
                     (Some("si"), Some("t" | "r")) | (Some("r"), Some("t")) => (),
                     _ => {
                         skipped = 1;
@@ -412,9 +544,6 @@ fn shared_strings(
                     if needed.contains(&index) {
                         let text = std::mem::take(&mut current).finish();
                         retained += text.capacity();
-                        if retained > 8 * 1024 * 1024 {
-                            return Err(OfficeError::LimitExceeded("selected shared strings"));
-                        }
                         strings.insert(index, text);
                         // A selected prefix is a preview, not whole-member CRC certification.
                         if strings.len() == needed.len() {
@@ -434,7 +563,7 @@ fn shared_strings(
 
 fn inside(row: u32, column: u16, first_row: u32, first_column: u16) -> bool {
     row >= first_row
-        && row - first_row < 128
+        && row - first_row < WINDOW_ROWS
         && column >= first_column
         && column - first_column < 32
 }

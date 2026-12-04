@@ -80,7 +80,7 @@ fn escape(character: char) -> Option<&'static str> {
     }
 }
 
-fn escaped_character_len(character: char) -> usize {
+pub(crate) fn escaped_character_len(character: char) -> usize {
     escape(character).map_or_else(|| character.len_utf8(), str::len)
 }
 

@@ -305,17 +305,32 @@ read; other writers' markup is skipped whole and never shown as document text.
   markup, extension lists, formatting, filters, tables and print settings are
   skipped. Charts, pictures, comments, form controls and OLE objects are skipped and
   the sheet page says "Some charts, pictures, comments or other contents of this
-  sheet are not shown." Chart, dialog, macro and external sheets keep their place
-  in the catalog; their page says what they are, for example "This sheet is a
-  chart, which the preview does not show."
+  sheet are not shown." The notice also comes from the worksheet's relationships,
+  of which only the types are read: drawing, VML drawing, image, OLE object,
+  embedded package, control and comment relationships give it, hyperlinks do not.
+  A relationships part that cannot be read gives it too, since it could name any of
+  them. Chart, dialog, macro and external sheets keep their place in the catalog;
+  their page says what they are, for example "This sheet is a chart, which the
+  preview does not show."
+- A sheet page (XLSX or ODS) is a window of 128 rows by 32 columns. Cells are
+  stored in row order, so a page reads the sheet only down to the first filled cell
+  below its window: a long sheet costs each page only the rows above that cell, and
+  the unread rest of the sheet is not checked. The window's text is at most 512 KiB,
+  counted as the page shows it (with HTML escapes); after that, each further cell
+  keeps the text that still fits, possibly none, marked " [truncated]". A
+  text-heavy window thus opens instead of failing, and its page stays under 1 MiB.
 - DOCX, PPTX, ODT and ODP pages with only pictures or objects say "This slide
   contains only pictures, charts or other objects that the preview does not show."
   (or "This part of the document …") instead of failing. Extension lists (creation
-  IDs), slide backgrounds, transitions and timing, and LibreOffice's form, field and
-  change-tracking declarations do not claim omitted objects.
+  IDs), slide backgrounds, transitions, timing and ODP animations, and LibreOffice's
+  form, field and change-tracking declarations do not claim omitted objects. Speaker
+  notes are not slide text: an ODP slide's are skipped, and a PPTX slide's are a
+  part of their own, which the preview does not read.
 - ODS skips scripts, forms, conditional formats and other sheet-level markup;
-  shapes, charts, pictures and comments are skipped with the sheet notice. A cell
-  value type the preview does not know shows the cell's paragraphs.
+  shapes, charts, pictures and comments are skipped with the sheet notice. The open
+  reads all sheets and notes which ones hold such objects, so every page of such a
+  sheet has the notice, also one that stops before them. A cell value type the
+  preview does not know shows the cell's paragraphs.
 - Template, macro-enabled and (for presentations) show main parts open in their
   family; the main part's content type may also come from the Default for its
   extension. VBA projects and ODF `Basic/` and `Scripts/` libraries are never read
@@ -346,5 +361,5 @@ the user navigates within an open preview stays on the status line.
 | Binary workbook main part | This workbook is a binary Excel workbook (.xlsb), which the preview cannot open. |
 | XML in UTF-16 or binary form; another declared encoding | … contains XML in UTF-16 or binary form … / … declares an XML text encoding other than UTF-8 … |
 | DTD; processing instruction | … contains an XML document type definition (DTD), which the preview refuses for safety. / … contains XML processing instructions … |
-| Damaged or wrong-format package (malformed extra field, header mismatch, overlap, another family's main part) | This presentation is damaged or is not a valid PowerPoint (.pptx) file, so the preview cannot show it. |
+| Damaged or wrong-format package (malformed extra field, header mismatch, overlap, a part whose data fails its checksum or Deflate decoding, another family's main part) | This presentation is damaged or is not a valid PowerPoint (.pptx) file, so the preview cannot show it. |
 | A limit | for example: This presentation is larger than 256 MiB, more than the preview opens. |

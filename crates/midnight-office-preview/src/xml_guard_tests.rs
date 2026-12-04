@@ -213,3 +213,102 @@ fn a_comment_end_overlapping_its_start_cannot_grow_parser_event_buffer() {
         );
     }
 }
+
+fn declarations(count: usize) -> String {
+    (0..count)
+        .map(|index| format!(" xmlns:p{index}='urn:example:{}'", "n".repeat(320)))
+        .collect()
+}
+
+/// Word declares namespaces on every inline picture. Declarations count while they
+/// are in scope, so siblings never add up; open ones still have a bound.
+#[test]
+fn namespace_declarations_count_only_while_in_scope() {
+    let element = format!("<a{}/>", declarations(8));
+    let siblings = format!("<root>{}</root>", element.repeat(200));
+    let mut parser = Xml::new(Cursor::new(siblings));
+    let mut starts = 0;
+    loop {
+        match parser.next() {
+            Ok(Token::Start(_)) => starts += 1,
+            Ok(Token::Eof) => break,
+            Ok(_) => (),
+            Err(error) => panic!("siblings refused: {error:?}"),
+        }
+    }
+    assert_eq!(starts, 201);
+    let nested = format!(
+        "{}{}",
+        format!("<a{}>", declarations(8)).repeat(100),
+        "</a>".repeat(100)
+    );
+    let mut parser = Xml::new(Cursor::new(nested));
+    let error = loop {
+        match parser.next() {
+            Ok(Token::Eof) => panic!("open declarations were not bounded"),
+            Ok(_) => (),
+            Err(error) => break error,
+        }
+    };
+    assert!(
+        matches!(
+            error,
+            OfficeError::LimitExceeded("XML namespace declarations")
+        ),
+        "{error:?}"
+    );
+}
+
+/// quick-xml retries an interrupted read. The guard then resumes the token it was
+/// reading, so no unchecked part of a token reaches the parser.
+#[test]
+fn an_interrupted_token_is_resumed_and_still_checked() {
+    struct Interrupting<R> {
+        input: R,
+        at: usize,
+        read: usize,
+    }
+    impl<R: Read> Read for Interrupting<R> {
+        fn read(&mut self, output: &mut [u8]) -> io::Result<usize> {
+            if self.read == self.at {
+                self.at = usize::MAX;
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            let length = output.len().min(1);
+            let count = self.input.read(&mut output[..length])?;
+            self.read += count;
+            Ok(count)
+        }
+    }
+    let long = format!("<root><{} /></root>", "a".repeat(300));
+    let mut parser = Xml::new(Interrupting {
+        input: Cursor::new(long),
+        at: 10,
+        read: 0,
+    });
+    assert!(matches!(parser.next(), Ok(Token::Start(element)) if element.name == "root"));
+    assert!(
+        matches!(parser.next(), Err(OfficeError::LimitExceeded(_))),
+        "an over-limit name was split by an interruption"
+    );
+    let input = "<root attribute='a &gt; b'><child>text</child></root>";
+    for at in 0..input.len() {
+        let mut parser = Xml::new(Interrupting {
+            input: Cursor::new(input),
+            at,
+            read: 0,
+        });
+        assert!(
+            matches!(parser.next(), Ok(Token::Start(element)) if element.attr("attribute") == Some("a > b")),
+            "{at}"
+        );
+        assert!(matches!(parser.next(), Ok(Token::Start(element)) if element.name == "child"));
+        assert!(
+            matches!(parser.next(), Ok(Token::Text(text)) if text == "text"),
+            "{at}"
+        );
+        assert!(matches!(parser.next(), Ok(Token::End(_, name)) if name == "child"));
+        assert!(matches!(parser.next(), Ok(Token::End(_, name)) if name == "root"));
+        assert!(matches!(parser.next(), Ok(Token::Eof)));
+    }
+}

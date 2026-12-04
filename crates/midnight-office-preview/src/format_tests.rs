@@ -690,3 +690,26 @@ fn skipped_physical_rows_still_validate_repeat_coordinates() {
         ));
     }
 }
+
+/// `w:pPr/w:tabs/w:tab` defines a tab stop; only a run's `w:tab` is a tab character.
+#[test]
+fn docx_tab_stop_definitions_are_not_tab_characters() {
+    let body = r#"<different:p><different:pPr><different:tabs><different:tab different:val="left" different:pos="720"/><different:tab different:val="right" different:leader="dot" different:pos="9350"/></different:tabs></different:pPr><different:r><different:t>Introduction</different:t></different:r><different:r><different:tab/></different:r><different:r><different:t>1</different:t></different:r></different:p>"#;
+    let page = render(&mut open(docx(body, false), OfficeFormat::Docx), 0);
+    assert!(page.contains("pre-wrap\">Introduction\t1</p>"), "{page}");
+}
+
+/// Speaker notes are not slide text (PPTX keeps them in another part), and
+/// animations are timing, not omitted objects.
+#[test]
+fn odp_speaker_notes_and_animations_are_not_slide_contents() {
+    let body = r#"<d:page d:name="Notes"><d:frame><d:text-box><t:p>Slide text</t:p></d:text-box></d:frame><a:par xmlns:a="urn:oasis:names:tc:opendocument:xmlns:animation:1.0" xmlns:s="urn:oasis:names:tc:opendocument:xmlns:smil-compatible:1.0"><a:seq><a:par s:begin="0s"><a:animate s:attributeName="x" s:dur="1s"/></a:par></a:seq></a:par><p:notes xmlns:p="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0"><d:page-thumbnail d:page-number="1"/><d:frame p:class="notes"><d:text-box><t:p>Speaker notes</t:p></d:text-box></d:frame></p:notes></d:page>"#;
+    let mut session = open(odf(body, "presentation"), OfficeFormat::Odp);
+    let page = slide(&mut session, 0, 0);
+    assert!(page.contains("Slide text"), "{page}");
+    assert!(!page.contains("Speaker notes"), "{page}");
+    assert!(
+        !page.contains("omitted") && !page.contains(OBJECTS_ONLY),
+        "{page}"
+    );
+}

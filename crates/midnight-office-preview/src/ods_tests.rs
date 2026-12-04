@@ -80,7 +80,7 @@ fn open(body: &str) -> (Package, Ods) {
 }
 fn render(package: &mut Package, ods: &Ods, target: OfficeTarget) -> (Window, String) {
     package.begin(&Cancellation::default()).unwrap();
-    let window = window(package, target).unwrap();
+    let window = ods.window(package, target).unwrap();
     let sheet = match target {
         OfficeTarget::SheetFirst { sheet } | OfficeTarget::SheetWindow { sheet, .. } => sheet,
         _ => panic!("sheet target expected"),
@@ -280,16 +280,78 @@ fn ods_empty_range_differs_from_unsupported_drawing_and_unknown_namespace() {
 }
 
 #[test]
-fn ods_selected_window_text_budget_fails_before_repeat_materialization_grows() {
+fn ods_text_heavy_repeated_window_is_shortened_not_refused() {
     let text = "x".repeat(2000);
     let body = format!(
         r#"<g:table g:name="Budget"><g:table-row g:number-rows-repeated="1000000"><g:table-cell g:number-columns-repeated="16384"><t:p>{text}</t:p></g:table-cell></g:table-row></g:table>"#
     );
-    let (mut package, _) = open(&body);
-    assert!(matches!(
-        window_target(&mut package, 0),
-        Err(OfficeError::LimitExceeded("ODS window text"))
-    ));
+    let (mut package, ods) = open(&body);
+    let (window, html) = render(
+        &mut package,
+        &ods,
+        OfficeTarget::SheetFirst { sheet: SheetId(0) },
+    );
+    // 262 copies of 2,000 bytes fit in 512 KiB; the 263rd is shortened and every
+    // later cell of the 128 by 32 window keeps only the label.
+    assert_eq!(window.cells.len(), 4096);
+    assert!(window.cells[..262].iter().all(|cell| cell.text == text));
+    assert_eq!(
+        window.cells[262].text,
+        format!("{} [truncated]", "x".repeat(512 * 1024 - 262 * 2000 - 12))
+    );
+    assert!(
+        window.cells[263..]
+            .iter()
+            .all(|cell| cell.text == " [truncated]")
+    );
+    assert_eq!(window.next, Some((1, 33)));
+    assert!(html.len() < 1024 * 1024);
+}
+
+/// Rows only move down, so a page stops reading its table at the first populated cell
+/// below its window. Only the open reads the whole content; the scan the window would
+/// make of a later repeat count never happens.
+#[test]
+fn ods_page_stops_at_the_first_populated_cell_below_its_window() {
+    let rows: String = (1..=100)
+        .map(|value| {
+            format!(r#"<g:table-row><g:table-cell o:value-type="float" o:value="{value}"/></g:table-row>"#)
+        })
+        .collect();
+    let tail = r#"<g:table-row g:number-rows-repeated="0"><g:table-cell/></g:table-row>"#;
+    for (annotation, notice) in [
+        ("", false),
+        ("<o:annotation><t:p>Later note</t:p></o:annotation>", true),
+    ] {
+        let body = format!(
+            r#"<g:table g:name="Long">{rows}<g:table-row g:number-rows-repeated="199"><g:table-cell/></g:table-row><g:table-row><g:table-cell o:value-type="float" o:value="300"/><g:table-cell>{annotation}</g:table-cell></g:table-row>{tail}</g:table><g:table g:name="After"/>"#
+        );
+        let (mut package, ods) = open(&body);
+        let (window, html) = render(
+            &mut package,
+            &ods,
+            OfficeTarget::SheetFirst { sheet: SheetId(0) },
+        );
+        assert_eq!(window.cells.len(), 100);
+        assert_eq!(window.cells[99].text, "100");
+        assert_eq!(window.next, Some((300, 1)));
+        // A comment the page never reads still makes the notice, from the open's scan.
+        assert_eq!(html.contains("are not shown"), notice);
+        assert!(!html.contains("Later note"));
+        // A page that reaches the damaged tail fails.
+        package.begin(&Cancellation::default()).unwrap();
+        assert!(
+            super::window(
+                &mut package,
+                OfficeTarget::SheetWindow {
+                    sheet: SheetId(0),
+                    row: 300,
+                    column: 1
+                }
+            )
+            .is_err()
+        );
+    }
 }
 
 #[test]

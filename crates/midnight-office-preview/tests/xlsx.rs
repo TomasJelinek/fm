@@ -44,6 +44,10 @@ fn source(bytes: Vec<u8>) -> Arc<Source> {
     })
 }
 fn package(sheet: &str, shared: &str) -> Vec<u8> {
+    package_with(sheet, shared, &[])
+}
+/// The two-sheet workbook plus `extra` members, such as a worksheet's relationships.
+fn package_with(sheet: &str, shared: &str, extra: &[(&str, &str)]) -> Vec<u8> {
     let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
     let parts = [
         (
@@ -69,7 +73,7 @@ fn package(sheet: &str, shared: &str) -> Vec<u8> {
         ),
         ("xl/sharedStrings.xml", shared),
     ];
-    for (name, text) in parts {
+    for &(name, text) in parts.iter().chain(extra) {
         writer
             .start_file(
                 name,
@@ -463,7 +467,7 @@ fn zip_extras_comments_encryption_and_links_have_explicit_states() {
 }
 
 #[test]
-fn long_cells_are_labelled_and_window_text_limit_is_enforced() {
+fn long_cells_are_labelled_and_a_text_heavy_window_is_shortened() {
     let cell = format!(
         "<c r=\"A1\" t=\"inlineStr\"><is><t>{}</t></is></c>",
         "ž".repeat(20_000)
@@ -486,14 +490,74 @@ fn long_cells_are_labelled_and_window_text_limit_is_enforced() {
     let sheet = format!(
         "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData><row r=\"1\">{cells}</row></sheetData></worksheet>"
     );
+    // 17 cells of 32,000 bytes exceed the window's 512 KiB: the page still renders,
+    // with the 17th cell shortened and labelled.
     let mut session = open(package(&sheet, SHARED));
-    assert!(matches!(
-        session.render(
-            OfficeTarget::SheetFirst { sheet: SheetId(0) },
-            &Cancellation::default()
-        ),
-        Err(OfficeError::LimitExceeded(_))
-    ));
+    let page = html(&mut session, OfficeTarget::SheetFirst { sheet: SheetId(0) });
+    assert_eq!(page.matches(&"x".repeat(32_000)).count(), 16);
+    assert_eq!(page.matches(" [truncated]").count(), 1);
+    assert!(page.contains(&format!(
+        "{} [truncated]</td>",
+        "x".repeat(512 * 1024 - 16 * 32_000 - 12)
+    )));
+    assert!(page.len() < 1024 * 1024);
+    // The window is measured as the page shows it: 20 cells of 10,000 quotes are 200 KB
+    // of text but 1.2 MB of HTML, so the 9th cell is shortened and the rest labelled.
+    let mut cells = String::new();
+    for column in b'A'..=b'T' {
+        cells.push_str(&format!(
+            "<c r=\"{}1\" t=\"inlineStr\"><is><t>{}</t></is></c>",
+            char::from(column),
+            "\"".repeat(10_000)
+        ));
+    }
+    let sheet = format!(
+        "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData><row r=\"1\">{cells}</row></sheetData></worksheet>"
+    );
+    let mut session = open(package(&sheet, SHARED));
+    let page = html(&mut session, OfficeTarget::SheetFirst { sheet: SheetId(0) });
+    assert_eq!(page.matches(&"&quot;".repeat(10_000)).count(), 8);
+    assert!(page.contains(&format!("<td>{} [truncated]</td>", "&quot;".repeat(7_379))));
+    assert_eq!(page.matches(" [truncated]").count(), 12);
+    assert!(page.len() < 1024 * 1024);
+}
+
+/// Shared strings are filled in after the cells are read, in cell order, under the
+/// same window budget.
+#[test]
+fn text_heavy_shared_strings_shorten_the_window_in_cell_order() {
+    let strings: String = (0..200)
+        .map(|index| format!("<si><t>{index:03}{}</t></si>", "y".repeat(7_997)))
+        .collect();
+    let shared = format!(
+        "<sst xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">{strings}</sst>"
+    );
+    // Cells use the strings in reverse table order, so table order is not cell order.
+    let rows: String = (1..=200)
+        .map(|row| {
+            format!(
+                "<row r=\"{row}\"><c r=\"A{row}\" t=\"s\"><v>{}</v></c></row>",
+                200 - row
+            )
+        })
+        .collect();
+    let sheet = format!(
+        "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData>{rows}</sheetData></worksheet>"
+    );
+    let mut session = open(package(&sheet, &shared));
+    let page = html(&mut session, OfficeTarget::SheetFirst { sheet: SheetId(0) });
+    // 65 strings of 8,000 bytes fit in 512 KiB; the 66th is shortened; the rest of the
+    // 128 rows keep only the label.
+    assert_eq!(page.matches(&"y".repeat(7_997)).count(), 65);
+    assert!(page.contains(&format!("<td>199{}</td>", "y".repeat(7_997))));
+    assert!(page.contains(&format!("<td>135{}</td>", "y".repeat(7_997))));
+    assert!(page.contains(&format!(
+        "<td>134{} [truncated]</td>",
+        "y".repeat(4_276 - 3)
+    )));
+    assert_eq!(page.matches(" [truncated]").count(), 63);
+    assert!(page.contains("<td> [truncated]</td>"));
+    assert!(page.len() < 1024 * 1024);
 }
 
 #[test]
@@ -699,5 +763,237 @@ fn rows_and_cells_without_coordinates_follow_their_predecessors() {
     assert!(
         page.contains(r#"<tr><th scope="row">5</th><td>9</td><td></td>"#),
         "{page}"
+    );
+}
+
+const SHEET_RELS: &str = "xl/worksheets/_rels/sheet1.xml.rels";
+fn numbered_rows(rows: std::ops::RangeInclusive<u32>) -> String {
+    rows.map(|row| format!("<row r=\"{row}\"><c r=\"A{row}\"><v>{row}</v></c></row>"))
+        .collect()
+}
+fn worksheet(contents: &str) -> String {
+    format!(
+        "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">{contents}</worksheet>"
+    )
+}
+fn relationships(types: &[&str]) -> String {
+    let list: String = types
+        .iter()
+        .enumerate()
+        .map(|(index, kind)| {
+            format!(
+                "<Relationship Id=\"rId{index}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/{kind}\" Target=\"https://invalid.example/{index}\" TargetMode=\"External\"/>"
+            )
+        })
+        .collect();
+    format!(
+        "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">{list}</Relationships>"
+    )
+}
+
+/// Cell coordinates only increase, so a page stops reading its worksheet at the first
+/// populated cell below its window: the rest of a long sheet is never read.
+#[test]
+fn a_page_stops_reading_at_the_first_populated_cell_below_its_window() {
+    // A damaged tail after row 300 fails only the pages that reach it.
+    let damaged = worksheet(&format!(
+        "<sheetData>{}{}<row r=\"311\"><c r=\"A311\"><v>1</v></c></nope></sheetData>",
+        numbered_rows(1..=100),
+        numbered_rows(300..=310)
+    ));
+    let mut session = open(package(&damaged, SHARED));
+    let page = html(&mut session, OfficeTarget::SheetFirst { sheet: SheetId(0) });
+    assert!(page.contains("<td>100</td>") && !page.contains("<td>300</td>"));
+    assert!(page.contains("/office/v1/sheet/0/row/300/col/1.html\">Next populated region"));
+    assert!(matches!(
+        session.render(
+            OfficeTarget::SheetWindow {
+                sheet: SheetId(0),
+                row: 300,
+                column: 1
+            },
+            &Cancellation::default()
+        ),
+        Err(OfficeError::Malformed(_))
+    ));
+    // A populated cell right of the window, read before the stop, stays the next region.
+    let right = damaged.replace(
+        "<row r=\"5\"><c r=\"A5\"><v>5</v></c></row>",
+        "<row r=\"5\"><c r=\"A5\"><v>5</v></c><c r=\"AN5\"><v>40</v></c></row>",
+    );
+    let mut session = open(package(&right, SHARED));
+    let page = html(&mut session, OfficeTarget::SheetFirst { sheet: SheetId(0) });
+    assert!(page.contains("/office/v1/sheet/0/row/5/col/40.html\">Next populated region"));
+    // Once the next region is known, an empty styled cell below the window ends the
+    // read too; before that, the page must read on to find the next region.
+    let styled = worksheet(&format!(
+        "<sheetData>{}<row r=\"200\"><c r=\"A200\" s=\"1\"/></row></nope></sheetData>",
+        numbered_rows(1..=100)
+    ));
+    let mut session = open(package(&styled, SHARED));
+    assert!(matches!(
+        session.render(
+            OfficeTarget::SheetFirst { sheet: SheetId(0) },
+            &Cancellation::default()
+        ),
+        Err(OfficeError::Malformed(_))
+    ));
+    let known = styled.replace(
+        "<row r=\"5\"><c r=\"A5\"><v>5</v></c></row>",
+        "<row r=\"5\"><c r=\"A5\"><v>5</v></c><c r=\"AN5\"><v>40</v></c></row>",
+    );
+    let mut session = open(package(&known, SHARED));
+    let page = html(&mut session, OfficeTarget::SheetFirst { sheet: SheetId(0) });
+    assert!(page.contains("/office/v1/sheet/0/row/5/col/40.html\">Next populated region"));
+    // A window to the right stops at its own lower edge too.
+    let page = html(
+        &mut session,
+        OfficeTarget::SheetWindow {
+            sheet: SheetId(0),
+            row: 1,
+            column: 33,
+        },
+    );
+    assert!(page.contains("<td>40</td>"));
+    // Stored, so delivered bytes are worksheet bytes: a page of a 2.6 MB sheet reads
+    // only its own rows.
+    let long = worksheet(&format!(
+        "<sheetData>{}</sheetData>",
+        numbered_rows(1..=60_000)
+    ));
+    let captured = source(rewrite(package(&long, SHARED), |_, text| text, true));
+    let mut session = OfficeSession::open(
+        captured.clone(),
+        OfficeFormat::Xlsx,
+        &Cancellation::default(),
+    )
+    .unwrap();
+    let before = captured.delivered.load(Ordering::Relaxed);
+    let page = html(&mut session, OfficeTarget::SheetFirst { sheet: SheetId(0) });
+    assert!(page.contains("<td>128</td>") && !page.contains("<td>129</td>"));
+    assert!(page.contains("/office/v1/sheet/0/row/129/col/1.html\">Next populated region"));
+    assert!(captured.delivered.load(Ordering::Relaxed) - before < 128 * 1024);
+}
+
+/// A page that stops early never sees the drawings, comments and controls listed after
+/// the cells; the worksheet's relationships name them instead.
+#[test]
+fn objects_after_a_long_sheet_data_still_show_the_notice() {
+    let sheet = worksheet(&format!(
+        "<sheetData>{}</sheetData><drawing r:id=\"rId0\"/></nope>",
+        numbered_rows(1..=200)
+    ));
+    for (kind, notice) in [
+        ("drawing", true),
+        ("vmlDrawing", true),
+        ("comments", true),
+        ("oleObject", true),
+        ("package", true),
+        ("ctrlProp", true),
+        ("control", true),
+        ("image", true),
+        ("hyperlink", false),
+        ("printerSettings", false),
+    ] {
+        let rels = relationships(&[kind]);
+        let mut session = open(package_with(&sheet, SHARED, &[(SHEET_RELS, &rels)]));
+        let page = html(&mut session, OfficeTarget::SheetFirst { sheet: SheetId(0) });
+        assert!(page.contains("<td>128</td>"), "{kind}");
+        assert_eq!(page.contains("are not shown"), notice, "{kind}");
+    }
+    // Without relationships nothing names an object.
+    let mut session = open(package(&sheet, SHARED));
+    let page = html(&mut session, OfficeTarget::SheetFirst { sheet: SheetId(0) });
+    assert!(!page.contains("are not shown"));
+    // Thousands of hyperlinks are read without a relationship-count limit.
+    let links = relationships(&["hyperlink"; 5000]);
+    let mut session = open(package_with(&sheet, SHARED, &[(SHEET_RELS, &links)]));
+    let page = html(&mut session, OfficeTarget::SheetFirst { sheet: SheetId(0) });
+    assert!(page.contains("<td>128</td>") && !page.contains("are not shown"));
+    // Relationships that cannot be read could name anything: the page says so.
+    for damaged in ["<Relationships>", "not XML", "<Other xmlns=\"urn:x\"/>"] {
+        let mut session = open(package_with(&sheet, SHARED, &[(SHEET_RELS, damaged)]));
+        let page = html(&mut session, OfficeTarget::SheetFirst { sheet: SheetId(0) });
+        assert!(page.contains("are not shown"), "{damaged}");
+    }
+}
+
+/// A checksum mismatch or a corrupt Deflate stream is a damaged file; a failing
+/// source stays a read failure, whatever its error kind.
+#[test]
+fn a_damaged_member_is_damaged_and_a_failing_source_is_a_read_failure() {
+    let second = OfficeTarget::SheetFirst { sheet: SheetId(1) };
+    let damaged = |bytes: Vec<u8>| {
+        let mut session = open(bytes);
+        let error = session
+            .render(second, &Cancellation::default())
+            .unwrap_err();
+        assert!(
+            matches!(error, OfficeError::Malformed("damaged compressed member")),
+            "{error:?}"
+        );
+        assert_eq!(
+            error.message(OfficeFormat::Xlsx),
+            "This workbook is damaged or is not a valid Excel (.xlsx) file, so the preview cannot show it."
+        );
+    };
+    // Stored: one changed byte fails the member's checksum at its end.
+    let mut bytes = rewrite(package(SHEET, SHARED), |_, text| text, true);
+    let at = bytes
+        .windows(12)
+        .position(|window| window == b"Second sheet")
+        .unwrap();
+    bytes[at] = b'Z';
+    damaged(bytes);
+    // Deflated: block type 3 does not exist.
+    let bytes = package(SHEET, SHARED);
+    let start = zip::ZipArchive::new(Cursor::new(bytes.clone()))
+        .unwrap()
+        .by_name("xl/worksheets/sheet2.xml")
+        .unwrap()
+        .data_start()
+        .unwrap();
+    let mut corrupt = bytes.clone();
+    corrupt[start as usize] = 0xff;
+    damaged(corrupt);
+    // The source fails while the member's data is read, with the error kind that zip
+    // uses for a checksum mismatch.
+    struct Failing {
+        inner: Arc<Source>,
+        from: AtomicUsize,
+    }
+    impl OfficeSource for Failing {
+        fn len(&self) -> u64 {
+            self.inner.len()
+        }
+        fn read_at(
+            &self,
+            offset: u64,
+            output: &mut [u8],
+            cancel: &Cancellation,
+        ) -> io::Result<usize> {
+            if offset as usize >= self.from.load(Ordering::Relaxed) {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "device fault"));
+            }
+            self.inner.read_at(offset, output, cancel)
+        }
+    }
+    let failing = Arc::new(Failing {
+        inner: source(bytes),
+        from: AtomicUsize::new(usize::MAX),
+    });
+    let mut session = OfficeSession::open(
+        failing.clone(),
+        OfficeFormat::Xlsx,
+        &Cancellation::default(),
+    )
+    .unwrap();
+    failing.from.store(start as usize, Ordering::Relaxed);
+    let error = session
+        .render(second, &Cancellation::default())
+        .unwrap_err();
+    assert!(
+        matches!(&error, OfficeError::Source(inner) if inner.to_string() == "device fault"),
+        "{error:?}"
     );
 }

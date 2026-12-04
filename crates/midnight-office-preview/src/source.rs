@@ -43,8 +43,14 @@ impl Work {
             .map_err(|_| OfficeError::Cancelled)?
             .clone())
     }
+    /// Runs per XML token in places: it reads the flag under the lock, without a clone.
     pub fn check(&self) -> Result<(), OfficeError> {
-        if self.cancellation()?.is_cancelled() {
+        if self
+            .cancel
+            .lock()
+            .map_err(|_| OfficeError::Cancelled)?
+            .is_cancelled()
+        {
             Err(OfficeError::Cancelled)
         } else {
             Ok(())
@@ -101,7 +107,7 @@ impl Read for CapturedReader {
             Err(error) => {
                 self.work.refund(size);
                 self.work.check().map_err(io::Error::other)?;
-                return Err(error);
+                return Err(source_error(error));
             }
         };
         if count > size {
@@ -131,6 +137,24 @@ impl Seek for CapturedReader {
     }
 }
 
+/// zip reports a checksum mismatch, and flate2 a corrupt Deflate stream, as
+/// InvalidData and InvalidInput. A source error of those kinds travels as
+/// `OfficeError::Source`, so `Decoded` never takes a failing source for damaged data.
+/// Other kinds keep their identity; Interrupted stays retryable.
+fn source_error(error: io::Error) -> io::Error {
+    if is_damage(&error) {
+        io::Error::other(OfficeError::Source(error))
+    } else {
+        error
+    }
+}
+fn is_damage(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::InvalidData | io::ErrorKind::InvalidInput
+    )
+}
+
 pub(crate) struct Decoded<R> {
     pub inner: R,
     pub work: Arc<Work>,
@@ -146,7 +170,12 @@ impl<R: Read> Read for Decoded<R> {
             Ok(count) => count,
             Err(error) => {
                 self.work.refund(size);
-                return Err(error);
+                // A damaged member, never a source failure (see `source_error`).
+                return Err(if is_damage(&error) {
+                    io::Error::other(OfficeError::Malformed("damaged compressed member"))
+                } else {
+                    error
+                });
             }
         };
         self.work.refund(size - count);

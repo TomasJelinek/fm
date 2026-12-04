@@ -75,6 +75,11 @@ pub(crate) fn window(package: &mut Package, part: &str, start: u32) -> Result<Wi
                                 .unwrap_or(0);
                         }
                         (Namespace::Word, "numPr") => list = true,
+                        // `w:pPr/w:tabs/w:tab` defines a tab stop, not a tab character.
+                        (Namespace::Word, "tab")
+                            if stack.last().is_some_and(|(ns, name)| {
+                                *ns == Namespace::Word && name == "tabs"
+                            }) => {}
                         (Namespace::Word, "tab" | "br" | "cr") => {
                             let value = if element.name == "tab" { "\t" } else { "\n" };
                             if let Some(text) = cell.as_mut().or(paragraph.as_mut()) {

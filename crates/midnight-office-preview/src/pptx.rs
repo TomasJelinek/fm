@@ -11,12 +11,7 @@ pub(crate) struct Pptx {
 impl Pptx {
     pub fn load(package: &mut Package) -> Result<Self, OfficeError> {
         let part = crate::workbook::office_part(package, crate::workbook::PRESENTATION)?;
-        let (directory, file) = part.rsplit_once('/').unwrap_or(("", &part));
-        let relation_path = if directory.is_empty() {
-            format!("_rels/{file}.rels")
-        } else {
-            format!("{directory}/_rels/{file}.rels")
-        };
+        let relation_path = crate::workbook::relationships_path(&part);
         let relations = crate::workbook::relationships(package, &relation_path, &part)?;
         let mut xml = package.xml(&part)?;
         let mut stack: Vec<(Namespace, String)> = Vec::new();

@@ -4,7 +4,7 @@ use crate::{
     document::Text,
     odt::{repeat, required, spaces},
     package::Package,
-    sheet::{Cell, Window},
+    sheet::{Budget, Cell, Window},
     xml::{Element, Namespace, Token},
 };
 use std::borrow::Cow;
@@ -13,14 +13,17 @@ const ROWS: u32 = 1_048_576;
 const COLUMNS: u32 = 16_384;
 const WINDOW_ROWS: u32 = 128;
 const WINDOW_COLUMNS: u32 = 32;
-const WINDOW_TEXT: usize = 512 * 1024;
 
 type Stack = Vec<(Namespace, String)>;
 
 pub(crate) struct Ods {
     pub catalog: OfficeCatalog,
+    /// Per sheet: it holds shapes, charts, pictures, comments or nested tables.
+    objects: Vec<bool>,
 }
 impl Ods {
+    /// The open reads the whole content, so it also notes which sheets hold objects
+    /// that a page, which stops below its window, might never reach.
     pub fn load(package: &mut Package) -> Result<Self, OfficeError> {
         crate::odt::load(package, "spreadsheet")?;
         let work = package.work.clone();
@@ -28,6 +31,9 @@ impl Ods {
         let mut stack = Stack::new();
         let mut document = Document::default();
         let mut sheets = Vec::new();
+        let mut objects = Vec::new();
+        // The stack depth of the sheet being read.
+        let mut sheet = None;
         loop {
             work.check()?;
             match xml.next()? {
@@ -45,17 +51,30 @@ impl Ods {
                             id: SheetId(sheets.len() as u16),
                             name: name.to_owned(),
                         });
+                        objects.push(false);
+                        sheet = Some(stack.len());
                     } else if element.is(Namespace::OdfTable, "table")
                         && !stack
                             .iter()
                             .any(|(ns, name)| *ns == Namespace::OdfTable && name == "table")
                     {
                         return Err(OfficeError::Malformed("ODS sheet outside spreadsheet"));
+                    } else if sheet.is_some()
+                        && (element.ns == Namespace::OdfDraw
+                            || element.is(Namespace::OdfTable, "shapes")
+                            || element.is(Namespace::OdfTable, "table")
+                            || element.is(Namespace::OdfOffice, "annotation"))
+                        && let Some(flag) = objects.last_mut()
+                    {
+                        *flag = true;
                     }
                     stack.push((element.ns, element.name));
                 }
                 Token::End(_, _) => {
                     stack.pop();
+                    if sheet == Some(stack.len()) {
+                        sheet = None;
+                    }
                 }
                 Token::Text(_) => {}
                 Token::Eof => break,
@@ -71,7 +90,23 @@ impl Ods {
                 document: None,
                 slides: Vec::new(),
             },
+            objects,
         })
+    }
+
+    /// One window of a sheet. Its notice also covers the objects that the open found
+    /// in the sheet, wherever they are.
+    pub fn window(
+        &self,
+        package: &mut Package,
+        target: OfficeTarget,
+    ) -> Result<Window, OfficeError> {
+        let mut result = window(package, target)?;
+        if let OfficeTarget::SheetFirst { sheet } | OfficeTarget::SheetWindow { sheet, .. } = target
+        {
+            result.omitted |= self.objects.get(usize::from(sheet.0)) == Some(&true);
+        }
+        Ok(result)
     }
 }
 
@@ -146,7 +181,9 @@ struct Row {
     end: u32,
     column: u32,
     cells: Vec<(u16, String)>,
-    text_bytes: usize,
+    /// The window budget as the row starts. The row's cells are admitted once here,
+    /// which bounds them, and again for each repetition the window shows.
+    budget: Budget,
 }
 struct Pending {
     first: u32,
@@ -236,6 +273,9 @@ fn cached_value(element: &Element) -> Result<Option<Cow<'_, str>>, OfficeError> 
 }
 
 /// A successful result contains only the requested intersection, never a repeated prefix.
+/// Rows and the cells of a row only move on, so reading stops at the first populated
+/// cell below the window: no later cell can enter it or come before `next`. The rest
+/// of the table is never read.
 pub(crate) fn window(package: &mut Package, target: OfficeTarget) -> Result<Window, OfficeError> {
     target.validate()?;
     let (sheet, mut anchor) = match target {
@@ -259,7 +299,7 @@ pub(crate) fn window(package: &mut Package, target: OfficeTarget) -> Result<Wind
     let mut pending: Option<Pending> = None;
     let mut cells = Vec::new();
     let mut next = None;
-    let mut text_bytes = 0usize;
+    let mut budget = Budget::default();
     let mut omitted = false;
     loop {
         work.check()?;
@@ -289,7 +329,7 @@ pub(crate) fn window(package: &mut Package, target: OfficeTarget) -> Result<Wind
                                 end: end(row_cursor, count, ROWS)?,
                                 column: 1,
                                 cells: Vec::new(),
-                                text_bytes: 0,
+                                budget,
                             });
                         }
                         (Namespace::OdfTable, "table-cell" | "covered-table-cell") => {
@@ -451,13 +491,12 @@ pub(crate) fn window(package: &mut Package, target: OfficeTarget) -> Result<Wind
                                 ..last.min(u32::from(left) + WINDOW_COLUMNS)
                             {
                                 work.check()?;
-                                row.text_bytes = row
-                                    .text_bytes
-                                    .checked_add(text.len())
-                                    .filter(|bytes| *bytes <= WINDOW_TEXT)
-                                    .ok_or(OfficeError::LimitExceeded("ODS row text"))?;
-                                row.cells.push((column as u16, text.clone()));
+                                let text = row.budget.admit(text.clone());
+                                row.cells.push((column as u16, text));
                             }
+                        }
+                        if row.first >= top + WINDOW_ROWS {
+                            break;
                         }
                     }
                     (Namespace::OdfTable, "table-row") => {
@@ -465,21 +504,15 @@ pub(crate) fn window(package: &mut Package, target: OfficeTarget) -> Result<Wind
                             return Err(OfficeError::Malformed("unfinished ODS cell"));
                         }
                         let row = row.take().ok_or(OfficeError::Malformed("ODS row end"))?;
+                        // Rows and a row's columns are unique: at most 128 by 32 cells.
                         if let Some((top, _)) = anchor {
                             for number in row.first.max(top)..row.end.min(top + WINDOW_ROWS) {
                                 for (column, text) in &row.cells {
                                     work.check()?;
-                                    text_bytes = text_bytes
-                                        .checked_add(text.len())
-                                        .filter(|bytes| *bytes <= WINDOW_TEXT)
-                                        .ok_or(OfficeError::LimitExceeded("ODS window text"))?;
-                                    if cells.len() >= 4096 {
-                                        return Err(OfficeError::LimitExceeded("ODS window cells"));
-                                    }
                                     cells.push(Cell {
                                         row: number,
                                         column: *column,
-                                        text: text.clone(),
+                                        text: budget.admit(text.clone()),
                                     });
                                 }
                             }

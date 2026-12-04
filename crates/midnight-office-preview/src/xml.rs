@@ -20,6 +20,12 @@ struct Guard<R> {
     input: BufReader<R>,
     token: Vec<u8>,
     position: usize,
+    /// The quote that the token being read is inside.
+    quote: Option<u8>,
+    /// The input was interrupted inside the token being read. quick-xml retries an
+    /// interrupted read, and the retry resumes this token: none of it is exposed
+    /// before the whole token is checked.
+    resume: bool,
 }
 impl<R: Read> Guard<R> {
     fn new(input: R) -> Self {
@@ -27,13 +33,27 @@ impl<R: Read> Guard<R> {
             input: BufReader::with_capacity(8192, input),
             token: Vec::with_capacity(TOKEN),
             position: 0,
+            quote: None,
+            resume: false,
         }
     }
     fn next_token(&mut self) -> io::Result<()> {
-        self.token.clear();
-        self.position = 0;
-        let mut quote = None;
-        while let Some(&byte) = self.input.fill_buf()?.first() {
+        if !std::mem::take(&mut self.resume) {
+            self.token.clear();
+            self.position = 0;
+            self.quote = None;
+        }
+        loop {
+            let byte = match self.input.fill_buf() {
+                Ok(input) => match input.first() {
+                    Some(&byte) => byte,
+                    None => break,
+                },
+                Err(error) => {
+                    self.resume = error.kind() == io::ErrorKind::Interrupted;
+                    return Err(error);
+                }
+            };
             if !self.token.is_empty() && self.token[0] != b'<' && byte == b'<' {
                 break;
             }
@@ -84,12 +104,12 @@ impl<R: Read> Guard<R> {
                 }
                 continue;
             }
-            if let Some(delimiter) = quote {
+            if let Some(delimiter) = self.quote {
                 if byte == delimiter {
-                    quote = None;
+                    self.quote = None;
                 }
             } else if byte == b'\'' || byte == b'"' {
-                quote = Some(byte);
+                self.quote = Some(byte);
             } else if byte == b'>' {
                 break;
             }
@@ -193,7 +213,7 @@ fn check_tag_names(token: &[u8]) -> io::Result<()> {
 }
 impl<R: Read> BufRead for Guard<R> {
     fn fill_buf(&mut self) -> io::Result<&[u8]> {
-        if self.position == self.token.len() {
+        if self.resume || self.position == self.token.len() {
             self.next_token()?;
         }
         Ok(&self.token[self.position..])
@@ -224,6 +244,7 @@ pub(crate) enum Namespace {
     OdfTable,
     OdfDraw,
     OdfPresentation,
+    OdfAnimation,
     OdfManifest,
     PackageRelationships,
     Relationships,
@@ -250,6 +271,7 @@ fn namespace(value: ResolveResult<'_>) -> Result<Namespace, OfficeError> {
             b"urn:oasis:names:tc:opendocument:xmlns:table:1.0" => Namespace::OdfTable,
             b"urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" => Namespace::OdfDraw,
             b"urn:oasis:names:tc:opendocument:xmlns:presentation:1.0" => Namespace::OdfPresentation,
+            b"urn:oasis:names:tc:opendocument:xmlns:animation:1.0" => Namespace::OdfAnimation,
             b"urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" => Namespace::OdfManifest,
             b"http://schemas.openxmlformats.org/package/2006/relationships" => {
                 Namespace::PackageRelationships
@@ -295,11 +317,17 @@ pub(crate) enum Token {
     Text(String),
     Eof,
 }
+/// Bytes of namespace declarations in scope at once. quick-xml keeps the bindings of
+/// open elements only, so this bounds its namespace storage.
+const NAMESPACE_BYTES: usize = 256 * 1024;
+
 pub(crate) struct Xml<R> {
     reader: NsReader<Guard<R>>,
     buffer: Vec<u8>,
     depth: usize,
     roots: usize,
+    /// Declaration bytes of each open element, and their sum.
+    namespace_scopes: Vec<usize>,
     namespace_bytes: usize,
     declaration_seen: bool,
 }
@@ -313,6 +341,7 @@ impl<R: Read> Xml<R> {
             buffer: Vec::with_capacity(TOKEN),
             depth: 0,
             roots: 0,
+            namespace_scopes: Vec::new(),
             namespace_bytes: 0,
             declaration_seen: false,
         }
@@ -346,6 +375,7 @@ impl<R: Read> Xml<R> {
                     let ns = namespace(ns)?;
                     let name = utf8(local.as_ref())?.to_owned();
                     let mut attrs = Vec::new();
+                    let mut declared = 0usize;
                     for attr in element.attributes() {
                         let attr = attr.map_err(|_| {
                             OfficeError::Malformed("duplicate or invalid XML attribute")
@@ -355,8 +385,8 @@ impl<R: Read> Xml<R> {
                         }
                         if attr.key.as_ref() == b"xmlns" || attr.key.as_ref().starts_with(b"xmlns:")
                         {
-                            self.namespace_bytes += attr.key.as_ref().len() + attr.value.len();
-                            if self.namespace_bytes > 256 * 1024 {
+                            declared += attr.key.as_ref().len() + attr.value.len();
+                            if self.namespace_bytes + declared > NAMESPACE_BYTES {
                                 return Err(OfficeError::LimitExceeded(
                                     "XML namespace declarations",
                                 ));
@@ -377,6 +407,8 @@ impl<R: Read> Xml<R> {
                             .into_owned();
                         attrs.push((ns, name, value));
                     }
+                    self.namespace_bytes += declared;
+                    self.namespace_scopes.push(declared);
                     return Ok(Token::Start(Element { ns, name, attrs }));
                 }
                 Event::End(element) => {
@@ -386,6 +418,11 @@ impl<R: Read> Xml<R> {
                     self.depth = self
                         .depth
                         .checked_sub(1)
+                        .ok_or(OfficeError::Malformed("XML depth underflow"))?;
+                    // The element's declarations leave scope with it.
+                    self.namespace_bytes -= self
+                        .namespace_scopes
+                        .pop()
                         .ok_or(OfficeError::Malformed("XML depth underflow"))?;
                     return Ok(Token::End(ns, name));
                 }

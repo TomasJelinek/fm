@@ -162,7 +162,7 @@ impl OfficeSession {
                 FormatState::Ods(workbook),
                 OfficeTarget::SheetFirst { sheet } | OfficeTarget::SheetWindow { sheet, .. },
             ) => {
-                let window = ods::window(&mut self.package, target)?;
+                let window = workbook.window(&mut self.package, target)?;
                 html::sheet(&workbook.catalog, sheet, &window)?
             }
             (FormatState::Docx { part, catalog }, OfficeTarget::DocumentWindow { block, .. }) => {

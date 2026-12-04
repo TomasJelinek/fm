@@ -60,13 +60,7 @@ impl Workbook {
     pub fn load(package: &mut Package) -> Result<Self, OfficeError> {
         let workbook_part = office_part(package, SPREADSHEET)?;
         let workbook = workbook_part.as_str();
-        let (directory, file) = workbook.rsplit_once('/').unwrap_or(("", workbook));
-        let relation_path = if directory.is_empty() {
-            format!("_rels/{file}.rels")
-        } else {
-            format!("{directory}/_rels/{file}.rels")
-        };
-        let relations = relationships(package, &relation_path, workbook)?;
+        let relations = relationships(package, &relationships_path(workbook), workbook)?;
         let mut shared = relations.iter().filter(|r| kind(&r.kind, "sharedStrings"));
         let shared_strings = shared.next().and_then(|r| r.target.clone());
         if shared.next().is_some() {
@@ -206,6 +200,16 @@ fn sheet_part(relationship: &Relationship) -> SheetPart {
             SheetPart::Unshown(MACRO_SHEET)
         }
         Some(_) => SheetPart::Unshown(OTHER_SHEET),
+    }
+}
+
+/// The relationships part of `part`: `<directory>/_rels/<file>.rels`.
+pub(crate) fn relationships_path(part: &str) -> String {
+    let (directory, file) = part.rsplit_once('/').unwrap_or(("", part));
+    if directory.is_empty() {
+        format!("_rels/{file}.rels")
+    } else {
+        format!("{directory}/_rels/{file}.rels")
     }
 }
 

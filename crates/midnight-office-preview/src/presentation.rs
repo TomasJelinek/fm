@@ -69,7 +69,9 @@ pub(crate) fn scan<R: Read>(
                     pages += 1;
                 }
                 if active.is_some() && skip.is_none() {
-                    if !odf && layout_only(&element, stack.len()) {
+                    if (!odf && layout_only(&element, stack.len()))
+                        || (odf && not_slide_content(&element))
+                    {
                         // Not content: skipped without an "omitted" notice.
                         skip = Some(stack.len());
                     } else if element.ns == text_ns && element.name == "p" {
@@ -247,6 +249,12 @@ fn layout_only(element: &crate::xml::Element, depth: usize) -> bool {
     (element.name == "extLst" && matches!(element.ns, Namespace::Presentation | Namespace::Drawing))
         || element.is(Namespace::Presentation, "bg")
         || (depth == 1 && !element.is(Namespace::Presentation, "cSld"))
+}
+
+/// OpenDocument page children that are not slide contents: speaker notes (a PPTX
+/// keeps them in another part, which the preview does not read) and animations.
+fn not_slide_content(element: &crate::xml::Element) -> bool {
+    element.is(Namespace::OdfPresentation, "notes") || element.ns == Namespace::OdfAnimation
 }
 
 fn unsupported(ns: Namespace, name: &str, odf: bool) -> bool {

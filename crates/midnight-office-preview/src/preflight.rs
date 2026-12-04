@@ -12,6 +12,13 @@ use std::{
 /// Accepted entries and central-directory bytes; both precede any index allocation.
 pub(crate) const MAX_ENTRIES: usize = 10_000;
 pub(crate) const MAX_CENTRAL: u64 = 8 * 1024 * 1024;
+/// Part names retained for the index, in all.
+const MAX_NAME_BYTES: usize = 1024 * 1024;
+/// zip's index retains about 1 KiB per entry (pinned index capacities, map buckets,
+/// per-entry structs) and three copies of each name, but no extra field or comment.
+/// The entry and name caps keep that within a 16 MiB reservation (13.4 MB at most),
+/// so no separate check is made; changing a cap must keep this assertion true.
+const _: () = assert!(MAX_ENTRIES * 1024 + MAX_NAME_BYTES * 3 <= 16 * 1024 * 1024);
 /// End-of-central-directory record plus the largest possible archive comment.
 const TAIL: u64 = 22 + 65_535;
 const LOCAL: &[u8; 4] = b"PK\x03\x04";
@@ -245,8 +252,11 @@ impl Ranges {
 }
 
 /// Checks a member's local header and data descriptor against its central record.
-/// The range is checked before each read, so accepted reads are disjoint and lie in
-/// the data region: extra fields enlarge headers, never the bytes read in total.
+/// The member's range is checked before its header, name and extra field are read, so
+/// those reads are disjoint and lie in the data region: extra fields enlarge headers,
+/// never the bytes read in total. The data descriptor (at most 24 bytes) is read
+/// before its range is checked: that read alone may fall outside the data region or
+/// into another member, and the check after it then refuses the member.
 fn local_member(
     reader: &mut CapturedReader,
     record: &Record<'_>,
@@ -421,7 +431,7 @@ pub(crate) fn preflight(reader: &mut CapturedReader) -> Result<Vec<u8>, OfficeEr
         }
         let (record, next) = central_record(directory, position)?;
         name_bytes += record.name.len();
-        if name_bytes > 1024 * 1024 {
+        if name_bytes > MAX_NAME_BYTES {
             return Err(OfficeError::LimitExceeded("retained package names"));
         }
         let name = std::str::from_utf8(record.name)
@@ -454,11 +464,6 @@ pub(crate) fn preflight(reader: &mut CapturedReader) -> Result<Vec<u8>, OfficeEr
     }
     if names.len() != count {
         return Err(OfficeError::Malformed("central count mismatch"));
-    }
-    // Conservative reservation for pinned ZIP index capacities, duplicate strings,
-    // map buckets and per-entry structs. zip retains no extra field or comment.
-    if count * 1024 + name_bytes * 3 > 16 * 1024 * 1024 {
-        return Err(OfficeError::LimitExceeded("package index retained bytes"));
     }
     // The sole metadata interpretation supplied to the eager index: never let zip
     // find an alternate end record after a central metadata error.

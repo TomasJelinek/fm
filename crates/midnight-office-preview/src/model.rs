@@ -193,7 +193,6 @@ pub(crate) const CONTAINER_LIMIT: &str = "encoded container";
 pub(crate) const PART_COUNT_LIMIT: &str = "package entries";
 pub(crate) const WORK_LIMIT: &str = "generation delivered/decompressed bytes";
 pub(crate) const TOKEN_LIMIT: &str = "XML token before parser allocation";
-pub(crate) const WINDOW_TEXT_LIMIT: &str = "window text";
 
 impl OfficeError {
     /// One sentence for the viewer's status line, naming the kind of document and
@@ -241,9 +240,7 @@ fn sentence(error: &OfficeError, format: Option<OfficeFormat>) -> String {
                 PART_COUNT_LIMIT => "has more than 10,000 parts, more than the preview opens",
                 WORK_LIMIT => "needs more than 256 MiB of unpacked data for this page",
                 TOKEN_LIMIT => "contains one text or markup item larger than 64 KiB",
-                WINDOW_TEXT_LIMIT | "ODS window text" | "ODS row text" | "HTML resource" => {
-                    "has more text on this page than the preview shows at once"
-                }
+                "HTML resource" => "has more text on this page than the preview shows at once",
                 _ => "is larger or more complex than the preview's limits allow",
             };
             format!("{subject} {reason}.")
