@@ -166,8 +166,11 @@ impl Transport for Instance {
         drop(sensitive_payload);
         if let Err(failure) = status(code) {
             // Failure transfers no buffer ownership. A contradictory nonzero
-            // output can name somebody else's handle: never release it.
+            // output can name somebody else's handle: never release it. A plugin
+            // whose handler panicked, or that is shutting down, answers nothing
+            // more: later requests fail here instead of reaching it.
             if cleanup
+                || matches!(code, abi::PANICKED | abi::SHUTTING_DOWN)
                 || matches!(request, Request::CloseRename { .. })
                 || buffer.id != 0
                 || buffer.bytes.len != 0
@@ -203,7 +206,7 @@ impl Transport for Instance {
             validate_rename_reply(request, &response)?;
             Ok(response)
         })();
-        if code == abi::OK && response.is_err() {
+        if response.is_err() {
             // An undecodable successful reply may have published an unknown
             // resource. Stop this instance instead of leaking another on retry;
             // its final destroy is the only safe cleanup for unknown handles.
@@ -320,6 +323,9 @@ fn status(value: abi::Status) -> Result<(), Failure> {
                 midnight_filesystem_plugin_api::ErrorCode::Unsupported
             }
             abi::UNKNOWN_HANDLE => midnight_filesystem_plugin_api::ErrorCode::StaleReference,
+            abi::PANICKED | abi::SHUTTING_DOWN => {
+                midnight_filesystem_plugin_api::ErrorCode::Unavailable
+            }
             _ => midnight_filesystem_plugin_api::ErrorCode::Invalid,
         };
         Err(Failure::new(

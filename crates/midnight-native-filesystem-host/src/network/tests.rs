@@ -118,6 +118,38 @@ fn browsing_is_streamed_and_never_activates_or_requests_native_content() {
     );
 }
 
+/// The first page asks for one entry: a page with more fails the listing, which still
+/// closes its cursor and mount.
+#[test]
+fn a_first_page_with_more_entries_than_requested_is_refused() {
+    let (provider, fake) = fixture(vec![
+        resolved(),
+        Response::Page {
+            cursor: 4,
+            page: 0,
+            done: true,
+            entries: vec![node(2), node(3)],
+        },
+    ]);
+    let mut received = 0;
+    let error = provider
+        .list_inner(&address(), &|| false, &mut |_| {
+            received += 1;
+            true
+        })
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::Invalid);
+    assert_eq!(received, 0);
+    let calls = fake.calls.lock().unwrap();
+    assert_eq!(
+        &calls[calls.len() - 2..],
+        &[
+            Request::CloseList { cursor: 4 },
+            Request::CloseMount { mount: 1 }
+        ]
+    );
+}
+
 /// A page that names another cursor fails the listing without closing that cursor.
 #[test]
 fn a_page_naming_another_cursor_fails_without_closing_that_cursor() {

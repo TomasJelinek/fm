@@ -20,8 +20,10 @@ pub(crate) fn matches(expected: &[u8], current: &[u8], policy: RevisionPolicy) -
 mod tests;
 
 /// Compare a validated Linux Find result with the independently captured native file.
-/// This wire format carries identity, length, mtime and ctime. Full Find validation
-/// additionally checks native mode before and after capture.
+/// This wire format carries identity, length, mtime and ctime. A ctime that alone moved
+/// (an xattr, chown or link-count change) is accepted, as by every other Find
+/// revalidation and by viewer reads (VIEW-05). Full Find validation additionally checks
+/// native mode before and after capture.
 /// No I/O; unknown formats, foreign platforms and malformed revisions fail closed.
 pub fn matches_find_entry(expected: &midnight_core::FindEntry, current: &[u8]) -> bool {
     let Some(payload) = current
@@ -35,6 +37,6 @@ pub fn matches_find_entry(expected: &midnight_core::FindEntry, current: &[u8]) -
         && expected.identity.object[8..].iter().all(|byte| *byte == 0)
         && super::word(payload, 0) == Some(expected.identity.device)
         && payload.get(8..16) == Some(&expected.identity.object[..8])
-        && (0..5)
+        && (0..3)
             .all(|index| super::word(payload, 16 + index * 8) == Some(expected.revision.0[index]))
 }

@@ -19,7 +19,9 @@ pub(crate) fn matches(expected: &[u8], current: &[u8], policy: RevisionPolicy) -
 mod tests;
 
 /// Compare a validated Windows Find result with the independently captured native file.
-/// This wire format carries identity, length, last-write and change time. Full Find
+/// This wire format carries identity, length, last-write and change time. A ChangeTime
+/// that alone moved is accepted, as by every other Find revalidation and by viewer reads
+/// (VIEW-05): endpoint protection tags a file soon after Find read it. Full Find
 /// validation checks creation time and attributes before and after capture as well.
 /// No I/O; unknown formats, foreign platforms and malformed revisions fail closed.
 pub fn matches_find_entry(expected: &midnight_core::FindEntry, current: &[u8]) -> bool {
@@ -36,5 +38,4 @@ pub fn matches_find_entry(expected: &midnight_core::FindEntry, current: &[u8]) -
         && payload.get(8..24) == Some(expected.identity.object.as_slice())
         && super::word(payload, 24) == Some(expected.revision.0[0])
         && super::word(payload, 32) == Some(expected.revision.0[1])
-        && super::word(payload, 40) == Some(expected.revision.0[4])
 }

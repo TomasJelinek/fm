@@ -52,8 +52,10 @@ fn malformed_or_unknown_windows_revisions_never_match() {
     assert!(!matches(&current, &token(b"windows-file-v1")));
 }
 
+/// Every byte counts except the ChangeTime (payload bytes 40..48): a Find result whose change
+/// time alone moved is still viewed (VIEW-05).
 #[test]
-fn find_capture_requires_exact_native_identity_and_content_revision() {
+fn find_capture_requires_native_identity_and_content_revision_but_not_change_time() {
     let object = [5u8; 16];
     let entry = midnight_core::FindEntry {
         path: "unused.txt".into(),
@@ -74,8 +76,9 @@ fn find_capture_requires_exact_native_identity_and_content_revision() {
         for byte in prefix.len()..valid.len() {
             let mut substituted = valid.clone();
             substituted[byte] ^= 1;
-            assert!(
-                !super::matches_find_entry(&entry, &substituted),
+            assert_eq!(
+                super::matches_find_entry(&entry, &substituted),
+                byte >= prefix.len() + 40,
                 "byte {byte}"
             );
         }

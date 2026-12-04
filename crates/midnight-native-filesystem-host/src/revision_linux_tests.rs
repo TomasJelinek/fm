@@ -52,8 +52,10 @@ fn malformed_or_unknown_linux_revisions_never_match() {
     assert!(!matches(&current, &token(b"linux-file-v1")));
 }
 
+/// Every byte counts except the ctime seconds and nanoseconds (payload bytes 40..56): a Find result whose change
+/// time alone moved is still viewed (VIEW-05).
 #[test]
-fn find_capture_requires_exact_native_identity_and_content_revision() {
+fn find_capture_requires_native_identity_and_content_revision_but_not_change_time() {
     let mut object = [0u8; 16];
     object[..8].copy_from_slice(&23u64.to_le_bytes());
     let entry = midnight_core::FindEntry {
@@ -74,8 +76,9 @@ fn find_capture_requires_exact_native_identity_and_content_revision() {
         for byte in prefix.len()..valid.len() {
             let mut substituted = valid.clone();
             substituted[byte] ^= 1;
-            assert!(
-                !super::matches_find_entry(&entry, &substituted),
+            assert_eq!(
+                super::matches_find_entry(&entry, &substituted),
+                byte >= prefix.len() + 40,
                 "byte {byte}"
             );
         }

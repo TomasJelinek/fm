@@ -97,6 +97,36 @@ fn failed_call_does_not_adopt_or_release_a_nonzero_output_handle() {
     );
 }
 
+unsafe extern "C" fn panicked_call(_: u64, _: *const abi::Call, _: *mut abi::Buffer) -> u32 {
+    abi::PANICKED
+}
+
+/// A plugin whose handler panicked is unavailable, not given invalid data, and is not
+/// asked again until it is restarted.
+#[test]
+fn a_panicked_plugin_is_unavailable_and_stops_its_instance() {
+    let _serial = TESTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let instance = Instance {
+        library: None,
+        instance: 1,
+        call: panicked_call,
+        release,
+        destroy,
+        poisoned: AtomicBool::new(false),
+        admission: crate::admission::Admission::default(),
+    };
+    let failure = instance.call(&Request::Volumes, &|| false).unwrap_err();
+    assert_eq!(
+        failure.code,
+        midnight_filesystem_plugin_api::ErrorCode::Unavailable
+    );
+    assert!(instance.poisoned.load(Ordering::Acquire));
+    let later = instance.call(&Request::Volumes, &|| false).unwrap_err();
+    assert!(later.message.contains("restart required"), "{later:?}");
+}
+
 unsafe extern "C" fn malformed_success(_: u64, _: *const abi::Call, out: *mut abi::Buffer) -> u32 {
     // SAFETY: the static bytes stay mapped until the host releases this owned buffer.
     unsafe {

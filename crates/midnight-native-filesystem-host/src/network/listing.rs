@@ -40,9 +40,11 @@ impl NetworkProvider {
             };
             // A page that names another cursor is refused without closing that cursor:
             // ListNext creates none, so it can only be another listing's live cursor.
+            // Each page holds at most the entries it was asked for.
+            let requested = if expected_page == 0 { 1 } else { 128 };
             if received != cursor
                 || page != expected_page
-                || entries.len() > 128
+                || entries.len() > requested
                 || (!done && entries.is_empty())
             {
                 return Err(invalid("Invalid network page sequence"));

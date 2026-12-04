@@ -157,12 +157,13 @@ fn installed_viewer_capture_reads_on_after_only_the_change_time_moved() {
     assert_eq!(exact.read_at(0, 8).unwrap(), b"original");
     // The read-only attribute and NTFS ChangeTime on Windows, the mode and ctime on Linux:
     // the native revision includes neither attributes nor mode.
-    std::thread::sleep(std::time::Duration::from_millis(50));
     let writable = std::fs::metadata(&source).unwrap().permissions();
     let mut read_only = writable.clone();
     read_only.set_readonly(true);
-    std::fs::set_permissions(&source, read_only).unwrap();
-    std::fs::set_permissions(&source, writable).unwrap();
+    until_the_change_time_moved(&source, || {
+        std::fs::set_permissions(&source, read_only.clone()).unwrap();
+        std::fs::set_permissions(&source, writable.clone()).unwrap();
+    });
     assert!(exact.read_at(0, 8).is_err(), "the change time did not move");
     assert!(exact.revalidate().is_err());
     assert_eq!(viewer.read_at(9, 7).unwrap(), b"content");
@@ -183,11 +184,9 @@ mod archive_tag;
 #[path = "support/archive_tag_linux.rs"]
 mod archive_tag;
 
-/// Tag the file (`archive_tag::tag`) until its change time has moved, at the file
-/// system's clock tick at the latest; each pass is a real metadata change, without
-/// sleeping.
-#[cfg(any(windows, target_os = "linux"))]
-fn tag_until_the_change_time_moved(path: &Path) {
+/// Repeat a metadata change (`change`) until the file's change time has moved, at the
+/// file system's clock tick at the latest; each pass is a real change, without sleeping.
+fn until_the_change_time_moved(path: &Path, change: impl Fn()) {
     let revision = || {
         midnight_plugin_host::CapturedFile::capture(path)
             .unwrap()
@@ -200,8 +199,14 @@ fn tag_until_the_change_time_moved(path: &Path) {
             std::time::Instant::now() < deadline,
             "the change time did not move"
         );
-        archive_tag::tag(path);
+        change();
     }
+}
+
+/// Tag the file (`archive_tag::tag`) until its change time has moved.
+#[cfg(any(windows, target_os = "linux"))]
+fn tag_until_the_change_time_moved(path: &Path) {
+    until_the_change_time_moved(path, || archive_tag::tag(path));
 }
 
 /// Archive containers through the actual native plugin, whose reader checks every read
