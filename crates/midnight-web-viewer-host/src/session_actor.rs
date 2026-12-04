@@ -128,6 +128,15 @@ struct Turn {
     browser: Option<io::Result<api::Message>>,
 }
 
+/// Why a consumer command was not queued.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Refused {
+    /// The queue is full, or unusable after a panic.
+    Full,
+    /// The command breaks the wire format's bounds; nothing was queued.
+    Invalid,
+}
+
 impl Signal {
     pub(super) fn new(capacity: usize) -> Result<Self, String> {
         Ok(Self {
@@ -159,16 +168,23 @@ impl Signal {
         self.inbox.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Queue a consumer command and wake the actor. False when the queue is full.
-    pub(super) fn push(&self, command: api::Command) -> bool {
-        let pushed = self
-            .inbox
-            .lock()
-            .is_ok_and(|mut inbox| inbox.commands.push(command).is_ok());
-        if pushed {
-            self.actor.notify_one();
-        }
-        pushed
+    /// Queue a consumer command and wake the actor.
+    pub(super) fn push(&self, command: api::Command) -> Result<(), Refused> {
+        let Ok(mut inbox) = self.inbox.lock() else {
+            return Err(Refused::Full);
+        };
+        inbox.commands.push(command).map_err(|command| {
+            // The queue validates a command before its room, so a command it refuses
+            // while valid found the queue full. Only this rare path validates again.
+            if api::Message::Command(command).validate().is_err() {
+                Refused::Invalid
+            } else {
+                Refused::Full
+            }
+        })?;
+        drop(inbox);
+        self.actor.notify_one();
+        Ok(())
     }
 
     pub(super) fn resources_ready(&self) {
@@ -502,6 +518,10 @@ pub(super) fn run(
         );
     }
     validation.map_err(|error| error.to_string())?;
+    // A session closed while its provider was validated needs no browser.
+    if shared.closed.load(Ordering::Acquire) {
+        return Ok(End::Requested);
+    }
     let browser = midnight_worker_platform::browser::spawn_with_extensions(
         &provider.executable,
         launch_extensions(shared.links),

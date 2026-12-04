@@ -95,14 +95,24 @@ struct Current {
 }
 
 pub(crate) struct Generation {
-    closed: Arc<AtomicBool>,
+    closed: AtomicBool,
     current: Mutex<Current>,
     wake: Arc<dyn Fn() + Send + Sync>,
 }
 
 impl Default for Generation {
     fn default() -> Self {
-        Self::with_closed(Arc::default())
+        Self {
+            closed: AtomicBool::new(false),
+            wake: Arc::new(|| {}),
+            current: Mutex::new(Current {
+                document: 1,
+                cancellation: ResourceCancellation::default(),
+                resources_revoked: false,
+                revocation: None,
+                denial_staged: false,
+            }),
+        }
     }
 }
 
@@ -116,20 +126,6 @@ impl Generation {
 
     pub(crate) fn is_closed(&self) -> bool {
         self.closed.load(Ordering::Acquire)
-    }
-
-    pub(crate) fn with_closed(closed: Arc<AtomicBool>) -> Self {
-        Self {
-            closed,
-            wake: Arc::new(|| {}),
-            current: Mutex::new(Current {
-                document: 1,
-                cancellation: ResourceCancellation::default(),
-                resources_revoked: false,
-                revocation: None,
-                denial_staged: false,
-            }),
-        }
     }
 
     pub(crate) fn advance(&self, document: u64) -> Result<(), String> {

@@ -545,28 +545,42 @@ impl Session {
                 output.events.clear();
             }
         }
-        let sequence = self
+        let replaces = matches!(command, api::CommandKind::Policy(_));
+        let Ok(sequence) = self
             .sequence
             .try_update(Ordering::AcqRel, Ordering::Acquire, |value| {
                 value.checked_add(1)
-            });
-        let accepted = sequence.is_ok_and(|sequence| {
-            self.signal.push(api::Command {
-                header: api::Header {
-                    session: 1,
-                    document: self.document.load(Ordering::Acquire),
-                    sequence,
-                },
-                kind: command,
             })
-        });
-        if !accepted {
-            // Never lose ordered button/key releases and leave a page with stuck input:
-            // the browser stops, and presentation is told why instead of retrying it.
-            self.fail("Browser input overflowed while the page was busy; reopen the document.");
+        else {
+            self.fail("Browser command sequence is exhausted; reopen the document.");
             return false;
+        };
+        let pushed = self.signal.push(api::Command {
+            header: api::Header {
+                session: 1,
+                document: self.document.load(Ordering::Acquire),
+                sequence,
+            },
+            kind: command,
+        });
+        match pushed {
+            Ok(()) => true,
+            // Refused alone: nothing was queued, and the page keeps its state. Sequence
+            // numbers only need to increase, so the one it took leaves a harmless gap.
+            Err(actor::Refused::Invalid) if !replaces => false,
+            // The document was already replaced for this policy.
+            Err(actor::Refused::Invalid) => {
+                self.fail("Browser policy was invalid; reopen the document.");
+                false
+            }
+            Err(actor::Refused::Full) => {
+                // Never lose ordered button/key releases and leave a page with stuck
+                // input: the browser stops, and presentation is told why instead of
+                // retrying it.
+                self.fail("Browser input overflowed while the page was busy; reopen the document.");
+                false
+            }
         }
-        true
     }
 
     /// Stop the session with a terminal diagnostic the presentation drains like any error,
@@ -1131,6 +1145,20 @@ mod tests {
         assert!(!session.send(api::CommandKind::Copy), "the session stopped");
         let events = session.drain(8);
         assert!(is_runtime_error(&events), "{events:?}");
+    }
+    #[test]
+    fn an_invalid_command_is_refused_alone_and_the_session_continues() {
+        let woken = Arc::new(AtomicU64::new(0));
+        let session = idle(&woken, 2);
+        assert!(!session.send(api::CommandKind::Zoom(f64::NAN)));
+        assert!(!session.closed.load(Ordering::Acquire), "not an overflow");
+        assert!(session.drain(8).is_empty(), "no terminal error");
+        assert!(session.send(api::CommandKind::Copy));
+        assert!(
+            session.send(api::CommandKind::Copy),
+            "the refused one took no room"
+        );
+        assert_eq!(woken.load(Ordering::SeqCst), 0);
     }
     #[test]
     fn input_overflow_stops_the_session_with_a_drained_terminal_error() {
