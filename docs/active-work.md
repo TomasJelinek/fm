@@ -8,18 +8,20 @@ remain in the Git history (`git log -p -- docs/active-work.md`).
 
 ## Current checkpoint
 
-Main of 3 December 2026, after the [0.7.3 preview](releases/0.7.3.md), published on
+Main of 4 December 2026, after the [0.7.4 preview](releases/0.7.4.md), published on
+4 December from `4cab4c6e` (tag `v0.7.4`, with a signed `SHA256SUMS`;
+[release record](verification/2026-12-04-release-0.7.4.md)): a new name for one copied
+file and a question before a missing destination folder is made, the text comparison's
+size, line-ending symbols and colours, no summary window for a job with warnings alone,
+a video that keeps playing when its sound device goes away, archive marks that wait for
+the selection request before them, and the fixes of the plugin and interface review;
+COMPARE-03 is a known issue.
+The [0.7.3 preview](releases/0.7.3.md) was published on
 3 December from `5f3d494f` (tag `v0.7.3`, with a signed `SHA256SUMS`;
 [release record](verification/2026-12-03-release-0.7.3.md)): Hot Path numbers that
 follow the order of the paths, video jumps and faster video playback, a photo's EXIF
 details, a file comparison's difference a third down the view, Calculate folder sizes
-that no longer stops working, and the metadata editor waiting for a folder's re-read;
-COMPARE-03 is a known issue.
-Main's version is 0.7.4, not yet published; its [notes](releases/0.7.4.md) list what
-main holds since 0.7.3: a new name for one copied file and a question before a missing
-destination folder is made, the text comparison's size, line-ending symbols and colours,
-a video that keeps playing when its sound device goes away, and the fixes of the
-plugin and interface review.
+that no longer stops working, and the metadata editor waiting for a folder's re-read.
 The [0.7.2 preview](releases/0.7.2.md) was published on
 2 December from `67eaed43` (tag `v0.7.2`, with a signed `SHA256SUMS`;
 [release record](verification/2026-12-02-release-0.7.2.md)): a Find Log window,
