@@ -12,7 +12,9 @@ use std::{
 pub const PCM_RATE: u32 = 48_000;
 pub const PCM_CHANNELS: usize = 2;
 pub const MAX_PCM_BLOCK_FRAMES: usize = 4_800;
-pub const MAX_HOST_FRAMES: usize = 12_000;
+/// PCM decoded ahead of the device, one second: enough to keep sound playing while the
+/// decoder spends a slow pull on video frames.
+pub const MAX_HOST_FRAMES: usize = 48_000;
 pub const MAX_DEVICE_FRAMES: usize = 9_600;
 
 /// Frames played and frames still queued on the device since its last reset.

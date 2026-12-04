@@ -310,6 +310,72 @@ fn frames_between_audio_periods_are_presented_on_time_but_never_far_ahead_of_the
     assert_eq!(paused.next_frame, None);
 }
 
+fn credit(request: Option<DecoderRequest>) -> (u8, u16) {
+    match request {
+        Some(DecoderRequest::Pull(PullCredit {
+            video_frames,
+            audio: AudioDemand::Frames(pcm),
+        })) => (video_frames, pcm.get()),
+        _ => panic!("expected a pull with PCM credit"),
+    }
+}
+
+fn pcm_reply(frames: Vec<VideoFrame>, first_frame: u64) -> DecoderReply {
+    DecoderReply::Pulled(PullResult {
+        identity: identity(2, 1),
+        frames,
+        pcm: Some(crate::video_transport::PcmBlock {
+            first_frame,
+            samples: vec![0; MAX_PCM_BLOCK_FRAMES * PCM_CHANNELS].into_boxed_slice(),
+        }),
+        end_of_media: false,
+    })
+}
+
+#[test]
+fn a_playing_session_refills_its_sound_before_it_asks_for_frames() {
+    let start = Instant::now();
+    let cancelled = AtomicBool::new(false);
+    let mut session = VideoSession::new(
+        identity(2, 1),
+        metadata(AudioTrack::Qualified),
+        Arc::default(),
+        || {
+            Ok(Box::new(PeriodSink {
+                played: Rc::default(),
+                written: 0,
+            }))
+        },
+    );
+    let block = MAX_PCM_BLOCK_FRAMES as u16;
+    // The first picture comes alone, paused or playing.
+    assert_eq!(credit(session.next_request()), (1, block));
+    session
+        .accept(pcm_reply(vec![frame_at(0)], 0), start)
+        .unwrap();
+    session.play(start).unwrap();
+    assert!(session.tick(start, &cancelled).unwrap().frame.is_some());
+    // With less than half a second of sound buffered, a pull asks for PCM alone: the
+    // decoder would send it only after the frames.
+    let mut written = MAX_PCM_BLOCK_FRAMES as u64;
+    while written < u64::from(PCM_RATE) / 2 {
+        assert_eq!(credit(session.next_request()), (0, block));
+        session
+            .accept(pcm_reply(Vec::new(), written), start)
+            .unwrap();
+        written += MAX_PCM_BLOCK_FRAMES as u64;
+    }
+    // Then frames for the whole free queue, with the PCM there is room for.
+    assert_eq!(credit(session.next_request()), (4, block));
+    session
+        .accept(pcm_reply(vec![frame_at(1), frame_at(2)], written), start)
+        .unwrap();
+    let playback = session.tick(start, &cancelled).unwrap().playback;
+    let buffered = playback.host_queued_frames + playback.audio.unwrap().queued_frames;
+    assert_eq!(buffered, written as usize + MAX_PCM_BLOCK_FRAMES);
+    assert_eq!(credit(session.next_request()), (2, block));
+}
+
 fn one_second_preview(now: Instant) -> VideoSession {
     let mut session = session();
     session.metadata.duration = Some(Duration::from_secs(1));
