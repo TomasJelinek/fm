@@ -2268,7 +2268,9 @@ F3 opens the installed viewer for the file's type:
 - the [HTML viewer](developer/WEB_VIEWER_API.md) for `.html`, `.htm` and `.xhtml`;
 - the Office preview for the readable contents (text, tables and sheets) of DOCX,
   XLSX, PPTX, ODT, ODS and ODP files, shown through the HTML viewer, which it
-  requires; it runs no macros and evaluates no formulas;
+  requires; it runs no macros and evaluates no formulas. It shows Word headings and
+  list numbers, sheet numbers in their cell formats, and slides title first with their
+  speaker notes, but not fonts, colours or page layout;
 - the video viewer, which plays WebM, Matroska, MP4/MOV, AVI, Ogg, WMV/ASF and 3GP
   files with seeking (see the [video worker guide](../plugins/midnight-thumbnail-video/README.md)
   for codecs);

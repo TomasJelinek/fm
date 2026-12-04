@@ -300,10 +300,42 @@ canonical copy). Local extra fields it only skips.
 **Contents.** Only the parts and elements that carry text and stored values are
 read; other writers' markup is skipped whole and never shown as document text.
 
-- XLSX reads `workbook/sheets/sheet`, worksheet `sheetData` cells and shared
-  strings. Views, names, calculation settings, compatibility (`mc:`) and revision
-  markup, extension lists, formatting, filters, tables and print settings are
-  skipped. Charts, pictures, comments, form controls and OLE objects are skipped and
+- XLSX reads `workbook/sheets/sheet` and the workbook's `date1904` setting,
+  worksheet `sheetData` cells, shared strings, and from the style sheet the number
+  formats (`numFmts`) and each cell style's format (`cellXfs`). Views, names,
+  calculation settings, compatibility (`mc:`) and revision markup, extension lists,
+  other formatting, filters, tables and print settings are skipped.
+- A number shows in its cell's format and aligns right
+  ([numfmt.rs](../../crates/midnight-office-preview/src/numfmt.rs)): decimals,
+  thousands separators and scaling, percentages, currency symbols and literal text,
+  scientific notation, sections for negative numbers, zero and conditions, dates and
+  times in the 1900 or 1904 date system (with Excel's 29 February 1900), elapsed
+  hours and AM/PM. A General number shows at most 10 significant digits, as Excel
+  does. Formats whose look depends on the computer's regional settings (built-in
+  dates 14 and 22, and the built-in currency formats, which store no symbol) show ISO
+  dates such as `2024-01-31 13:30` and no symbol; separators are always `,` and `.`.
+  Colours, fraction formats (shown as General), fill characters and column widths are
+  not applied. A style sheet's first 65,536 cell styles and 4,096 custom formats of up
+  to 1,024 characters are read; cells of further ones show as General.
+- DOCX reads the document's style sheet and numbering definitions
+  ([word_styles.rs](../../crates/midnight-office-preview/src/word_styles.rs)). A
+  paragraph is a heading by its style's name (`heading 1` to `heading 9`, `Title`),
+  whatever the style ID in the document's language, or by its outline level, also
+  through `basedOn` chains. Numbered and bulleted paragraphs show their number or
+  bullet as Word counts it: per list level, restarting deeper levels, continuing
+  lists that share a definition, with level start overrides; symbol-font bullets show
+  as the matching Unicode shape, and levels indent. Merged and skipped grid columns
+  keep later cells under their columns; hidden text, deleted and moved-away text and
+  change-tracking properties are left out without an "omitted" notice. At most 8,192
+  styles, 4,096 list definitions and 16,384 lists are read; a `basedOn` chain stops
+  after 16 styles. Text boxes, footnotes, headers and footers are not shown.
+- A PPTX slide page reads as PowerPoint's outline does: the title placeholder first
+  as a heading, then the other shapes in shape-tree order, then the slide's speaker
+  notes under a "Speaker notes" heading. Paragraph levels indent; a paragraph's own
+  bullet character or automatic number (arabic, letters or roman, with its
+  punctuation and start) shows, and content placeholders show the default bullet.
+  Bullets that a layout or master changes are not read. The slide number placeholder
+  and the notes page's slide image and number are left out. Charts, pictures, comments, form controls and OLE objects are skipped and
   the sheet page says "Some charts, pictures, comments or other contents of this
   sheet are not shown." The notice also comes from the worksheet's relationships,
   of which only the types are read: drawing, VML drawing, image, OLE object,
