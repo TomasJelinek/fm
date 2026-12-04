@@ -141,11 +141,15 @@ All host calls, including `close_checked` and destruction, run on backend worker
 The
 UI submits requests and cancellation; it does not decode, read files or reap
 processes. `Source: Send + Sync` supplies `length`, `version`, `validate`, bounded
-`read_at(offset, length)` and an optional positive `confirmed_local_ssd` hint. The
-session calls `validate` beside each read, under that read's I/O admission, and
-`validate_unadmitted` (by default `validate`) when it opens and around each render,
-where it holds none: a source whose validation reads, such as a file comparison's
-change-time recovery, takes its own admissions there.
+`read_at(offset, length)` and an optional positive `confirmed_local_ssd` hint.
+`read_at` validates the captured identity before and after it reads, under that
+read's I/O admission (`CapturedFile::read_at` reopens the path and checks the open
+file's revision on both sides); the session adds no validation beside a read and
+afterwards compares only the pinned length and version. It calls
+`validate_unadmitted` (by default `validate`) when it opens, once the Open's reads
+end, around each render and in `session.validate`, where it holds no admission: a
+source whose validation reads, such as a file comparison's change-time recovery,
+takes its own admissions there.
 `CapturedFile` implements this contract directly. Native and virtual sources
 retain their own raw identities; the child receives only source length and
 opaque reads. Version and length are checked after opening and before/after

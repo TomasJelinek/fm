@@ -23,14 +23,15 @@ pub(crate) struct Images {
 
 /// A captured comparison file with its positively established storage hint, so the
 /// decoder's source reads use the same shared-I/O admission as other readers. The
-/// session reads and validates while holding that admission, and pins the version: the
-/// source keeps its first capture's version across a change-time recovery, after which
-/// every byte the decoder read is proven unchanged (`revalidation`).
+/// session reads while holding that admission, and pins the version: the source keeps
+/// its first capture's version across a change-time recovery, after which every byte the
+/// decoder read is proven unchanged (`revalidation`).
 ///
 /// A session ends on any failed read or validation, so a drift recovers at once, within
-/// the call. Beside a read the session holds that read's admission, which covers the
-/// recovery (a nested one could wait on itself); where it holds none (`validate_unadmitted`:
-/// when it opens and around each render) each recovery step takes an admission of its own.
+/// the call. A read validates its capture itself and recovers under the read's admission
+/// (a nested one could wait on itself); where the session holds none
+/// (`validate_unadmitted`: when it opens, after its Open's reads and around each render)
+/// each recovery step takes an admission of its own.
 struct StorageSource {
     file: ComparedSource,
     confirmed_ssd: bool,
