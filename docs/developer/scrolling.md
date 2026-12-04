@@ -889,11 +889,14 @@ keeps the groups of the shown page that the new page repeats whole with the same
 colours, styles and options, and shapes only the rows it adds and the group its new edge
 cuts. Each group is broken into lines at its place in the page, from the sum of the line
 heights above it as one layout sums them, so its rows lie where one layout of the page
-puts them, bit for bit, whatever groups the page reused. Carets, hit tests, selections,
-Find highlights, copies, scroll anchors and the trailing newline are those of one layout
-across every group edge: the empty line after a group's last line break is left out, a
-hit test picks a group by its first row's top as parley picks a line by line tops, and a
-line at a height picks it by its last row's bottom (`rows_tests.rs`).
+puts them, bit for bit, whatever groups the page reused. A kept group that still lies
+where it lay (a restyle, or a page that only grows at its end) is the shown page's own
+layout, shared; one that moves is a copy broken into lines at its new place. Carets,
+hit tests, selections, Find highlights, copies, scroll anchors and the trailing newline
+are those of one layout across every group edge: the empty line after a group's last
+line break is left out, a hit test picks a group by its first row's top as parley picks
+a line by line tops, and a line at a height picks it by its last row's bottom
+(`rows_tests.rs`).
 
 A row with right-to-left letters, Arabic numbers or explicit embeddings is a group, and so
 a bidirectional paragraph, of its own: its direction comes from its own first strong

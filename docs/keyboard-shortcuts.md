@@ -75,7 +75,8 @@ other commands' shortcuts, it is enabled and says why. **Restore all
 defaults** asks before resetting the complete map. In a clicked capture field, Tab
 or Escape records that key and leaves the field without running an application
 command; reached with Tab or Shift+Tab, the field lets those keys pass without
-recording them, so tabbing through the page changes nothing.
+recording them, so tabbing through the page changes nothing. Keys without a shortcut
+name, such as Menu, Pause or Scroll Lock, are not recorded.
 Changes preview immediately; **OK** saves them with the other preferences and
 closes Options. **Cancel**, X or Escape outside capture discard the entire Options
 session, restoring previous mappings and previewed appearance. An open inline

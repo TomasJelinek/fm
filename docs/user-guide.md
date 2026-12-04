@@ -1265,7 +1265,9 @@ current keys. Terms such as [panel](glossary.md#panel), [tab](glossary.md#tab) a
   (Appearance) scales that distance for a mouse wheel in the panels, lists, dialogs and
   every viewer: Very slow, Slow, Medium, Fast or Very fast, from half to twice the
   system's distance; Medium, the default, is the system's own speed. Touchpad gestures,
-  keyboard scrolling and Windows' one-screen-at-a-time setting are not affected. The
+  keyboard scrolling and Windows' one-screen-at-a-time setting are not affected, except
+  that on Windows a precision touchpad's scrolling follows Scrolling speed and glide:
+  Windows reports it as a high-resolution wheel. The
   [palette provenance](theme-provenance.md) describes the theme catalog. Preview
   is immediate and reversible. **OK** validates all pages, saves asynchronously
   and closes after success. **Cancel**, Escape and X discard all edits and restore
