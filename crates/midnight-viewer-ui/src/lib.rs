@@ -10,6 +10,7 @@ mod control_sync_tests;
 mod document_layout_tests;
 #[cfg(test)]
 mod find_action_tests;
+mod fullscreen;
 mod image_camera;
 #[cfg(test)]
 mod image_key_tests;
@@ -324,6 +325,8 @@ struct OpenWindow {
     closed: Cell<bool>,
     /// A whole-file Copy runs on the backend (`ViewerOutput::Copying`): Escape stops it.
     copying: Cell<bool>,
+    /// The viewer put the window in full screen (`fullscreen.rs`).
+    fullscreen: Cell<bool>,
     ready: RefCell<Option<OpenReady>>,
     opening_succeeded: Cell<bool>,
     preparation: RefCell<Option<pixel_preparation::Preparation>>,
@@ -739,6 +742,7 @@ impl ViewerWindows {
             timer: Timer::default(),
             closed: Cell::new(false),
             copying: Cell::new(false),
+            fullscreen: Cell::new(false),
             ready: RefCell::new(Some(ready)),
             opening_succeeded: Cell::new(false),
             preparation: RefCell::new(None),
@@ -776,6 +780,7 @@ impl ViewerWindows {
             seam: Default::default(),
         });
         bind(&open);
+        fullscreen::bind(&open);
         sandbox_notice::bind_copy(&open, copy.clone());
         preferences::present(&open);
         image_motion::install(&open);
@@ -804,6 +809,7 @@ impl ViewerWindows {
                 image_motion::refresh_scale(&open);
                 pump_geometry(&open);
                 present_output(&open, &service, copy.as_ref());
+                fullscreen::sync(&open);
                 flush_document_layout(&open);
                 image_motion::fallback(&open);
                 flush_position(&open);
@@ -1894,10 +1900,7 @@ fn bind(open: &Rc<OpenWindow>) {
             appearance::activation_changed(&open, *active);
         }
         if midnight_ui_input::native_escape_pressed(event) {
-            // Escape in the typed zoom field keeps the zoom and closes only the field.
-            if !end_zoom_edit(&open) && !photo_panel::close(&open) {
-                close(&open);
-            }
+            fullscreen::escape(&open);
             ancillary_scroll.cancel();
             return EventResult::PreventDefault;
         }
@@ -1943,9 +1946,7 @@ fn bind(open: &Rc<OpenWindow>) {
             return false;
         };
         if midnight_ui_input::escape_pressed(&event) {
-            if !end_zoom_edit(&open) && !photo_panel::close(&open) {
-                close(&open);
-            }
+            fullscreen::escape(&open);
             return true;
         }
         let Some(chord) = native.borrow().logical_chord(&event) else {
@@ -2037,6 +2038,7 @@ fn dispatch_key(open: &OpenWindow, action: &str) -> bool {
             focus_search(open);
             return true;
         }
+        "viewer.fullscreen" => return fullscreen::toggle(open),
         "viewer.next-file" => ViewerInput::NextFile,
         "viewer.previous-file" => ViewerInput::PreviousFile,
         "viewer.document-previous" | "viewer.document-next" => {

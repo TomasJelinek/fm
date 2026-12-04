@@ -582,6 +582,79 @@ synthetic AVI: Play/Pause, paused resize, seek, end of file and replay) and
 ALSA plugin: the output, a playback session and the viewer). Full codec coverage and
 performance are not verified.
 
+## Full screen
+
+An image or a video can take the whole screen (`crates/midnight-viewer-ui/src/fullscreen.rs`).
+`ViewerWindow.fullscreen-available` offers it while a video's media session is shown or
+the image mode shows an ordinary image: not an HTML page and not a page of a PDF or
+other paged document (`document-page` above 0). Text, source, Markdown, hex, HTML and
+documents keep the window as it is, because their find bar, option rows and selection
+work beside other applications, and the request was for images and videos. They show
+no button, `viewer.fullscreen` does nothing there and returns false, and a window that
+the viewer put in full screen leaves it once it shows such content: the window's 16 ms
+timer calls `fullscreen::sync`, which leaves when `fullscreen-available` turns false (a
+mode change, the next file, a followed link). A window is therefore never left in full
+screen without the button that leaves it.
+
+- **Toggle:** the `FullscreenButton` (`viewer-media-controls.slint`) is the last button
+  of the image footer and of the media bar. It is glyph-only, named "Full screen" or
+  "Exit full screen" for accessibility, with the matching tooltip and glyph
+  (`FallbackIcons.fullscreen`, `fullscreen-exit`), and binds Slint's own
+  `Window.full-screen`, which the winit backend keeps in step with the native window on
+  each resize. Its press and `viewer.fullscreen` call `fullscreen::toggle`, which calls
+  `slint::Window::set_fullscreen`; Slint 1.18.1 asks winit for
+  `Fullscreen::Borderless(None)` (the window's current monitor). The image footer's
+  button gives the keyboard back to the content, as its neighbours do. So that the
+  media bar keeps every control inside the 320 px minimum window, a compact window
+  (narrower than 500 px) shows Play/Pause as its glyph alone, named and with a tooltip
+  as before, and spaces the bar's controls 4 px apart instead of 6 px.
+- **Key:** `viewer.fullscreen`, default Alt+Enter, has the `ViewerAny` scope like
+  `viewer.wrap`: it also resolves while a viewer control has the focus
+  (`ViewerSearch`), where Alt+Enter would otherwise reach the focused button, whose
+  Return press ignores modifiers (a focused Play would toggle playback). The comparison
+  window ignores the action. It was free in viewer contexts (Alt+Enter is Properties
+  only in the file panels), and as a default added later it yields to an Alt+Enter that
+  saved shortcuts already assign in a viewer context. In a video, `MediaControls::shortcut`
+  passes it on to the viewer like closing and changing files. On Windows, wgpu's DX12
+  surface turns off DXGI's own Alt+Enter handling (`DXGI_MWA_NO_ALT_ENTER`), so it never
+  competes with the viewer's.
+- **Escape:** `fullscreen::escape`, on both the native and the Slint key path, ends the
+  innermost state first: the typed zoom field, then an open Exif panel, then a full
+  screen that the viewer entered itself (`OpenWindow::fullscreen`), and only then
+  closes the viewer. A viewer opened in full screen because the main window was
+  (`WindowPlacement` copies that state) closes on the first Escape as before; its
+  button and Alt+Enter still leave full screen. A configured `viewer.close` key other
+  than Escape still closes at once.
+- **Bounds:** the viewer stores no bounds of its own. Leaving full screen relies on winit
+  and the window manager: on Windows winit restores the `WINDOWPLACEMENT` it saved on
+  entering (size, position and a maximized state), on X11 winit restores the position
+  and the window manager the size, and on Wayland the compositor chooses the size
+  again, winit keeping the window's last size for a configure without one. The viewer
+  saves no window geometry and full screen is not a viewer preference, so nothing from
+  full screen is saved; a later viewer opens over the main window
+  (`WindowPlacement::capture` reads only the main window). The post-show alignment of a
+  new viewer (`Alignment` in `midnight-ui-input/src/placement.rs`) stops without moving
+  or resizing it once its size differs from the mapped and requested one, which entering
+  full screen always causes.
+- **Content:** entering or leaving sends the viewer worker nothing. The new canvas size
+  reaches it through `pump_geometry` as any resize does, so an image keeps its Fit or
+  zoom as on a resize, and a video keeps its media session and playback (see
+  [Video canvas and playback](#video-canvas-and-playback)).
+
+Tests: `crates/midnight-viewer-ui/src/fullscreen_tests.rs` on Slint's software
+platform (the footer button's names before and after, Alt+Enter through the default
+`ShortcutMap` with the content or a control focused, Escape's order, a viewer opened in
+full screen, PDF pages, text and HTML offering none and leaving the viewer's own, a
+playing video kept playing, no worker input and no preference change),
+`ui_polish::the_video_bar_keeps_every_control_inside_the_smallest_window` (every media
+control inside a 320 by 200 window and disjoint) and
+`crates/midnight-core/tests/viewer_shortcuts.rs` (Alt+Enter resolves to
+`viewer.fullscreen` in the viewer and its controls, stays Properties in the panels,
+and yields to a saved Alt+Enter). Slint's software platform records full screen
+without resizing anything, so no test sees the native window change: entering and
+leaving on a real screen, the restored bounds, and the behaviour under X11 and Wayland
+compositors are not verified.
+
 ## Find
 
 The **Find** button opens the search field through the same action as **Ctrl+F**.

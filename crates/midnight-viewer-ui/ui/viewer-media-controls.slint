@@ -1,5 +1,5 @@
 import { Theme } from "../../midnight-ui/ui/theme.slint";
-import { ActionButton } from "../../midnight-ui/ui/action-icons.slint";
+import { ActionButton, FallbackIcons } from "../../midnight-ui/ui/action-icons.slint";
 
 export struct MediaControlsState {
     session: string,
@@ -180,6 +180,13 @@ component MuteButton inherits ActionButton {
     Tooltip { text: @markdown("\{root.tip}"); }
 }
 
+// Play/Pause: its caption, or in a compact window its glyph alone, named by its accessible
+// label and tooltip as the speaker button is.
+component PlayButton inherits ActionButton {
+    in property <string> tip;
+    if root.tip != "": Tooltip { text: @markdown("\{root.tip}"); }
+}
+
 // Ten seconds back or forward, as in VLC; Left and Right step three seconds instead
 // (`KEY_STEP`). The caption is its own symbol; the label and tooltip say it in words.
 component SkipButton inherits ActionButton {
@@ -191,12 +198,28 @@ component SkipButton inherits ActionButton {
     Tooltip { text: @markdown("\{root.tip}"); }
 }
 
+// Full screen for an image or a video (`fullscreen.rs`), in the image footer and in the
+// video's controls: its glyph, caption and tooltip say whether a press enters or leaves it.
+export component FullscreenButton inherits ActionButton {
+    in property <bool> active;
+    glyph-only: true;
+    text: root.active ? "Exit full screen" : "Full screen";
+    fallback-icon: root.active ? FallbackIcons.fullscreen-exit : FallbackIcons.fullscreen;
+    accessible-description: root.active ? "Leave full screen (Alt+Enter or Escape)"
+        : "Show the image or video on the whole screen (Alt+Enter)";
+    private property <string> tip: root.active ? "Exit full screen (Alt+Enter, Escape)"
+        : "Full screen (Alt+Enter)";
+    Tooltip { text: @markdown("\{root.tip}"); }
+}
+
 export component MediaControls inherits Rectangle {
     in property <MediaControlsState> state;
     in property <bool> compact;
     in property <color> accent;
     in property <length> font-size;
     in property <length> control-height;
+    // The window is in full screen: the last button leaves it.
+    in property <bool> fullscreen;
     callback toggle(string);
     // Ten seconds forward (true) or back.
     callback skip(string, bool);
@@ -205,6 +228,7 @@ export component MediaControls inherits Rectangle {
     callback seek(string, float);
     callback mute(string);
     callback volume(string, float);
+    callback toggle-fullscreen();
     private property <length> inset: root.compact ? 4px : 6px;
 
     background: Theme.surface;
@@ -217,9 +241,11 @@ export component MediaControls inherits Rectangle {
     preferred-height: self.min-height;
     VerticalLayout {
         padding: root.inset;
+        // A compact window (under 500 px) keeps every control, Full screen last, inside its
+        // 320 px minimum: narrower gaps, and Play/Pause as a glyph.
         HorizontalLayout {
             height: root.control-height;
-            spacing: 6px;
+            spacing: root.compact ? 4px : 6px;
             SkipButton {
                 forward: false;
                 font-size: root.font-size; compact: true;
@@ -227,11 +253,13 @@ export component MediaControls inherits Rectangle {
                 enabled: root.state.can-seek;
                 clicked => { root.skip(root.state.session, false); }
             }
-            ActionButton {
-                width: max(50px, root.font-size * 4 + (root.compact ? 10px : 24px));
-                font-size: root.font-size; compact: root.compact;
+            PlayButton {
+                width: root.compact ? max(32px, root.control-height)
+                    : max(50px, root.font-size * 4 + 24px);
+                font-size: root.font-size; compact: root.compact; glyph-only: root.compact;
                 control-height: root.control-height; minimum-control-height: root.control-height;
                 text: root.state.playing ? "Pause" : "Play";
+                tip: !root.compact ? "" : root.state.playing ? "Pause" : "Play";
                 enabled: root.state.can-play-pause;
                 clicked => { root.toggle(root.state.session); }
             }
@@ -292,6 +320,13 @@ export component MediaControls inherits Rectangle {
                 preferred: root.compact ? 64px : 96px; stretch: 0;
                 accent: root.accent; control-height: root.control-height;
                 seek(session, level) => { root.volume(session, level); }
+            }
+            FullscreenButton {
+                active: root.fullscreen;
+                font-size: root.font-size; compact: true;
+                width: max(32px, root.control-height);
+                control-height: root.control-height; minimum-control-height: root.control-height;
+                clicked => { root.toggle-fullscreen(); }
             }
         }
     }

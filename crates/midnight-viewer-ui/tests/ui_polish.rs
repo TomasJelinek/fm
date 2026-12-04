@@ -197,6 +197,59 @@ fn hover_tooltip(window: &ViewerWindow, label: &str, width: f32, height: f32) ->
     texts
 }
 
+/// Every control of a video's bar, Full screen last, stays inside the smallest viewer
+/// window and apart from the others.
+#[test]
+fn the_video_bar_keeps_every_control_inside_the_smallest_window() {
+    let native = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    slint::platform::set_platform(Box::new(TestPlatform(native.clone()))).unwrap();
+    let window = ViewerWindow::new().unwrap();
+    window.set_compact(true);
+    window.set_media_controls(MediaControlsState {
+        session: "video".into(),
+        audio: true,
+        volume: 1.0,
+        muted: false,
+        playing: true,
+        can_play_pause: true,
+        can_seek: true,
+        position: 0.25,
+        time: "0:15 / 1:00".into(),
+        status: "".into(),
+        error: "".into(),
+    });
+    window.show().unwrap();
+    let labels = [
+        "Back 10 seconds",
+        "Pause",
+        "Forward 10 seconds",
+        "Playback position",
+        "Mute",
+        "Volume",
+        "Full screen",
+    ];
+    for (width, height) in [(320, 200), (900, 600)] {
+        draw(&native, &window, width, height, "video-bar");
+        let bounds: Vec<_> = labels
+            .iter()
+            .map(|label| {
+                let item = control(&window, label, width as f32, height as f32);
+                let rect = item.geometry();
+                let origin = item.map_to_native_window(rect.origin);
+                assert!(rect.size.width > 0.0, "{label} at {width}x{height}");
+                (origin.x, origin.x + rect.size.width)
+            })
+            .collect();
+        for pair in bounds.windows(2) {
+            assert!(
+                pair[0].1 <= pair[1].0 + 0.5,
+                "{bounds:?} overlap at {width}x{height}"
+            );
+        }
+    }
+    window.hide().unwrap();
+}
+
 #[test]
 fn paused_video_preserves_aspect_and_refits_on_resize_without_another_frame() {
     let native = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
@@ -229,7 +282,7 @@ fn paused_video_preserves_aspect_and_refits_on_resize_without_another_frame() {
     for (width, height) in [(900, 600), (360, 320), (1000, 700)] {
         window.set_compact(width < 500);
         draw(&native, &window, width, height, "paused-portrait-video-fit");
-        for label in ["Play", "Playback position", "Playback time"] {
+        for label in ["Play", "Playback position", "Playback time", "Full screen"] {
             let item = control(&window, label, width as f32, height as f32);
             let geometry = item.geometry();
             let position = item.map_to_native_window(geometry.origin);
@@ -1433,6 +1486,10 @@ fn app_touch_theme_keeps_compact_image_and_document_footer_inside_and_disjoint()
             "Image zoom percentage",
             "Zoom image in",
         ];
+        // Full screen is for images and videos, not documents (`fullscreen.rs`).
+        if layout < 0 {
+            labels.push("Full screen");
+        }
         if layout >= 0 {
             labels.extend([
                 "Previous document page (Ctrl+PageUp)",

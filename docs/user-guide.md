@@ -2291,7 +2291,9 @@ the current plugin. Unknown or budget-limited syntax stays readable as plain tex
 
 A video plays with a bar of controls below it: −10 s, Play/Pause and +10 s, the
 timeline (click or drag to seek; Left/Right and Home/End when it has the focus), the
-position and duration, a speaker button and a volume slider. The −10 s and +10 s buttons
+position and duration, a speaker button, a volume slider and the full-screen button. In
+a window narrower than 500 pixels, Play/Pause shows only its symbol, with its name in a
+tooltip, so that every control fits. The −10 s and +10 s buttons
 jump back or forward 10 seconds from the position shown; Left and Right, in the video or
 on the focused timeline, step 3 seconds. Both stop at the start and the end; a video that
 cannot seek disables them. The speaker button (or M in the video) mutes the
@@ -2309,6 +2311,24 @@ which a sound server such as PipeWire usually routes to the current output. When
 output device goes away during a video (unplugged headphones, a USB headset), the video
 goes on: its sound moves to the current default output at the same position, or, when
 there is none, the video plays without sound and the status line says why.
+
+An image or a video can fill the screen. The last button of the image footer (after
+the zoom's +) and of the video's controls (after the volume slider), or Alt+Enter,
+enters full screen and leaves it again; the button shows four corners pointing out
+while a press enters full screen and pointing in while it leaves it, and its tooltip
+and accessible name say which (**Full screen** or **Exit full screen**). Alt+Enter also
+works while one of the viewer's buttons has the focus, such as Play after a click, and
+can be changed in Options › Keyboard (`viewer.fullscreen`). In full screen the controls
+stay below the image or video. Escape first closes the typed zoom field and an open Exif
+panel, then leaves full screen; the next Escape closes the viewer. Leaving full screen
+gives the window back its size and position from before. The image keeps its fit or
+zoom as after any change of the window's size, and a video goes on playing. PDF
+documents, text, source, Markdown, hex and HTML views have no full screen: they show no
+button and Alt+Enter does nothing there, and a viewer in full screen leaves it when it
+shows such content, for example the next file with Space. A viewer that opened in full
+screen because the main window was in full screen keeps it as before, and Escape
+closes it at once. Full screen is not saved: the next viewer opens over the main window
+as before.
 
 Each viewer opens exactly over the main window, at its size and position, and
 maximized or full screen when the main window is. Under Wayland, which lets no

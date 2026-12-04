@@ -249,6 +249,14 @@ fn build() -> Vec<ShortcutDefinition> {
         ViewerOnlyContent,
         &["M"],
     );
+    // Only while an image or a video is shown (midnight-viewer-ui `fullscreen.rs`). Also
+    // while a control has the focus, which Alt+Enter would otherwise press.
+    add(
+        "viewer.fullscreen",
+        "Full screen for the viewed image or video",
+        ViewerAny,
+        &["Alt+Enter"],
+    );
     add("viewer.find", "Find in viewed file", ViewerAny, &["Ctrl+F"]);
     add("viewer.wrap", "Wrap viewer text", ViewerAny, &["Ctrl+W"]);
     add(

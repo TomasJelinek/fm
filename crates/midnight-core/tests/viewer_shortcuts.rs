@@ -224,3 +224,63 @@ fn the_mute_default_yields_to_an_m_saved_before_it_existed() {
         "viewer.reload"
     );
 }
+
+#[test]
+fn alt_enter_toggles_full_screen_in_the_viewer_also_from_its_controls() {
+    let map = ShortcutMap::new(&[]).unwrap();
+    let alt_enter = ShortcutChord::parse("Alt+Enter").unwrap();
+    // ViewerSearch is any viewer control with the focus, such as a video's Play button.
+    for context in [ShortcutContext::Viewer, ShortcutContext::ViewerSearch] {
+        assert_eq!(
+            map.resolve(&alt_enter, context).unwrap().id,
+            "viewer.fullscreen"
+        );
+    }
+    // The file panels keep it for Properties.
+    assert_eq!(
+        map.resolve(&alt_enter, ShortcutContext::Files).unwrap().id,
+        "files.properties"
+    );
+    assert!(
+        map.resolve(
+            &ShortcutChord::parse("Enter").unwrap(),
+            ShortcutContext::Viewer
+        )
+        .is_none_or(|action| action.id != "viewer.fullscreen")
+    );
+}
+
+#[test]
+fn the_full_screen_default_yields_to_an_alt_enter_saved_before_it_existed() {
+    // Alt+Enter was free in viewers before `viewer.fullscreen`: a saved assignment stays
+    // valid and wins.
+    let alt_enter = ShortcutChord::parse("Alt+Enter").unwrap();
+    let saved = ShortcutMap::new(&[ShortcutBinding {
+        action: "viewer.reload".into(),
+        keys: vec!["Alt+Enter".into()],
+    }])
+    .unwrap();
+    assert_eq!(
+        saved
+            .resolve(&alt_enter, ShortcutContext::Viewer)
+            .unwrap()
+            .id,
+        "viewer.reload"
+    );
+    let moved = ShortcutMap::new(&[ShortcutBinding {
+        action: "viewer.fullscreen".into(),
+        keys: vec!["F11".into()],
+    }])
+    .unwrap();
+    assert!(moved.resolve(&alt_enter, ShortcutContext::Viewer).is_none());
+    assert_eq!(
+        moved
+            .resolve(
+                &ShortcutChord::parse("F11").unwrap(),
+                ShortcutContext::Viewer
+            )
+            .unwrap()
+            .id,
+        "viewer.fullscreen"
+    );
+}

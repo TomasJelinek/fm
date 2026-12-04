@@ -515,6 +515,7 @@ impl ShortcutMap {
                         | "viewer.zoom-to"
                         | "viewer.reload"
                         | "viewer.mute"
+                        | "viewer.fullscreen"
                         | "compare.next-difference"
                         | "compare.previous-difference"
                         | "compare.first-difference"

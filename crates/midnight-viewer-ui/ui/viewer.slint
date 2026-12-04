@@ -9,7 +9,7 @@ import { ThemedLineEdit, ThemedSpinBox } from "../../midnight-ui/ui/content-cont
 
 import { PositionBar } from "viewer-position-bar.slint";
 import { ViewerFindBar } from "viewer-find-bar.slint";
-import { MediaControls, MediaControlsState } from "viewer-media-controls.slint";
+import { FullscreenButton, MediaControls, MediaControlsState } from "viewer-media-controls.slint";
 import { PhotoPanel, PhotoField } from "viewer-photo-panel.slint";
 export { MediaControlsState, PhotoField }
 export struct ViewerRasterTile { image: image, x: float, y: float, width: float, height: float }
@@ -112,6 +112,11 @@ export component ViewerWindow inherits Window {
     in property <string> image-tip;
     callback open-photo-map();
     private property <bool> media-visible: root.media-controls.session != "";
+    // Full screen (`fullscreen.rs`): offered for an image and a video, not for a PDF or
+    // other paged document, HTML or text. The window's own `full-screen` says whether it is.
+    out property <bool> fullscreen-available: root.media-visible
+        || (root.image-mode && !root.web-mode && root.document-page == 0);
+    callback toggle-fullscreen();
     in property <image> surface;
     in property <bool> tiled;
     in property <bool> retained-raster;
@@ -718,6 +723,8 @@ export component ViewerWindow inherits Window {
                 seek(session, position) => { root.media-seek(session, position); }
                 mute(session) => { root.media-mute(session); }
                 volume(session, level) => { root.media-volume(session, level); }
+                fullscreen: root.full-screen;
+                toggle-fullscreen => { root.toggle-fullscreen(); }
             }
             if root.compact-status : Text {
                 height: root.status-row-height; text: root.shown-status; color: Theme.text;
@@ -839,6 +846,12 @@ export component ViewerWindow inherits Window {
                                 text: "+"; accessible-label: "Zoom image in";
                                 tip: "Zoom image in (Ctrl++)";
                                 clicked => { root.image-command(2); content-focus.focus(); }
+                            }
+                            if root.fullscreen-available: FullscreenButton {
+                                active: root.full-screen;
+                                font-size: root.effective-ui-size; control-height: root.control-height;
+                                compact: true; width: max(32px, root.control-height);
+                                clicked => { root.toggle-fullscreen(); content-focus.focus(); }
                             }
                         }
                     }

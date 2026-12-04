@@ -451,8 +451,8 @@ impl MediaControls {
     }
 
     /// A viewer shortcut while a video is shown: M mutes, Left and Right step three
-    /// seconds (`KEY_STEP`), and only closing and changing files keep their meaning;
-    /// the video ignores every other action. None lets the viewer handle the action.
+    /// seconds (`KEY_STEP`), and only closing, full screen and changing files keep their
+    /// meaning; the video ignores every other action. None lets the viewer handle it.
     pub(super) fn shortcut(&self, action: &str) -> Option<bool> {
         if action == "viewer.mute" {
             return Some(self.toggle_mute());
@@ -463,7 +463,9 @@ impl MediaControls {
         }
         match action {
             "viewer.left" | "viewer.right" => Some(self.step(action == "viewer.right")),
-            "viewer.close" | "viewer.next-file" | "viewer.previous-file" => None,
+            "viewer.close" | "viewer.fullscreen" | "viewer.next-file" | "viewer.previous-file" => {
+                None
+            }
             _ => Some(false),
         }
     }

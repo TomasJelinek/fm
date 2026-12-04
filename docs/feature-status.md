@@ -402,6 +402,12 @@ How to read it:
   rows shown), zoom images and PDFs, and step through the panel's files with Space and
   Backspace. Viewer choices persist. Options › Plugins assigns file types to viewers.
   Any number of viewer windows may be open at once (no count refuses one).
+- **Full screen:** an image or a video fills the screen with the button at the end of
+  the image footer or of the video's controls, or Alt+Enter (`viewer.fullscreen`), and
+  leaves it the same way or with Escape; PDF documents, text, source, Markdown, hex and
+  HTML offer none, and a viewer leaves the full screen it entered when it shows such
+  content. Tested on Slint's software platform and in the shortcut map only; not yet
+  seen on a real screen on any platform (VIEW-13).
 - **Links:** Markdown and HTML documents follow a link when it is clicked: a fragment
   scrolls to its heading, a file that a viewer shows opens in the same window, a folder
   or any other file is shown in the active panel, and web and mail links open with the
@@ -440,6 +446,7 @@ How to read it:
   [viewer associations](viewer-associations.md),
   [HTML viewer](developer/WEB_VIEWER_API.md),
   [image and PDF viewers](developer/image-viewer-api.md),
+  [full screen](developer/viewer-presentation.md#full-screen),
   [content reads](developer/content-reads.md),
   [video worker guide](../plugins/midnight-thumbnail-video/README.md).
 - **Verified:** `viewers_files`, `viewers_controls`, `viewers_selection`,
