@@ -112,7 +112,7 @@ impl Scope {
         if self.tree.is_some() {
             pane.tree_input_ready() && pane.tree.applied == self.revision
         } else if let Some(archive) = &pane.archive {
-            !archive.selection_pending
+            !archive.selection_unsettled()
         } else {
             pane.selection_resolved == self.revision
                 && !pane.selection_rebase_pending

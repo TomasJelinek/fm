@@ -123,7 +123,7 @@ impl Pane {
                     && !self.selection_deferred.any()
                     && (self.selected.is_empty() || Arc::ptr_eq(self.selected.basis(), &self.index))
             },
-            |a| !a.selection_pending,
+            |a| !a.selection_unsettled(),
         )
     }
 }

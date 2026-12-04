@@ -45,7 +45,7 @@ impl Capture {
                             && pane.selection_applied == pane.selection_revision
                             && !pane.selection_rebase_pending
                     },
-                    |a| !a.selection_pending,
+                    |a| !a.selection_unsettled(),
                 )
             }
     }

@@ -835,7 +835,7 @@ impl Presenter {
     fn archive_copy_draft(&mut self, pane: PaneId) -> Option<CopyDraft> {
         let p = &self.panes[pane.index()];
         let archive = p.archive.as_ref()?;
-        if p.loading || archive.selection_pending || !p.rows_settled() {
+        if p.loading || archive.selection_unsettled() || !p.rows_settled() {
             self.desktop.report(
                 "Selection still loading",
                 "Wait for the archive listing and selection to finish before copying.".into(),

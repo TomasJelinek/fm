@@ -192,7 +192,7 @@ impl Presenter {
         let Some(root) = p.archive_size_root(pane) else {
             return;
         };
-        if archive.selection_pending {
+        if archive.selection_unsettled() {
             return;
         }
         let Some(next) = p.size_scan_generation.checked_add(1) else {
@@ -281,8 +281,9 @@ impl Presenter {
                 continue;
             };
             let revision = archive.selection_revision;
+            let unsettled = archive.selection_unsettled();
             let state = &mut archive.sizes;
-            if archive.selection_pending
+            if unsettled
                 || state
                     .observer
                     .is_some_and(|(_, nav, rev)| nav == root.navigation && rev == revision)
@@ -361,7 +362,7 @@ impl Presenter {
                     && !archive.sizes.invalidated
                     && p.successful_generation == Some(navigation)
                     && archive.selection_revision == revision
-                    && !archive.selection_pending
+                    && !archive.selection_unsettled()
                     && archive.sizes.observer == Some((request, navigation, revision))
                     && (archive.sizes.summary.is_none() || version > archive.sizes.observer_version)
                 {

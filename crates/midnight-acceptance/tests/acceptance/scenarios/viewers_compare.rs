@@ -9,7 +9,9 @@
 //!
 //! Further: every difference key (Shift+F7, Alt+Down, Alt+Up, Alt+Right, Alt+Left) and
 //! the Previous difference button; Find in both files (the Find… button and Ctrl+F,
-//! Enter, F3, Shift+F3, "Match N of M · File · line", Aa, Whole words, Clear Find);
+//! Enter, F3, Shift+F3, "Match N of M · File · line", Aa, Whole words, the field's ×
+//! clearing the query, and Escape and the bar's × closing the bar before Escape closes
+//! the window);
 //! scrolling the compared text as the text viewer scrolls (an arrow moves 28 logical
 //! pixels, PageDown the whole view, one native wheel notch Chromium's distance through
 //! the comparator's acceptance seam, a Slint pixel delta exactly its pixels, the
@@ -486,9 +488,24 @@ fn over_limit(
     Ok(())
 }
 
+/// Click the Find field, then its inline × (the common edit's clear, 16 px wide and 6 px
+/// from the field's end while the field has the keyboard and text).
+fn clear_query(window: &slint::Window) -> Result<(), String> {
+    const LABEL: &str = "Find in compared files";
+    input::click(window, AccessibleRole::TextInput, LABEL)?;
+    let field = inspect::find(window, AccessibleRole::TextInput, LABEL)
+        .ok_or_else(|| format!("no visible TextInput {LABEL:?}"))?;
+    let (x, y, width, height) = inspect::rect(&field);
+    input::click_at(
+        window,
+        slint::LogicalPosition::new(x + width - 14.0, y + height / 2.0),
+    );
+    Ok(())
+}
+
 /// Find in both files: the Find… button opens the bar; Enter, F3 and Shift+F3 step
 /// through the two matches with their file and line; Aa and Whole words narrow them;
-/// Clear Find empties the query.
+/// the field's own × empties the query.
 fn find(app: &mut App, context: &mut Context, comparing: Comparing) -> Result<(), String> {
     let window = comparing.window.clone_strong();
     let result = (|| {
@@ -569,17 +586,41 @@ fn find(app: &mut App, context: &mut Context, comparing: Comparing) -> Result<()
         input::key(comparing.slint(), Key::Return);
         comparing.wait(app, "Whole words: no word lin", STEP, summary("No matches"))?;
         input::click(comparing.slint(), AccessibleRole::Checkbox, "Whole words")?;
-        input::click_button(comparing.slint(), "Clear Find")?;
-        comparing.wait(app, "Clear Find", STEP, |window| {
+        clear_query(comparing.slint())?;
+        comparing.wait(app, "the field's × to clear the query", STEP, |window| {
             window.get_query().is_empty() && window.get_search_summary().is_empty()
-        })
+        })?;
+        // Escape closes the open Find bar before the window; Ctrl+F opens it again and
+        // its × closes it too.
+        input::key(comparing.slint(), Key::Escape);
+        comparing.wait(app, "Escape to close the Find bar", STEP, |window| {
+            !window.get_search_visible()
+        })?;
+        if support::software_window(app, comparing.slint()).is_none() {
+            return Err("Escape with the Find bar open closed the comparator".into());
+        }
+        input::chord(comparing.slint(), &[Key::Control], "f");
+        comparing.wait(app, "Ctrl+F to open the Find bar again", STEP, |window| {
+            window.get_search_visible()
+        })?;
+        input::click_button(comparing.slint(), "Close Find")?;
+        comparing.wait(app, "the Find bar's × to close it", STEP, |window| {
+            !window.get_search_visible()
+        })?;
+        if comparing.window.get_content_focused() {
+            Ok(())
+        } else {
+            Err("the Find bar's × left the compared text without the keyboard".into())
+        }
     })();
     context.note(format!(
         "Find in comparison: summary {:?}",
         window.get_search_summary()
     ));
-    comparing.close(app, false)?;
-    result
+    // A step that failed may have left the bar open, which the closing Escape then
+    // closes instead of the window: report that step, not the close.
+    let closed = comparing.close(app, false);
+    result.and(closed)
 }
 
 /// The font chooser: another installed fixed-pitch family repaints the compared text.

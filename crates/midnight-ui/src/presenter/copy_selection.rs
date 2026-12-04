@@ -209,7 +209,9 @@ impl Presenter {
     fn deselect_archive_locally(&mut self, slot: usize, pending: &mut Pending) -> bool {
         let p = &self.panes[slot];
         let Some(a) = p.archive.as_ref().filter(|a| {
-            p.tree_view().is_none() && !a.selection_pending && Arc::strong_count(&a.selected) == 1
+            p.tree_view().is_none()
+                && !a.selection_unsettled()
+                && Arc::strong_count(&a.selected) == 1
         }) else {
             return false;
         };
@@ -320,7 +322,7 @@ impl Presenter {
                         _ => None,
                     })
                     .collect();
-                self.archive_bulk_selection(
+                self.archive_selection_if_settled(
                     pane,
                     ArchiveSelectionAction::Remove(Arc::new(ids)),
                     send,

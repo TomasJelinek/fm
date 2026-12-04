@@ -135,6 +135,7 @@ impl Presenter {
     pub fn flush_selection(&mut self, send: &dyn Fn(Command) -> bool) {
         self.flush_folder_presence(send);
         self.flush_trees(send);
+        self.flush_archive_selection(send);
         self.flush_copy_selection(send);
         self.flush_tree_refresh(send);
         self.flush_background_refreshes(send);

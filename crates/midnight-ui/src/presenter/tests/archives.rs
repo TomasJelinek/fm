@@ -192,6 +192,110 @@ fn refused_archive_selection_retains_original_revision_and_marks() {
     assert!(p.panes[0].error.contains("queue is busy"));
 }
 
+/// Answer the archive selection request `command` with `selected`.
+fn answer_archive_selection(p: &mut Presenter, command: Command, selected: &[EntryId]) {
+    let Command::ArchiveSelect {
+        pane,
+        navigation,
+        revision,
+        view,
+        ..
+    } = command
+    else {
+        panic!("an archive selection request")
+    };
+    p.apply(Event::ArchiveSelection {
+        pane,
+        navigation,
+        revision,
+        view,
+        result: Ok(ArchiveSelectionResult {
+            selected: Arc::new(selected.iter().copied().collect()),
+            totals: ArchiveSelectionTotals::default(),
+        }),
+    });
+}
+
+#[test]
+fn archive_toggles_made_while_a_selection_is_answered_wait_for_it() {
+    // Ctrl+D (Deselect all) waits for its worker; Insert on two members meanwhile.
+    // Neither toggle is lost: each goes once the request before it is answered.
+    let mut p = archive_pane();
+    let commands = RefCell::new(Vec::new());
+    // Selection requests only: a settled selection also asks for its sizes.
+    let send = |command| {
+        if matches!(command, Command::ArchiveSelect { .. }) {
+            commands.borrow_mut().push(command);
+        }
+        true
+    };
+    p.focus_display_row(PaneId::Left, 1);
+    let first = p.panes[0].display_entry(0).unwrap().id;
+    let second = p.panes[0].display_entry(1).unwrap().id;
+    assert!(p.bulk_selection(PaneId::Left, SelectionOperation::Clear, &send));
+    p.move_cursor(PaneId::Left, 9, &send);
+    p.move_cursor(PaneId::Left, 9, &send);
+    assert_eq!(
+        commands.borrow().len(),
+        1,
+        "the toggles wait for the answer"
+    );
+    let archive = p.panes[0].archive.as_ref().unwrap();
+    assert!(archive.selection_unsettled());
+    assert!(archive.selected.is_empty());
+
+    let clear = commands.borrow_mut().remove(0);
+    answer_archive_selection(&mut p, clear, &[]);
+    p.flush_selection(&send);
+    let toggle = commands.borrow_mut().remove(0);
+    assert!(
+        matches!(&toggle, Command::ArchiveSelect { action: ArchiveSelectionAction::Toggle(id), .. } if *id == first)
+    );
+    assert!(
+        commands.borrow().is_empty(),
+        "one request in flight at a time"
+    );
+    answer_archive_selection(&mut p, toggle, &[first]);
+    p.flush_selection(&send);
+    let toggle = commands.borrow_mut().remove(0);
+    assert!(
+        matches!(&toggle, Command::ArchiveSelect { action: ArchiveSelectionAction::Toggle(id), .. } if *id == second)
+    );
+    answer_archive_selection(&mut p, toggle, &[first, second]);
+    p.flush_selection(&send);
+    assert!(commands.borrow().is_empty());
+    let archive = p.panes[0].archive.as_ref().unwrap();
+    assert!(!archive.selection_unsettled());
+    assert_eq!(*archive.selected, HashSet::from([first, second]));
+}
+
+#[test]
+fn archive_selection_waiting_for_another_view_is_dropped_with_a_notice() {
+    let mut p = archive_pane();
+    let commands = RefCell::new(Vec::new());
+    // Selection requests only: a settled selection also asks for its sizes.
+    let send = |command| {
+        if matches!(command, Command::ArchiveSelect { .. }) {
+            commands.borrow_mut().push(command);
+        }
+        true
+    };
+    p.focus_display_row(PaneId::Left, 1);
+    assert!(p.bulk_selection(PaneId::Left, SelectionOperation::All, &send));
+    p.move_cursor(PaneId::Left, 9, &send);
+    // The shown rows change (a sort, a filter) before the request is answered.
+    p.panes[0].index = Arc::new(DirectoryIndex::from_entries(&p.panes[0].entries));
+    let all = commands.borrow_mut().remove(0);
+    answer_archive_selection(&mut p, all, &[]);
+    p.flush_selection(&send);
+    assert!(
+        commands.borrow().is_empty(),
+        "a toggle of another view is not sent"
+    );
+    assert!(!p.panes[0].archive.as_ref().unwrap().selection_unsettled());
+    assert!(p.panes[0].error.contains("view changed"));
+}
+
 #[test]
 fn f5_captures_archive_identity_and_native_destination_without_io() {
     let mut p = archive_pane();

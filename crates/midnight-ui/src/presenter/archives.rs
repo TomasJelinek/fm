@@ -1,5 +1,19 @@
 //! Additive virtual pane state. Native paths remain only the captured return location.
 use super::*;
+use std::collections::VecDeque;
+
+/// Selection actions an archive pane keeps while one is in flight; more is refused as a
+/// busy queue, like the command channel.
+const MAX_QUEUED_SELECTIONS: usize = 64;
+
+/// A selection action made while another was in flight, with the listing and view it
+/// was made in: it is sent once the one before it is answered.
+#[derive(Clone)]
+struct QueuedSelection {
+    navigation: NavigationId,
+    view: Arc<DirectoryIndex>,
+    action: ArchiveSelectionAction,
+}
 
 #[derive(Clone)]
 pub(super) struct ArchivePane {
@@ -12,8 +26,12 @@ pub(super) struct ArchivePane {
     /// jump after the selection or the shown rows changed (`selected_navigation`).
     pub(super) selected_positions: super::selected_navigation::SelectedPositions,
     pub(super) totals: ArchiveSelectionTotals,
+    /// A selection request is in flight: its answer replaces `selected`.
     pub(super) selection_pending: bool,
     pub(super) selection_revision: SelectionRevision,
+    /// Selection actions made while a request was in flight, sent in order as each
+    /// answer arrives (`Presenter::flush_archive_selection`), so none is lost.
+    queued_selection: VecDeque<QueuedSelection>,
     /// The mounted folder of the listing in flight, kept for its recovery.
     requested: Option<ArchiveLocation>,
     recovery: Recovery,
@@ -55,7 +73,18 @@ impl ArchivePane {
     pub(super) fn clear_tree_selection(&mut self, retired: &mut Vec<DeferredDrop>) {
         retired.push(Box::new(mem::take(&mut self.selected)));
         self.totals = ArchiveSelectionTotals::default();
+        self.end_selection_requests(retired);
+    }
+    /// Whether the marks may still change from a selection action already made: a
+    /// request is in flight or actions wait for one.
+    pub(super) fn selection_unsettled(&self) -> bool {
+        self.selection_pending || !self.queued_selection.is_empty()
+    }
+    /// Forget the selection requests of the listing this pane leaves: the answer in
+    /// flight no longer applies and the waiting actions are dropped.
+    fn end_selection_requests(&mut self, retired: &mut Vec<DeferredDrop>) {
         self.selection_pending = false;
+        retired.push(Box::new(mem::take(&mut self.queued_selection)));
     }
     /// The location this pane shows, for another tab: its marks, folder-size scans and
     /// listing work stay with this pane (a tab owns its own).
@@ -76,6 +105,7 @@ impl ArchivePane {
             totals: ArchiveSelectionTotals::default(),
             selection_pending: false,
             selection_revision: SelectionRevision(0),
+            queued_selection: VecDeque::new(),
             requested: None,
             recovery: Recovery::None,
             opening: None,
@@ -366,7 +396,7 @@ impl Presenter {
             )));
         }
         if let Some(a) = &mut p.archive {
-            a.selection_pending = false;
+            a.end_selection_requests(&mut self.retired);
             a.wanted_cursor = wanted_cursor;
             self.retired
                 .push(Box::new(mem::replace(&mut a.requested, requested)));
@@ -622,7 +652,7 @@ impl Presenter {
                                     .push(Box::new(mem::take(&mut archive.selected)));
                                 archive.totals = ArchiveSelectionTotals::default();
                             }
-                            archive.selection_pending = false;
+                            archive.end_selection_requests(&mut self.retired);
                             self.retired.push(Box::new(archive.requested.take()));
                             self.retired
                                 .push(Box::new(mem::take(&mut archive.recovery)));
@@ -650,6 +680,7 @@ impl Presenter {
                                 totals: ArchiveSelectionTotals::default(),
                                 selection_pending: false,
                                 selection_revision: SelectionRevision(0),
+                                queued_selection: VecDeque::new(),
                                 requested: None,
                                 recovery: Recovery::None,
                                 opening: None,
@@ -1009,18 +1040,17 @@ impl Presenter {
             let p = &mut self.panes[pane.index()];
             p.selection_anchor_id = Some(entry);
             p.keep_anchor();
+            // A toggle while the marks are shared with a request, or while one is in
+            // flight or waits, goes after it; otherwise it changes the marks at once.
             if control
                 && p.archive
                     .as_ref()
-                    .is_some_and(|a| Arc::strong_count(&a.selected) > 1)
+                    .is_some_and(|a| Arc::strong_count(&a.selected) > 1 || a.selection_unsettled())
             {
                 self.archive_bulk_selection(pane, ArchiveSelectionAction::Toggle(entry), send);
                 return;
             }
-            if control
-                && let Some(a) = &mut p.archive
-                && !a.selection_pending
-            {
+            if control && let Some(a) = &mut p.archive {
                 let Some(revision) = a.selection_revision.0.checked_add(1).map(SelectionRevision)
                 else {
                     p.set_error(
@@ -1049,9 +1079,49 @@ impl Presenter {
         let Some(a) = &p.archive else {
             return false;
         };
-        if a.selection_pending || p.loading || p.search_view_waiting() {
+        if p.loading || p.search_view_waiting() {
             return false;
         }
+        // An action made while another is in flight waits for its answer: each applies
+        // to the marks the one before it left.
+        if a.selection_unsettled() {
+            return self.queue_archive_selection(pane, action);
+        }
+        self.send_archive_selection(pane, action, send)
+    }
+
+    /// Send `action` only when no selection request is in flight or waits, for a caller
+    /// that keeps its action and tries again (`flush_copy_selection`), and must know the
+    /// revision that carries it.
+    pub(super) fn archive_selection_if_settled(
+        &mut self,
+        pane: PaneId,
+        action: ArchiveSelectionAction,
+        send: &dyn Fn(Command) -> bool,
+    ) -> bool {
+        let p = &self.panes[pane.index()];
+        if p.loading
+            || p.search_view_waiting()
+            || p.archive
+                .as_ref()
+                .is_none_or(ArchivePane::selection_unsettled)
+        {
+            return false;
+        }
+        self.send_archive_selection(pane, action, send)
+    }
+
+    /// Send `action` as the pane's one selection request in flight.
+    fn send_archive_selection(
+        &mut self,
+        pane: PaneId,
+        action: ArchiveSelectionAction,
+        send: &dyn Fn(Command) -> bool,
+    ) -> bool {
+        let p = &self.panes[pane.index()];
+        let Some(a) = &p.archive else {
+            return false;
+        };
         let Some(revision) = a.selection_revision.0.checked_add(1).map(SelectionRevision) else {
             self.panes[pane.index()].set_error(
                 "Selection request identities are exhausted.",
@@ -1092,6 +1162,73 @@ impl Presenter {
         }
         true
     }
+
+    /// Keep `action` until the selection request in flight is answered.
+    fn queue_archive_selection(&mut self, pane: PaneId, action: ArchiveSelectionAction) -> bool {
+        let p = &mut self.panes[pane.index()];
+        let navigation = NavigationId(p.generation);
+        let view = p.display_index().clone();
+        let full = p
+            .archive
+            .as_ref()
+            .is_none_or(|a| a.queued_selection.len() >= MAX_QUEUED_SELECTIONS);
+        if full {
+            p.set_error("Selection queue is busy. Try again.", &mut self.retired);
+            return false;
+        }
+        if let Some(a) = &mut p.archive {
+            a.queued_selection.push_back(QueuedSelection {
+                navigation,
+                view,
+                action,
+            });
+        }
+        true
+    }
+
+    /// Send each archive pane's next waiting selection action once the request before it
+    /// was answered. Actions made in another listing or view than the one shown are
+    /// dropped with the notice a stale answer gives; a refused send drops the rest with
+    /// the busy notice.
+    pub(super) fn flush_archive_selection(&mut self, send: &dyn Fn(Command) -> bool) {
+        for pane in [PaneId::Left, PaneId::Right] {
+            loop {
+                let p = &mut self.panes[pane.index()];
+                if p.loading || p.search_view_waiting() {
+                    break;
+                }
+                let generation = p.generation;
+                let shown = Arc::as_ptr(p.display_index());
+                let Some(a) = &mut p.archive else {
+                    break;
+                };
+                if a.selection_pending {
+                    break;
+                }
+                let Some(next) = a.queued_selection.pop_front() else {
+                    break;
+                };
+                let QueuedSelection {
+                    navigation,
+                    view,
+                    action,
+                } = next;
+                let current = navigation.0 == generation && Arc::as_ptr(&view) == shown;
+                self.retired.push(Box::new(view));
+                if !current {
+                    a.end_selection_requests(&mut self.retired);
+                    p.set_error("Selection view changed. Try again.", &mut self.retired);
+                    break;
+                }
+                if !self.send_archive_selection(pane, action, send) {
+                    if let Some(a) = &mut self.panes[pane.index()].archive {
+                        a.end_selection_requests(&mut self.retired);
+                    }
+                    break;
+                }
+            }
+        }
+    }
 }
 impl Pane {
     pub(super) fn archive_selection_summary(&self) -> Option<(usize, usize, Option<u64>, bool)> {
@@ -1106,11 +1243,11 @@ impl Pane {
             );
         }
         let archive = self.archive.as_ref()?;
-        (!archive.selected.is_empty() || archive.selection_pending).then_some((
+        (!archive.selected.is_empty() || archive.selection_unsettled()).then_some((
             archive.totals.files(),
             archive.totals.folders(),
             archive.totals.file_bytes(),
-            archive.selection_pending,
+            archive.selection_unsettled(),
         ))
     }
     pub(crate) fn native_capabilities(&self) -> bool {

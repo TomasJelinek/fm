@@ -230,7 +230,7 @@ impl Presenter {
             && p.selection_revision <= p.selection_resolved
             && p.archive
                 .as_ref()
-                .is_none_or(|archive| !archive.selection_pending)
+                .is_none_or(|archive| !archive.selection_unsettled())
             && (p.selected_count() > 0 || self.can_target_cursor(pane))
     }
 

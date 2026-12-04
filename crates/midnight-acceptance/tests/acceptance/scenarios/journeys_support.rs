@@ -237,6 +237,10 @@ pub fn marked(app: &App, pane: PaneId) -> BTreeSet<String> {
     files::selected_names(app, pane).into_iter().collect()
 }
 
+/// How long marks may take to show: an archive's selection requests are answered by a
+/// worker, one after another.
+const MARKS: Duration = Duration::from_secs(10);
+
 /// Mark exactly `names` in `pane`: Ctrl+D, then Insert on each.
 pub fn mark(app: &mut App, pane: PaneId, names: &[&str]) -> Result<(), String> {
     panel::focus_list(app, pane)?;
@@ -247,7 +251,26 @@ pub fn mark(app: &mut App, pane: PaneId, names: &[&str]) -> Result<(), String> {
         input::key(app.slint(), Key::Insert);
         app.settle();
     }
-    same(&marked(app, pane), names)
+    // A mark made while an archive's earlier selection request is answered waits for it:
+    // the marks show once the answers arrive.
+    let wanted = self::names(names);
+    let _ = wait(app, "the marks", MARKS, |app| marked(app, pane) == wanted);
+    same(&marked(app, pane), names).map_err(|error| {
+        let window = &app.window;
+        format!(
+            "{error} (cursor {}, focused pane {}, input held left {} right {}, held keys \
+             pending {}, mutation hold left {} right {}, loading left {} right {})",
+            app.cursor(pane),
+            window.get_focused_pane(),
+            window.get_left_input_held(),
+            window.get_right_input_held(),
+            window.get_held_keys_pending(),
+            window.get_left_mutation_hold(),
+            window.get_right_mutation_hold(),
+            app.loading(PaneId::Left),
+            app.loading(PaneId::Right),
+        )
+    })
 }
 
 /// Wait until `pane` lists exactly `wanted` (top level, without `..`) and is not loading.
