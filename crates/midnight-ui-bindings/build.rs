@@ -7,9 +7,9 @@ mod source;
 #[path = "build/tooltip.rs"]
 mod tooltip;
 
-/// Environment that changes Slint's compilation, as tracked by `slint_build`.
-const SLINT_ENVIRONMENT: [&str; 9] = [
-    "SLINT_STYLE",
+/// Environment that changes Slint's compilation, as tracked by `slint_build`, except
+/// `SLINT_STYLE`: the style is always Fluent (`tooltip::compile`).
+const SLINT_ENVIRONMENT: [&str; 8] = [
     "SLINT_FONT_SIZES",
     "SLINT_SCALE_FACTOR",
     "SLINT_ASSET_SECTION",

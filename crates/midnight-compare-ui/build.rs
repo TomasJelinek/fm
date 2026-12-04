@@ -7,8 +7,8 @@ mod source;
 #[path = "../midnight-ui-bindings/build/tooltip.rs"]
 mod tooltip;
 
-const SLINT_ENVIRONMENT: [&str; 9] = [
-    "SLINT_STYLE",
+// As the main UI's bindings track it: the style is always Fluent, so not `SLINT_STYLE`.
+const SLINT_ENVIRONMENT: [&str; 8] = [
     "SLINT_FONT_SIZES",
     "SLINT_SCALE_FACTOR",
     "SLINT_ASSET_SECTION",
