@@ -340,12 +340,19 @@ impl Worker {
                 .min((width - 1.0).max(0.0))
         } else if self.mode == viewer::MODE_DOCUMENT {
             let (padding, maximum) = match self.preferences.markdown_preset {
-                MarkdownPreset::Compact => (8.0, f32::MAX),
-                MarkdownPreset::GitHub => (if width / scale >= 768.0 { 32.0 } else { 16.0 }, 980.0),
-                MarkdownPreset::Comfortable => (28.0, 760.0),
+                MarkdownPreset::Compact => (8.0, None),
+                MarkdownPreset::GitHub => (
+                    if width / scale >= 768.0 { 32.0 } else { 16.0 },
+                    Some(980.0),
+                ),
+                MarkdownPreset::Comfortable => (28.0, Some(760.0)),
             };
+            // Full width keeps the preset's padding and drops its centred reading column.
+            let column = maximum
+                .filter(|_| !self.preferences.markdown_full_width)
+                .map_or(0.0, |maximum: f32| (width - maximum * scale) / 2.0);
             (padding * scale)
-                .max((width - maximum * scale) / 2.0)
+                .max(column)
                 .min(((width - 1.0) / 2.0).max(0.0))
         } else {
             0.0

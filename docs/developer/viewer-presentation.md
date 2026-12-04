@@ -4,7 +4,8 @@ The viewer window exposes source line numbers (on by default), mode-specific fon
 family and logical-pixel size controls, and Markdown presentation presets. Source
 and Markdown keep the controls visible above the content. Plain text exposes its
 font controls through **Aa**. Image/PDF and binary views do not offer text fonts.
-The typography controls occupy one row, including Markdown's presentation preset.
+The typography controls occupy one row, including Markdown's presentation preset and
+its **Full width** check box.
 The font chooser lists installed family names alongside the `sans-serif`, `serif`
 and `monospace` fallback choices. The viewer backend discovers and caches the
 catalog through the renderer's font database; UI callbacks only present it.
@@ -34,7 +35,18 @@ window width) and a maximum 980-pixel reading width.
 Compact uses 1.25 spacing and 8-pixel padding. Comfortable uses 1.8 spacing,
 28-pixel padding and a 760-pixel maximum reading width (`text_margin` and `line_height`
 in the viewer engine's `worker_text.rs`). Dimensions are logical pixels and scale with
-display DPI. Preset changes and font changes reflow the
+display DPI.
+
+**Full width**, the check box beside the preset, drops the preset's maximum reading
+width: the page then fills the window between the preset's side padding, and the
+preset keeps its spacing, padding, fonts and decorations. Compact has no maximum, so it
+looks the same either way. It is one choice for every preset, off by default, saved at
+once (`markdown_full_width`, [viewer settings](viewer-preferences.md)). The check box is
+shown in Markdown views from 680 logical pixels of window width; in a narrower window
+no preset's reading column is narrower than the window, so the switch would change
+nothing there.
+
+Preset, Full width and font changes reflow the
 bounded semantic page on the viewer worker; they do not reread or reparse the
 file. Heading and emphasis sizes scale with the selected font size. The source
 anchors, decoded text, search and clipboard content remain independent of these

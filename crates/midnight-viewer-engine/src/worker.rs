@@ -703,7 +703,8 @@ impl Worker {
                 || previous.text_font != self.preferences.text_font
                 || previous.source_font != self.preferences.source_font
                 || previous.markdown_font != self.preferences.markdown_font
-                || previous.markdown_preset != self.preferences.markdown_preset)
+                || previous.markdown_preset != self.preferences.markdown_preset
+                || previous.markdown_full_width != self.preferences.markdown_full_width)
         {
             self.position_context(output);
             self.reflow(output);

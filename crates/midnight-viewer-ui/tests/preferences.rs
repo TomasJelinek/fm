@@ -189,6 +189,7 @@ fn source_and_markdown_controls_save_immediately_and_restore_per_mode() {
     let markdown = open(&manager, saved.borrow().clone());
     markdown.set_markdown_mode(true);
     markdown.invoke_change_markdown_preset(2);
+    markdown.invoke_change_markdown_full_width(true);
     markdown.invoke_change_font_family("Noto Sans CJK JP".into());
     markdown.invoke_change_font_size(23);
     markdown.invoke_change_font_size(80);
@@ -199,6 +200,10 @@ fn source_and_markdown_controls_save_immediately_and_restore_per_mode() {
     assert_eq!(saved.borrow().markdown_font.family, "Noto Sans CJK JP");
     assert_eq!(saved.borrow().markdown_font.size, 23);
     assert_eq!(saved.borrow().markdown_preset, MarkdownPreset::Comfortable);
+    assert!(
+        saved.borrow().markdown_full_width,
+        "the switch saves at once"
+    );
     assert_eq!(
         saved.borrow().text_font,
         ViewerPreferences::default().text_font
@@ -220,6 +225,7 @@ fn source_and_markdown_controls_save_immediately_and_restore_per_mode() {
     );
     assert_eq!(window.get_viewer_font_size(), 23);
     assert_eq!(window.get_markdown_preset(), 2);
+    assert!(window.get_markdown_full_width());
     window.set_markdown_mode(false);
     window.set_source_mode(true);
     reopened.restore_preferences(Arc::new(saved.borrow().clone()));

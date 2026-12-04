@@ -75,6 +75,7 @@ pub(super) fn present(open: &OpenWindow) {
         MarkdownPreset::Compact => 1,
         MarkdownPreset::Comfortable => 2,
     });
+    window.set_markdown_full_width(preferences.markdown_full_width);
 }
 
 pub(super) fn bind(open: &Rc<OpenWindow>) {
@@ -121,6 +122,13 @@ pub(super) fn bind(open: &Rc<OpenWindow>) {
         };
         if let Some(open) = weak.upgrade() {
             accept_preference(&open, ViewerPreferenceChange::MarkdownPreset(preset));
+            present(&open);
+        }
+    });
+    let weak = Rc::downgrade(open);
+    open.window.on_change_markdown_full_width(move |enabled| {
+        if let Some(open) = weak.upgrade() {
+            accept_preference(&open, ViewerPreferenceChange::MarkdownFullWidth(enabled));
             present(&open);
         }
     });

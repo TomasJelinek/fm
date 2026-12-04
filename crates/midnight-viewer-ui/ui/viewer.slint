@@ -211,6 +211,8 @@ export component ViewerWindow inherits Window {
     in-out property <int> font-family-index: 2;
     in-out property <int> viewer-font-size: 14;
     in-out property <int> markdown-preset;
+    // The Markdown preset uses the whole window width instead of its reading column.
+    in-out property <bool> markdown-full-width;
     in property <bool> narrow-typography: root.compact;
     in property <float> zoom-percent: 100;
     // The zoom as the footer and the HTML row show it: the typed field's number in the
@@ -326,6 +328,7 @@ export component ViewerWindow inherits Window {
     callback change-font-family(string);
     callback change-font-size(int);
     callback change-markdown-preset(int);
+    callback change-markdown-full-width(bool);
     callback image-command(int);
     callback zoom-edit-begin();
     callback zoom-entered(string);
@@ -457,6 +460,14 @@ export component ViewerWindow inherits Window {
                     label: self.model[root.markdown-preset];
                     accessible-name: "Markdown presentation";
                     selected(index) => { root.markdown-preset = index; root.change-markdown-preset(index); }
+                }
+                // No preset's reading column is narrower than a narrow window, so the switch
+                // is shown only where it can change the page.
+                if root.markdown-mode && !root.narrow-typography: WrappingCheckBox { font-size: root.effective-ui-size; control-height: root.control-height;
+                    text: "Full width"; checked <=> root.markdown-full-width; horizontal-stretch: 0;
+                    accessible-name: "Markdown full width";
+                    Tooltip { text: @markdown("Use the whole window width instead of the preset's centred reading column. The preset keeps its padding, spacing and fonts; Compact always uses the whole width."); }
+                    toggled => { root.change-markdown-full-width(self.checked); content-focus.focus(); }
                 }
                 if !root.narrow-typography: Text { text: "Font"; color: Theme.text; vertical-alignment: center; }
                 CompactPicker {

@@ -610,7 +610,8 @@ impl ViewerWindows {
                 || previous.text_font != preferences.text_font
                 || previous.source_font != preferences.source_font
                 || previous.markdown_font != preferences.markdown_font
-                || previous.markdown_preset != preferences.markdown_preset;
+                || previous.markdown_preset != preferences.markdown_preset
+                || previous.markdown_full_width != preferences.markdown_full_width;
             if let Err(message) = open.session.restore_preferences(preferences.clone()) {
                 open.window
                     .set_status(midnight_core::visible_name(&message).as_ref().into());

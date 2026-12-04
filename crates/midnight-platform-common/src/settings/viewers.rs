@@ -1,6 +1,6 @@
 //! Bounded viewer choices; schema 22 adds the independent text comparator font,
-//! schema 36 the PDF layout chosen last and schema 47 the text comparator's font size
-//! and line-ending display.
+//! schema 36 the PDF layout chosen last and schema 47 the text comparator's font size,
+//! line-ending display and syntax colours, and Markdown's full width.
 use midnight_core::{
     DocumentLayout, MarkdownPreset, ViewerFontPreferences, ViewerPreferences, ViewerZoomPreference,
 };
@@ -44,6 +44,13 @@ pub(super) struct StoredViewerPreferences {
     )]
     comparison_highlighting: Option<bool>,
     markdown_preset: String,
+    /// Schema 47: written only when Markdown uses the whole window width.
+    #[serde(
+        default,
+        deserialize_with = "super::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    markdown_full_width: Option<bool>,
     image_zoom: StoredZoom,
     document_zoom: StoredZoom,
     /// Written only for the Continuous layout (schema 36); absent means Paged.
@@ -123,6 +130,7 @@ impl TryFrom<&ViewerPreferences> for StoredViewerPreferences {
             comparison_line_endings: value.comparison_line_endings.then_some(true),
             comparison_highlighting: (!value.comparison_highlighting).then_some(false),
             markdown_preset: value.markdown_preset.storage_name().into(),
+            markdown_full_width: value.markdown_full_width.then_some(true),
             image_zoom: value.image_zoom.into(),
             document_zoom: value.document_zoom.into(),
             document_layout: (value.document_layout != DocumentLayout::default())
@@ -159,6 +167,13 @@ impl TryFrom<StoredViewerPreferences> for ViewerPreferences {
             },
             markdown_preset: MarkdownPreset::from_storage_name(&value.markdown_preset)
                 .ok_or_else(|| invalid("Invalid Markdown rendering preset."))?,
+            markdown_full_width: match value.markdown_full_width {
+                None => false,
+                Some(true) => true,
+                Some(false) => {
+                    return Err(invalid("Markdown full width is written only when on."));
+                }
+            },
             image_zoom: value.image_zoom.into(),
             document_zoom: value.document_zoom.into(),
             document_layout: match value.document_layout.as_deref() {
@@ -183,21 +198,22 @@ impl StoredViewerPreferences {
         if version < 36 && self.document_layout.is_some() {
             return Err(invalid("Document layout requires preferences version 36."));
         }
-        if version < 47 && self.has_comparison_text() {
+        if version < 47 && self.has_schema_47_fields() {
             return Err(invalid(
-                "The text comparator's size, line endings and syntax colours require \
-                 preferences version 47.",
+                "The text comparator's size, line endings and syntax colours and Markdown's \
+                 full width require preferences version 47.",
             ));
         }
         Ok(())
     }
 
     /// Schema 47 is written only for the text comparator's size, line endings or syntax
-    /// colours.
-    pub(super) fn has_comparison_text(&self) -> bool {
+    /// colours, or Markdown's full width.
+    pub(super) fn has_schema_47_fields(&self) -> bool {
         self.comparison_font_size.is_some()
             || self.comparison_line_endings.is_some()
             || self.comparison_highlighting.is_some()
+            || self.markdown_full_width.is_some()
     }
 
     /// Schema 36 is written only for a document layout choice.

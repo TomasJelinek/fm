@@ -628,6 +628,58 @@ fn markdown_presets_reflow_the_visible_document_without_another_plugin_page() {
 }
 
 #[test]
+fn markdown_full_width_widens_every_preset_and_keeps_its_padding() {
+    let (mut worker, output) = worker();
+    worker.mode = viewer::MODE_DOCUMENT;
+    worker.geometry.width = 2000;
+    worker.geometry.scale = 1.0;
+    worker.apply_font();
+    let mut page = text_page("A paragraph that wraps in the reading column.".into());
+    page.before = false;
+    page.after = false;
+    assert!(worker.set_page(page, &output));
+    for (preset, padding, column) in [
+        (MarkdownPreset::GitHub, 32.0, 980.0),
+        (MarkdownPreset::Comfortable, 28.0, 760.0),
+        (MarkdownPreset::Compact, 8.0, 2000.0 - 16.0),
+    ] {
+        for full_width in [false, true] {
+            for change in [
+                ViewerPreferenceChange::MarkdownPreset(preset),
+                ViewerPreferenceChange::MarkdownFullWidth(full_width),
+            ] {
+                worker.preference_state.change(&change).unwrap();
+            }
+            worker.sync_preferences(&output);
+            let expected = if full_width {
+                2000.0 - padding * 2.0
+            } else {
+                column
+            };
+            assert_eq!(
+                worker.text_width(),
+                expected,
+                "{preset:?}, full width {full_width}"
+            );
+            // The visible page is laid out again at the new width.
+            assert!(worker.shaped.as_ref().unwrap().width() <= expected);
+        }
+    }
+    // A window narrower than the reading column keeps the preset's padding either way.
+    worker.geometry.width = 600;
+    for full_width in [false, true] {
+        for change in [
+            ViewerPreferenceChange::MarkdownPreset(MarkdownPreset::GitHub),
+            ViewerPreferenceChange::MarkdownFullWidth(full_width),
+        ] {
+            worker.preference_state.change(&change).unwrap();
+        }
+        worker.sync_preferences(&output);
+        assert_eq!(worker.text_width(), 600.0 - 16.0 * 2.0);
+    }
+}
+
+#[test]
 fn source_line_numbers_change_pixels_without_changing_copied_text() {
     let (mut worker, output) = worker();
     worker.mode = viewer::MODE_SOURCE;

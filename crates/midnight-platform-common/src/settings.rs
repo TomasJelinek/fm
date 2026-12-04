@@ -55,6 +55,8 @@ mod file_list_tests;
 #[cfg(test)]
 mod find_tests;
 #[cfg(test)]
+mod markdown_width_tests;
+#[cfg(test)]
 mod panel_visibility_tests;
 #[cfg(test)]
 mod previews_tests;
@@ -713,12 +715,12 @@ fn decode_preferences_impl(
         return Err(invalid("missing schema 36 preferences"));
     }
     // Version 47 is written only for the text comparator's size, line endings or syntax
-    // colours; schema 46 fields stay optional in it.
+    // colours, or Markdown's full width; schema 46 fields stay optional in it.
     if stored.version == 47
         && !stored
             .viewer
             .as_ref()
-            .is_some_and(viewers::StoredViewerPreferences::has_comparison_text)
+            .is_some_and(viewers::StoredViewerPreferences::has_schema_47_fields)
     {
         return Err(invalid("missing schema 47 preferences"));
     }
@@ -1392,11 +1394,12 @@ fn encode_preferences_impl(preferences: UserPreferences) -> io::Result<Vec<u8>> 
     // Schema 46: Compare directories' choices (written only when not the defaults).
     let compare_choices =
         preferences.compare_directories != midnight_core::CompareDirectoriesPreferences::default();
-    // Schema 47: the text comparator's font size, line endings or syntax colours (viewer
-    // fields).
+    // Schema 47: the text comparator's font size, line endings or syntax colours, or
+    // Markdown's full width (viewer fields).
     let comparison_text_choices = preferences.viewer.comparison_font_size.is_some()
         || preferences.viewer.comparison_line_endings
-        || !preferences.viewer.comparison_highlighting;
+        || !preferences.viewer.comparison_highlighting
+        || preferences.viewer.markdown_full_width;
     let theme_fields = theme_choices || compare_choices || comparison_text_choices;
     // Later schemas keep the required comparator fields introduced in version 33.
     let comparator_fields = comparator_choices

@@ -67,6 +67,9 @@ fn markdown_typography_controls_share_one_row_in_regular_and_compact_windows() {
         "Markdown".into(),
     ])));
     window.set_mode_index(1);
+    let full_width = Rc::new(RefCell::new(Vec::new()));
+    let received = full_width.clone();
+    window.on_change_markdown_full_width(move |value| received.borrow_mut().push(value));
     window.show().unwrap();
     for (width, height, compact) in [(900u32, 600u32, false), (320, 200, true)] {
         window.set_compact(compact);
@@ -101,6 +104,30 @@ fn markdown_typography_controls_share_one_row_in_regular_and_compact_windows() {
                 "{label} overflows {width}px toolbar"
             );
             centers.push(origin.y + rect.size.height / 2.0);
+        }
+        // Full width is offered where a preset's reading column can be narrower than
+        // the window, in the same row, and a click reaches the preference callback.
+        let item = find_control(root.clone(), "Markdown full width");
+        assert_eq!(item.is_some(), !compact, "Full width at {width}px");
+        if let Some(item) = item {
+            let rect = item.geometry();
+            let origin = item.map_to_native_window(rect.origin);
+            assert!(origin.x >= 0.0 && origin.x + rect.size.width <= width as f32 + 0.5);
+            centers.push(origin.y + rect.size.height / 2.0);
+            let position = slint::LogicalPosition::new(
+                origin.x + rect.size.width / 2.0,
+                origin.y + rect.size.height / 2.0,
+            );
+            let button = PointerEventButton::Left;
+            for event in [
+                WindowEvent::PointerMoved { position },
+                WindowEvent::PointerPressed { position, button },
+                WindowEvent::PointerReleased { position, button },
+            ] {
+                window.window().dispatch_event(event);
+            }
+            assert_eq!(*full_width.borrow(), [true]);
+            assert!(window.get_markdown_full_width());
         }
         assert!(
             centers.iter().all(|y| (*y - centers[0]).abs() < 3.0),

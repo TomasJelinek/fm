@@ -1735,13 +1735,16 @@ new location and preserve the old file. If settings take longer than 10 seconds 
 load, the window opens with defaults and the status line says so; the saved settings
 apply when they arrive, except the window's position and size for that session.
 Viewer preferences include wrapping, line numbers, search case sensitivity, fonts,
-the Markdown presentation and the PDF layout. Each image and PDF opens fitted
-to its window, including when you move to the next file. See
+the Markdown presentation and its full width, and the PDF layout. Each image and PDF
+opens fitted to its window, including when you move to the next file. See
 [viewer settings](developer/viewer-preferences.md).
 Source mode exposes line numbers and the current logical line/column. Markdown
-offers GitHub (default), Compact and Comfortable layouts, plus font and size
-controls. Exact distant source positions index in the background without delaying
-scrolling. See [viewer presentation](developer/viewer-presentation.md).
+offers GitHub (default), Compact and Comfortable layouts, a **Full width** check box
+that lets the layout use the whole window width instead of its centred reading column
+(GitHub and Comfortable keep their padding, spacing and fonts; Compact already fills
+the window), and font and size controls. Exact distant source positions index in the
+background without delaying scrolling. See
+[viewer presentation](developer/viewer-presentation.md).
 Storage and font/icon discovery run on backend workers (dated
 [navigation and appearance design](superpowers/specs/2026-11-04-navigation-and-appearance-design.md)).
 Exact byte sizes and date/time use system regional settings captured on the backend;

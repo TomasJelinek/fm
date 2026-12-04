@@ -79,6 +79,20 @@ fn defaults_are_readable_and_changes_from_two_windows_do_not_overwrite_each_othe
     prefs
         .apply(&ViewerPreferenceChange::ComparisonHighlighting(false))
         .unwrap();
+    assert!(
+        !prefs.markdown_full_width,
+        "the reading column is the default"
+    );
+    prefs
+        .apply(&ViewerPreferenceChange::MarkdownFullWidth(true))
+        .unwrap();
+    // A preset chosen later keeps the whole width.
+    prefs
+        .apply(&ViewerPreferenceChange::MarkdownPreset(
+            MarkdownPreset::Comfortable,
+        ))
+        .unwrap();
+    assert!(prefs.markdown_full_width);
     assert_eq!(prefs.comparison_font_size, Some(20));
     assert!(prefs.comparison_line_endings);
     assert!(!prefs.comparison_highlighting);

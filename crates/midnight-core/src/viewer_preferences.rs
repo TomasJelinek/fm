@@ -93,6 +93,9 @@ pub struct ViewerPreferences {
     /// highlights; on by default.
     pub comparison_highlighting: bool,
     pub markdown_preset: MarkdownPreset,
+    /// The Markdown preset uses the whole window width instead of its centred reading
+    /// column; its padding, spacing and fonts stay. Off by default.
+    pub markdown_full_width: bool,
     pub image_zoom: ViewerZoomPreference,
     pub document_zoom: ViewerZoomPreference,
     /// The PDF layout chosen last, application-wide; the next document opens in it.
@@ -119,6 +122,7 @@ impl Default for ViewerPreferences {
             comparison_line_endings: false,
             comparison_highlighting: true,
             markdown_preset: MarkdownPreset::GitHub,
+            markdown_full_width: false,
             image_zoom: ViewerZoomPreference::Fit,
             document_zoom: ViewerZoomPreference::Fit,
             document_layout: crate::DocumentLayout::Paged,
@@ -138,6 +142,7 @@ pub enum ViewerPreferenceChange {
     ComparisonLineEndings(bool),
     ComparisonHighlighting(bool),
     MarkdownPreset(MarkdownPreset),
+    MarkdownFullWidth(bool),
     ImageZoom(ViewerZoomPreference),
     DocumentZoom(ViewerZoomPreference),
     DocumentLayout(crate::DocumentLayout),
@@ -222,6 +227,7 @@ impl ViewerPreferences {
                     next.markdown_font = github_font();
                 }
             }
+            ViewerPreferenceChange::MarkdownFullWidth(value) => next.markdown_full_width = *value,
             ViewerPreferenceChange::ImageZoom(value) => next.image_zoom = *value,
             ViewerPreferenceChange::DocumentZoom(value) => next.document_zoom = *value,
             ViewerPreferenceChange::DocumentLayout(value) => next.document_layout = *value,
