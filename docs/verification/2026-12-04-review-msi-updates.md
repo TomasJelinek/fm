@@ -44,11 +44,11 @@ ran nothing: the drive that holds the build output was full.
   from the same folder, the parent of `std::env::current_exe()`, lowercased without
   trailing separators.
 
-## Open: a start during an update
+## Fixed after this record: a start during an update
 
-A copy started while an update holds the installation's exclusive lock does not get
-the shared lock (`InstanceLock::acquire` returns `None`), and `updates::at_start` then
-runs it anyway, without a lock. This holds for both updaters: the archive swap
+A copy started while an update holds the installation's exclusive lock did not get
+the shared lock (`InstanceLock::acquire` returned `None`), and `updates::at_start` then
+ran it anyway, without a lock. This holds for both updaters: the archive swap
 (`install::InstanceLock`, seconds) and the MSI hand-off (`installer::InstanceLock`, for as
 long as `msiexec` runs). The lock exists to keep copies out of a folder being replaced
 (the hand-off's comment says so), and `docs/developer/updates.md` describes no other
@@ -57,6 +57,12 @@ reinstalled, may later load plugins of the new version, and for an MSI per-machi
 installation makes Windows Installer report a needed restart (3010). The updater starts
 the application itself when it ends, so the user's start is not needed.
 
-The race is short and needs a start in that window. The fix is a behaviour choice:
-exit at once (the updater's relaunch follows), or wait for the update and then hand the
-start to the installed executable. Left open for the owner's decision.
+The race is short and needs a start in that window. The owner chose to end such a
+start at once, since the updater's relaunch follows. Both `acquire` functions now
+return `Err(NoInstanceLock::Updating)` while an update holds the lock exclusively and
+`Err(NoInstanceLock::Unavailable)` for a folder that no update replaces;
+`updates::at_start` runs before any plugin loads and ends the start on `Updating`. The
+tests `a_start_while_the_updater_holds_the_installation_learns_that_it_updates` (swap),
+`the_hand_off_waits_for_every_running_copy_of_the_installation` (hand-off) and
+`a_start_ends_only_while_an_update_holds_the_installation` (the start's decision) cover
+it.

@@ -1987,6 +1987,8 @@ Click it, or **Check for updates** in About, to open the update dialog:
   the dialog says how it went: updated, cancelled, not installed because another
   installation was running (try again later), or installed but waiting for Windows to
   restart.
+- While an update replaces the installation, starting Midnight Explorer from it does
+  nothing: the update opens it when it has finished.
 - **Skip this version** stops the startup check from mentioning that version; Check
   now still shows it.
 - **Open release page** shows the release on GitHub in your browser, with its full

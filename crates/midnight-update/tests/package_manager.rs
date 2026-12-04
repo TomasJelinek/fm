@@ -1,8 +1,11 @@
 //! A copy that a package manager installed (`package-manager.json` beside the executable,
 //! as the `.deb`, `.rpm` and AppImage packages ship it) never updates itself.
 use crate::support::{platform, release_tree, write_tree};
-use midnight_update::install::{
-    Installation, InstanceLock, NotUpdatable, PACKAGE_MARKER, package_manager, work_folder,
+use midnight_update::{
+    NoInstanceLock,
+    install::{
+        Installation, InstanceLock, NotUpdatable, PACKAGE_MARKER, package_manager, work_folder,
+    },
 };
 
 #[test]
@@ -32,7 +35,10 @@ fn a_package_managed_copy_names_its_package_manager_and_is_left_alone() {
         let refused = Installation::detect(&folder.path().join(binary), &platform).unwrap_err();
         assert_eq!(refused, NotUpdatable::PackageManaged(manager.into()));
         assert!(refused.to_string().contains(says), "{refused}");
-        assert!(InstanceLock::acquire(folder.path()).is_none());
+        assert!(matches!(
+            InstanceLock::acquire(folder.path()),
+            Err(NoInstanceLock::Unavailable)
+        ));
         // No update work folder is created in the package's folder.
         assert!(!work_folder(folder.path()).exists());
     }

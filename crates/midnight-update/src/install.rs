@@ -198,17 +198,17 @@ pub struct InstanceLock {
 
 impl InstanceLock {
     /// Takes the shared lock in a release folder (one with `BUILD-INFO.json` and without
-    /// [`PACKAGE_MARKER`]) that this user can change; `None` elsewhere or while an updater
-    /// holds the folder.
-    pub fn acquire(installation: &Path) -> Option<Self> {
+    /// [`PACKAGE_MARKER`]) that this user can change. `Updating` while an updater holds
+    /// the folder, `Unavailable` elsewhere.
+    pub fn acquire(installation: &Path) -> Result<Self, crate::NoInstanceLock> {
+        let unavailable = |_| crate::NoInstanceLock::Unavailable;
         if !installation.join(BUILD_INFO).is_file() || package_manager(installation).is_some() {
-            return None;
+            return Err(crate::NoInstanceLock::Unavailable);
         }
         let work = work_folder(installation);
-        crate::platform::create_folders(&work, crate::PRIVATE_FOLDER).ok()?;
-        let file = lock_file(&work).ok()?;
-        file.try_lock_shared().ok()?;
-        Some(Self { _file: file })
+        crate::platform::create_folders(&work, crate::PRIVATE_FOLDER).map_err(unavailable)?;
+        let file = lock_file(&work).map_err(unavailable)?;
+        crate::lock_shared(file).map(|file| Self { _file: file })
     }
 }
 

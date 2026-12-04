@@ -222,6 +222,18 @@ fn run() -> Result<u8, String> {
     let Some(options) = options()? else {
         return Ok(0);
     };
+    // Held until the process exits: an updater (or the Windows Installer hand-off) waits
+    // until no copy runs from the installation. Taken before any plugin loads: a start
+    // while an update replaces the installation ends here, and the update starts the
+    // application when it has finished. The filesystem smoke test opens no window and
+    // takes no lock.
+    let Ok(started) = (!options.smoke).then(updates::at_start).transpose() else {
+        eprintln!(
+            "Midnight Explorer: an update of this installation is in progress; it starts \
+             Midnight Explorer when it has finished."
+        );
+        return Ok(0);
+    };
     let engine_lifetime = Engine::lifetime().map_err(|error| error.to_string())?;
     // Console window output starts this executable as its launcher (`main`).
     if let Ok(executable) = std::env::current_exe() {
@@ -241,16 +253,13 @@ fn run() -> Result<u8, String> {
         .enable_all()
         .build()
         .map_err(|error| error.to_string())?;
-    if options.smoke {
+    let Some((_instance, update_start)) = started else {
         let result = runtime.block_on(smoke_test(engine_lifetime, filesystem, &options));
         runtime.shutdown_timeout(Duration::from_secs(1));
         return result.map(|()| 0);
-    }
+    };
     let restart_arguments = std::env::args_os().skip(1).collect::<Vec<_>>();
     let restart_cwd = start_folder();
-    // Held until the process exits: an updater (or the Windows Installer hand-off) waits
-    // until no copy runs from the installation.
-    let (_instance, update_start) = updates::at_start();
     let update_restart = updates::RestartRequest::default();
     let software_status = Cell::new(0);
     // Prestart before run_window can adopt capture factories or start real actors.

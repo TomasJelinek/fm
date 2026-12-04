@@ -6,7 +6,7 @@
 use crate::startup_gate::{Gate, WaitError};
 use midnight_ui::{MainWindow, Presenter, UpdatePhase, UpdateState, UpdateView};
 use midnight_update::{
-    SystemTransport, apply,
+    NoInstanceLock, SystemTransport, apply,
     archive::BuildInfo,
     client::{Endpoints, UpdateClient},
     controller::{Environment, Phase, STARTUP_INTERVAL, Snapshot, UpdateController},
@@ -154,15 +154,34 @@ pub(crate) struct Instance {
     _installer: Option<installer::InstanceLock>,
 }
 
+/// A start while an update replaces the installation (the swap or the Windows Installer
+/// hand-off holds its instance lock): it must not run from that folder, and the update
+/// starts the application itself when it has finished.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct UpdateInProgress;
+
+/// A lock that a start takes if it can, unless an update holds it.
+fn admitted<T>(lock: Result<T, NoInstanceLock>) -> Result<Option<T>, UpdateInProgress> {
+    match lock {
+        Ok(lock) => Ok(Some(lock)),
+        Err(NoInstanceLock::Updating) => Err(UpdateInProgress),
+        Err(NoInstanceLock::Unavailable) => Ok(None),
+    }
+}
+
 /// Takes the instance lock, which the caller holds for the life of the process (the
 /// updater waits until no copy runs from the folder). What an update left is read later,
-/// once the window shows.
-pub(crate) fn at_start() -> (Instance, AtStart) {
+/// once the window shows. Before any plugin loads: while an update holds the lock, the
+/// start ends here.
+pub(crate) fn at_start() -> Result<(Instance, AtStart), UpdateInProgress> {
     let executable = std::env::current_exe().ok();
     let installation = executable
         .as_deref()
         .and_then(|executable| executable.parent().map(Path::to_path_buf));
-    let instance = installation.as_deref().and_then(InstanceLock::acquire);
+    let instance = match installation.as_deref() {
+        Some(folder) => admitted(InstanceLock::acquire(folder))?,
+        None => None,
+    };
     // A copy that Windows Installer may manage (no BUILD-INFO.json): its instance lock
     // lives in the private folder, where the hand-off also leaves its outcome. Whether
     // Windows Installer really manages it is asked later, on the update thread.
@@ -172,11 +191,11 @@ pub(crate) fn at_start() -> (Instance, AtStart) {
         && msi_candidate(executable, folder)
         && let Some(private) = midnight_update::private_folder()
     {
-        installer_lock = installer::InstanceLock::acquire(&private, folder);
+        installer_lock = admitted(installer::InstanceLock::acquire(&private, folder))?;
         installer_private = Some(private);
     }
     let locked = instance.is_some();
-    (
+    Ok((
         Instance {
             _folder: instance,
             _installer: installer_lock,
@@ -186,7 +205,7 @@ pub(crate) fn at_start() -> (Instance, AtStart) {
             locked,
             installer_private,
         },
-    )
+    ))
 }
 
 /// Whether `executable` may be an MSI installation's: Windows, the MSI's executable
@@ -682,6 +701,17 @@ mod startup_tests {
         let run = simulate(true, late, Some(Duration::from_secs(10)), Some(read));
         assert_eq!(run.checked, Some(read));
         assert_eq!(run.stopped, Some(read));
+    }
+
+    #[test]
+    fn a_start_ends_only_while_an_update_holds_the_installation() {
+        assert_eq!(admitted(Ok(7)), Ok(Some(7)));
+        assert_eq!(
+            admitted::<()>(Err(NoInstanceLock::Updating)),
+            Err(UpdateInProgress)
+        );
+        // A folder that no update replaces runs without the lock.
+        assert_eq!(admitted::<()>(Err(NoInstanceLock::Unavailable)), Ok(None));
     }
 
     #[test]

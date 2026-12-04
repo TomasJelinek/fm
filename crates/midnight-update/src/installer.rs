@@ -471,8 +471,9 @@ fn install_steps(request: &InstallRequest, host: &dyn Host) -> InstallOutcome {
         Ok(command) => command,
         Err(reason) => return failed(reason),
     };
-    // Held until msiexec has exited, like the package: a copy started meanwhile would
-    // run from the folder Windows Installer replaces.
+    // Held until msiexec has exited, like the package: a copy started meanwhile ends at
+    // once (`NoInstanceLock::Updating`) instead of running from the folder that Windows
+    // Installer replaces.
     let Some(instances) = host.wait_for_instances(request) else {
         return failed(
             "Another Midnight Explorer window of this installation is still open. Close it and install the update again."
@@ -564,12 +565,12 @@ pub struct InstanceLock {
 }
 
 impl InstanceLock {
-    /// Takes the shared lock for the installation in `folder`; `None` while a hand-off
-    /// holds it or when the private folder is not usable.
-    pub fn acquire(private_folder: &Path, folder: &Path) -> Option<Self> {
-        let file = open_lock(private_folder, folder).ok()?;
-        file.try_lock_shared().ok()?;
-        Some(Self { _file: file })
+    /// Takes the shared lock for the installation in `folder`. `Updating` while a
+    /// hand-off holds it, `Unavailable` when the private folder is not usable.
+    pub fn acquire(private_folder: &Path, folder: &Path) -> Result<Self, crate::NoInstanceLock> {
+        let file =
+            open_lock(private_folder, folder).map_err(|_| crate::NoInstanceLock::Unavailable)?;
+        crate::lock_shared(file).map(|file| Self { _file: file })
     }
 }
 

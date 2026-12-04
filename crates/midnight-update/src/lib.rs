@@ -47,6 +47,27 @@ pub(crate) const PRIVATE_FOLDER: u32 = 0o700;
 /// helper checks require.
 pub(crate) const INSTALLED_FOLDER: u32 = 0o755;
 
+/// Why a start holds no instance lock of its installation (`install::InstanceLock`,
+/// `installer::InstanceLock`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoInstanceLock {
+    /// An update holds the installation and replaces its files: a start must not run
+    /// from it. The update starts the application itself when it has finished.
+    Updating,
+    /// The folder is not one that an update replaces, or its lock cannot be opened.
+    Unavailable,
+}
+
+/// Takes the shared lock on an instance lock file: `Updating` while an update holds it
+/// exclusively.
+pub(crate) fn lock_shared(file: std::fs::File) -> Result<std::fs::File, NoInstanceLock> {
+    match file.try_lock_shared() {
+        Ok(()) => Ok(file),
+        Err(std::fs::TryLockError::WouldBlock) => Err(NoInstanceLock::Updating),
+        Err(std::fs::TryLockError::Error(_)) => Err(NoInstanceLock::Unavailable),
+    }
+}
+
 /// The user's private folder for downloads and the check state: below the local
 /// application data on Windows and the cache folder on Linux, never shared with other
 /// accounts. `None` without a usable home.

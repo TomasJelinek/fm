@@ -4,6 +4,7 @@
 //! with a fake host. Nothing here starts `msiexec` or asks for elevation.
 use crate::support::{Answer, FakeTransport, TestKey, sha256_hex};
 use midnight_update::{
+    NoInstanceLock,
     apply::StartupReport,
     client::{Endpoints, UpdateClient},
     controller::{Environment, Phase, Snapshot, UpdateController},
@@ -640,8 +641,11 @@ fn the_hand_off_waits_for_every_running_copy_of_the_installation() {
     drop(running);
     drop(second);
     let held = installer::wait_for_instances(&private, &folder, Duration::ZERO).unwrap();
-    // While the hand-off holds it, a starting copy runs without the lock.
-    assert!(installer::InstanceLock::acquire(&private, &folder).is_none());
+    // While the hand-off holds it, a starting copy learns that an update runs and ends.
+    assert!(matches!(
+        installer::InstanceLock::acquire(&private, &folder),
+        Err(NoInstanceLock::Updating)
+    ));
     drop(held);
     assert_eq!(
         installer::instance_lock_path(&private, &folder),

@@ -3,6 +3,7 @@
 //! and the user's settings, which live outside the installation, untouched.
 use crate::support::{platform, release_tree, write_tree};
 use midnight_update::{
+    NoInstanceLock,
     apply::{self, ApplyRequest, Launcher, Outcome, Started, Timings},
     install::{InstanceLock, work_folder},
 };
@@ -288,6 +289,26 @@ fn another_running_copy_postpones_the_update() {
     drop(other);
     // The previous version is started again so the user is not left without a window.
     assert_eq!(launcher.launched.borrow()[0].content, "executable 0.5.0");
+}
+
+#[test]
+fn a_start_while_the_updater_holds_the_installation_learns_that_it_updates() {
+    let setup = setup("me.exe");
+    // The updater's exclusive lock, as `apply` holds it while the files move.
+    let updater = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(work_folder(&setup.installation).join("instances.lock"))
+        .unwrap();
+    updater.lock().unwrap();
+    assert!(matches!(
+        InstanceLock::acquire(&setup.installation),
+        Err(NoInstanceLock::Updating)
+    ));
+    updater.unlock().unwrap();
+    assert!(InstanceLock::acquire(&setup.installation).is_ok());
 }
 
 #[test]

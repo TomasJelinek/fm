@@ -241,6 +241,8 @@ no window. It:
      this waits until all have exited.
    - If another window stays open, nothing changes, the previous version starts
      again, and the dialog says why.
+   - A copy started while the updater holds the lock ends at once, before it loads a
+     plugin or opens a window (`updates::at_start`); step 8 starts the application.
 2. Checks the staged release against its `BUILD-INFO.json` again.
 3. Writes `.update/pending.json` with the previous and the new version
    ([Update files](#update-files)).
@@ -430,6 +432,8 @@ files, and opens no window. It:
      its life; an installation for all users cannot keep the lock in its own folder.
    - A window that stays open ends the hand-off with "Another Midnight Explorer window
      of this installation is still open".
+   - A copy of this user's started while the hand-off holds the lock ends at once, as in
+     the swap; step 9 starts the application.
    - Copies of other accounts are left to Windows Installer, which reports a needed
      restart when it must replace files in use.
 2. Opens the MSI for reading with read sharing only, and its folder without delete
