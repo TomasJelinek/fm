@@ -66,7 +66,11 @@ exception: `completion(true)` may return StaleReference only after fully rolling
 back resources that lost a race with mount/generation retirement. The SDK releases
 the encoded buffer and returns C UNKNOWN_HANDLE without poisoning other mounts.
 A rollback failure, including any failure of `completion(false)`, still poisons
-admission. This exception does not authorize abandoning cleanup or undoing an
+admission. That includes an owned reply the handler builds and then drops unpublished
+(for example to return an error instead): its `completion(false)` runs on drop, and a
+failure or panic there poisons the instance whose handler built it. A reply built
+outside a handler call, on another thread, belongs to no instance; its failed rollback
+is discarded. This exception does not authorize abandoning cleanup or undoing an
 executed Rename when its reply is lost.
 
 The host releases every successful buffer exactly once through the same instance
@@ -84,7 +88,10 @@ C Call's u32 field. Response
 has a u16 tag. The public encoder/decoder and model are the normative field-order
 schema; no Rust layout, allocator, String or Vec crosses the C boundary.
 Decoders reject unknown tags, malformed lengths, invalid native encodings and
-trailing bytes before accepting a response. Hosts validate operation/response
+trailing bytes before accepting a response. An unknown request operation or response
+tag is `WireError::Unsupported` (the SDK returns C UNSUPPORTED for such a request); an
+unknown value inside a known one, such as an enum byte or a metadata flag, is
+`Malformed` (C INVALID). Hosts validate operation/response
 pairing and requested counts separately; decoding a valid frame alone does not
 make it the response to a particular call.
 
@@ -251,7 +258,8 @@ failure or SourceChanged. Old native tokens reject an observed kind change.
 Explicit navigation into a newly resolved directory link remains possible.
 
 ReadAt requests 1–256 KiB at an arbitrary u64 offset. Sources are regular files
-with known length, retained OS handles and before/after revision validation.
+with known length and retained OS handles. Each read validates once, after reading,
+against the revision captured at open, so a change before the read fails it too.
 The expected byte count is min(requested, captured length minus offset); shorter
 reads fail rather than invent EOF. Offset equal to length returns empty/eof.
 Revision bytes are opaque (1–4096), not persistent object identity or a hash.
@@ -453,7 +461,9 @@ names, empty names, NUL, slash and exact `.`/`..` are rejected; Windows names al
 reject backslash and odd byte lengths. Backslash remains a valid Unix name byte.
 Observed source/conflict names may preserve extended Windows spellings. Proposed
 Windows destinations additionally reject control characters, `<>:"/\|?*`,
-trailing dot/space and reserved device stems, including COM/LPT digit forms.
+trailing dot/space and reserved device stems (the name before its first dot, without
+the spaces that end it, so `CON .txt` too), including COM/LPT forms with 0-9 or a
+superscript 1-3.
 These are structural/namespace checks, not filesystem access; native adapters
 must additionally enforce their own commit policy and platform name limits.
 RenameObject excludes Other; size metadata is present only for a regular file.

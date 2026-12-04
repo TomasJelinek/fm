@@ -55,7 +55,8 @@ Cleanup must ignore cancellation, release publication gates on both paths and
 never reenter the instance. On `completion(true)`, StaleReference is allowed only
 after fully rolling back resources whose mount or generation retired; the SDK
 releases the buffer and reports UNKNOWN_HANDLE without poisoning admission.
-Other completion errors or panics stop admission, as does failed rollback.
+Other completion errors or panics stop admission, as does failed rollback, also of
+an owned reply that the handler drops unpublished (it rolls back on drop).
 
 Prepare uses this publication rollback to dispose an undisclosed prepared lease
 after encoding/publication failure or late observed cancellation. Effectful

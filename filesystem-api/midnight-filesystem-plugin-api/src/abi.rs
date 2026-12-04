@@ -188,6 +188,31 @@ pub struct Api {
     pub destroy: Option<unsafe extern "C" fn(u64) -> Status>,
 }
 pub type Entry = unsafe extern "C" fn(*mut Api, u32) -> Status;
+
+// The v1 layout, checked when this crate compiles; `include/midnight_filesystem.h` asserts
+// the same sizes and offsets for C.
+const _: () = {
+    assert!(
+        size_of::<usize>() == 8,
+        "filesystem ABI v1 supports 64-bit targets"
+    );
+    assert!(size_of::<Slice>() == 16 && align_of::<Slice>() == 8);
+    assert!(size_of::<Buffer>() == 24 && align_of::<Buffer>() == 8);
+    assert!(size_of::<Header>() == 16 && align_of::<Header>() == 4);
+    assert!(size_of::<Cancellation>() == 16 && align_of::<Cancellation>() == 8);
+    assert!(size_of::<Call>() == 40 && align_of::<Call>() == 8);
+    assert!(size_of::<Config>() == 40 && align_of::<Config>() == 8);
+    assert!(size_of::<Api>() == 88 && align_of::<Api>() == 8);
+    assert!(std::mem::offset_of!(Call, payload) == 8);
+    assert!(std::mem::offset_of!(Call, cancel) == 24);
+    assert!(std::mem::offset_of!(Config, request_bytes) == 8);
+    assert!(std::mem::offset_of!(Config, max_buffers) == 32);
+    assert!(std::mem::offset_of!(Api, capabilities) == 16);
+    assert!(std::mem::offset_of!(Api, id) == 24);
+    assert!(std::mem::offset_of!(Api, version) == 40);
+    assert!(std::mem::offset_of!(Api, create) == 56);
+    assert!(std::mem::offset_of!(Api, destroy) == 80);
+};
 impl Api {
     /// Rejects unsupported capability bits and an extension advertised by a
     /// descriptor whose ABI minor is below the minor that defines it: 1 for

@@ -154,8 +154,15 @@ impl NativeText {
                 .next_back()
                 .is_some_and(|unit| unit == 46 || unit == 32),
         )?;
+        // Windows ignores spaces before the extension: "CON .txt" names the device too.
+        let before_dot = units().take_while(|unit| *unit != 46).count();
+        let spaces = units()
+            .take(before_dot)
+            .rev()
+            .take_while(|unit| *unit == 32)
+            .count();
         let stem = || {
-            units().take_while(|unit| *unit != 46).map(|unit| {
+            units().take(before_dot - spaces).map(|unit| {
                 if (97..=122).contains(&unit) {
                     unit - 32
                 } else {
@@ -171,8 +178,9 @@ impl NativeText {
         if stem().count() == 4 {
             let port =
                 stem().take(3).eq("COM".encode_utf16()) || stem().take(3).eq("LPT".encode_utf16());
+            // Windows reserves COM0 and LPT0 as well as 1-9 and the superscripts 1-3.
             let digit = stem().nth(3).is_some_and(|unit| {
-                (49..=57).contains(&unit) || [0xb9, 0xb2, 0xb3].contains(&unit)
+                (48..=57).contains(&unit) || [0xb9, 0xb2, 0xb3].contains(&unit)
             });
             require(!port || !digit)?;
         }

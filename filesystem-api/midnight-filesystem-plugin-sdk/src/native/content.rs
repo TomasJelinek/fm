@@ -103,7 +103,9 @@ impl<A: NativeAdapter> NativeFilesystem<A> {
         {
             return Err(failure(ErrorCode::Invalid));
         }
-        lease.reader.validate(context)?;
+        // One validation, after reading, against the snapshot taken at open: a change before
+        // the read is still a change then. A check before reading too would only fail such a
+        // read earlier, at the cost of another validation (on Windows a reopen by path).
         let expected = (total - offset).min(u64::from(length)) as usize;
         let bytes = if expected == 0 {
             vec![]

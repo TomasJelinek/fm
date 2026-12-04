@@ -14,7 +14,6 @@ pub const MAX_FRAME: usize = 1024 * 1024;
 pub const MAX_READ: u32 = 256 * 1024;
 pub const MAX_NAME: usize = 64 * 1024;
 pub const MAX_BATCH: usize = 128;
-pub const VERSION: u16 = 1;
 /// Protocol 4: the most bytes an `Unlock` password may have.
 pub const MAX_PASSWORD: usize = 1024;
 /// Protocol 4: the most bytes of a compression method's name in `Unreadable::Compression`.

@@ -1,6 +1,8 @@
 use super::{PREFIX, validate};
 use crate::*;
 
+/// An unknown operation is `Unsupported`; an unknown value inside a known operation (an enum
+/// byte, a metadata flag) is `Malformed`, like any other invalid field.
 pub fn decode_request(operation: u32, bytes: &[u8], maximum: usize) -> Result<Request, WireError> {
     let mut input = Reader::new(bytes, maximum)?;
     let value = match operation {
@@ -83,7 +85,7 @@ pub fn decode_request(operation: u32, bytes: &[u8], maximum: usize) -> Result<Re
                 1 => RenamePolicy::RecoverableCurrentEntry {
                     conflict: input.u64()?,
                 },
-                _ => return Err(WireError::Unsupported),
+                _ => return Err(WireError::Malformed),
             },
         },
         22 => Request::GetRenameState {
@@ -99,6 +101,8 @@ pub fn decode_request(operation: u32, bytes: &[u8], maximum: usize) -> Result<Re
     validate::request(&value)?;
     Ok(value)
 }
+/// An unknown response tag is `Unsupported`; an unknown value inside a known response is
+/// `Malformed`.
 pub fn decode_response(bytes: &[u8], maximum: usize) -> Result<Response, WireError> {
     let mut input = Reader::new(bytes, maximum)?;
     let value = match input.u16()? {
@@ -178,7 +182,7 @@ pub fn decode_response(bytes: &[u8], maximum: usize) -> Result<Response, WireErr
                 13 => ErrorCode::AuthenticationRequired,
                 14 => ErrorCode::MountRequired,
                 15 => ErrorCode::TimedOut,
-                _ => return Err(WireError::Unsupported),
+                _ => return Err(WireError::Malformed),
             };
             let os_code = if input.bool()? {
                 Some(i32::from_le_bytes(input.array()?))
@@ -196,7 +200,7 @@ pub fn decode_response(bytes: &[u8], maximum: usize) -> Result<Response, WireErr
         14 => Response::Activated(match input.u8()? {
             1 => ActivationTarget::WithinProvider(input.address()?),
             2 => ActivationTarget::Native(input.address()?),
-            _ => return Err(WireError::Unsupported),
+            _ => return Err(WireError::Malformed),
         }),
         15 => Response::RenamePrepared(PreparedRename {
             handle: input.u64()?,
@@ -314,7 +318,7 @@ impl<'a> Reader<'a> {
             1 => NameEncoding::Utf8,
             2 => NameEncoding::WindowsUtf16Le,
             3 => NameEncoding::UnixBytes,
-            _ => return Err(WireError::Unsupported),
+            _ => return Err(WireError::Malformed),
         };
         Ok(NativeText {
             encoding,
@@ -331,7 +335,7 @@ impl<'a> Reader<'a> {
             3 => Kind::DirectoryLink,
             4 => Kind::Symlink,
             5 => Kind::Other,
-            _ => return Err(WireError::Unsupported),
+            _ => return Err(WireError::Malformed),
         };
         Ok(RenameObject {
             identity,
@@ -358,7 +362,7 @@ impl<'a> Reader<'a> {
             13 => ErrorCode::AuthenticationRequired,
             14 => ErrorCode::MountRequired,
             15 => ErrorCode::TimedOut,
-            _ => return Err(WireError::Unsupported),
+            _ => return Err(WireError::Malformed),
         };
         let os_code = if self.bool()? {
             Some(i32::from_le_bytes(self.array()?))
@@ -385,13 +389,13 @@ impl<'a> Reader<'a> {
                 0 => RenameRecoveryRole::Source,
                 1 => RenameRecoveryRole::DisplacedTarget,
                 2 => RenameRecoveryRole::EmptyStage,
-                _ => return Err(WireError::Unsupported),
+                _ => return Err(WireError::Malformed),
             };
             let encoding = match self.u8()? {
                 0 => AddressEncoding::Opaque,
                 1 => AddressEncoding::WindowsUtf16Le,
                 2 => AddressEncoding::UnixBytes,
-                _ => return Err(WireError::Unsupported),
+                _ => return Err(WireError::Malformed),
             };
             let bytes = self.bounded_blob(remaining)?;
             remaining -= bytes.len();
@@ -426,7 +430,7 @@ impl<'a> Reader<'a> {
                     1 => RenameSourceLocation::Destination,
                     2 => RenameSourceLocation::Recovery,
                     3 => RenameSourceLocation::Unknown,
-                    _ => return Err(WireError::Unsupported),
+                    _ => return Err(WireError::Malformed),
                 },
                 destination_name: if self.bool()? {
                     Some(self.rename_name()?)
@@ -436,7 +440,7 @@ impl<'a> Reader<'a> {
                 recovery: self.rename_recovery()?,
                 error: self.failure()?,
             },
-            _ => return Err(WireError::Unsupported),
+            _ => return Err(WireError::Malformed),
         })
     }
     fn text(&mut self) -> Result<String, WireError> {
@@ -457,7 +461,7 @@ impl<'a> Reader<'a> {
             0 => AddressEncoding::Opaque,
             1 => AddressEncoding::WindowsUtf16Le,
             2 => AddressEncoding::UnixBytes,
-            _ => return Err(WireError::Unsupported),
+            _ => return Err(WireError::Malformed),
         };
         Ok(Address {
             encoding,
@@ -472,7 +476,7 @@ impl<'a> Reader<'a> {
             1 => NameEncoding::Utf8,
             2 => NameEncoding::WindowsUtf16Le,
             3 => NameEncoding::UnixBytes,
-            _ => return Err(WireError::Unsupported),
+            _ => return Err(WireError::Malformed),
         };
         Ok(Some(NativeText {
             encoding,
@@ -494,7 +498,7 @@ impl<'a> Reader<'a> {
             2 => StorageKind::Rotational,
             3 => StorageKind::Network,
             4 => StorageKind::Local,
-            _ => return Err(WireError::Unsupported),
+            _ => return Err(WireError::Malformed),
         })
     }
     fn volume_information(&mut self) -> Result<VolumeInformation, WireError> {
@@ -535,7 +539,7 @@ impl<'a> Reader<'a> {
                 12 => VolumeProperty::NoExecute,
                 13 => VolumeProperty::NoSetId,
                 14 => VolumeProperty::NoDeviceFiles,
-                _ => return Err(WireError::Unsupported),
+                _ => return Err(WireError::Malformed),
             });
         }
         let count = self.count(MAX_VOLUME_DIAGNOSTICS)?;
@@ -558,7 +562,7 @@ impl<'a> Reader<'a> {
     fn metadata(&mut self) -> Result<Metadata, WireError> {
         let flags = self.u16()?;
         if flags & !15 != 0 {
-            return Err(WireError::Unsupported);
+            return Err(WireError::Malformed);
         }
         Ok(Metadata {
             size: if flags & 1 != 0 {
@@ -588,7 +592,7 @@ impl<'a> Reader<'a> {
                 0 => Compression::Unknown,
                 1 => Compression::Uncompressed,
                 2 => Compression::Compressed,
-                _ => return Err(WireError::Unsupported),
+                _ => return Err(WireError::Malformed),
             },
         })
     }
@@ -600,7 +604,7 @@ impl<'a> Reader<'a> {
             1 => NameEncoding::Utf8,
             2 => NameEncoding::WindowsUtf16Le,
             3 => NameEncoding::UnixBytes,
-            _ => return Err(WireError::Unsupported),
+            _ => return Err(WireError::Malformed),
         };
         let raw_name = self.blob()?;
         let display = self.text()?;
@@ -610,7 +614,7 @@ impl<'a> Reader<'a> {
             3 => Kind::DirectoryLink,
             4 => Kind::Symlink,
             5 => Kind::Other,
-            _ => return Err(WireError::Unsupported),
+            _ => return Err(WireError::Malformed),
         };
         Ok(Node {
             id,

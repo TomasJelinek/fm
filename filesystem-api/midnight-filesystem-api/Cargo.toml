@@ -1,6 +1,7 @@
 [package]
 name = "midnight-filesystem-api"
-version = "0.5.0"
+version = "0.5.1"
+license = "GPL-3.0-or-later"
 edition = "2024"
 rust-version = "1.99"
 description = "Versioned bounded protocol for read-only Midnight filesystem workers"
@@ -8,7 +9,7 @@ readme = "../PROTOCOL.md"
 
 [dependencies]
 # Protocol 4 passwords are zeroized when dropped, together with the frames that carry them.
-zeroize = { version = "1.8", default-features = false, features = ["alloc"] }
+zeroize = { version = "=1.9.1", default-features = false, features = ["alloc"] }
 
 [lints.rust]
 unsafe_code = "forbid"

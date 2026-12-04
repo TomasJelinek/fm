@@ -34,7 +34,9 @@ A node contains `u64` ID and parent ID, raw name blob, UTF-8 display name, kind
 `u8`, size-present `bool`, optional size `u64`, and readable `bool`. Names and
 display strings each have a 64 KiB resource bound. Listing batches have at most
 128 nodes and must fit the aggregate frame budget. Pagination uses monotonically
-increasing opaque member IDs, preserving duplicate and case-distinct names.
+increasing opaque member IDs, preserving duplicate and case-distinct names. A worker
+whose format library merges records that repeat a name (the reference worker's ZIP
+reader) lists that name once, as an unreadable node.
 Root node is 1; member IDs begin at 2. IDs are valid only within the captured mount.
 
 Formats: ZIP=1, TAR=2, GZIP=3, TAR.GZ=4, 7z=5, XZ=6, TAR.XZ=7,
@@ -50,10 +52,21 @@ UTF-8 bytes. A request has one terminal response; SourceRead/SourceData are nest
 broker exchanges using the original request ID. Host request IDs strictly increase
 within a worker session. The host rejects stale or mismatched replies.
 
-The first implementation serializes operations per immutable mount. Cancellation
-or deadline expiry terminates that worker and invalidates its mount; it does not
-pretend that killing a request preserves the session. Source revision validation
-is host-owned and runs before and after operations. The format plugin has no
+The host serializes operations per immutable mount. Cancelling one request does not
+by itself end the session that other users of the mount share. A request cancelled
+before it is sent never reaches the worker. A cancelled `List` stops between pages: a
+reply that arrives within the host's grace (currently 2 seconds) is discarded and the
+session serves on, and a worker that has not answered by then is stopped, which ends
+its mount. A protocol 1 or 2 `Read` cannot be interrupted: it runs to its terminal
+reply under the idle watchdog, and the host discards the result (protocol 3 adds
+cooperative member cancellation, below). Mount teardown, protocol violations,
+exhausted budgets and the idle watchdog always terminate the worker; deadlines cover
+blocking pipe reads as well as decoding. Each exchange has a budget of bytes served
+(`SourceData` and `SpoolData` together; currently four times the source length plus
+the sealed scratch stages, plus 1 GiB, and the source length for protocol 1) and of
+time, which only acknowledged staging progress renews, so a worker that keeps reading
+cannot hold a request forever. Source revision validation is host-owned and runs
+before and after operations. The format plugin has no
 mutation, extraction or launch operation. Additional provider capabilities require
 an explicit versioned protocol change.
 
@@ -106,9 +119,15 @@ decoded progress renew the idle watchdog; protocol chatter does not. Progress
 does not publish bytes or replace final integrity checks.
 
 `max_length` is the declared member length, or u64::MAX for an unknown decoded
-stream. It is a consistency guard, not an artificial content-size quota. Disk
-exhaustion and platform offset failures are reported by host I/O. The host retains
-bounded metadata/frame/process resources independently of total content length.
+stream. It is a consistency guard, not an artificial content-size quota. Free space
+on the host's spool volume bounds staged content instead: the host keeps a reserve
+(currently max(1 GiB, 2% of the volume)) and fails staging before the free space
+falls below it, and it refuses a member whose declared length does not fit above
+the reserve before staging any of it. Under protocol 2 such a refusal ends the
+exchange like any staging failure; protocol 3 refuses through cooperative
+cancellation (below), and the session serves on. Platform offset failures are
+reported by host I/O. The host retains bounded metadata/frame/process resources
+independently of total content length.
 
 # Protocol 3 cooperative member cancellation (API 0.4)
 
@@ -119,7 +138,8 @@ helpers still emit version 1; version 1/2 session-ending cancellation is unchang
 
 During a Read request the host may answer a valid StageBegin (member purpose),
 StageAppend, StageProgress or StageSeal with Failed(Cancelled), using that request
-ID. This reply replaces the operation's normal acknowledgement and means no staging
+ID, when the request is cancelled or a member does not fit the spool volume's
+reserve. This reply replaces the operation's normal acknowledgement and means no staging
 work was accepted for that message. The worker must unwind preparation, send one
 terminal Failed(Cancelled) with the same request ID, and accept the next increasing
 request. It must not publish partial content or continue nested exchanges after
@@ -171,12 +191,23 @@ records, also for an unreadable member.
 Errors add password-required = 10 and wrong-password = 11.
 
 `Unlock` may follow `Opened` at any time; its terminal reply is `UnlockReply` (a
-`Failed` reply ends the session as usual). The worker checks the password against the
-quick verifiers of its encrypted members (the ZipCrypto check byte, the WinZip AES
-password verification value, the decryption of a 7z AES header) and replies
-`Unlocked` only when they accept it; it then keeps the password for the rest of the
-mount, and a later `Unlocked` replaces it. `WrongPassword`, `NotEncrypted` (no member is
-encrypted) and `Unsupported` (only methods the worker cannot decrypt) change nothing.
+`Failed` reply ends the session as usual). The worker checks the password against its
+encrypted content and replies `Unlocked` only when the checks accept it: for ZIP, the
+quick verifiers of its first encrypted members (the ZipCrypto check byte, the WinZip AES
+password verification value); for a 7z archive whose names are encrypted, the decryption
+of its header (the header's CRC-32); for other encrypted 7z blocks, a decode of the start
+of each of the first blocks: up to 1 MiB of the block's first member that has content,
+whose CRC-32 is checked when the member is no longer. A wrong key garbles a compressed
+block at once, but a block stored without compression decodes under any key, so only
+that CRC-32 tells; a stored block whose first member is longer is checked when it is
+read. The reference worker checks the first four encrypted members or blocks. These
+checks cannot prove a password: content that later fails its authentication is
+`Failed(Corrupt)` (below). After `Unlocked` the worker keeps the password for the rest
+of the mount, and a later `Unlocked` replaces it. A cancelled `Unlock` ends like a
+cancelled `List`: a reply within the grace still counts, and a worker that has not
+answered by then is stopped.
+`WrongPassword`, `NotEncrypted` (no member is encrypted) and `Unsupported` (only methods
+the worker cannot decrypt) change nothing.
 
 A `Read` of an encrypted member while no password is unlocked, and a `List` of a
 folder whose names are encrypted, are answered with `Failed(PasswordRequired)` before
@@ -190,5 +221,6 @@ verifier but fails its authentication (CRC-32, the AE-2 HMAC-SHA1) is
 bytes is published.
 
 The codec zeroizes the frame buffers that carry a password after writing and reading
-them, and the `Password` type zeroizes its bytes when dropped and prints none of them
-in `Debug` output. Pipe buffers of the operating system are outside this guarantee.
+them, also an `Unlock` frame that a protocol before 4 reads and refuses, and the
+`Password` type zeroizes its bytes when dropped and prints none of them in `Debug`
+output. Pipe buffers of the operating system are outside this guarantee.

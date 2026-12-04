@@ -89,8 +89,9 @@ builtin fallback. Do not call these APIs or drop their resource owners on the UI
 thread.
 
 Nonempty native reads use the host's [checked-read contract](content-reads.md).
-The native SDK validates the pinned handle and pathname before and after ReadAt,
-so the adapter avoids duplicate ValidateRead calls around the same read. Original
+The native SDK validates the pinned handle and pathname after each ReadAt, against
+the snapshot taken at open, so a change before the read fails it too; the adapter
+avoids duplicate ValidateRead calls around the same read. Original
 captured metadata, byte/EOF checks, explicit revalidation and validation of empty
 reads remain enforced. This host optimization requires no plugin ABI change.
 

@@ -147,7 +147,7 @@ fn decoder_rejects_duplicate_wire_properties_and_unknown_tags() {
     bytes.extend(0_u32.to_le_bytes());
     assert_eq!(decode_response(&bytes, 1024), Err(WireError::Malformed));
     bytes[23] = 255;
-    assert_eq!(decode_response(&bytes, 1024), Err(WireError::Unsupported));
+    assert_eq!(decode_response(&bytes, 1024), Err(WireError::Malformed));
 }
 
 #[test]

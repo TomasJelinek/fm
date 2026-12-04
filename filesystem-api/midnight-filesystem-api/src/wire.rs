@@ -1,6 +1,10 @@
 use crate::*;
 use std::io::{Cursor, Read, Write};
 
+/// The u32 frame length in front of each frame. The writer builds it in the same buffer,
+/// so a frame is one write.
+const LENGTH_PREFIX: usize = 4;
+
 pub fn write_message(writer: &mut impl Write, message: &Message) -> io::Result<()> {
     write_message_with_protocol(writer, Protocol::V1, message)
 }
@@ -20,12 +24,14 @@ pub fn write_message_with_protocol(
     } else if passwords::needs_v4(message) {
         return Err(invalid());
     }
-    // A frame that carries a password is zeroized once written, or on any failure.
+    // A frame that carries a password is zeroized once written, or on any failure. Its
+    // buffer is reserved up front, so it is not reallocated (and a copy left behind).
     let mut frame = passwords::Frame {
-        bytes: Vec::new(),
+        bytes: Vec::with_capacity(capacity(message)),
         secret: matches!(message, Message::Unlock { .. }),
     };
     let data = &mut frame.bytes;
+    data.extend([0; LENGTH_PREFIX]);
     data.extend((protocol as u16).to_le_bytes());
     let tag: u8 = match message {
         Message::Open { .. } => 1,
@@ -110,12 +116,43 @@ pub fn write_message_with_protocol(
         other if passwords::tag(other).is_some() => passwords::write(data, other)?,
         other => streaming::write(data, other)?,
     }
-    if data.len() > MAX_FRAME {
+    let length = data.len() - LENGTH_PREFIX;
+    if length > MAX_FRAME {
         return Err(invalid());
     }
-    writer.write_all(&(data.len() as u32).to_le_bytes())?;
+    data[..LENGTH_PREFIX].copy_from_slice(&(length as u32).to_le_bytes());
     writer.write_all(data)?;
     writer.flush()
+}
+
+/// The bytes a frame of `message` needs with its length prefix: exact for the bulk byte
+/// messages, an upper estimate for listings, at most one frame.
+fn capacity(message: &Message) -> usize {
+    // Length prefix, protocol, tag, request ID and at most 41 bytes of fixed fields.
+    const FIXED: usize = LENGTH_PREFIX + 2 + 1 + 8 + 41;
+    let variable = match message {
+        Message::Content { bytes, .. }
+        | Message::SourceData { bytes, .. }
+        | Message::StageAppend { bytes, .. }
+        | Message::SpoolData { bytes, .. } => bytes.len(),
+        Message::Entries { entries, .. } => entries
+            .iter()
+            .map(|node| {
+                let method = match &node.unreadable {
+                    Some(Unreadable::Compression(name)) => name.len(),
+                    _ => 0,
+                };
+                // IDs, lengths, kind, size, flags, timestamp and protocol 4 fields.
+                64 + node.name.len() + node.display.len() + method
+            })
+            .fold(0, usize::saturating_add),
+        Message::Failed { message, .. } => message.len(),
+        Message::Unlock { password, .. } => password.as_bytes().len(),
+        _ => 0,
+    };
+    FIXED
+        .saturating_add(variable)
+        .min(LENGTH_PREFIX + MAX_FRAME)
 }
 
 pub fn read_message(reader: &mut impl Read) -> io::Result<Message> {
@@ -130,13 +167,16 @@ pub fn read_message_with_protocol(
     if length > MAX_FRAME {
         return Err(invalid());
     }
-    // A frame that carries a password (`Unlock`) is zeroized once decoded or refused.
+    // A frame that carries a password (`Unlock`) is zeroized once decoded or refused, also
+    // under a protocol before 4, which refuses its tag. It is read into a zero-filled buffer:
+    // filling spare capacity instead needs unsafe code or `read_to_end`, which may pass a
+    // short frame through a stack buffer of its own that nothing wipes.
     let mut frame = passwords::Frame {
         bytes: vec![0; length],
         secret: true,
     };
     reader.read_exact(&mut frame.bytes)?;
-    frame.secret = protocol.supports_passwords() && frame.bytes.get(2) == Some(&passwords::UNLOCK);
+    frame.secret = carries_password(&frame.bytes);
     let mut data = Cursor::new(frame.bytes.as_slice());
     let mut version = [0; 2];
     data.read_exact(&mut version)?;
@@ -273,6 +313,12 @@ pub fn read_message_with_protocol(
     Ok(message)
 }
 
+/// Whether a frame (without its length) carries a password: an `Unlock`, whatever the
+/// protocol, since a protocol before 4 refuses it only after reading it.
+fn carries_password(frame: &[u8]) -> bool {
+    frame.get(2) == Some(&passwords::UNLOCK)
+}
+
 pub(crate) fn put64(out: &mut Vec<u8>, n: u64) {
     out.extend(n.to_le_bytes());
 }
@@ -283,13 +329,14 @@ pub(crate) fn read_len(out: &mut Vec<u8>, n: u32) -> io::Result<()> {
     out.extend(n.to_le_bytes());
     Ok(())
 }
+/// Append a length-prefixed blob to `out`, a frame behind its length prefix.
 pub(crate) fn bytes(out: &mut Vec<u8>, value: &[u8], limit: usize) -> io::Result<()> {
     if value.len() > limit
         || out
             .len()
             .checked_add(4)
             .and_then(|n| n.checked_add(value.len()))
-            .is_none_or(|n| n > MAX_FRAME)
+            .is_none_or(|n| n > LENGTH_PREFIX + MAX_FRAME)
     {
         return Err(invalid());
     }
@@ -336,10 +383,71 @@ pub(crate) fn blob(input: &mut Cursor<&[u8]>, max: usize) -> io::Result<Vec<u8>>
     {
         return Err(invalid());
     }
-    let mut data = vec![0; n];
-    input.read_exact(&mut data)?;
+    // One copy out of the frame, without zero-filling the new buffer first.
+    let start = input.position() as usize;
+    let data = input.get_ref()[start..start + n].to_vec();
+    input.set_position((start + n) as u64);
     Ok(data)
 }
 fn string(input: &mut Cursor<&[u8]>, max: usize) -> io::Result<String> {
     String::from_utf8(blob(input, max)?).map_err(|_| invalid())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Records each write call; every call is accepted whole, so it counts `write_all` calls.
+    #[derive(Default)]
+    struct Writes(Vec<Vec<u8>>);
+    impl Write for Writes {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.push(bytes.to_vec());
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_frame_is_one_write_into_a_buffer_reserved_up_front() {
+        let message = Message::StageAppend {
+            request: 3,
+            stage: 4,
+            offset: 5,
+            bytes: vec![7; MAX_READ as usize],
+        };
+        assert_eq!(capacity(&message), 4 + 2 + 1 + 8 + 41 + MAX_READ as usize);
+        let mut writes = Writes::default();
+        write_message_with_protocol(&mut writes, Protocol::V2, &message).unwrap();
+        assert_eq!(writes.0.len(), 1);
+        let frame = &writes.0[0];
+        assert!(frame.len() <= capacity(&message));
+        assert_eq!(frame[..4], ((frame.len() - 4) as u32).to_le_bytes());
+        let decoded = read_message_with_protocol(&mut frame.as_slice(), Protocol::V2).unwrap();
+        assert_eq!(decoded, message);
+    }
+
+    #[test]
+    fn an_unlock_frame_is_secret_under_every_protocol() {
+        let mut bytes = Vec::new();
+        let unlock = Message::Unlock {
+            request: 1,
+            password: Password::new(b"secret".to_vec()),
+        };
+        write_message_with_protocol(&mut bytes, Protocol::V4, &unlock).unwrap();
+        assert!(carries_password(&bytes[4..]));
+        for protocol in [Protocol::V1, Protocol::V2, Protocol::V3] {
+            // The protocol's version differs, but the tag alone makes the frame secret.
+            let mut frame = bytes[4..].to_vec();
+            frame[..2].copy_from_slice(&(protocol as u16).to_le_bytes());
+            assert!(carries_password(&frame));
+            let mut framed = bytes[..4].to_vec();
+            framed.extend(frame);
+            assert!(read_message_with_protocol(&mut framed.as_slice(), protocol).is_err());
+        }
+        assert!(!carries_password(&[4, 0, 5]));
+        assert!(!carries_password(&[4, 0]));
+    }
 }

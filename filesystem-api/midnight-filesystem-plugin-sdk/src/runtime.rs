@@ -4,10 +4,11 @@ use crate::{
 };
 use std::{
     any::TypeId,
+    cell::RefCell,
     collections::HashMap,
     panic::{AssertUnwindSafe, catch_unwind},
     sync::{
-        Arc, Mutex, MutexGuard, OnceLock,
+        Arc, Mutex, MutexGuard, OnceLock, Weak,
         atomic::{AtomicU64, Ordering},
     },
 };
@@ -137,6 +138,44 @@ pub(crate) fn acquire<F: Filesystem>(id: u64) -> Result<Arc<Instance>, Status> {
         .cloned()
         .ok_or(UNKNOWN_HANDLE)
 }
+thread_local! {
+    /// The instance whose handler runs on this thread: an owned `Reply` that the handler
+    /// drops unpublished stops this instance's admission when its rollback fails.
+    static HANDLING: RefCell<Option<Weak<Instance>>> = const { RefCell::new(None) };
+}
+/// Marks a handler call on this thread; restores the enclosing value when it returns or
+/// unwinds.
+struct Handling(Option<Weak<Instance>>);
+impl Handling {
+    fn enter(instance: &Arc<Instance>) -> Self {
+        let downgraded = Some(Arc::downgrade(instance));
+        Self(
+            HANDLING
+                .try_with(|current| current.replace(downgraded))
+                .ok()
+                .flatten(),
+        )
+    }
+}
+impl Drop for Handling {
+    fn drop(&mut self) {
+        let previous = self.0.take();
+        let _ = HANDLING.try_with(|current| current.replace(previous));
+    }
+}
+/// The instance whose handler runs on this thread, if any.
+pub(crate) fn handling() -> Option<Weak<Instance>> {
+    HANDLING
+        .try_with(|current| current.borrow().clone())
+        .ok()
+        .flatten()
+}
+/// A rollback failed: stop admission, as a failed publication completion does.
+pub(crate) fn poison(instance: &Weak<Instance>) {
+    if let Some(instance) = instance.upgrade() {
+        lock(&instance.state).panicked = true;
+    }
+}
 pub(crate) struct Permit {
     instance: Arc<Instance>,
     reserved: bool,
@@ -236,12 +275,17 @@ impl Permit {
         )
     }
     pub fn run(&self, request: Request, context: &CallContext<'_>) -> Result<Reply, Status> {
-        match catch_unwind(AssertUnwindSafe(|| {
+        let handling = Handling::enter(&self.instance);
+        let result = catch_unwind(AssertUnwindSafe(|| {
             self.instance.handler.handle(request, context)
-        })) {
+        }));
+        drop(handling);
+        match result {
             Ok(Ok(response)) => Ok(response),
             Ok(Err(error)) => Reply::stateless(Response::Failed(error)).map_err(|_| INVALID),
-            Err(_) => {
+            Err(payload) => {
+                // Its destructor could panic again outside this guard.
+                std::mem::forget(payload);
                 lock(&self.instance.state).panicked = true;
                 Err(PANICKED)
             }
@@ -355,11 +399,14 @@ impl Publication {
             }
             result => {
                 lock(&self.instance.state).panicked = true;
-                Err(if result.is_err() {
-                    PANICKED
-                } else {
-                    SHUTTING_DOWN
-                })
+                match result {
+                    Err(payload) => {
+                        // Its destructor could panic again outside this guard.
+                        std::mem::forget(payload);
+                        Err(PANICKED)
+                    }
+                    Ok(_) => Err(SHUTTING_DOWN),
+                }
             }
         }
     }

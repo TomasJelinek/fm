@@ -1,4 +1,8 @@
-use crate::{Failure, Response, api::ErrorCode};
+use crate::{Failure, Response, api::ErrorCode, runtime};
+use std::{
+    panic::{AssertUnwindSafe, catch_unwind},
+    sync::Weak,
+};
 
 pub(crate) type Completion = Box<dyn FnOnce(bool) -> Result<(), Failure> + Send>;
 
@@ -8,6 +12,8 @@ pub(crate) type Completion = Box<dyn FnOnce(bool) -> Result<(), Failure> + Send>
 pub struct Reply {
     pub(crate) response: Response,
     pub(crate) completion: Option<Completion>,
+    /// The instance whose handler built an owned reply, to stop if its rollback fails.
+    owner: Option<Weak<runtime::Instance>>,
 }
 impl Reply {
     /// Resource-free responses need no publication transaction.
@@ -27,6 +33,7 @@ impl Reply {
         Ok(Self {
             response,
             completion: None,
+            owner: None,
         })
     }
     /// When publication loses a race with mount closure or refresh, the completion
@@ -34,6 +41,12 @@ impl Reply {
     /// back the unpublished resources. The SDK releases the encoded buffer and
     /// reports `UNKNOWN_HANDLE` without poisoning unrelated mounts. Every other
     /// error, and any failure of `completion(false)`, shuts down admission.
+    ///
+    /// A reply dropped before publication, for example when the handler builds it and
+    /// then returns an error instead, rolls back with `completion(false)`. If that fails
+    /// or panics, the instance whose handler built the reply stops admission too. A reply
+    /// built outside a handler call (on another thread) has no instance to stop: there a
+    /// failed rollback is only discarded.
     pub fn owned(
         response: Response,
         completion: impl FnOnce(bool) -> Result<(), Failure> + Send + 'static,
@@ -41,6 +54,7 @@ impl Reply {
         Self {
             response,
             completion: Some(Box::new(completion)),
+            owner: runtime::handling(),
         }
     }
     pub(crate) fn into_parts(mut self) -> (Response, Option<Completion>) {
@@ -54,7 +68,16 @@ impl Drop for Reply {
     fn drop(&mut self) {
         if let Some(completion) = self.completion.take() {
             // A handler can unwind after constructing a reply; never double-unwind.
-            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| completion(false)));
+            let rollback = catch_unwind(AssertUnwindSafe(|| completion(false)));
+            if !matches!(rollback, Ok(Ok(()))) {
+                if let Some(owner) = &self.owner {
+                    runtime::poison(owner);
+                }
+                if let Err(payload) = rollback {
+                    // Its destructor could panic again, here possibly during an unwind.
+                    std::mem::forget(payload);
+                }
+            }
         }
     }
 }

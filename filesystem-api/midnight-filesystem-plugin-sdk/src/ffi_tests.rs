@@ -607,6 +607,59 @@ fn failed_publication_cleanup_poisoning_never_exposes_a_buffer_or_reopens_admiss
         assert_eq!(destroy(&api, instance), OK);
     }
 }
+struct AbandonedReply;
+impl Filesystem for AbandonedReply {
+    fn create(_: Config) -> Result<Self, Failure> {
+        Ok(Self)
+    }
+    /// Builds an owned reply, then answers without it: Volumes with a rollback that
+    /// fails, CloseMount with one that panics, Stat with one that succeeds.
+    fn handle(&self, request: Request, _: &CallContext<'_>) -> Result<Reply, Failure> {
+        let abandoned = match request {
+            Request::Volumes => Reply::owned(Response::Unit, |_| {
+                Err(Failure::new(ErrorCode::Io, "rollback failed"))
+            }),
+            Request::CloseMount { .. } => {
+                Reply::owned(Response::Unit, |_| panic!("rollback panicked"))
+            }
+            _ => Reply::owned(Response::Unit, |_| Ok(())),
+        };
+        drop(abandoned);
+        Reply::stateless(Response::Unit)
+    }
+}
+#[test]
+fn an_unpublished_reply_whose_rollback_fails_stops_admission_of_its_instance() {
+    let api = descriptor::<AbandonedReply>();
+    let healthy = create_instance(&api, Config::default());
+    let stat = Request::Stat { mount: 1, node: 1 };
+    for _ in 0..2 {
+        let (status, buffer) = invoke(&api, healthy, stat.clone(), Cancellation::default());
+        assert_eq!(status, OK);
+        assert_eq!(release(&api, healthy, buffer.id), OK);
+    }
+    for failing in [Request::Volumes, Request::CloseMount { mount: 1 }] {
+        let instance = create_instance(&api, Config::default());
+        // The call that dropped the reply still answers; admission stops after it.
+        let (status, buffer) = invoke(&api, instance, failing, Cancellation::default());
+        assert_eq!(status, OK);
+        assert_eq!(release(&api, instance, buffer.id), OK);
+        assert_eq!(
+            invoke(&api, instance, stat.clone(), Cancellation::default()).0,
+            SHUTTING_DOWN
+        );
+        assert_eq!(destroy(&api, instance), OK);
+    }
+    // Another instance is not stopped by them.
+    let (status, buffer) = invoke(&api, healthy, stat, Cancellation::default());
+    assert_eq!(status, OK);
+    assert_eq!(release(&api, healthy, buffer.id), OK);
+    assert_eq!(destroy(&api, healthy), OK);
+    // Outside a handler there is no instance to stop; the failure is only discarded.
+    drop(Reply::owned(Response::Unit, |_| {
+        Err(Failure::new(ErrorCode::Io, "rollback failed"))
+    }));
+}
 
 #[test]
 fn prepared_rename_capability_requires_minor_three_without_changing_the_table() {

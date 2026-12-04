@@ -19,7 +19,9 @@ implement the existing read and validation methods. A detectable mutation during
 the read is an error, and its returned bytes are not published.
 
 A trusted host adapter may override `read_checked` only if its underlying read
-already enforces equivalent identity/revision validation before and after reading.
+already enforces equivalent identity/revision validation: before and after reading, or
+after reading against the metadata captured at open, which a change before the read
+fails as well.
 It must check the caller's original expected metadata, never replace it with newly
 opened metadata. The outer bounds and returned-count checks still apply. The
 native filesystem adapter uses this to avoid additional validation round trips

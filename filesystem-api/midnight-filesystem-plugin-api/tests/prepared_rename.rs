@@ -203,9 +203,29 @@ fn prepared_rename_names_preserve_raw_bytes_and_apply_only_their_namespace_polic
         "COM9",
         "CONIN$",
         "a?b",
+        "CON .txt",
+        "nul  .tar.gz",
+        "aux ",
+        "COM0",
+        "lpt0.log",
+        "LPT0  .log",
     ] {
         assert!(
             decode_request(21, &rename_name_packet(2, &wide(value)), LIMIT).is_err(),
+            "{value}"
+        );
+    }
+    for value in [
+        " CON",
+        "CONSOLE.txt",
+        "COM10",
+        "LPT",
+        "COMA.txt",
+        "nul_.txt",
+        "a .txt",
+    ] {
+        assert!(
+            decode_request(21, &rename_name_packet(2, &wide(value)), LIMIT).is_ok(),
             "{value}"
         );
     }

@@ -10,7 +10,21 @@ struct Directory {
     removed_before_each: u32,
     removed: u32,
 }
-struct Reader(bool);
+struct Reader {
+    large: bool,
+    /// `entry-changed`: the file changes after its open-time validation.
+    changed: bool,
+    validations: std::sync::atomic::AtomicUsize,
+    counted: bool,
+}
+impl Reader {
+    fn counted(&self) -> bool {
+        self.counted
+    }
+}
+/// Validations of the readers of `entry-counted` and `entry-changed`, which only
+/// `a_read_validates_once_after_reading_and_still_sees_a_change` opens.
+static COUNTED_VALIDATIONS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 static TINY_STATS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 /// Removals reported by the `only-removed` directory.
 static ONLY_REMOVED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -19,9 +33,18 @@ impl NativeReader for Reader {
         3
     }
     fn revision(&self) -> &[u8] {
-        if self.0 { &[7; 4096] } else { b"revision1" }
+        if self.large { &[7; 4096] } else { b"revision1" }
     }
     fn validate(&self, _context: &CallContext<'_>) -> Result<(), Failure> {
+        let earlier = self
+            .validations
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if self.changed || self.counted() {
+            COUNTED_VALIDATIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        if self.changed && earlier > 0 {
+            return Err(Failure::new(ErrorCode::SourceChanged, "changed"));
+        }
         Ok(())
     }
     fn read_at(&self, offset: u64, length: u32, _: &CallContext<'_>) -> Result<Vec<u8>, Failure> {
@@ -112,9 +135,12 @@ impl NativeAdapter for Adapter {
         }))
     }
     fn open_reader(path: &Path, _context: &CallContext<'_>) -> Result<Reader, Failure> {
-        Ok(Reader(
-            path.file_name().is_some_and(|name| name == "entry-large"),
-        ))
+        Ok(Reader {
+            large: path.file_name().is_some_and(|name| name == "entry-large"),
+            changed: path.file_name().is_some_and(|name| name == "entry-changed"),
+            counted: path.file_name().is_some_and(|name| name == "entry-counted"),
+            validations: std::sync::atomic::AtomicUsize::new(0),
+        })
     }
     fn volumes(_: &CallContext<'_>) -> Result<Vec<Volume>, Failure> {
         Ok(vec![])
@@ -583,5 +609,74 @@ fn cancellation_after_resolve_rolls_back_mounts_and_cleanup_ignores_cancellation
         call(&api, instance, Request::CloseMount { mount }),
         Response::Unit
     );
+    assert_eq!(destroy(&api, instance), 0);
+}
+
+#[test]
+fn a_read_validates_once_after_reading_and_still_sees_a_change() {
+    let api = descriptor::<NativeFilesystem<Adapter>>();
+    let instance = create_instance(&api, Config::default());
+    for (name, changed) in [("entry-counted", false), ("entry-changed", true)] {
+        let path = std::env::current_dir().unwrap().join(name);
+        let Response::Resolved { mount, node } = call(
+            &api,
+            instance,
+            Request::Resolve {
+                address: Adapter::encode(&path),
+            },
+        ) else {
+            panic!("Resolve failed")
+        };
+        let Response::Opened { reader, .. } = call(
+            &api,
+            instance,
+            Request::OpenRead {
+                mount,
+                node: node.id,
+            },
+        ) else {
+            panic!("Open failed")
+        };
+        let before = COUNTED_VALIDATIONS.load(std::sync::atomic::Ordering::Relaxed);
+        let response = call(
+            &api,
+            instance,
+            Request::ReadAt {
+                reader,
+                offset: 0,
+                length: 2,
+            },
+        );
+        assert_eq!(
+            COUNTED_VALIDATIONS.load(std::sync::atomic::Ordering::Relaxed),
+            before + 1,
+            "{name}"
+        );
+        if changed {
+            assert!(matches!(
+                response,
+                Response::Failed(Failure {
+                    code: ErrorCode::SourceChanged,
+                    ..
+                })
+            ));
+        } else {
+            assert_eq!(
+                response,
+                Response::Content {
+                    bytes: b"ab".to_vec(),
+                    eof: false
+                }
+            );
+        }
+        assert_eq!(
+            call(&api, instance, Request::CloseRead { reader }),
+            Response::Unit
+        );
+        assert_eq!(
+            call(&api, instance, Request::CloseMount { mount }),
+            Response::Unit
+        );
+    }
     assert_eq!(destroy(&api, instance), 0);
 }

@@ -222,10 +222,11 @@ bundle containing the worker, thumbnail, filesystem and image-viewer APIs/SDKs; 
 fails if any of them is missing. Its
 `.cargo/registry.toml` declares the registry without redirecting third-party
 dependencies. Independent plugins pin registry versions and have no host path
-dependencies. The bundle packages `midnight-filesystem-api` 0.5.0 (protocol 4: archive
+dependencies. The bundle packages `midnight-filesystem-api` 0.5.1 (protocol 4: archive
 passwords and member diagnostics, see [the filesystem API](filesystem-api.md)), which
-depends on crates.io `zeroize`; the archive plugin pins `=0.5.0`, so its lockfile
-checksum changes with a rebuilt bundle. The worker SDK is 0.2.0.
+depends on crates.io `zeroize`; the archive plugin pins `=0.5.1`. The worker SDK is
+0.2.1. The bundle holds only the current versions, so a new version of any of its
+packages changes the lockfile checksums of every plugin that pins it.
 
 `scripts/build-thumbnailers.ps1` and `.sh` use that config with `--locked --offline`.
 Supply `-NoticesRoot` on Windows or the fourth positional argument on Linux,

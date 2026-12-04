@@ -21,7 +21,7 @@ license to Midnight Explorer or its public API.
 | cmov 0.5.4, ctutils 0.4.8, cpubits 0.1.1 | MIT (Apache-2.0 OR MIT) | RustCrypto constant-time helpers of the crates above |
 | constant_time_eq 0.4.2 | Apache-2.0 (CC0-1.0 OR MIT-0 OR Apache-2.0) | zip's constant-time comparison of the AES authentication code |
 | getrandom 0.4.3 | MIT (MIT OR Apache-2.0) | required by zip/sevenz-rust2 AES features for writing salts; the read-only worker never calls it |
-| zeroize 1.9.1 | MIT (Apache-2.0 OR MIT) | alloc; wipes passwords (through midnight-filesystem-api 0.5.0) |
+| zeroize 1.9.1 | MIT (Apache-2.0 OR MIT) | alloc; wipes passwords (through midnight-filesystem-api 0.5.1) |
 
 The 7z encoder feature is a development-only dependency for real solid fixtures.
 ZIP writing is used only by tests, although its crate includes writer code.

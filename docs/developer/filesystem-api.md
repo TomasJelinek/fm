@@ -1,6 +1,6 @@
 # Read-only filesystem worker API
 
-`midnight-filesystem-api` version `0.5.0` implements protocols **1, 2, 3 and 4** for independent
+`midnight-filesystem-api` version `0.5.1` implements protocols **1, 2, 3 and 4** for independent
 archive filesystem executables. It supports opening one captured byte source,
 listing directories and reading members. The application integrates this with
 pane navigation, selection, sorting, filtering, tabs, F3 viewing and verified F5
@@ -15,7 +15,7 @@ worker package. Filesystem mutation remains outside this read-only worker API.
 The authoritative public definitions are [lib.rs](../../filesystem-api/midnight-filesystem-api/src/lib.rs)
 and [wire.rs](../../filesystem-api/midnight-filesystem-api/src/wire.rs). The
 [wire reference](../../filesystem-api/PROTOCOL.md) specifies every tag and field.
-It is packaged in each released crate (0.4.0 without protocol 4, 0.5.0 with it); its
+It is packaged in each released crate (0.4.0 without protocol 4, 0.5.0 and 0.5.1 with it); its
 statement that cancellation terminates the worker predates the current host, whose
 behavior is described under [errors, cancellation and resource bounds](#errors-cancellation-and-resource-bounds).
 Workers must still tolerate termination at any time.
@@ -30,8 +30,8 @@ and tests. Its public dependencies are pinned registry packages:
 
 ```toml
 [dependencies]
-midnight-filesystem-api = { version = "=0.5.0", registry = "midnight" }
-midnight-worker-sdk = { version = "=0.2.0", registry = "midnight" }
+midnight-filesystem-api = { version = "=0.5.1", registry = "midnight" }
+midnight-worker-sdk = { version = "=0.2.1", registry = "midnight" }
 ```
 
 Use the distributed offline registry configuration for those dependencies; do not
@@ -597,7 +597,11 @@ memory, chunk, cache, process and decoder-window limits remain unchanged.
 
 `midnight-filesystem-api` 0.5.0 adds protocol 4 (wire details in the
 [reference](../../filesystem-api/PROTOCOL.md#protocol-4-passwords-and-member-diagnostics-api-05));
-0.4.0 stays as released, and the worker SDK is unchanged at 0.2.0. Protocol 4 is an
+0.4.0 stays as released, and the worker SDK was unchanged at 0.2.0. 0.5.1 keeps the
+wire format: a frame is written with one write into a buffer sized up front, an
+`Unlock` frame is held as secret by its tag alone under every protocol, the unused
+`VERSION` constant is gone, `zeroize` is pinned exactly (`=1.9.1`), and the manifest
+declares `license = "GPL-3.0-or-later"`. Protocol 4 is an
 installed-worker opt-in like protocol 3: the bundled archive plugin 0.3.0 declares
 `protocol = 4`, and the host keeps serving protocol 1–3 workers as before.
 

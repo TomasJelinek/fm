@@ -139,7 +139,7 @@ fn every_response_roundtrips_missing_metadata_negative_time_and_exact_revision_b
 /// ABI minor 4 adds storage kind 4 (a local disk of unknown media type) to both
 /// responses that carry a storage kind; every later value is still refused.
 #[test]
-fn minor_four_local_storage_roundtrips_and_later_values_stay_unsupported() {
+fn minor_four_local_storage_roundtrips_and_later_values_stay_malformed() {
     assert_eq!(abi::LOCAL_STORAGE_HOST_MINOR, 4);
     const { assert!(abi::ABI_MINOR >= abi::LOCAL_STORAGE_HOST_MINOR) };
     let information = VolumeInformation {
@@ -165,7 +165,7 @@ fn minor_four_local_storage_roundtrips_and_later_values_stay_unsupported() {
     *bytes.last_mut().unwrap() = 5;
     assert!(matches!(
         decode_response(&bytes, DEFAULT_REPLY_BYTES as usize),
-        Err(WireError::Unsupported)
+        Err(WireError::Malformed)
     ));
 }
 
@@ -206,6 +206,41 @@ fn truncated_lengths_and_bad_schema_are_rejected_before_model_allocation() {
     assert!(decode_request(1, &trailing, 1024).is_err());
     assert!(decode_request(99, &valid, 1024).is_err());
     assert!(decode_request(1, &valid, valid.len() - 1).is_err());
+}
+
+#[test]
+fn an_unknown_value_in_a_known_message_is_malformed_and_an_unknown_message_unsupported() {
+    let valid = encode_request(&Request::Resolve { address: address() }, 1024).unwrap();
+    assert_eq!(
+        decode_request(99, &valid, 1024),
+        Err(WireError::Unsupported)
+    );
+    let mut encoding = valid.clone();
+    encoding[8] = 99;
+    assert_eq!(
+        decode_request(1, &encoding, 1024),
+        Err(WireError::Malformed)
+    );
+
+    let reply = encode_response(&Response::Node(node()), 1024).unwrap();
+    let mut tag = reply.clone();
+    tag[8..10].copy_from_slice(&999_u16.to_le_bytes());
+    assert_eq!(decode_response(&tag, 1024), Err(WireError::Unsupported));
+    // Tag, id, the address and the name precede the kind and the metadata flags.
+    let kind = 8 + 2 + 8 + (1 + 8 + address().bytes.len()) + (1 + 8 + 1) + 8 + "caption 文档".len();
+    assert_eq!(reply[kind], 2);
+    let mut unknown_kind = reply.clone();
+    unknown_kind[kind] = 99;
+    assert_eq!(
+        decode_response(&unknown_kind, 1024),
+        Err(WireError::Malformed)
+    );
+    let mut unknown_flag = reply.clone();
+    unknown_flag[kind + 1] |= 16;
+    assert_eq!(
+        decode_response(&unknown_flag, 1024),
+        Err(WireError::Malformed)
+    );
 }
 
 #[test]

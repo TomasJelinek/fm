@@ -31,7 +31,12 @@ impl CallContext<'_> {
     }
 }
 fn guarded(action: impl FnOnce() -> Status) -> Status {
-    catch_unwind(AssertUnwindSafe(action)).unwrap_or(PANICKED)
+    catch_unwind(AssertUnwindSafe(action)).unwrap_or_else(|payload| {
+        // Dropping the payload runs its destructor, which may panic again and unwind out of
+        // the extern "C" boundary; leak it instead.
+        std::mem::forget(payload);
+        PANICKED
+    })
 }
 
 /// Fill the v1 descriptor. All callbacks are optional pointers in its representation.
@@ -137,6 +142,8 @@ unsafe extern "C" fn create<F: Filesystem>(config: *const Config, out: *mut u64)
         let config = unsafe { config.read() };
         match runtime::create::<F>(config) {
             Ok(id) => {
+                // SAFETY: `out` was checked non-null and aligned and written above; the caller
+                // keeps it mapped and writable until this entry returns.
                 unsafe { out.write(id) };
                 OK
             }
@@ -289,6 +296,8 @@ unsafe extern "C" fn call<F: Filesystem, const LOCAL_STORAGE: bool, const SIGN_I
                     let _ = runtime::release::<F>(id, buffer.id);
                     return status;
                 }
+                // SAFETY: `out` was checked non-null and aligned and written at entry; the
+                // caller keeps the Buffer mapped and writable until this call returns.
                 unsafe { out.write(buffer) };
                 OK
             }
