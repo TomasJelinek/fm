@@ -73,8 +73,12 @@ blocks as plain lines, without indentation.
 The independently built Markdown plugin supplies optional semantic table and
 strike metadata through the public API. Older hosts can display the same row
 text without those decorations. Limits and bounded-context/plain-text fallbacks
-are documented in the [plugin README](../../plugins/midnight-viewer-markdown/README.md).
-Remote images, HTML execution, mathematics and diagrams are not implemented.
+are documented in the [plugin README](../../plugins/midnight-viewer-markdown/README.md),
+with the [Markdown it supports](../../plugins/midnight-viewer-markdown/README.md#supported-markdown):
+every CommonMark and GitHub Flavored Markdown construct, footnotes and GitHub alerts.
+An image shows its alternative text as a link to its source and is never loaded; a
+fixed set of inline HTML tags styles text, and other HTML stays literal text. HTML
+execution, mathematics and diagrams are not implemented.
 
 Selected text, decided per glyph cluster, is painted in the theme's selection text
 color (`ViewerAppearance::selection_text`, the Theme's `selection-text`), syntax and

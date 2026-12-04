@@ -1951,7 +1951,11 @@ classifications.
 - Markdown returns semantic text blocks and inert link metadata; a link is followed only
   on an explicit action, through the host link policy of
   [Links in viewed documents](#links-in-viewed-documents). The host does not
-  execute HTML/scripts or load remote images, styles or fonts. Source syntax definitions
+  execute HTML/scripts or load remote images, styles or fonts. The plugin maps a fixed
+  allowlist of inline HTML tags to text styles, line breaks and links, hides layout tags
+  and comments while their text shows, and keeps every other tag (`<script>`,
+  `<iframe>`, unknown tags) and every HTML block as literal text; an image becomes a link
+  to its source and is never fetched. Source syntax definitions
   are packaged code, never executable configuration from the opened folder.
 - Archive browsing is read-only. Names, links and declared sizes are untrusted.
   Decompressed content has no artificial size ceiling: it is bounded by the free space

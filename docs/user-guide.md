@@ -2264,7 +2264,11 @@ F3 opens the installed viewer for the file's type:
 
 - the image viewer for PNG, JPEG, GIF, WebP, BMP, ICO, TIFF, SVG and AVIF;
 - the PDF viewer for PDF documents;
-- the Markdown viewer for `.md`, `.markdown`, `.mdown` and `.mkd`;
+- the Markdown viewer for `.md`, `.markdown`, `.mdown` and `.mkd`, which shows
+  CommonMark and GitHub Flavored Markdown without their markers: headings, emphasis,
+  code, quotes and alerts, nested and task lists, tables, links and autolinks,
+  footnotes, and images as links to their source
+  ([supported Markdown](../plugins/midnight-viewer-markdown/README.md#supported-markdown));
 - the source viewer, with highlighting for its
   [supported language catalog](../plugins/midnight-viewer-source/README.md) (including
   `.csv` and `.tsv`, colored column by column);

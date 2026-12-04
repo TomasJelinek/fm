@@ -384,7 +384,11 @@ How to read it:
 ## Viewers
 
 - **Windows and Linux:** F3 opens the installed viewer for the file's type: images
-  (PNG, JPEG, GIF, WebP, BMP, ICO, TIFF, SVG, AVIF), PDF with page layouts, Markdown,
+  (PNG, JPEG, GIF, WebP, BMP, ICO, TIFF, SVG, AVIF), PDF with page layouts, Markdown
+  (every CommonMark and GitHub Flavored Markdown construct, with footnotes and alerts:
+  [supported Markdown](../plugins/midnight-viewer-markdown/README.md#supported-markdown);
+  GitHub, Compact and Comfortable layouts with a **Full width** switch, saved in
+  settings schema 47; a jump far into a long document shows Markdown, not its source),
   source code with syntax highlighting, HTML in embedded Chromium as a small browser
   (Back, Forward, Reload, the page's title and cursor; offline with its JavaScript
   running and contained without network, local stylesheets, fonts and images also of
