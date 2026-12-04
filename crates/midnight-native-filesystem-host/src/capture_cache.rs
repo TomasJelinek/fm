@@ -403,7 +403,7 @@ impl ContentSource for Snapshot {
         }
         // The caller's metadata is this capture's own. A reader reopened after the change
         // time moved has its own revision, which `accepts` admits; the native lease then
-        // validates the read against that revision before and after reading.
+        // validates the read after reading, against the snapshot taken at its open.
         if expected_length != self.length || expected_version != self.revision {
             return Err(Error("Native file changed after capture".into()));
         }

@@ -50,9 +50,9 @@ repository's [LICENSE](../LICENSE) and ships in every release archive. The same
 license covers every plugin under `plugins/` (each carries the GPL text as its
 `LICENSE` and declares `license = "GPL-3.0-or-later"`) and the public API/SDK
 workspaces (owner's decision, 23 November 2026), whose `LICENSE` files hold the same
-text. The API/SDK crates' Cargo manifests still declare no `license` field: their
-released archives' checksums are pinned in the plugins' lockfiles, so each crate gains
-the field with its next version. Binary releases are accompanied by their
+text. Each API/SDK crate's Cargo manifest declares `license = "GPL-3.0-or-later"`; a
+released crate gained the field with its first version after that decision, as its
+earlier archives' checksums are pinned in the plugins' lockfiles. Binary releases are accompanied by their
 corresponding source: each release's tagged commit in the public repository, which the
 release notes, the archives' `README.txt` and `BUILD-INFO.json` name. Every dependency
 shipped with the application or linked into a plugin must allow distribution of the

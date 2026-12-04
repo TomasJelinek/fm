@@ -654,7 +654,7 @@ How to read it:
   worker run as restricted processes; the HTML viewer runs Chromium with its sandbox.
 - **Open:** panels browse and read content through the native filesystem plugins,
   while watches, file operations, transfers and Find still use the host's platform
-  services (VFS-01); SDK-01 to SDK-05, REL-01, PLUGIN-01 and PROC-01.
+  services (VFS-01); SDK-02 to SDK-05, REL-01, PLUGIN-01 and PROC-01.
 - **Documents:** the [developer guide](developer/README.md) and the API references it
   lists.
 - **Verified:** each API workspace's tests and the plugin CI jobs, and the

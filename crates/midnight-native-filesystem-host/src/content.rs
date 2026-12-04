@@ -251,7 +251,8 @@ impl ContentSource for Content {
             return Err(Error("Native file changed after capture".into()));
         }
         // The native SDK's ReadAt contract validates this pinned reader and pathname
-        // before and after reading (midnight-filesystem-plugin-sdk/src/native/content.rs).
+        // after reading, against the snapshot taken when it was opened
+        // (midnight-filesystem-plugin-sdk/src/native/content.rs).
         self.read_at(offset, length)
     }
     fn read_at(&self, offset: u64, length: u32) -> Result<Vec<u8>, Error> {

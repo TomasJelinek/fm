@@ -32,12 +32,9 @@ The [developer guide](../docs/developer/README.md) covers architecture and packa
 independence, [build/test/install commands](../docs/developer/quick-start.md),
 [ABI ownership and lifecycle](../docs/developer/abi-and-lifecycle.md), and the
 [viewer protocol](../docs/developer/viewer-protocol.md). It includes a small Rust
-example written against the released SDK 0.1.0, which no CI job builds yet (SDK-05 in
+example written against the released SDK 0.2.2, which no CI job builds yet (SDK-05 in
 the [backlog](../docs/implementation-backlog.md)). Review the project's
 [dependency policy](../docs/dependency-policy.md) before adding third-party libraries.
-The SDK package README's introductory integration status reflects its earlier
-release milestone; preserving that packaged file keeps consumer checksums stable.
-Use this page and the developer guide for current implementation status.
 
 From the repository root with Rust available:
 

@@ -67,7 +67,8 @@ impl Transport for ContentTransport {
                 let bytes = BYTES[*offset as usize..end as usize].to_vec();
                 let eof = end == state.length;
                 // Model the required native SDK contract: native/content.rs validates
-                // before and after reading, as documented in native-plugin-protocol.md.
+                // after reading against the snapshot taken at open, so a change before or
+                // during the read fails it, as native-plugin-protocol.md documents.
                 if state.change_after_read {
                     state.revision = vec![2];
                 }
@@ -137,7 +138,7 @@ fn resident_reads_use_native_validation_without_extra_requests() {
     assert_eq!(reads, 3);
     assert_eq!(
         validations, 0,
-        "native ReadAt already validates the pinned source before and after reading"
+        "native ReadAt already validates the pinned source after reading"
     );
     assert!(!state.requests.iter().any(|request| matches!(
         request,

@@ -276,7 +276,8 @@ display label. Neither decoded text nor breadcrumb labels replace native identit
 
 The current local-file broker captures identity/metadata, then opens a read-only
 regular-file handle for the session and validates it against that capture. Each
-read checks identity, length and change/write timestamps before and after reading;
+read checks identity, length and change/write timestamps once, after reading,
+against that capture, so a change before the read fails it as well;
 a viewer's capture and an archive file's capture accept a change time that alone
 moved (see [change-time drift](content-reads.md#change-time-drift-view-05)).
 This guarantee is **LiveValidated** (checked again at every read), not an immutable
