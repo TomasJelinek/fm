@@ -200,7 +200,7 @@ pub(crate) fn scan<R: Read>(
                             Block::Paragraph {
                                 text: text.finish(),
                                 heading: 0,
-                                list: false,
+                                list: None,
                             },
                             1,
                         )?

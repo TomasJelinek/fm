@@ -171,7 +171,6 @@ fn xlsx_without_a_style_sheet_shows_general_numbers() {
     assert!(html.contains(r#"<td class="n">0.001</td>"#), "{html}");
 }
 
-#[allow(dead_code)]
 fn document_page(session: &mut OfficeSession) -> String {
     page(
         session,
@@ -180,4 +179,188 @@ fn document_page(session: &mut OfficeSession) -> String {
             block: 0,
         },
     )
+}
+
+const WORD: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+const WORD_2010: &str = "http://schemas.microsoft.com/office/word/2010/wordml";
+
+/// A document as Czech Word saves it: localized style IDs, English style names.
+fn word_document(body: &str) -> OfficeSession {
+    let mut parts = main_part("word/document.xml", "wordprocessingml.document").to_vec();
+    let level = |index: u32, format: &str, text: &str| {
+        format!(
+            r#"<w:lvl w:ilvl="{index}"><w:start w:val="1"/><w:numFmt w:val="{format}"/><w:lvlText w:val="{text}"/><w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr></w:lvl>"#
+        )
+    };
+    parts.extend([
+        (
+            "word/_rels/document.xml.rels",
+            relationships(&[
+                ("s", "styles", "styles.xml"),
+                ("n", "numbering", "numbering.xml"),
+            ]),
+        ),
+        (
+            "word/document.xml",
+            format!(
+                r#"<w:document xmlns:w="{WORD}" xmlns:w14="{WORD_2010}"><w:body>{body}</w:body></w:document>"#
+            ),
+        ),
+        (
+            "word/styles.xml",
+            format!(
+                r#"<w:styles xmlns:w="{WORD}"><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style><w:style w:type="paragraph" w:styleId="Nadpis1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:pPr><w:numPr><w:numId w:val="3"/></w:numPr><w:outlineLvl w:val="0"/></w:pPr></w:style><w:style w:type="paragraph" w:styleId="Nadpis2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:pPr><w:numPr><w:ilvl w:val="1"/><w:numId w:val="3"/></w:numPr></w:pPr></w:style><w:style w:type="paragraph" w:styleId="Nzev"><w:name w:val="Title"/></w:style><w:style w:type="character" w:styleId="Nadpis1Char"><w:name w:val="Nadpis 1 Char"/></w:style></w:styles>"#
+            ),
+        ),
+        (
+            "word/numbering.xml",
+            format!(
+                r#"<w:numbering xmlns:w="{WORD}"><w:abstractNum w:abstractNumId="0"><w:multiLevelType w:val="hybridMultilevel"/>{}{}</w:abstractNum><w:abstractNum w:abstractNumId="1">{}</w:abstractNum><w:abstractNum w:abstractNumId="2">{}{}</w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num><w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num><w:num w:numId="3"><w:abstractNumId w:val="2"/></w:num></w:numbering>"#,
+                level(0, "decimal", "%1."),
+                level(1, "lowerLetter", "%2)"),
+                level(0, "bullet", "\u{f0b7}"),
+                level(0, "decimal", "%1"),
+                level(1, "decimal", "%1.%2"),
+            ),
+        ),
+    ]);
+    open(&parts, OfficeFormat::Docx)
+}
+
+fn paragraph(style: &str, numbering: Option<(u32, u32)>, runs: &str) -> String {
+    let style = if style.is_empty() {
+        String::new()
+    } else {
+        format!(r#"<w:pStyle w:val="{style}"/>"#)
+    };
+    let numbering = numbering.map_or(String::new(), |(list, level)| {
+        format!(r#"<w:numPr><w:ilvl w:val="{level}"/><w:numId w:val="{list}"/></w:numPr>"#)
+    });
+    format!(r#"<w:p><w:pPr>{style}{numbering}</w:pPr>{runs}</w:p>"#)
+}
+
+fn run(text: &str) -> String {
+    format!(r#"<w:r><w:t xml:space="preserve">{text}</w:t></w:r>"#)
+}
+
+#[test]
+fn docx_localized_heading_styles_and_list_numbers_show_as_in_word() {
+    let body = [
+        paragraph("Nzev", None, &run("Zpráva")),
+        paragraph("Nadpis1", None, &run("Úvod")),
+        paragraph("", Some((1, 0)), &run("Grow")),
+        paragraph("", Some((1, 1)), &run("Cloud")),
+        paragraph("", Some((1, 1)), &run("Rent")),
+        paragraph("", Some((1, 0)), &run("Hire")),
+        paragraph("", Some((2, 0)), &run("Risk")),
+        paragraph("Nadpis1", None, &run("Výsledky")),
+        paragraph("Nadpis2", None, &run("Regiony")),
+        paragraph("", Some((0, 0)), &run("Not a list")),
+    ]
+    .concat();
+    let mut session = word_document(&body);
+    let html = document_page(&mut session);
+    for shown in [
+        r#"<h1 style="white-space:pre-wrap">Zpráva</h1>"#,
+        r#"<h1 style="white-space:pre-wrap">1 Úvod</h1>"#,
+        r#"<p style="white-space:pre-wrap">1. Grow</p>"#,
+        r#"<p style="white-space:pre-wrap;margin-left:2em">a) Cloud</p>"#,
+        r#"<p style="white-space:pre-wrap;margin-left:2em">b) Rent</p>"#,
+        r#"<p style="white-space:pre-wrap">2. Hire</p>"#,
+        "<p style=\"white-space:pre-wrap\">\u{2022} Risk</p>",
+        r#"<h1 style="white-space:pre-wrap">2 Výsledky</h1>"#,
+        r#"<h2 style="white-space:pre-wrap">2.1 Regiony</h2>"#,
+        r#"<p style="white-space:pre-wrap">Not a list</p>"#,
+    ] {
+        assert!(html.contains(shown), "{shown} in {html}");
+    }
+}
+
+#[test]
+fn docx_tracked_changes_and_newer_formatting_are_not_omitted_objects() {
+    let ligatures = r#"<w:r><w:rPr><w14:ligatures w14:val="standardContextual"/></w:rPr><w:t>Ligatures</w:t></w:r>"#;
+    let tracked = format!(
+        r#"<w:p><w:pPr><w:pStyle w:val="Nadpis1"/><w:rPr><w:del w:id="1" w:author="A" w:date="2026-12-01T00:00:00Z"/></w:rPr><w:pPrChange w:id="2" w:author="A" w:date="2026-12-01T00:00:00Z"><w:pPr><w:pStyle w:val="Normal"/><w:numPr><w:ilvl w:val="0"/><w:numId w:val="2"/></w:numPr></w:pPr></w:pPrChange></w:pPr>{}<w:ins w:id="3" w:author="A" w:date="2026-12-01T00:00:00Z">{}</w:ins><w:del w:id="4" w:author="A" w:date="2026-12-01T00:00:00Z"><w:r><w:delText>deleted </w:delText></w:r></w:del>{}</w:p>"#,
+        run("Kept "),
+        run("inserted "),
+        run("end")
+    );
+    let hidden = format!(
+        r#"<w:p>{}<w:r><w:rPr><w:vanish/></w:rPr><w:t>hidden </w:t></w:r><w:r><w:rPr><w:vanish w:val="0"/></w:rPr><w:t>shown </w:t></w:r><w:r><w:t>e</w:t></w:r><w:r><w:noBreakHyphen/><w:t>mail</w:t></w:r></w:p>"#,
+        run("Visible ")
+    );
+    let body = format!("<w:p>{ligatures}</w:p>{tracked}{hidden}");
+    let mut session = word_document(&body);
+    let html = document_page(&mut session);
+    assert!(!html.contains("omitted"), "{html}");
+    assert!(html.contains(">Ligatures</p>"), "{html}");
+    assert!(
+        html.contains(r#"<h1 style="white-space:pre-wrap">1 Kept inserted end</h1>"#),
+        "{html}"
+    );
+    assert!(html.contains("Visible shown e\u{2011}mail</p>"), "{html}");
+    assert!(
+        !html.contains("deleted") && !html.contains("hidden"),
+        "{html}"
+    );
+}
+
+#[test]
+fn docx_merged_and_skipped_grid_columns_keep_cells_under_their_columns() {
+    let cell = |text: &str, properties: &str| {
+        format!(
+            r#"<w:tc><w:tcPr>{properties}</w:tcPr><w:p>{}</w:p></w:tc>"#,
+            run(text)
+        )
+    };
+    let two_paragraphs = format!(
+        "<w:tc><w:p>{}</w:p><w:p>{}</w:p></w:tc>",
+        run("first"),
+        run("second")
+    );
+    let body = format!(
+        r#"<w:tbl><w:tblGrid><w:gridCol/><w:gridCol/><w:gridCol/></w:tblGrid><w:tr>{}{}{}</w:tr><w:tr>{}{}</w:tr><w:tr><w:trPr><w:gridBefore w:val="1"/></w:trPr>{}{}</w:tr><w:tr><w:trPr><w:gridAfter w:val="1"/></w:trPr>{two_paragraphs}{}</w:tr></w:tbl>"#,
+        cell("Region", ""),
+        cell("Q2", ""),
+        cell("Q3", ""),
+        cell("Both", r#"<w:gridSpan w:val="2"/>"#),
+        cell("250", ""),
+        cell("only Q2", ""),
+        cell("only Q3", ""),
+        cell("x", ""),
+    );
+    let mut session = word_document(&body);
+    let html = document_page(&mut session);
+    for shown in [
+        "<tr><td>Region</td><td>Q2</td><td>Q3</td></tr>",
+        "<tr><td>Both</td><td></td><td>250</td></tr>",
+        "<tr><td></td><td>only Q2</td><td>only Q3</td></tr>",
+        "<tr><td>first\nsecond</td><td>x</td><td></td></tr>",
+    ] {
+        assert!(html.contains(shown), "{shown} in {html}");
+    }
+}
+
+#[test]
+fn odt_fields_show_their_values_and_nested_lists_their_level() {
+    let content = r#"<o:document-content xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:t="urn:oasis:names:tc:opendocument:xmlns:text:1.0" o:version="1.3"><o:body><o:text><t:p>Page <t:page-number t:select-page="current">3</t:page-number> of <t:page-count>9</t:page-count>, <t:date t:date-value="2026-12-04">4. 12. 2026</t:date><t:change-start t:change-id="c1"/>.<t:change-end t:change-id="c1"/></t:p><t:list><t:list-item><t:p>Outer</t:p><t:list><t:list-item><t:p>Inner</t:p></t:list-item></t:list></t:list-item></t:list></o:text></o:body></o:document-content>"#;
+    let kind = "application/vnd.oasis.opendocument.text";
+    let parts = [
+        ("mimetype", kind.to_owned()),
+        (
+            "META-INF/manifest.xml",
+            format!(
+                r#"<m:manifest xmlns:m="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" m:version="1.3"><m:file-entry m:full-path="/" m:media-type="{kind}"/><m:file-entry m:full-path="content.xml" m:media-type="text/xml"/></m:manifest>"#
+            ),
+        ),
+        ("content.xml", content.to_owned()),
+    ];
+    let mut session = open(&parts, OfficeFormat::Odt);
+    let html = document_page(&mut session);
+    assert!(html.contains(">Page 3 of 9, 4. 12. 2026.</p>"), "{html}");
+    assert!(!html.contains("omitted"), "{html}");
+    assert!(
+        html.contains("<p style=\"white-space:pre-wrap;margin-left:2em\">\u{2022} Inner</p>"),
+        "{html}"
+    );
 }

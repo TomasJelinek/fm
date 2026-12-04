@@ -25,6 +25,7 @@ mod preflight_tests;
 mod presentation;
 mod sheet;
 mod source;
+mod word_styles;
 mod workbook;
 mod xml;
 
@@ -39,7 +40,7 @@ use std::sync::Arc;
 enum FormatState {
     Xlsx(workbook::Workbook),
     Docx {
-        part: String,
+        docx: docx::Docx,
         catalog: OfficeCatalog,
     },
     Odt {
@@ -69,7 +70,7 @@ impl OfficeSession {
         let state = match format {
             OfficeFormat::Xlsx => FormatState::Xlsx(workbook::Workbook::load(&mut package)?),
             OfficeFormat::Docx => FormatState::Docx {
-                part: docx::load(&mut package)?,
+                docx: docx::load(&mut package)?,
                 catalog: document_catalog(format),
             },
             OfficeFormat::Odt => {
@@ -169,8 +170,8 @@ impl OfficeSession {
                 let window = workbook.window(&mut self.package, target)?;
                 html::sheet(&workbook.catalog, sheet, &window)?
             }
-            (FormatState::Docx { part, catalog }, OfficeTarget::DocumentWindow { block, .. }) => {
-                let window = docx::window(&mut self.package, part, block)?;
+            (FormatState::Docx { docx, catalog }, OfficeTarget::DocumentWindow { block, .. }) => {
+                let window = docx::window(&mut self.package, docx, block)?;
                 document::render(catalog, target, &window)?
             }
             (FormatState::Odt { catalog }, OfficeTarget::DocumentWindow { block, .. }) => {

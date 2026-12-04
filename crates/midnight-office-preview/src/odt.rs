@@ -241,6 +241,63 @@ pub(crate) fn window(package: &mut Package, start: u32) -> Result<Window, Office
                             "list" | "list-item" | "list-header" | "span" | "a" | "bookmark"
                             | "bookmark-start" | "bookmark-end" | "soft-page-break" | "section",
                         ) => (),
+                        // Fields hold the value they show, such as a page number or a
+                        // date; change marks and reference marks hold nothing.
+                        (
+                            Namespace::OdfText,
+                            "page-number"
+                            | "page-count"
+                            | "page-continuation"
+                            | "date"
+                            | "time"
+                            | "title"
+                            | "subject"
+                            | "description"
+                            | "keywords"
+                            | "initial-creator"
+                            | "creator"
+                            | "author-name"
+                            | "author-initials"
+                            | "chapter"
+                            | "file-name"
+                            | "template-name"
+                            | "creation-date"
+                            | "creation-time"
+                            | "modification-date"
+                            | "modification-time"
+                            | "print-date"
+                            | "print-time"
+                            | "editing-cycles"
+                            | "editing-duration"
+                            | "word-count"
+                            | "character-count"
+                            | "paragraph-count"
+                            | "sequence"
+                            | "sequence-ref"
+                            | "bookmark-ref"
+                            | "reference-ref"
+                            | "note-ref"
+                            | "variable-get"
+                            | "variable-set"
+                            | "user-field-get"
+                            | "user-defined"
+                            | "expression"
+                            | "text-input"
+                            | "placeholder"
+                            | "page-variable-get"
+                            | "change-start"
+                            | "change-end"
+                            | "change"
+                            | "reference-mark"
+                            | "reference-mark-start"
+                            | "reference-mark-end"
+                            | "alphabetical-index-mark"
+                            | "alphabetical-index-mark-start"
+                            | "alphabetical-index-mark-end"
+                            | "toc-mark"
+                            | "toc-mark-start"
+                            | "toc-mark-end",
+                        ) => (),
                         (
                             Namespace::OdfTable,
                             "table-column"
@@ -294,9 +351,14 @@ pub(crate) fn window(package: &mut Package, start: u32) -> Result<Window, Office
                         if let Some(cell) = &mut cell {
                             cell.push("\n");
                         } else if !table {
-                            let list = stack
+                            let depth = stack
                                 .iter()
-                                .any(|(ns, n)| *ns == Namespace::OdfText && n == "list-item");
+                                .filter(|(ns, n)| *ns == Namespace::OdfText && n == "list-item")
+                                .count();
+                            let list = (depth > 0).then(|| crate::document::ListItem {
+                                label: "\u{2022}".to_owned(),
+                                level: (depth - 1).min(8) as u8,
+                            });
                             if !output.push(
                                 Block::Paragraph {
                                     text: text.finish(),

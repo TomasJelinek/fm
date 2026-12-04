@@ -120,12 +120,19 @@ pub(crate) fn take_materialized_cells() -> usize {
     MATERIALIZED_CELLS.with(|count| count.replace(0))
 }
 
+/// The number or bullet of a list paragraph, and its list level from 0.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ListItem {
+    pub label: String,
+    pub level: u8,
+}
+
 #[derive(Clone)]
 pub(crate) enum Block {
     Paragraph {
         text: String,
         heading: u8,
-        list: bool,
+        list: Option<ListItem>,
     },
     Row {
         cells: Vec<String>,
@@ -363,9 +370,19 @@ pub(crate) fn render(
                 } else {
                     "p".into()
                 };
-                html.raw(&format!("<{tag} style=\"white-space:pre-wrap\">"))?;
-                if *list {
-                    html.raw("&#8226; ")?;
+                // List levels indent body paragraphs; a numbered heading keeps its place.
+                let indent = match list {
+                    Some(item) if *heading == 0 && item.level > 0 => {
+                        format!(";margin-left:{}em", u32::from(item.level.min(8)) * 2)
+                    }
+                    _ => String::new(),
+                };
+                html.raw(&format!("<{tag} style=\"white-space:pre-wrap{indent}\">"))?;
+                if let Some(item) = list
+                    && !item.label.is_empty()
+                {
+                    html.text(&item.label)?;
+                    html.raw(" ")?;
                 }
                 html.text(text)?;
                 html.raw(&format!("</{tag}>"))?;
