@@ -31,7 +31,7 @@ fn missing() -> Arc<InstalledProvider> {
 #[test]
 #[ignore = "requires protected native installation and owned MIDNIGHT_NATIVE_MEDIA_TEST_FILES"]
 fn thumbnails_capture_many_unicode_sources_without_exhausting_readers_or_retargeting() {
-    let capture = factory(provider());
+    let capture = thumbnail_factory(provider());
     let cancel = AtomicBool::new(false);
     let mut sources = Vec::new();
     // These pre-created owned fixtures exceed the 16-reader cache and preserve exact bytes.
@@ -57,13 +57,13 @@ fn thumbnails_capture_many_unicode_sources_without_exhausting_readers_or_retarge
 fn thumbnail_capture_has_no_native_fallback_and_honors_cancel() {
     let path = fixtures().join("picture 文档.bmp");
     assert!(path.is_file());
-    let absent = thumbnail(factory(missing()), path.clone(), false);
+    let absent = thumbnail(thumbnail_factory(missing()), path.clone(), false);
     let error = match absent(&AtomicBool::new(false)) {
         Err(error) => error,
         Ok(_) => panic!("missing provider silently opened native content"),
     };
     assert!(error.to_string().contains("Native filesystem"));
-    let cancelled = thumbnail(factory(provider()), path, false);
+    let cancelled = thumbnail(thumbnail_factory(provider()), path, false);
     assert!(matches!(cancelled(&AtomicBool::new(true)),
         Err(error) if error.kind() == io::ErrorKind::Interrupted));
 }
@@ -180,7 +180,7 @@ fn actual_thumbnail_service_decodes_image_and_video_from_native_plugin() {
         installation().join("midnight-explorer.exe"),
         cache.0.clone(),
     );
-    let capture = factory(provider());
+    let capture = thumbnail_factory(provider());
     let targets = [(1, "picture 文档.bmp", "bmp"), (2, "video.avi", "avi")]
         .into_iter()
         .map(|(token, name, extension)| {

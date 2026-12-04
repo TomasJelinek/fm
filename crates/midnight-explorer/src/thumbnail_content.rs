@@ -14,7 +14,7 @@ use std::{
 type StorageQuery = Arc<dyn Fn(&Path) -> StorageKind + Send + Sync>;
 
 pub(super) struct Factory {
-    pub(super) native: crate::native_content::Capture,
+    pub(super) native: crate::native_content::ThumbnailCapture,
     pub(super) storage: StorageQuery,
 }
 

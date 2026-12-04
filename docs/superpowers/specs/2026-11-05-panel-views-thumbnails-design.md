@@ -197,8 +197,8 @@ and `service.rs`, and `midnight-explorer/src/native_content.rs`.
   decoder accepts, a thumbnailer that cannot start, a job that panicked, a source its
   provider reports missing, refused or invalid) and a tile whose retries are spent are
   not tried again while the tile stays in view. Such a tile shows its file's type
-  icon. The plugin host reports a native file's failures without their kind, so a
-  missing or refused native file is retried like a busy one. A new view generation or
+  icon. A native file's capture keeps the kind of the filesystem plugin's failure, so a
+  missing or refused native file is not retried either. A new view generation or
   the tile's return to view tries it again. This
   replaces the earlier fixed 30 s backoff, which retried every failure forever with
   the same pinned capture.

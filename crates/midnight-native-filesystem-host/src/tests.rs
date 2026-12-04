@@ -168,6 +168,24 @@ fn a_page_naming_another_cursor_fails_without_closing_that_cursor() {
     );
 }
 
+/// Thumbnail captures keep a failure as `io::Error` with this kind, so the thumbnail
+/// service tells a missing, refused or unsupported file from one that may pass.
+#[test]
+fn a_failure_keeps_its_io_kind() {
+    use std::io::ErrorKind;
+    for (code, kind) in [
+        (ErrorCode::NotFound, ErrorKind::NotFound),
+        (ErrorCode::PermissionDenied, ErrorKind::PermissionDenied),
+        (ErrorCode::Unsupported, ErrorKind::Unsupported),
+        (ErrorCode::Invalid, ErrorKind::InvalidData),
+        (ErrorCode::Busy, ErrorKind::WouldBlock),
+        (ErrorCode::Io, ErrorKind::Other),
+        (ErrorCode::SourceChanged, ErrorKind::Other),
+    ] {
+        assert_eq!(io_kind(&Failure::new(code, "failed")), kind, "{code:?}");
+    }
+}
+
 /// ACC WP2, a file's path in the path bar: a listing of a node that is no directory
 /// fails with `NotADirectory`, as with every other provider, whoever finds it: the host
 /// before any listing request (a file, a special file), or the plugin when the operating

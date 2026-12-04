@@ -180,10 +180,9 @@ impl std::error::Error for JobPanicked {}
 /// when its file changed after the capture, a new one. Not when no decoder accepts the
 /// content, a thumbnailer cannot start, the job panicked, or the source or its frame is
 /// invalid, missing or refused (`NotFound`, `PermissionDenied` and the like) by kind.
-/// Only sources that keep the kind are refused here: an archive member's read does, but a
-/// native capture reports every failure as `Other`, because the plugin host's error is a
-/// message (`midnight_plugin_host::Error`); a missing or refused native file is therefore
-/// retried like a busy one, within [`crate::scheduler::RETRY_DELAYS`].
+/// Native captures and archive member reads both keep the kind of their provider's
+/// failure; a source that reports only `Other` is retried within
+/// [`crate::scheduler::RETRY_DELAYS`].
 fn may_pass(error: &io::Error) -> bool {
     !decode::rejected(error)
         && !error.get_ref().is_some_and(|inner| {

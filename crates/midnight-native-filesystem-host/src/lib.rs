@@ -19,6 +19,7 @@ mod rename;
 mod revision;
 pub use revision::matches_find_entry;
 mod services;
+pub use services::io_kind;
 mod volumes;
 pub use discovery::{Catalog, Package, PackageKind};
 pub use installed::{InstalledProvider, SharedInstalledProvider};

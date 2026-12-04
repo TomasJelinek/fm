@@ -43,16 +43,27 @@ pub(crate) fn factory(filesystem: Arc<InstalledProvider>) -> Capture {
     })
 }
 
+/// A thumbnail's native capture. Unlike [`Capture`], a failure keeps the kind of the
+/// plugin's error, so the thumbnail service does not retry a file that is missing or
+/// refused.
+pub(crate) type ThumbnailCapture =
+    Arc<dyn Fn(&Path, &AtomicBool) -> io::Result<midnight_plugin_host::CapturedFile> + Send + Sync>;
+
 /// Thumbnail captures through the installed filesystem plugin under the preview
 /// service's `NATIVE_REVISIONS`: as viewers, a file whose change time alone moved still
 /// reads (VIEW-05, WIN-11).
-pub(crate) fn thumbnail_factory(filesystem: Arc<InstalledProvider>) -> Capture {
+pub(crate) fn thumbnail_factory(filesystem: Arc<InstalledProvider>) -> ThumbnailCapture {
     Arc::new(move |path, cancel| {
         filesystem
             .capture_with(path, service::NATIVE_REVISIONS, &|| {
                 cancel.load(Ordering::Acquire)
             })
-            .map_err(|failure| format!("Native filesystem: {failure}"))
+            .map_err(|failure| {
+                io::Error::new(
+                    midnight_native_filesystem_host::io_kind(&failure),
+                    format!("Native filesystem: {failure}"),
+                )
+            })
     })
 }
 
@@ -82,11 +93,13 @@ pub(crate) fn with_elevated_reads(
 
 /// [`with_elevated_reads`] for thumbnail captures, whose cancellation flag is borrowed: a
 /// scoped watcher mirrors it into the authorization's cancellation, so a cancelled
-/// thumbnail never holds the authorization while a stalled path walk waits.
+/// thumbnail never holds the authorization while a stalled path walk waits. Where no
+/// authorization opens the file, the original denial stands with its kind; a failed read
+/// through one is `Other`, a failure that may pass.
 pub(crate) fn capture_with_elevated_reads(
-    capture: Capture,
+    capture: ThumbnailCapture,
     reads: midnight_engine::ElevatedReads,
-) -> Capture {
+) -> ThumbnailCapture {
     Arc::new(move |path, cancel| {
         capture(path, cancel).or_else(|denied| {
             if !authorizable(&reads, path, cancel) {
@@ -106,15 +119,24 @@ pub(crate) fn capture_with_elevated_reads(
                         std::thread::park_timeout(Duration::from_millis(20));
                     }
                 });
+                let text = denied.to_string();
                 let result = elevated(
                     &reads,
                     path,
                     &midnight_core::Cancellation::observing(mirror.clone()),
-                    denied,
+                    text.clone(),
                 );
                 finished.store(true, Ordering::Release);
                 watcher.thread().unpark();
-                result
+                // `elevated` hands the denial back unchanged when no authorization
+                // opened the file; any other text is a failed read through one.
+                result.map_err(|message| {
+                    if message == text {
+                        denied
+                    } else {
+                        io::Error::other(message)
+                    }
+                })
             })
         })
     })
@@ -398,13 +420,17 @@ fn ancestor_pins(
     (levels > 0).then_some((levels, pins))
 }
 
-pub(crate) fn thumbnail(capture: Capture, path: PathBuf, confirmed_ssd: bool) -> service::Capture {
+pub(crate) fn thumbnail(
+    capture: ThumbnailCapture,
+    path: PathBuf,
+    confirmed_ssd: bool,
+) -> service::Capture {
     Arc::new(move |cancel| {
-        let file = capture(&path, cancel).map_err(|message| {
+        let file = capture(&path, cancel).map_err(|error| {
             if cancel.load(Ordering::Acquire) {
                 io::ErrorKind::Interrupted.into()
             } else {
-                io::Error::other(message)
+                error
             }
         })?;
         Ok(service::captured_source(file, confirmed_ssd))

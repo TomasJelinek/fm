@@ -199,9 +199,9 @@ seconds (`RETRY_DELAYS` in `midnight-thumbnail-host`'s `scheduler.rs`); a succes
 the item restores both retries. A failure that will not pass (a source the decoder
 rejects, a helper that cannot start, a job that panicked, or a source whose provider
 reports it missing, refused or invalid), or whose retries are spent, is not tried again
-while the item stays in view. A native file's failures reach the service without their
-kind (the plugin host's error is a message), so a missing or refused native file is
-retried like a busy one. Only cancellations the view requested are abandoned without
+while the item stays in view. A native file's capture keeps the kind of the filesystem
+plugin's failure (`io_kind` in `midnight-native-filesystem-host`), so a missing or
+refused native file is not retried. Only cancellations the view requested are abandoned without
 backoff. Every accepted sample must persist before presentation, except one of a source
 that must not persist (`Source::persistable`, content read through an authorization that
 ends): it is presented without being stored anywhere, and such a source never reads the

@@ -75,11 +75,17 @@ fn without_an_authorization_the_denial_stands() {
     )
     .unwrap_err();
     assert_eq!(error, "Permission denied");
-    let denied: crate::native_content::Capture =
-        Arc::new(|_: &Path, _: &AtomicBool| Err("Permission denied".to_owned()));
+    let denied: crate::native_content::ThumbnailCapture = Arc::new(|_: &Path, _: &AtomicBool| {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "Permission denied",
+        ))
+    });
     let wrapped = crate::native_content::capture_with_elevated_reads(denied, reads);
-    assert_eq!(
-        wrapped(path, &AtomicBool::new(false)).unwrap_err(),
-        "Permission denied"
-    );
+    let Err(error) = wrapped(path, &AtomicBool::new(false)) else {
+        panic!("a denied capture without an authorization stays denied");
+    };
+    // The kind survives, so the thumbnail service does not retry the file.
+    assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+    assert_eq!(error.to_string(), "Permission denied");
 }
