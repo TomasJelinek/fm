@@ -602,13 +602,19 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked --features midnight-acceptance/acceptance -- -D warnings
 
-  # The workspace tests start at once; only the qualification steps after them wait
-  # for this run's plugin packages (the plugin-packages action).
+  # The workspace tests start at once, in two shards per OS side by side
+  # (scripts/ci-workspace-tests.py --shard): `libraries` runs the library unit and doc
+  # test gates and the qualification steps that run library test executables, `targets`
+  # the example, binary and integration test gates and the qualification steps that run
+  # those executables. Only the qualification steps wait for this run's plugin packages
+  # (the plugin-packages action). Each shard keeps its test executables, which its
+  # qualification steps run again; the runners have the disk for them.
   check:
     strategy:
       fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-24.04]
+        shard: [libraries, targets]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 180
     permissions:
@@ -627,15 +633,18 @@ jobs:
       - uses: ./.github/actions/private-test-installation
       - if: runner.os == 'Linux'
         uses: ./.github/actions/linux-build-prerequisites
+      # A cache entry per shard: their gates select different packages, and with them
+      # different features of some dependencies.
       - uses: ./.github/actions/rust-setup
         with:
           build-cache: "true"
+          build-cache-key: ${{ matrix.shard }}
       - name: Test
-        run: python -B scripts/ci-workspace-tests.py --retire-successful-test-artifacts
+        run: python -B scripts/ci-workspace-tests.py --keep-test-artifacts --shard ${{ matrix.shard }}
       # The steps below reuse the gates' workspace feature selection through
       # ci-workspace-tests.py; `cargo test -p` would rebuild shared dependencies.
       - name: Qualify Linux cross-filesystem Trash
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.shard == 'libraries'
         shell: bash
         run: |
           set -euo pipefail
@@ -644,6 +653,7 @@ jobs:
             --exact --nocapture 2>&1 | tee _build/cross-filesystem-trash.log
           grep -Fq 'QUALIFIED cross_filesystem_trash:' _build/cross-filesystem-trash.log
       - name: Native viewer ABI rejection fixture
+        if: matrix.shard == 'libraries'
         shell: pwsh
         run: |
           cargo build --manifest-path crates/midnight-plugin-host/tests/fixtures/bad-descriptor/Cargo.toml --locked --offline --target-dir _build/bad-viewer-descriptor
@@ -656,23 +666,61 @@ jobs:
           runner-label: ${{ matrix.os }}
           archive-fixtures: "true"
       # The non-ignored tests of every target below already ran in the workspace gates.
+      # The libraries shard: library test executables.
       - name: Native viewer open, viewport, search and quiescent close
+        if: matrix.shard == 'libraries'
         run: python -B scripts/ci-workspace-tests.py run midnight-plugin-host lib --ignored
       # The native CEF Office/HTML tests are manual qualifications (trusted CEF installation;
       # feature-status.md).
       - name: Native viewer engine rendering, search, copy, mode and file-cycle integration
+        if: matrix.shard == 'libraries'
         run: python -B scripts/ci-workspace-tests.py run midnight-viewer-engine lib --ignored --nocapture --skip office_preview::native_tests
-      - name: Installed native filesystem browse, read, volumes and absence checks
-        run: python -B scripts/ci-workspace-tests.py run midnight-native-filesystem-host test:native --ignored --test-threads=1
-      - name: Installed native provider names the folder of a typed file path
-        run: python -B scripts/ci-workspace-tests.py run midnight-engine test:integration navigation_not_a_folder::a_path_that_names_a_file --ignored
       - name: Installed network metadata boundary without LAN discovery
+        if: matrix.shard == 'libraries'
         shell: pwsh
         run: |
           $env:MIDNIGHT_NETWORK_TEST_INSTALLATION = $env:MIDNIGHT_NATIVE_TEST_INSTALLATION
           python -B scripts/ci-workspace-tests.py run midnight-native-filesystem-host lib installed_network_metadata --ignored --test-threads=1
           if ($LASTEXITCODE -ne 0) { throw 'Installed network metadata boundary failed' }
+      - name: Installed archive worker pathless content
+        if: matrix.shard == 'libraries'
+        shell: pwsh
+        run: |
+          # The installed archive package.
+          $env:ARCHIVE_CAPTURE_INSTALLATION = $env:HOST_TEST_INSTALL_ROOT
+          python -B scripts/ci-workspace-tests.py run midnight-filesystem-host lib captured_source_tests:: --ignored --test-threads=1
+          if ($LASTEXITCODE -ne 0) { throw 'Installed archive worker pathless content failed' }
+      # -noreset: an X server resets when its last client disconnects and refuses
+      # connections during the reset, such as the first one of the next test.
+      - name: Native X11 drag and drop (isolated display)
+        if: runner.os == 'Linux' && matrix.shard == 'libraries'
+        shell: bash
+        run: |
+          set -euo pipefail
+          executable=$(python3 -B scripts/ci-workspace-tests.py artifact midnight-platform-linux lib)
+          cd crates/midnight-platform-linux
+          xvfb-run -a -s "-screen 0 1280x1024x24 -nolisten tcp -noreset" \
+            env MIDNIGHT_DND_TEST_ISOLATED=1 "$executable" file_drag_drop:: --ignored --test-threads=1
+      - name: Native X11 clipboard (isolated display)
+        if: runner.os == 'Linux' && matrix.shard == 'libraries'
+        shell: bash
+        run: |
+          set -euo pipefail
+          executable=$(python3 -B scripts/ci-workspace-tests.py artifact midnight-platform-linux lib)
+          cd crates/midnight-platform-linux
+          # Without WAYLAND_DISPLAY, arboard cannot reach a real desktop clipboard.
+          xvfb-run -a -s "-screen 0 1280x1024x24 -nolisten tcp -noreset" \
+            env -u WAYLAND_DISPLAY MIDNIGHT_CLIPBOARD_TEST_ISOLATED=1 "$executable" \
+            clipboard::tests::x11_ file_clipboard::x11::tests:: --ignored --test-threads=1
+      # The targets shard: integration and binary test executables.
+      - name: Installed native filesystem browse, read, volumes and absence checks
+        if: matrix.shard == 'targets'
+        run: python -B scripts/ci-workspace-tests.py run midnight-native-filesystem-host test:native --ignored --test-threads=1
+      - name: Installed native provider names the folder of a typed file path
+        if: matrix.shard == 'targets'
+        run: python -B scripts/ci-workspace-tests.py run midnight-engine test:integration navigation_not_a_folder::a_path_that_names_a_file --ignored
       - name: Application viewers use native provider and refuse missing provider
+        if: matrix.shard == 'targets'
         shell: pwsh
         run: |
           $executable = python -B scripts/ci-workspace-tests.py artifact midnight-explorer bin:midnight-explorer
@@ -689,16 +737,21 @@ jobs:
           & $probe viewers::tests::native_plugin_ --ignored --nocapture --test-threads=1
           if ($LASTEXITCODE -ne 0) { throw 'Application F3 native plugin integration failed' }
       - name: Restricted image process source validation, cancellation and retained pixels
+        if: matrix.shard == 'targets'
         run: python -B scripts/ci-workspace-tests.py run midnight-image-viewer-host test:native --ignored --test-threads=1
       - name: Restricted PDF process pagination, source validation and cancellation
+        if: matrix.shard == 'targets'
         run: python -B scripts/ci-workspace-tests.py run midnight-image-viewer-host test:pdf_native --ignored --test-threads=1
       # Listing archives of millions of members is a manual measurement with archives that
       # the archive plugin's measure_index_memory generates (test-execution.md).
       - name: Restricted archive worker listing, source validation and cancellation
+        if: matrix.shard == 'targets'
         run: python -B scripts/ci-workspace-tests.py run midnight-filesystem-host test:worker --ignored --test-threads=1 --skip real_sandboxed_worker_lists_archives_of_millions_of_members
       - name: Restricted archive workers open archives inside archives
+        if: matrix.shard == 'targets'
         run: python -B scripts/ci-workspace-tests.py run midnight-filesystem-host test:nested_worker --ignored --test-threads=1
       - name: Installed archive worker streaming, all formats, cooperative cancellation and package discovery
+        if: matrix.shard == 'targets'
         shell: pwsh
         run: |
           # The installed archive package, the archive job's exported fixtures and a
@@ -713,32 +766,8 @@ jobs:
           if ($IsWindows) { Get-PSDrive -Name $env:TEMP.Substring(0, 1) | Format-Table Name, Used, Free } else { df -h -- $HOME $env:TMPDIR }
           python -B scripts/ci-workspace-tests.py run midnight-filesystem-host test:streaming_worker --ignored --test-threads=1
           if ($LASTEXITCODE -ne 0) { throw 'Installed archive worker streaming qualification failed' }
-          python -B scripts/ci-workspace-tests.py run midnight-filesystem-host lib captured_source_tests:: --ignored --test-threads=1
-          if ($LASTEXITCODE -ne 0) { throw 'Installed archive worker pathless content failed' }
           python -B scripts/ci-workspace-tests.py run midnight-filesystem-host test:discovery_kinds --ignored --test-threads=1
           if ($LASTEXITCODE -ne 0) { throw 'Protected filesystem package discovery failed' }
-      # -noreset: an X server resets when its last client disconnects and refuses
-      # connections during the reset, such as the first one of the next test.
-      - name: Native X11 drag and drop (isolated display)
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          set -euo pipefail
-          executable=$(python3 -B scripts/ci-workspace-tests.py artifact midnight-platform-linux lib)
-          cd crates/midnight-platform-linux
-          xvfb-run -a -s "-screen 0 1280x1024x24 -nolisten tcp -noreset" \
-            env MIDNIGHT_DND_TEST_ISOLATED=1 "$executable" file_drag_drop:: --ignored --test-threads=1
-      - name: Native X11 clipboard (isolated display)
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          set -euo pipefail
-          executable=$(python3 -B scripts/ci-workspace-tests.py artifact midnight-platform-linux lib)
-          cd crates/midnight-platform-linux
-          # Without WAYLAND_DISPLAY, arboard cannot reach a real desktop clipboard.
-          xvfb-run -a -s "-screen 0 1280x1024x24 -nolisten tcp -noreset" \
-            env -u WAYLAND_DISPLAY MIDNIGHT_CLIPBOARD_TEST_ISOLATED=1 "$executable" \
-            clipboard::tests::x11_ file_clipboard::x11::tests:: --ignored --test-threads=1
 
   # The fat-LTO release build runs beside the test job instead of after it, and like it
   # waits for the plugin packages only before its smoke test.
@@ -806,10 +835,9 @@ jobs:
             & $executable --smoke-test
             if ($LASTEXITCODE -ne 0) { throw 'Installed native filesystem smoke failed' }
           }
-      # The Windows MSI installed for real on this disposable runner (an administrator):
-      # built from a release-shaped ZIP of this build and its plugin packages, ICE-validated,
-      # then installed, upgraded, repaired and removed in both scopes, and over the
-      # published per-user MSIs (scripts/test-msi-install.py; release-build.md).
+      # The Windows MSI of this build: built from a release-shaped ZIP of it and its plugin
+      # packages and ICE-validated here, then installed for real by the msi-install job
+      # (scripts/test-msi-install.py; release-build.md).
       - name: MSI of a release-shaped ZIP of this build and its ICE validation
         if: runner.os == 'Windows'
         shell: pwsh
@@ -827,8 +855,49 @@ jobs:
           $msi = (Get-ChildItem -LiteralPath _build/msi-test/work/new -Filter *.msi).FullName
           python -B scripts/test-msi-install.py ice --msi $msi --work _build/msi-test/ice
           if ($LASTEXITCODE -ne 0) { throw 'ICE validation failed' }
+      # The ZIP and the prepared work folder (the MSIs and the manifest that names them by
+      # their absolute paths, which the msi-install job's checkout shares).
+      - if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v7
+        with:
+          name: msi-test-windows
+          if-no-files-found: error
+          retention-days: 7
+          path: |
+            _build/msi-test/zip/
+            _build/msi-test/work/
+
+  # The release job's Windows MSI installed for real, one scenario per disposable runner
+  # (an administrator), side by side: installed, upgraded, repaired and removed in both
+  # scopes, over the published per-user MSIs, and through its dialogs.
+  msi-install:
+    needs: release
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [scopes, previous, ui]
+    runs-on: windows-latest
+    timeout-minutes: 45
+    # The dialogs driven by UI Automation are not yet proven on the hosted runners, so
+    # that leg reports without failing the run.
+    continue-on-error: ${{ matrix.scenario == 'ui' }}
+    steps:
+      - uses: actions/checkout@v7
+      # TEMP as in the release job that built the MSIs.
+      - uses: ./.github/actions/private-test-installation
+      - uses: ./.github/actions/download-artifacts
+        with:
+          name: msi-test-windows
+          path: _build/msi-test
+      - name: Prepared MSIs at the paths their manifest names
+        shell: pwsh
+        run: |
+          $manifest = Get-Content -LiteralPath _build/msi-test/work/manifest.json -Raw | ConvertFrom-Json
+          foreach ($path in @($manifest.new.msi, $manifest.new.zip, $manifest.older.msi, $manifest.older.zip)) {
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "The prepared MSI test files are not at $path" }
+          }
       - name: Published per-user MSIs for the upgrade test
-        if: runner.os == 'Windows'
+        if: matrix.scenario == 'previous'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -837,24 +906,29 @@ jobs:
           python -B scripts/test-msi-install.py previous --repository $env:REPOSITORY --output _build/msi-test/previous
           if ($LASTEXITCODE -ne 0) { throw 'The published MSIs are unavailable or not signed' }
       - name: MSI install, upgrade, downgrade, repair and removal in both scopes
-        if: runner.os == 'Windows'
+        if: matrix.scenario == 'scopes'
         shell: pwsh
         run: |
           python -B scripts/test-msi-install.py run --disposable-machine --work _build/msi-test/work `
-            --previous _build/msi-test/previous --scenario scopes --scenario previous --ui-smoke
+            --scenario scopes --ui-smoke
           if ($LASTEXITCODE -ne 0) { throw 'The MSI installation test failed' }
-      # Not yet proven on the hosted runners, so it reports without failing the job.
+      - name: MSI upgrade over the published per-user MSIs
+        if: matrix.scenario == 'previous'
+        shell: pwsh
+        run: |
+          python -B scripts/test-msi-install.py run --disposable-machine --work _build/msi-test/work `
+            --previous _build/msi-test/previous --scenario previous
+          if ($LASTEXITCODE -ne 0) { throw 'The MSI upgrade over the published MSIs failed' }
       - name: MSI dialogs driven by UI Automation
-        if: runner.os == 'Windows'
-        continue-on-error: true
+        if: matrix.scenario == 'ui'
         shell: pwsh
         run: |
           python -B scripts/test-msi-install.py run --disposable-machine --work _build/msi-test/work --scenario ui
           if ($LASTEXITCODE -ne 0) { throw 'The MSI installation through its dialogs failed' }
-      - if: always() && runner.os == 'Windows'
+      - if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: msi-install-logs
+          name: msi-install-logs-${{ matrix.scenario }}
           path: _build/msi-test/work/run-*/logs
           if-no-files-found: ignore
           retention-days: 14

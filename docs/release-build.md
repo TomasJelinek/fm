@@ -676,9 +676,15 @@ Under `Software\Midnight Explorer Installer`, in HKCU per user and HKLM per mach
 
 #### MSI installation test
 
-The Windows leg of CI's `release` job installs the MSI for real on its disposable hosted
-runner (an administrator) with `scripts/test-msi-install.py`, after the release build
-and this run's plugin packages. Its commands, in order:
+CI installs the MSI for real on disposable hosted Windows runners (administrators) with
+`scripts/test-msi-install.py`. The Windows leg of the `release` job builds and validates
+it after the release build and this run's plugin packages (commands 1 to 3) and hands
+the ZIP and the prepared work folder to the `msi-install` job (artifact
+`msi-test-windows`), whose three legs each start on a runner of their own once the
+`release` job has finished and install it side by side: `scopes` (command 5 with
+`--scenario scopes --ui-smoke`, items 1 to 8 and 10), `previous` (commands 4 and 5 with
+`--scenario previous`, items 1, 9 and 10) and `ui` (command 6). Each leg first checks
+that the files the manifest names are where it names them. The commands:
 
 1. `stand-in` writes a release-shaped ZIP.
    - It holds the job's release `midnight-explorer.exe` and
@@ -699,8 +705,8 @@ and this run's plugin packages. Its commands, in order:
 4. `previous` downloads the published per-user MSIs older than the workspace version
    (0.6.1 to 0.7.3 for 0.7.4) and checks each against its release's signed
    `SHA256SUMS`.
-5. `run --disposable-machine --scenario scopes --scenario previous --ui-smoke` installs
-   with `msiexec /qn /l*v`:
+5. `run --disposable-machine --scenario scopes --scenario previous --ui-smoke` (CI
+   runs each scenario in a leg of its own) installs with `msiexec /qn /l*v`:
    1. It refuses to start when any product with the MSI's `UpgradeCode`, either install
       folder, shortcut or registry key exists, and writes a marker in
       `%LOCALAPPDATA%\Midnight Explorer`.
@@ -735,9 +741,9 @@ and this run's plugin packages. Its commands, in order:
      Finish, and msiexec must end cancelled (1602) with 0.0.1 unchanged.
    - Then the script clicks the same scope, presses the Install button that the choice
      shows and Finish, which upgrades 0.0.1; the same checks follow, then removal.
-   - It is new on the hosted runners and so does not fail the job
-     (`continue-on-error`) until it has passed there; at the 0.6.3 tag ScopeDlg did not
-     appear within its 300 seconds.
+   - It is new on the hosted runners and so does not fail the run (its `msi-install`
+     leg has `continue-on-error`) until it has passed there; at the 0.6.3 tag ScopeDlg
+     did not appear within its 300 seconds.
 
 After every installation, `run` checks:
 
@@ -753,7 +759,7 @@ After every installation, `run` checks:
   grants.
 
 The logs of every `msiexec` run (and a screenshot of a UI failure) are uploaded as
-the `msi-install-logs` artifact. `run --dry-run` prints the plan anywhere without
+the `msi-install-logs-<scenario>` artifact of each leg. `run --dry-run` prints the plan anywhere without
 changing anything; never run the test without `--dry-run` on a machine whose
 installation or settings matter. Not covered: the UAC prompt (the runner is already
 elevated), a second account starting the all-users copy, **Retry with authorization**,

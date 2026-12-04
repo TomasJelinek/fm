@@ -255,6 +255,25 @@ class WorkspaceTests(unittest.TestCase):
                          ['--lib', '--doc', '--test', '--test'])
         self.assertTrue(all(command[-1] == '--no-fail-fast' for command in commands))
 
+    def test_shards_split_the_gates_into_library_and_target_gates_that_cover_every_gate_once(self):
+        metadata = graph(self.root, [target('a', 'lib'), target('tool', 'bin'), target('checked', 'example'),
+                                    target('selection'), target('z_later')], [target('b', 'lib', False)])
+        def gates_of(shard):
+            commands = []
+            def invoke(command, root, gate):
+                commands.append(command[command.index('--features') + 2:])
+                return 0, []
+            self.assertEqual(runner.execute(self.root, metadata, invoke, batch_size=1,
+                                            retire_artifacts=False, shard=shard), 0)
+            return commands
+        libraries, targets, every = gates_of('libraries'), gates_of('targets'), gates_of(None)
+        self.assertEqual([command[0] for command in libraries], ['--lib', '--doc'])
+        self.assertEqual([command[0] for command in targets], ['--examples', '--bin', '--example', '--test', '--test'])
+        # The two shards run exactly the gates of a run without one, in the same order.
+        self.assertEqual(libraries + targets, every)
+        with self.assertRaises(ValueError):
+            runner.select_shard([], 'other')
+
     def test_command_line_requires_ci_for_retirement_but_not_for_local_validation(self):
         def run(arguments, ci):
             environment = {name: value for name, value in os.environ.items() if name != 'CI'}
@@ -274,10 +293,14 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual((call.kwargs['retire_artifacts'], call.kwargs['fail_fast']), (False, False))
         code, call = run(['--retire-successful-test-artifacts'], ci=True)
         self.assertEqual((code, call.kwargs['retire_artifacts'], call.kwargs['fail_fast']), (0, True, True))
+        self.assertIsNone(call.kwargs['shard'])
+        for shard in ('libraries', 'targets'):
+            code, call = run(['--keep-test-artifacts', '--shard', shard], ci=True)
+            self.assertEqual((code, call.kwargs['retire_artifacts'], call.kwargs['shard']), (0, False, shard))
         for arguments in ([], ['--retire-successful-test-artifacts'],
                           ['--keep-test-artifacts', '--retire-successful-test-artifacts'],
                           ['--keep-test-artifacts', '--jobs', '0'], ['--keep-test-artifacts', '--jobs', 'x'],
-                          ['--keep-test-artifacts', '--jobs=-2']):
+                          ['--keep-test-artifacts', '--jobs=-2'], ['--keep-test-artifacts', '--shard', 'other']):
             with self.subTest(arguments=arguments):
                 self.assertEqual(run(arguments, ci=False)[0], 2)
 

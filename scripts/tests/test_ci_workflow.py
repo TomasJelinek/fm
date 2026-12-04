@@ -134,9 +134,35 @@ class WorkflowTests(unittest.TestCase):
 
     def test_post_gate_steps_reuse_the_workspace_feature_selection(self):
         check = self.jobs["check"]
-        after_gates = check.split("ci-workspace-tests.py --retire-successful-test-artifacts", 1)[1]
+        after_gates = check.split("ci-workspace-tests.py --keep-test-artifacts --shard ${{ matrix.shard }}", 1)[1]
         self.assertNotRegex(after_gates, r"cargo test -p ")
         self.assertNotIn("--include-ignored", check)
+
+    def test_check_runs_its_gates_in_two_shards_and_each_step_where_its_executable_is_built(self):
+        check = self.jobs["check"]
+        self.assertIn("os: [windows-latest, ubuntu-24.04]\n        shard: [libraries, targets]\n", check)
+        test = step(check, "Test")
+        self.assertNotIn("if:", test, "every shard runs its gates")
+        # Its qualification steps run the shard's test executables again, so it keeps them.
+        self.assertNotIn("--retire-successful-test-artifacts", self.text)
+        self.assertIn("build-cache-key: ${{ matrix.shard }}", uses(check, "./.github/actions/rust-setup"))
+        self.assertIn("key: ${{ inputs.build-cache-key }}", action("rust-setup"))
+        steps = re.split(r"\n      - ", check.split("\n    steps:\n", 1)[1])
+        selections = 0
+        for text in steps:
+            # A library executable is built by the libraries shard's `--lib` gate, an
+            # integration or binary executable by the targets shard's gates.
+            kinds = set(re.findall(r"ci-workspace-tests\.py (?:run|artifact) \S+ (lib|test:|bin:)", text))
+            if not kinds:
+                continue
+            selections += 1
+            with self.subTest(step=text.splitlines()[0]):
+                self.assertEqual(len(kinds), 1, "one shard per step")
+                shard = "libraries" if kinds == {"lib"} else "targets"
+                self.assertRegex(text, rf"\n        if: (?:runner\.os == 'Linux' && )?matrix\.shard == '{shard}'\n")
+        self.assertEqual(selections, 15)
+        # The bad-descriptor fixture serves the plugin host's library tests.
+        self.assertIn("if: matrix.shard == 'libraries'\n", step(check, "Native viewer ABI rejection fixture"))
 
     def test_image_thumbnailer_has_independent_ci_with_strict_checks(self):
         job = self.jobs["thumbnail-image"]
@@ -157,32 +183,62 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("'x86_64-pc-windows-msvc'", job)
         self.assertIn("'x86_64-unknown-linux-gnu'", job)
 
-    def test_release_job_installs_the_msi_for_real_only_on_the_disposable_windows_runner(self):
+    def test_release_job_builds_the_msi_and_disposable_windows_runners_install_it_side_by_side(self):
         job = self.jobs["release"]
         self.assertIn("os: [windows-latest, ubuntu-24.04]", job)
         built = step(job, "MSI of a release-shaped ZIP of this build and its ICE validation")
-        published = step(job, "Published per-user MSIs for the upgrade test")
-        installed = step(job, "MSI install, upgrade, downgrade, repair and removal in both scopes")
-        dialogs = step(job, "MSI dialogs driven by UI Automation")
-        for text in (built, published, installed, dialogs):
-            self.assertIn("if: runner.os == 'Windows'\n", text)
+        self.assertIn("if: runner.os == 'Windows'\n", built)
         # Built from this run's release executable and plugin packages, after they arrive.
         self.assertLess(job.index("uses: ./.github/actions/plugin-packages"), job.index(built))
         for argument in ("--executable _build/release/midnight-explorer.exe", "--viewers _build/viewer-packages",
                          "--filesystems _build/filesystem-packages", "test-msi-install.py prepare",
                          "test-msi-install.py ice"):
             self.assertIn(argument, built)
+        handed = uses(job, "actions/upload-artifact@v7")
+        self.assertIn("if: runner.os == 'Windows'\n", handed)
+        self.assertLess(job.index(built), job.index(handed))
+        for value in ("name: msi-test-windows", "if-no-files-found: error",
+                      "_build/msi-test/zip/", "_build/msi-test/work/"):
+            self.assertIn(value, handed)
+        self.assertNotIn("test-msi-install.py run", job, "the release runner installs nothing")
+        # Each scenario on a disposable runner of its own, once the MSIs exist.
+        install = self.jobs["msi-install"]
+        self.assertRegex(install, r"(?m)^    needs: release$")
+        self.assertIn("scenario: [scopes, previous, ui]", install)
+        self.assertIn("runs-on: windows-latest", install)
+        downloaded = uses(install, "./.github/actions/download-artifacts")
+        self.assertIn("name: msi-test-windows", downloaded)
+        self.assertRegex(downloaded, r"(?m)^          path: _build/msi-test$")
+        self.assertIn("$manifest.new.msi, $manifest.new.zip, $manifest.older.msi, $manifest.older.zip",
+                      step(install, "Prepared MSIs at the paths their manifest names"))
+        published = step(install, "Published per-user MSIs for the upgrade test")
+        installed = step(install, "MSI install, upgrade, downgrade, repair and removal in both scopes")
+        upgraded = step(install, "MSI upgrade over the published per-user MSIs")
+        dialogs = step(install, "MSI dialogs driven by UI Automation")
+        self.assertIn("if: matrix.scenario == 'previous'\n", published)
         self.assertIn("GH_TOKEN: ${{ github.token }}", published)
-        for argument in ("--disposable-machine", "--scenario scopes", "--scenario previous", "--ui-smoke"):
-            self.assertIn(argument, installed)
-        self.assertNotIn("continue-on-error", installed)
-        self.assertIn("continue-on-error: true", dialogs)
-        self.assertIn("--disposable-machine --work _build/msi-test/work --scenario ui", dialogs)
-        logs = uses(job, "actions/upload-artifact@v7")
-        self.assertIn("if: always() && runner.os == 'Windows'", logs)
+        for text, scenario, arguments in ((installed, "scopes", ("--scenario scopes --ui-smoke",)),
+                                          (upgraded, "previous", ("--previous _build/msi-test/previous",
+                                                                  "--scenario previous")),
+                                          (dialogs, "ui", ("--scenario ui",))):
+            with self.subTest(scenario=scenario):
+                self.assertIn(f"if: matrix.scenario == '{scenario}'\n", text)
+                self.assertIn("test-msi-install.py run --disposable-machine --work _build/msi-test/work", text)
+                for argument in arguments:
+                    self.assertIn(argument, text)
+                self.assertNotIn("continue-on-error", text)
+        self.assertLess(install.index(published), install.index(upgraded))
+        # Only the unproven dialogs leg may fail without failing the run.
+        self.assertIn("\n    continue-on-error: ${{ matrix.scenario == 'ui' }}\n", install)
+        self.assertEqual(self.text.count("continue-on-error"), 1)
+        logs = uses(install, "actions/upload-artifact@v7")
+        self.assertIn("if: always()\n", logs)
+        self.assertIn("name: msi-install-logs-${{ matrix.scenario }}", logs)
         self.assertIn("path: _build/msi-test/work/run-*/logs", logs)
         # The disposable-runner flag appears nowhere else.
-        self.assertEqual(self.text.count("--disposable-machine"), 2)
+        self.assertEqual(self.text.count("--disposable-machine"), 3)
+        self.assertEqual(self.text.count("--disposable-machine"),
+                         install.count("--disposable-machine"))
 
     def test_clippy_receives_the_sdk_configuration(self):
         # Cargo does not pass options given before the subcommand to an external
@@ -228,9 +284,11 @@ class WorkflowTests(unittest.TestCase):
         for variable in ("ARCHIVE_CAPTURE_INSTALLATION", "MIDNIGHT_ARCHIVE_FIXTURES", "MIDNIGHT_ARCHIVE_TEST_ZIP"):
             self.assertIn(f"$env:{variable} = ", text)
         self.assertIn("scripts/archive-test-zip.py", text)
-        for selection in ("test:streaming_worker --ignored", "lib captured_source_tests:: --ignored",
-                          "test:discovery_kinds --ignored"):
+        for selection in ("test:streaming_worker --ignored", "test:discovery_kinds --ignored"):
             self.assertIn(f"run midnight-filesystem-host {selection}", text)
+        pathless = step(check, "Installed archive worker pathless content")
+        self.assertIn("$env:ARCHIVE_CAPTURE_INSTALLATION = $env:HOST_TEST_INSTALL_ROOT", pathless)
+        self.assertIn("run midnight-filesystem-host lib captured_source_tests:: --ignored", pathless)
         nested = step(check, "Restricted archive workers open archives inside archives")
         self.assertIn("run midnight-filesystem-host test:nested_worker --ignored --test-threads=1", nested)
 

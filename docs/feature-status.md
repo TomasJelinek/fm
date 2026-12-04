@@ -60,9 +60,9 @@ How to read it:
   or **For all users** (UAC, `C:\Program Files\Midnight Explorer (MSI)`). MSI
   installations of 0.6.1 update through a newer MSI run by hand; those of 0.6.3 and later
   also from the update dialog ([Updates](#updates)). Only the built package is checked so far: CI's
-  release job now installs, upgrades, repairs and removes it in both scopes on a
-  disposable runner and runs [ICE](glossary.md#ice) (Internal Consistency Evaluators)
-  validation; those steps first passed at `7ce68224`, the 0.6.3 tag
+  release job builds it and runs [ICE](glossary.md#ice) (Internal Consistency Evaluators)
+  validation, and the `msi-install` job installs, upgrades, repairs and removes it in both
+  scopes on disposable runners; those steps first passed at `7ce68224`, the 0.6.3 tag
   ([release record](verification/2026-11-27-release-0.6.3.md#msi-installation-test); REL-05). One kind of installation at a time: with both installed, removing one
   leaves its files ([Troubleshooting](troubleshooting.md#windows-removing-one-of-two-msi-installations-leaves-its-files)),
   so the 0.6.4 installer refuses the second kind while the other (0.6.1's per-user copy
@@ -105,7 +105,9 @@ How to read it:
 - **Verified:** the last hosted CI runs recorded as passing every job on Windows and
   Linux are at `c90ce904` (the `v0.7.0` tag)
   ([release record](verification/2026-12-01-release-0.7.0.md#ci));
-  CI times are in the [CI time record](verification/2026-11-21-ci-time.md).
+  CI times are in the [CI time record](verification/2026-11-21-ci-time.md) and the
+  [CI split record](verification/2026-12-04-ci-split.md) (the `check` shards and the
+  `msi-install` job, not yet run in CI).
   Acceptance runs on Windows are listed in the
   [Windows acceptance record](developer/acceptance/windows.md); the area records linked
   in each section list the runs on both systems.

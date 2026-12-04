@@ -9,6 +9,11 @@ inputs:
       (Swatinem/rust-cache; workspace crates are never cached). Pushes to main save a new
       entry when the key changes; other runs only restore.
     default: "false"
+  build-cache-key:
+    description: >-
+      With build-cache, an extra part of the cache key, for legs of one job whose builds
+      differ (the check job's shards); empty, the job and its environment decide alone.
+    default: ""
   download-cache:
     description: >-
       Without build-cache, restore and save the Cargo download cache. Rarely run jobs
@@ -48,6 +53,7 @@ runs:
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         workspaces: ". -> _build"
+        key: ${{ inputs.build-cache-key }}
         cache-bin: "false"
         save-if: ${{ github.ref == 'refs/heads/main' }}
     # The build cache restores `_build` with an earlier run's `_build/tmp`, which is TEMP:

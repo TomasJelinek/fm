@@ -85,11 +85,10 @@ Checks, as CI ([ci.yml](.github/workflows/ci.yml)) runs them for the main worksp
   The feature makes Clippy check the opt-in
   [acceptance suite](docs/developer/acceptance.md) too.
 - Tests: CI runs every workspace test target with
-  `python -B scripts/ci-workspace-tests.py --retire-successful-test-artifacts`, in
-  several Cargo invocations. Locally, run the same targets with
-  `python -B scripts/ci-workspace-tests.py --keep-test-artifacts` (the retiring
-  option works only with `CI=true`), or all in one invocation with
-  `cargo test --workspace --locked`.
+  `python -B scripts/ci-workspace-tests.py --keep-test-artifacts --shard libraries` and
+  `--shard targets` in two jobs, in several Cargo invocations. Locally, run the same
+  targets with `python -B scripts/ci-workspace-tests.py --keep-test-artifacts` (every
+  gate), or all in one invocation with `cargo test --workspace --locked`.
 - Source size: `pwsh scripts/check-source-size.ps1` on Windows (Windows PowerShell 5.1
   also works: `powershell -NoProfile -File scripts/check-source-size.ps1`) or
   `bash scripts/check-source-size.sh` on Linux. It checks the `.rs`, `.slint`, `.ps1`,

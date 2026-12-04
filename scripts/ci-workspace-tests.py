@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
-"""Run Cargo's workspace test targets with bounded successful integration artifacts.
+"""Run Cargo's workspace test targets in gates, optionally retiring passing integration artifacts.
 
-CI explicitly opts into retiring reported test executables/PDBs; sources, libraries,
-failed artifacts and unrelated output files are never cleanup candidates. Local full
-validation (scripts/validate.*) runs the same gates with --keep-test-artifacts, which
-retires nothing, and --no-fail-fast, which runs every gate after a failure.
+--retire-successful-test-artifacts (with CI=true) deletes the reported executables/PDBs
+of each passing integration gate; sources, libraries, failed artifacts and unrelated
+output files are never cleanup candidates. --keep-test-artifacts retires nothing. CI
+runs the gates in two jobs side by side with --keep-test-artifacts and --shard:
+`libraries` (the library unit and doc tests) and `targets` (the example builds, binaries
+and integration tests); its later steps run some of those executables again (`run`,
+`artifact`). Local full validation (scripts/validate.*) runs every gate with
+--keep-test-artifacts and --no-fail-fast, which runs every gate after a failure.
 """
 import argparse
 import json
@@ -20,6 +24,9 @@ import tomllib
 LIB_KINDS = {'lib', 'rlib', 'dylib', 'cdylib', 'staticlib', 'proc-macro'}
 WINDOWS_SHARING_ERRORS = (32, 33) if os.name == 'nt' else ()
 DEFAULT_BATCH_SIZE = 8
+# The gates of each --shard: the library gates, and every other gate.
+LIBRARY_GATES = ('--lib', '--doc')
+SHARDS = ('libraries', 'targets')
 
 
 def plan(metadata):
@@ -99,6 +106,15 @@ def batch_integrations(gates, batch_size):
         count += size
     flush()
     return result
+
+
+def select_shard(gates, shard):
+    """The gates of one shard, in plan order; every gate when `shard` is None."""
+    if shard is None:
+        return gates
+    if shard not in SHARDS:
+        raise ValueError(f'Unknown shard {shard!r}; expected one of {", ".join(SHARDS)}')
+    return [gate for gate in gates if (gate['args'][0] in LIBRARY_GATES) == (shard == 'libraries')]
 
 
 def integration_identities(gate):
@@ -345,17 +361,18 @@ def build_artifact(root, metadata, package_name, target, invoke=subprocess.run):
 
 
 def execute(root, metadata, invoke=run_command, batch_size=DEFAULT_BATCH_SIZE,
-            retire_artifacts=True, fail_fast=True):
-    """Run every gate; return the first failing Cargo exit status, or 0.
+            retire_artifacts=True, fail_fast=True, shard=None):
+    """Run every gate (of one shard); return the first failing Cargo exit status, or 0.
 
     `retire_artifacts=False` keeps every executable (no target-directory requirement).
     `fail_fast=False` adds Cargo's --no-fail-fast and continues with later gates.
+    `shard` ('libraries' or 'targets') runs only that shard's gates.
     """
     target_root = output_root(root, metadata) if retire_artifacts else None
     serial = plan(metadata)
-    gates = batch_integrations(serial, batch_size)
+    gates = select_shard(batch_integrations(serial, batch_size), shard)
     feature_args = feature_arguments(metadata)
-    print(f'Workspace gates: {len(gates)}; '
+    print(f'Workspace gates: {len(gates)}{f" of shard {shard}" if shard else ""}; '
           f'integration names: {sum(gate["cleanup"] for gate in serial)}; '
           f'integration batch bound: {batch_size}', flush=True)
     first_failure = 0
@@ -501,6 +518,10 @@ def main():
                         default=DEFAULT_BATCH_SIZE,
                         help='Maximum selected integrations per Cargo command, except atomic '
                              'same-name groups (default: %(default)s)')
+    parser.add_argument('--shard', choices=SHARDS,
+                        help='Run only the library unit and doc test gates (libraries) or only '
+                             'the example, binary and integration test gates (targets); '
+                             'default: every gate')
     parser.add_argument('--jobs', type=positive_count, metavar='N',
                         help='Build with N Cargo jobs and run each test executable with N test '
                              'threads (default: every logical CPU, or CARGO_BUILD_JOBS and '
@@ -515,7 +536,7 @@ def main():
     root = Path(__file__).resolve().parents[1]
     return execute(root, load_metadata(root), batch_size=args.integration_batch_size,
                    retire_artifacts=args.retire_successful_test_artifacts,
-                   fail_fast=not args.no_fail_fast)
+                   fail_fast=not args.no_fail_fast, shard=args.shard)
 
 if __name__ == '__main__':
     try:

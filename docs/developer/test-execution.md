@@ -332,10 +332,16 @@ this does not require blanket workspace builds for independent plugin checks.
 CI's `check` job runs the workspace in `scripts/ci-workspace-tests.py` gates
 (`cargo test --workspace` with every member's active features, one gate per
 target kind and bounded batches of integration names; a same-name group such as
-the crates' `integration` binaries stays one indivisible gate). Successful
-integration executables are retired to bound disk use. Its later ignored-test
-steps keep that selection instead of `cargo test -p`, which would rebuild shared
-dependencies with one package's narrower features:
+the crates' `integration` binaries stays one indivisible gate). It runs them in two
+shards side by side on each OS, `--shard libraries` (the library unit and doc test
+gates) and `--shard targets` (the example builds and the binary and integration test
+gates); without `--shard` the script runs every gate. Each shard keeps its test
+executables (`--keep-test-artifacts`): its later ignored-test steps run them again, and
+`--retire-successful-test-artifacts`, which deletes each passing integration
+executable to bound disk use, would make them rebuild. Those steps keep the gates'
+selection instead of `cargo test -p`, which would rebuild shared dependencies with one
+package's narrower features, and each runs in the shard that builds its executable (a
+`lib` selection in `libraries`, `test:` and `bin:` selections in `targets`):
 
 ```text
 python -B scripts/ci-workspace-tests.py run midnight-image-viewer-host test:native --ignored --test-threads=1
