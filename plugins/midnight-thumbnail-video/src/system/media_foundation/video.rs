@@ -583,6 +583,10 @@ pub(super) fn seek(reader: &IMFSourceReader, target: i64) -> io::Result<()> {
 }
 
 #[cfg(test)]
+#[path = "video_probe_tests.rs"]
+mod probe_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

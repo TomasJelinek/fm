@@ -418,7 +418,10 @@ How to read it:
   own files (the sandbox that keeps them from reading files); text
   scrolling pacing is not measured on Linux or with a physical wheel, and rows longer
   than one layout show in pieces (VIEW-PERF-01, SCROLL-02); a video's volume lasts for
-  one viewer window and is not saved, and no check has listened to its level (MEDIA-04).
+  one viewer window and is not saved, and no check has listened to its level (MEDIA-04);
+  Windows video playback keeps its rate at 1080p60 and 2160p30 in software but costs
+  several times VLC's processor time per frame and falls behind when every processor is
+  busy with other work, and GPU decoding is undecided (MEDIA-05).
 - **Documents:** [viewer presentation](developer/viewer-presentation.md),
   [viewer preferences](developer/viewer-preferences.md),
   [viewer scrolling](developer/viewer-scrolling.md),

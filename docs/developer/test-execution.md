@@ -834,6 +834,7 @@ variables that a test sets only for a child process it starts are not listed.
 | `midnight-viewer-engine` `src/pdf_scroll_probe_tests.rs` | `MIDNIGHT_PDF_SCROLL_FIXTURES` |
 | `midnight-viewer-engine` `src/worker_hot_path_tests.rs` (`measure_worker_hot_paths`: strip revalidation, the Source status line and a kept link focus on 1 MiB Source pages, and publishing a video frame; `cargo test -p midnight-viewer-engine --release --lib hot_paths -- --ignored --nocapture`) | — |
 | `midnight-viewer-engine` `examples/seek_latency.rs` | `MIDNIGHT_VIEWER_SEEK_SCALE` |
+| `midnight-viewer-engine` `examples/video_playback.rs` (a video through the production viewer pipeline without a window: frames published per second and the gaps between them; run a copy beside a release build's executable whose `thumbnailers/` holds the video package; `video_playback FILE [WIDTHxHEIGHT] [SECONDS]`) | none (arguments) |
 | `midnight-viewer-ui` `src/raster_render_tests.rs` | `MIDNIGHT_RETAINED_RENDER_DIR` (writes the rendered images there) |
 | `midnight-viewer-ui` `tests/wrap_control.rs` | `MIDNIGHT_VIEWER_TOOLBAR_SCREENSHOTS` (writes the toolbar images there) |
 | `midnight-viewer-ui` `examples/viewer_component_cost.rs` (building a viewer component, the spare's work) | `MIDNIGHT_PROBE_ADAPTER_CHECK`, `MIDNIGHT_PROBE_REPEAT` |
@@ -848,4 +849,5 @@ variables that a test sets only for a child process it starts are not listed.
 | `plugins/midnight-fs-archive` `tests/passwords.rs` | `MIDNIGHT_ARCHIVE_SHARE_ZIP` |
 | `plugins/midnight-viewer-html` `tests/native_browser.rs`, `tests/support/runtime_linux.rs` | `MIDNIGHT_HTML_SHOT_DIR`, `MIDNIGHT_HTML_SHOT_LABEL`, `MIDNIGHT_HTML_SHOT_SCRIPTS`, `MIDNIGHT_HTML_LINUX_EVIDENCE_DIR` |
 | `plugins/midnight-thumbnail-video` `tests/media_foundation.rs` | `MIDNIGHT_MF_FIXTURE_DIR` |
+| `plugins/midnight-thumbnail-video` `src/system/media_foundation/video_probe_tests.rs` (Windows, ignored, release: `measure_conversion`, the converter alone; `measure_media_foundation_stages`, decoding and conversion per frame of a clip; `cargo test --release --no-default-features --features system --lib measure_ -- --ignored --nocapture --test-threads=1`) | `MIDNIGHT_VIDEO_PROBE_CLIP`, `MIDNIGHT_VIDEO_PROBE_BOUNDS`, `MIDNIGHT_VIDEO_PROBE_FRAMES`, `MIDNIGHT_VIDEO_PROBE_RATE`, `MIDNIGHT_VIDEO_PROBE_THREADS` |
 | `plugins/midnight-viewer-markdown` (any build) | `MIDNIGHT_MARKDOWN_TRACE`: viewport request trace on stderr |
