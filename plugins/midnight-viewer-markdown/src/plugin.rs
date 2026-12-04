@@ -1,4 +1,5 @@
 use crate::{
+    catch_up,
     decode::{self, Encoding},
     paging, search,
 };
@@ -119,7 +120,7 @@ impl Drop for Permit {
 }
 
 /// Run a read continuation's CPU phase under a work slot.
-fn with_permit(
+pub(crate) fn with_permit(
     work: Arc<Budget>,
     done: impl FnOnce(Context, Vec<u8>, bool) + Send + 'static,
 ) -> ReadDone {
@@ -263,18 +264,8 @@ impl Viewer for Plugin {
                     paging::send_page(context, &page, plain);
                     return;
                 }
-                let plan = paging::plan(&session, &viewport);
-                let next = session.clone();
                 drop(permit);
-                read(
-                    context,
-                    session,
-                    plan.offset,
-                    plan.count,
-                    with_permit(self.work.clone(), move |context, data, eof| {
-                        paging::viewport(context, next, data, plan, viewport, eof);
-                    }),
-                );
+                catch_up::viewport(context, session, self.work.clone(), viewport);
             }
             abi::REQUEST_SEARCH => {
                 let query: messages::Search = match request.decode() {

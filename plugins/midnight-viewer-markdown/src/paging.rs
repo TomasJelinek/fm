@@ -24,6 +24,9 @@ pub struct Hints {
     /// The latest top-level fence, table or HTML block a parse left open at its
     /// read edge.
     open_block: Option<OpenBlock>,
+    /// A checkpoint after which a viewport's catch-up proved no boundary;
+    /// catch-ups do not start from it again.
+    pub(crate) dead_end: Option<u64>,
 }
 impl Hints {
     pub fn new(mode: u16) -> Self {
@@ -33,6 +36,7 @@ impl Hints {
             cache: page_cache::Cache::default(),
             context: None,
             open_block: None,
+            dead_end: None,
         }
     }
     pub fn initialize(&mut self, bom: u64) {

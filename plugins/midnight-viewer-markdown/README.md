@@ -80,8 +80,10 @@ smallest gap, weighted by distance from the latest viewport anchor, and always
 keeps the beginning and the furthest one. Coverage stays dense where the user
 reads and replayable behind them: after a 10 MiB forward read every gap within
 the last MiB stays below the 32 KiB replay distance, and documents up to a few
-hundred KiB stay replayable throughout. Searches never change these
-checkpoints. A read keeps the checkpoint decision made when it was planned.
+hundred KiB stay replayable throughout. A search changes these checkpoints
+only when it finds a match in a parsed read: that read's proven boundaries are
+kept, so the page the host moves to the match shows Markdown. A read keeps the
+checkpoint decision made when it was planned.
 Each session retains an LRU of up to 16 cropped semantic pages, with a 1 MiB
 retained-allocation budget. Revisiting a cached source anchor, direction and
 viewport budget needs no content read, decode or Markdown parse. Cache identity
@@ -91,8 +93,19 @@ reuses already-read data for nearby anchors with different directions/budgets.
 Replacing that context evicts it; there is no whole-file preload or file-size
 limit. Ordinary Markdown source line endings become spaces; explicit hard
 breaks remain displayed newlines. Known fence/quote context therefore survives
-nearby random or sequential viewports. Regions more than 32 KiB past every
-retained checkpoint use a plain paragraph fallback.
+nearby random or sequential viewports.
+
+A viewport more than 32 KiB past every retained checkpoint, after a jump with
+Find, Ctrl+End or the scrollbar, first catches up: when the latest checkpoint
+before it is at most 4 MiB away, it reads forward from that checkpoint one
+64 KiB read at a time, parsing each read once and keeping its proven boundaries
+as sequential scrolling would, until a checkpoint lies within 32 KiB of the
+anchor, and then renders Markdown as usual. A jump across a 1.3 MB document
+reads it about once; a superseded jump keeps the checkpoints it proved for the
+next one. Pages further than 4 MiB from every checkpoint, and pages whose
+catch-up meets a region without a provable boundary (below), use a plain
+paragraph fallback that shows the source text with its markers; a checkpoint
+whose catch-up proved nothing is not read from again in that session.
 A parse proves a top-level boundary only when the line after the unit is
 complete too, so a read that ends inside the next line's indentation proves
 none there. A top-level fenced block, GFM table or HTML block of CommonMark
@@ -101,11 +114,10 @@ parse. Plain reads that continue contiguously from where the parse stopped
 find that end (the closing fence, or the first blank line after the table or
 HTML block) and prove the checkpoint after it, so sequential scrolling and
 search continue semantically after long fenced logs, generated tables and HTML
-dumps. A table line before that blank line that could start another block (a
-heading, quote, list item, fence, rule or HTML, after any indentation) ends the
-search without a checkpoint. A seek past such a block before it was scanned
-shows source text with literal markers until the viewer has read through the
-block from its start. Any other single top-level block longer than a 64 KiB
+dumps, and a catch-up crosses them the same way. A table line before that blank
+line that could start another block (a heading, quote, list item, fence, rule or
+HTML, after any indentation) ends the search without a checkpoint. Any other
+single top-level block longer than a 64 KiB
 read (a long list or block quote, an HTML block of types 1-5, or a table
 interrupted that way) ends checkpoint discovery: pages more than 32 KiB past
 the last checkpoint before that block show source text with literal markers
@@ -159,8 +171,8 @@ SDK's bounded queues. Open reads only the first four bytes, to detect a BOM.
 Search parses each 64 KiB read once and matches the displayed text of every
 top-level unit proven complete in it, then continues at the last proven
 boundary, so each source byte is read and parsed about once (1.01× of a 3.8 MB
-file measured). It keeps those boundaries privately and never changes the
-viewport's checkpoints. Without a proven boundary within 32 KiB it matches
+file measured). It keeps those boundaries privately and changes the
+viewport's checkpoints only with the read of a match it finds. Without a proven boundary within 32 KiB it matches
 decoded source text, as the plain viewport fallback displays it. Blocks are
 joined by a line break, also across reads, so a match never joins the end of
 one paragraph to the start of the next. Streaming KMP retains only a
@@ -173,7 +185,7 @@ and the first window whose latest match before the anchor lies wholly after its
 start ends the search. A repeated "find previous" in a region the viewport has
 visited therefore costs about one read; without a checkpoint before the anchor
 the window starts at the beginning, and latency is proportional to the preceding
-content. Search never adds checkpoints. It is cancellable and has no
+content. Backward search adds no checkpoints. It is cancellable and has no
 whole-file size cap. Progress is at most four times a second. Close drops plugin state; the host owns closing the content lease.
 Requests and Close of another envelope generation of a session ID are stale:
 they are rejected, and a stale Close leaves the live session open.
@@ -215,7 +227,9 @@ the host's production page budget, paging Text mode to EOF, scrolling back
 through a read document, searches that leave viewport context intact, bytes
 read and host cancellation polls per byte searched, over-budget units and long
 fenced logs between ordinary sections, ordered lists, controls from character
-references, stale generations and superseded requests waiting for reads.
+references, stale generations, superseded requests waiting for reads, jumps
+far into a document (catch-up, a found match, a dead end) and every CommonMark
+and GFM construct with spec examples.
 Heap-metered test binaries serialize their tests through the meter's lock.
 
 ## Dependencies and license

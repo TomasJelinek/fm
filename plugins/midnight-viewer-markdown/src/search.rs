@@ -3,8 +3,11 @@
 //! Each step reads one 64 KiB window, parses it once and matches the displayed
 //! text of every top-level unit the parser proved complete, then continues at
 //! the last proven boundary. Search keeps that boundary privately: its scan
-//! never changes the viewport's checkpoints. Without a proven boundary within
-//! the replay distance it matches decoded source text, as the viewport shows.
+//! does not change the viewport's checkpoints, except that a match found in a
+//! parsed read leaves that read's proven boundaries, so that the viewport the
+//! host moves to the match renders Markdown rather than source text. Without a
+//! proven boundary within the replay distance it matches decoded source text,
+//! as the viewport shows.
 //!
 //! Backward search scans windows forward from a viewport checkpoint before the
 //! anchor, nearest first, and stops at the first window that proves its last
@@ -363,6 +366,9 @@ fn match_parsed(
         }
         let anchors = &block.text.anchors;
         if let Some(found) = feed_text(context, scan, &block.text.text, anchors, u64::MAX)? {
+            lock(&scan.session.hints)
+                .checkpoints
+                .extend(parsed.checkpoints.iter().copied());
             return Some(Outcome::Found(found));
         }
         scan.separate = Some(end);

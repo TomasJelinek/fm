@@ -1,4 +1,5 @@
 mod build;
+mod catch_up;
 mod checkpoints;
 pub mod decode;
 mod fence;
