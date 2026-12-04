@@ -1,11 +1,11 @@
 //! Host-owned GitHub-style document layout; semantic ranges remain decoded UTF-8.
 use crate::raster::Fill;
-use crate::tables::{Composite, PlacedPage, TablePresentation, clipped_colors, clipped_styles};
+use crate::tables::{Composite, PlacedPage, Styles, TablePresentation, clipped_colors};
 use crate::{
     ColorSpan, LayoutError, Rect, StyleSpan, TableRow, TextOptions, TextPage, TextRenderer,
     contrast,
 };
-use std::ops::Range;
+use std::{ops::Range, sync::Arc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DocumentKind {
@@ -51,7 +51,12 @@ impl TextRenderer {
             );
         }
         let em = options.size * options.scale;
-        let colors = Palette::new(options.foreground, document.background);
+        let shared = Shared {
+            colors: document.colors,
+            styles: Styles::new(document.styles),
+            palette: Palette::new(options.foreground, document.background),
+        };
+        let colors = &shared.palette;
         let mut result = self.layout_with_options("", options, &[])?;
         let mut grid = Composite {
             parts: Vec::new(),
@@ -104,7 +109,7 @@ impl TextRenderer {
                     &text[range.clone()],
                     options,
                     &clipped_colors(document.colors, &range),
-                    &clipped_styles(document.styles, &range),
+                    &shared.styles.clip(&range),
                     &rows,
                     Some(TablePresentation {
                         border: colors.border,
@@ -114,7 +119,7 @@ impl TextRenderer {
                 place(&mut grid, page, range, [0.0, 0.0]);
                 index = end;
             } else {
-                self.place_document_block(text, options, document, block, &colors, &mut grid)?;
+                self.place_document_block(text, options, &shared, block, &mut grid)?;
                 index += 1;
             }
             previous = Some(block.kind);
@@ -129,11 +134,11 @@ impl TextRenderer {
         &mut self,
         text: &str,
         options: &TextOptions<'_>,
-        document: &DocumentStyle<'_>,
+        shared: &Shared<'_>,
         block: &DocumentBlock,
-        colors: &Palette,
         grid: &mut Composite,
     ) -> Result<(), LayoutError> {
+        let colors = &shared.palette;
         let em = options.size * options.scale;
         let mut range = block.range.clone();
         // Legacy flattening prefixes stay in the copied text and source map. Visual
@@ -192,7 +197,7 @@ impl TextRenderer {
             },
             ..*options
         };
-        let mut styles = clipped_styles(document.styles, &range);
+        let mut styles = shared.styles.clip(&range);
         for style in &mut styles {
             if matches!(block.kind, DocumentKind::Heading(_)) {
                 style.size = block_options.size;
@@ -201,7 +206,7 @@ impl TextRenderer {
                 style.size = options.size * 0.85;
             }
         }
-        let mut spans = clipped_colors(document.colors, &range);
+        let mut spans = clipped_colors(shared.colors, &range);
         if matches!(block.kind, DocumentKind::Heading(_) | DocumentKind::Quote) {
             spans.clear();
         }
@@ -249,7 +254,7 @@ impl TextRenderer {
             table_row: None,
             origin: [indent, top + padding],
             width: page_width,
-            page,
+            page: Arc::new(page),
         });
         grid.width = grid.width.max(width);
         grid.height += height;
@@ -263,6 +268,15 @@ impl TextRenderer {
     }
 }
 
+/// What every block of a document is placed with: the page's colour spans, its styles
+/// (`validate` proves them sorted and disjoint, so each block clips them with two binary
+/// searches instead of a scan) and its palette.
+struct Shared<'a> {
+    colors: &'a [ColorSpan],
+    styles: Styles<'a>,
+    palette: Palette,
+}
+
 fn place(grid: &mut Composite, page: TextPage, range: Range<usize>, inset: [f32; 2]) {
     grid.width = grid.width.max(page.width() + inset[0]);
     let top = grid.height;
@@ -272,7 +286,7 @@ fn place(grid: &mut Composite, page: TextPage, range: Range<usize>, inset: [f32;
         table_row: None,
         origin: [inset[0], top + inset[1]],
         width: page.width(),
-        page,
+        page: Arc::new(page),
     });
 }
 
@@ -372,6 +386,53 @@ fn validate(
         end = style.range.end;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod style_tests {
+    use super::*;
+
+    /// `validate` takes a document's styles only sorted and disjoint, so its blocks clip
+    /// them by binary search (`Shared`).
+    #[test]
+    fn a_valid_documents_styles_clip_by_binary_search() {
+        let text = "abcdefghij";
+        let blocks = [DocumentBlock {
+            range: 0..10,
+            kind: DocumentKind::Paragraph,
+            depth: 0,
+        }];
+        for (ranges, valid) in [
+            (vec![0..2, 2..4, 7..9], true),
+            (vec![3..6, 6..10], true),
+            (vec![0..4, 2..6], false),
+            (vec![4..6, 0..2], false),
+        ] {
+            let styles: Vec<_> = ranges
+                .iter()
+                .map(|range| StyleSpan {
+                    range: range.clone(),
+                    weight: 700,
+                    italic: false,
+                    underline: false,
+                    strikethrough: false,
+                    monospace: false,
+                    size: 16.0,
+                })
+                .collect();
+            let document = DocumentStyle {
+                colors: &[],
+                styles: &styles,
+                tables: &[],
+                blocks: &blocks,
+                background: [255; 4],
+                start_of_document: true,
+            };
+            let accepted = validate(text, &TextOptions::default(), &document).is_ok();
+            assert_eq!(accepted, valid, "{ranges:?}");
+            assert!(!accepted || Styles::new(&styles).sorted(), "{ranges:?}");
+        }
+    }
 }
 
 #[cfg(test)]

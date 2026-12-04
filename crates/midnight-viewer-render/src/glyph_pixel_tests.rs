@@ -151,3 +151,114 @@ fn color_bitmap_and_subpixel_fallback_keep_the_existing_pixel_contract() {
         );
     }
 }
+
+fn underlined_spaces(renderer: &mut crate::TextRenderer, size: f32, scale: f32) -> TextPage {
+    let options = crate::TextOptions {
+        size,
+        scale,
+        foreground: [255; 4],
+        ..crate::TextOptions::default()
+    };
+    let style = crate::StyleSpan {
+        range: 0..8,
+        weight: 400,
+        italic: false,
+        underline: true,
+        strikethrough: false,
+        monospace: false,
+        size,
+    };
+    renderer
+        .layout_with_styles("        ", &options, &[], &[style])
+        .unwrap()
+}
+
+/// An underline covers as many whole raster rows as its thickness rounds to, at least one,
+/// at every fractional place: a one-pixel underline never spreads over two rows.
+#[test]
+fn decorations_keep_their_thickness_at_every_fractional_place() {
+    let mut renderer = crate::TextRenderer::default();
+    for (size, scale) in [(13.0, 1.0), (16.0, 1.0), (16.0, 1.5), (27.0, 1.25)] {
+        let page = underlined_spaces(&mut renderer, size, scale);
+        let line = page.layout.lines().next().unwrap();
+        let height = line
+            .items()
+            .find_map(|item| match item {
+                PositionedLayoutItem::GlyphRun(run) => decorations(&run).next(),
+                PositionedLayoutItem::InlineBox(_) => None,
+            })
+            .map(|(_, height, _)| height)
+            .expect("an underlined run");
+        let thickness = height.round().max(1.0) as usize;
+        for eighth in 0..8 {
+            let view = crate::Viewport {
+                width: 32,
+                height: 64,
+                origin: [0.0, eighth as f32 / 8.0],
+                background: [0, 0, 0, 255],
+                selection_color: [0; 4],
+                selection_text: [0; 4],
+            };
+            let raster = renderer.rasterize(&page, view, None).unwrap();
+            let rows = raster
+                .rgba
+                .chunks(32 * 4)
+                .filter(|row| row.chunks(4).any(|pixel| pixel != [0, 0, 0, 255]))
+                .count();
+            assert_eq!(
+                rows, thickness,
+                "size={size} scale={scale} height={height} origin={}",
+                view.origin[1]
+            );
+        }
+    }
+}
+
+/// Parley splits a run into glyph runs by style (here one per colour span); a partly
+/// selected run's clusters are walked once for all of them, not again for each.
+#[test]
+fn a_partly_selected_run_walks_its_clusters_once_for_all_its_glyph_runs() {
+    let mut renderer = crate::TextRenderer::default();
+    let text = "ab ".repeat(300);
+    let spans: Vec<_> = (0..300)
+        .map(|token| crate::ColorSpan {
+            range: token * 3..token * 3 + 2,
+            color: [(token % 7 * 30) as u8, 200, 90, 255],
+        })
+        .collect();
+    let options = crate::TextOptions {
+        size: 12.0,
+        ..crate::TextOptions::default()
+    };
+    let page = renderer
+        .layout_with_options(&text, &options, &spans)
+        .unwrap();
+    let line = page.layout.lines().next().unwrap();
+    let mut runs = Vec::new();
+    let mut glyph_runs = 0;
+    for item in line.items() {
+        if let PositionedLayoutItem::GlyphRun(glyph_run) = item {
+            glyph_runs += 1;
+            let run = glyph_run.run();
+            if Coverage::of(Some(&(10..800)), run.text_range()) == Coverage::Partial
+                && !runs.contains(&run.index())
+            {
+                runs.push(run.index());
+            }
+        }
+    }
+    assert!(
+        glyph_runs >= 300 && !runs.is_empty(),
+        "{glyph_runs} {runs:?}"
+    );
+    let view = crate::Viewport {
+        width: page.width().ceil() as u32 + 8,
+        height: 32,
+        origin: [0.0, 0.0],
+        background: [23, 27, 31, 255],
+        selection_color: [41, 72, 98, 255],
+        selection_text: [0; 4],
+    };
+    renderer.rasterize(&page, view, Some(10..800)).unwrap();
+    assert_eq!(renderer.glyphs.cluster_walks, runs.len());
+}

@@ -50,6 +50,9 @@ pub(crate) struct GlyphPainter {
     unculled: bool,
     #[cfg(test)]
     misses: usize,
+    /// Walks over a partly selected run's clusters (`selected_glyphs`).
+    #[cfg(test)]
+    cluster_walks: usize,
 }
 
 /// Vertical reach of each line: glyph origins (including stacked-mark offsets)
@@ -78,8 +81,10 @@ pub(crate) fn line_bounds(layout: &Layout<[u8; 4]>) -> Vec<[f32; 2]> {
                         bounds[1].max(glyph.y + reach),
                     ];
                 }
+                // A decoration paints whole rows within a pixel of its extent
+                // (`decoration_rows`).
                 for (y, height, _) in decorations(&run) {
-                    bounds = [bounds[0].min(y), bounds[1].max(y + height)];
+                    bounds = [bounds[0].min(y - 1.0), bounds[1].max(y + height + 1.0)];
                 }
             }
             bounds
@@ -116,39 +121,35 @@ impl TextPage {
     }
 }
 
-/// Per glyph of a run in visual order, after its first `skip` glyphs: whether the glyph's
-/// cluster starts inside `selection` (layout bytes). Ligature and mark glyphs follow their
-/// cluster.
+/// Per glyph of a run in visual order: whether the glyph's cluster starts inside
+/// `selection` (layout bytes). Ligature and mark glyphs follow their cluster. Parley splits
+/// a run into glyph runs by style; a painter walks the run once for all of them.
 fn selected_glyphs<'a>(
     run: &'a parley::Run<'a, [u8; 4]>,
     selection: Range<usize>,
-    skip: usize,
 ) -> impl Iterator<Item = bool> + 'a {
-    run.visual_clusters()
-        .flat_map(move |cluster| {
-            let inside = selection.contains(&cluster.text_range().start);
-            cluster.glyphs().map(move |_| inside)
-        })
-        .skip(skip)
+    run.visual_clusters().flat_map(move |cluster| {
+        let inside = selection.contains(&cluster.text_range().start);
+        cluster.glyphs().map(move |_| inside)
+    })
 }
 
 /// The stretches along `glyph_run`'s baseline whose glyphs are selected or not, where its
 /// underline and strikethrough take the selected or the run's brush: the whole run unless
-/// it is partly selected. `first_glyph` is as in `selected_glyphs`.
+/// it is partly selected, when `flags` tells for each of its glyphs (`selected_glyphs`).
 fn decoration_spans(
     glyph_run: &GlyphRun<'_, [u8; 4]>,
     coverage: Coverage,
-    selection: Option<&Range<usize>>,
-    first_glyph: usize,
+    flags: Option<&[bool]>,
 ) -> Vec<(f32, f32, bool)> {
     let start = glyph_run.offset();
-    let (Coverage::Partial, Some(selection)) = (coverage, selection) else {
+    let (Coverage::Partial, Some(flags)) = (coverage, flags) else {
         let end = start + glyph_run.advance();
         return vec![(start, end, coverage == Coverage::Selected)];
     };
     let mut spans: Vec<(f32, f32, bool)> = Vec::new();
     let mut position = start;
-    let flags = selected_glyphs(glyph_run.run(), selection.clone(), first_glyph);
+    let flags = flags.iter().copied().chain(std::iter::repeat(false));
     for (glyph, inside) in glyph_run.glyphs().zip(flags) {
         let end = position + glyph.advance;
         match spans.last_mut() {
@@ -161,7 +162,7 @@ fn decoration_spans(
 }
 
 /// Strikethrough, then underline of a run: top edge, thickness (at least one
-/// pixel) and brush, in layout coordinates.
+/// pixel) and brush, in layout coordinates (painted as `decoration_rows`).
 fn decorations(run: &GlyphRun<'_, [u8; 4]>) -> impl Iterator<Item = (f32, f32, [u8; 4])> {
     let metrics = run.run().metrics();
     let style = run.style();
@@ -187,6 +188,18 @@ fn decorations(run: &GlyphRun<'_, [u8; 4]>) -> impl Iterator<Item = (f32, f32, [
             decoration.brush,
         ))
     })
+}
+
+/// The raster rows, as layout `y` from and to, that a decoration from `y` and `height`
+/// thick (layout coordinates; `origin` the raster's top) covers: its thickness rounded
+/// to whole rows, at least one, around its centre. A fill covers every row that a
+/// fractional edge touches, so a one-pixel underline at a fractional place would cover
+/// two rows.
+fn decoration_rows(y: f32, height: f32, origin: f64) -> [f64; 2] {
+    let thickness = f64::from(height).round().max(1.0);
+    let centre = f64::from(y) + f64::from(height) / 2.0 - origin;
+    let top = (centre - thickness / 2.0).round();
+    [origin + top, origin + top + thickness]
 }
 
 impl GlyphPainter {
@@ -373,6 +386,8 @@ impl GlyphPainter {
         });
         let left = view.origin[0];
         let right = left + view.width as f32;
+        // Whether each glyph of a partly selected run is selected (`selected_glyphs`).
+        let mut selected = Vec::new();
         for (index, line) in page.layout.lines().enumerate() {
             if culled
                 && page
@@ -390,6 +405,8 @@ impl GlyphPainter {
             // Parley splits a shaped run into consecutive glyph runs by style:
             // the run (index in the line) and its glyphs before this glyph run.
             let mut preceding = (usize::MAX, 0);
+            // The run (index in the line) whose glyphs `selected` holds.
+            let mut walked = usize::MAX;
             for item in line.items() {
                 let PositionedLayoutItem::GlyphRun(glyph_run) = item else {
                     continue;
@@ -427,23 +444,40 @@ impl GlyphPainter {
                 {
                     continue;
                 }
+                // A partly selected run decides per glyph: is its cluster's first
+                // byte selected? Its glyph runs share one walk of its clusters.
+                let flags = match (coverage, &selection) {
+                    (Coverage::Partial, Some(range)) => {
+                        if walked != run.index() {
+                            walked = run.index();
+                            selected.clear();
+                            selected.extend(selected_glyphs(run, range.clone()));
+                            #[cfg(test)]
+                            {
+                                self.cluster_walks += 1;
+                            }
+                        }
+                        Some(selected.get(first_glyph..).unwrap_or_default())
+                    }
+                    _ => None,
+                };
                 let mut lines = decorations(&glyph_run).peekable();
                 if lines.peek().is_some() {
                     // Underlines and strikethroughs of selected text stay readable too.
-                    let spans =
-                        decoration_spans(&glyph_run, coverage, selection.as_ref(), first_glyph);
+                    let spans = decoration_spans(&glyph_run, coverage, flags);
                     for (y, height, brush) in lines {
                         let selected_line = match coverage {
                             Coverage::Unselected => brush,
                             _ => self.selection_colors.brush(brush),
                         };
+                        let [y0, y1] = decoration_rows(y, height, origin[1]);
                         for &(x0, x1, inside) in &spans {
                             raster.fill_at_origin(
                                 crate::Rect {
                                     x0: f64::from(x0),
-                                    y0: f64::from(y),
+                                    y0,
                                     x1: f64::from(x1),
-                                    y1: f64::from(y + height),
+                                    y1,
                                 },
                                 origin,
                                 if inside { selected_line } else { brush },
@@ -463,19 +497,13 @@ impl GlyphPainter {
                     Coverage::Unselected => run_brush,
                     _ => self.selection_colors.brush(run_brush),
                 };
-                // A partly selected run decides per glyph: is its cluster's first
-                // byte selected? Ligature and mark glyphs follow their cluster.
-                let mut clusters = (coverage == Coverage::Partial).then(|| {
-                    selected_glyphs(run, selection.clone().unwrap_or_default(), first_glyph)
-                });
                 // Most scrolling frames reuse every glyph. Scaler setup belongs
                 // to the cache-miss path, not to every styled run.
                 let mut scaler = None;
                 let synthesis = run.synthesis();
-                for glyph in glyph_run.positioned_glyphs() {
-                    // Consume each glyph's cluster flag before culling can skip it.
-                    let inside = match &mut clusters {
-                        Some(clusters) => clusters.next().unwrap_or(false),
+                for (index, glyph) in glyph_run.positioned_glyphs().enumerate() {
+                    let inside = match flags {
+                        Some(flags) => flags.get(index).copied().unwrap_or(false),
                         None => coverage == Coverage::Selected,
                     };
                     let brush = if inside { selected_brush } else { run_brush };

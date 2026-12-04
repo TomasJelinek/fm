@@ -10,7 +10,11 @@
 //!
 //! Each group is broken into lines at its place in the page (parley's line `y`, from the
 //! sum of the line heights above it, in page order), so its lines lie where one layout of
-//! the page puts them, bit for bit, whatever groups the page reused. Every group but the
+//! the page puts them, bit for bit, whatever groups the page reused. A reused group that
+//! stays where it lay (a page restyled, or one that only grows at its end) is shared with
+//! the page before it; one that moves is a copy broken into lines at its new place, since
+//! parley keeps a layout's shaping and lines together and the page before it, which the
+//! viewer still shows, keeps its own. Every group but the
 //! last ends after a line break, after which its own layout has an empty line that the next
 //! group's first row covers; the queries leave it out and pick a group by its rows' edges as
 //! one layout picks a line. The composite's carets, hit tests, selections, lines and scroll
@@ -27,6 +31,7 @@ use crate::tables::{Composite, PlacedPage, Styles, clipped_colors};
 use crate::{ColorSpan, LayoutError, StyleSpan, TextOptions, TextPage, TextRenderer};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
+use std::sync::Arc;
 
 /// Bytes of whole rows a group holds at most; a longer row is a group of its own.
 pub(crate) const GROUP_BYTES: usize = 8 * 1024;
@@ -164,11 +169,10 @@ impl TextRenderer {
                 next.next();
             }
             let (range, page, group) = match next.next_if(|(range, ..)| range.start == position) {
-                Some((range, mut page, group, from)) => {
+                Some((range, page, group, from)) => {
                     layout.reused_groups += 1;
                     layout.reused_bytes += range.len();
-                    place(&mut page, from, y);
-                    (range, page, group)
+                    (range, placed(page, from, y), group)
                 }
                 None => {
                     let limit = next.peek().map_or(text.len(), |(range, ..)| range.start);
@@ -184,7 +188,7 @@ impl TextRenderer {
                     )?;
                     layout.shaped_bytes += range.len();
                     let group = key(&range);
-                    (range, page, group)
+                    (range, Arc::new(page), group)
                 }
             };
             let top = y;
@@ -224,6 +228,23 @@ impl TextRenderer {
         });
         Ok((result, layout))
     }
+}
+
+/// `page`, a group shaped and placed at `from` in the page before, placed at `top`: the same
+/// group where it already lies there, or else a copy of it broken into lines at `top`.
+fn placed(page: Arc<TextPage>, from: f64, top: f64) -> Arc<TextPage> {
+    if from == top {
+        return page;
+    }
+    let mut moved = TextPage {
+        text: page.text.clone(),
+        layout: page.layout.clone(),
+        line_bounds: page.line_bounds.clone(),
+        source_map: page.source_map.clone(),
+        composite: None,
+    };
+    place(&mut moved, from, top);
+    Arc::new(moved)
 }
 
 /// Break `page`, a group shaped and placed at `from`, into lines from `top` down, as one
@@ -278,13 +299,13 @@ fn group_edges(page: &TextPage, top: f64, last: bool) -> (Edges, f64) {
 
 /// The groups of `page`, a page of row groups whose offset `o` is `o + shift` in `text`,
 /// that `text` repeats whole and that `key` still describes: their range in `text`, their
-/// shaped layout (to break into lines at their new place), key and place in `page`.
+/// shaped layout (shared; `placed` copies one that moves), key and place in `page`.
 fn reusable_groups(
     page: &TextPage,
     shift: isize,
     text: &str,
     key: &dyn Fn(&Range<usize>) -> u64,
-) -> Vec<(Range<usize>, TextPage, u64, f64)> {
+) -> Vec<(Range<usize>, Arc<TextPage>, u64, f64)> {
     let Some(grid) = &page.composite else {
         return Vec::new();
     };
@@ -310,14 +331,7 @@ fn reusable_groups(
         }
         let range = start..end;
         if key(&range) == *previous {
-            let shaped = TextPage {
-                text: part.page.text.clone(),
-                layout: part.page.layout.clone(),
-                line_bounds: part.page.line_bounds.clone(),
-                source_map: part.page.source_map.clone(),
-                composite: None,
-            };
-            groups.push((range, shaped, *previous, *from));
+            groups.push((range, Arc::clone(&part.page), *previous, *from));
         }
     }
     groups

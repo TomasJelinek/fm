@@ -1,6 +1,6 @@
 use crate::{ColorSpan, LayoutError, Rect, StyleSpan, TextOptions, TextPage, TextRenderer};
 use parley::{Alignment, AlignmentOptions};
-use std::ops::Range;
+use std::{ops::Range, sync::Arc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CellAlignment {
@@ -28,7 +28,9 @@ pub(crate) struct PlacedPage {
     pub table_row: Option<Range<usize>>,
     pub origin: [f32; 2],
     pub width: f32,
-    pub page: TextPage,
+    /// Shared, not copied, by a later page of row groups that keeps it where it lies
+    /// (`rows::placed`).
+    pub page: Arc<TextPage>,
 }
 
 pub(crate) struct Composite {
@@ -192,7 +194,7 @@ impl TextRenderer {
                             top + padding_y + shared_border,
                         ],
                         width: column_width - padding_x * 2.0 - shared_border,
-                        page,
+                        page: Arc::new(page),
                     });
                     x += column_width;
                 }
@@ -326,7 +328,7 @@ impl TextRenderer {
             table_row: None,
             origin: [0.0, top],
             width: page.width(),
-            page,
+            page: Arc::new(page),
         });
         Ok(())
     }
@@ -406,15 +408,6 @@ pub(crate) fn clipped_colors(spans: &[ColorSpan], range: &Range<usize>) -> Vec<C
         .collect()
 }
 
-/// One clip of page styles, scanning them in order (document blocks).
-pub(crate) fn clipped_styles(styles: &[StyleSpan], range: &Range<usize>) -> Vec<StyleSpan> {
-    Styles {
-        all: styles,
-        sorted: false,
-    }
-    .clip(range)
-}
-
 /// Page styles prepared once for clipping into many table cells. Overlapping or
 /// unordered styles remain valid input and keep their application order.
 pub(crate) struct Styles<'a> {
@@ -428,6 +421,12 @@ impl<'a> Styles<'a> {
             all,
             sorted: sorted_disjoint(all.iter().map(|style| &style.range)),
         }
+    }
+
+    /// Whether a clip takes two binary searches instead of a scan.
+    #[cfg(test)]
+    pub(crate) fn sorted(&self) -> bool {
+        self.sorted
     }
 
     pub(crate) fn clip(&self, range: &Range<usize>) -> Vec<StyleSpan> {

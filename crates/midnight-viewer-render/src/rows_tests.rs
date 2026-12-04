@@ -108,7 +108,7 @@ fn exact_advances(page: &TextPage) -> bool {
 /// The layouts of `page`: its parts', or its own.
 fn parts(page: &TextPage) -> Vec<&TextPage> {
     match &page.composite {
-        Some(grid) => grid.parts.iter().map(|part| &part.page).collect(),
+        Some(grid) => grid.parts.iter().map(|part| &*part.page).collect(),
         None => vec![page],
     }
 }
@@ -471,6 +471,22 @@ fn a_refill_shapes_only_the_rows_it_adds() {
             .sum();
         assert_eq!(layout.reused_bytes, kept, "{from}..{to}: {layout:?}");
         assert_eq!(layout.reused_bytes + layout.shaped_bytes, range.len());
+        // Every kept group moved: each is a copy broken into lines at its new place, and
+        // the old page keeps its own lines (the next refill starts from it again).
+        let old_parts = &old.composite.as_ref().unwrap().parts;
+        let shared = new
+            .composite
+            .as_ref()
+            .unwrap()
+            .parts
+            .iter()
+            .filter(|part| {
+                old_parts
+                    .iter()
+                    .any(|old| Arc::ptr_eq(&old.page, &part.page))
+            })
+            .count();
+        assert_eq!(shared, 0, "{from}..{to}");
         // Only the added rows and the one group that the new edge cuts are shaped.
         let added = if backwards {
             row_start(&text, 20) - row_start(&text, from)
@@ -506,11 +522,21 @@ fn changed_groups_are_shaped_again() {
         color: [1, 2, 3, 255],
     });
     recoloured.sort_by_key(|span| span.range.start);
-    let (_, layout) = renderer
+    let (restyled, layout) = renderer
         .layout_rows_with(&text, &options, &recoloured, &styles, Some((&old, 0)), 1000)
         .unwrap();
     let parts = &old.composite.as_ref().unwrap().parts;
     assert_eq!(layout.shaped_bytes, parts[2].range.len(), "{layout:?}");
+    // The other groups lie where they lay: they are the old page's, shared, not copies.
+    let restyled = &restyled.composite.as_ref().unwrap().parts;
+    assert_eq!(restyled.len(), parts.len());
+    for (index, (new, old)) in restyled.iter().zip(parts).enumerate() {
+        assert_eq!(
+            Arc::ptr_eq(&new.page, &old.page),
+            index != 2,
+            "group {index}"
+        );
+    }
     // Other options: nothing is reused.
     let larger = TextOptions {
         size: 19.0,
