@@ -7,7 +7,7 @@ comparison tools and checksums, and keeps every file name's Unicode intact. View
 filesystems and thumbnailers are separate plugin packages that run isolated from the
 application.
 
-Current version: **0.7.4**, a preview: features and plugin interfaces are still
+Current version: **0.7.5**, a preview: features and plugin interfaces are still
 changing, archives are read-only, the Windows executable and installer are unsigned and
 macOS is not implemented. [Feature status](docs/feature-status.md) lists the current
 limits.
@@ -111,7 +111,7 @@ also has `SHA256SUMS` and its signature `SHA256SUMS.minisig` to
    same) or `./midnight-explorer` in a graphical session (Linux; after installing the
    `.deb` or `.rpm`, the menu entry or the `midnight-explorer` command). Releases up to 0.5.0
    named the executable `me.exe` and `me`.
-2. Check that a window titled `Midnight Explorer 0.7.4 — File Manager` opens with two
+2. Check that a window titled `Midnight Explorer 0.7.5 — File Manager` opens with two
    panels listing folders. The application icon at the right end of the top toolbar
    opens **About**, which shows the version too.
 3. When the window does not open or the panels stay empty, see
@@ -186,8 +186,9 @@ checks.
   [0.6.2](docs/releases/0.6.2.md), [0.6.3](docs/releases/0.6.3.md), [0.6.4](docs/releases/0.6.4.md),
   [0.6.5](docs/releases/0.6.5.md), [0.6.6](docs/releases/0.6.6.md), [0.6.7](docs/releases/0.6.7.md),
   [0.7.0](docs/releases/0.7.0.md), [0.7.1](docs/releases/0.7.1.md),
-  [0.7.2](docs/releases/0.7.2.md), [0.7.3](docs/releases/0.7.3.md) and
-  [0.7.4](docs/releases/0.7.4.md), the next one, not yet published.
+  [0.7.2](docs/releases/0.7.2.md), [0.7.3](docs/releases/0.7.3.md),
+  [0.7.4](docs/releases/0.7.4.md) and [0.7.5](docs/releases/0.7.5.md), the next one, not
+  yet published.
 - **Compatibility:** Windows 10 22H2 and Windows 11 on x64; Linux x86-64 with the
   Ubuntu 24.04 / glibc 2.39 baseline ([Platforms](#platforms)). Plugins built on the
   viewer SDK 0.1.0, 0.2.0 or 0.2.1 keep loading

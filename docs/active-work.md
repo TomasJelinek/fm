@@ -16,6 +16,12 @@ size, line-ending symbols and colours, no summary window for a job with warnings
 a video that keeps playing when its sound device goes away, archive marks that wait for
 the selection request before them, and the fixes of the plugin and interface review;
 COMPARE-03 is a known issue.
+Main's version is 0.7.5, not yet published; its [notes](releases/0.7.5.md) list what
+main holds since 0.7.4: full screen in every viewer (its button, Alt+Enter and a double
+click on an image, a PDF page or a video), video at its own rate with less processor
+time and GPU decoding on Windows, sound that no longer breaks up, every CommonMark and
+GFM construct and a Full width switch in the Markdown viewer, an Office preview closer
+to Office, and size fields that show their whole value.
 The [0.7.3 preview](releases/0.7.3.md) was published on
 3 December from `5f3d494f` (tag `v0.7.3`, with a signed `SHA256SUMS`;
 [release record](verification/2026-12-03-release-0.7.3.md)): Hot Path numbers that
