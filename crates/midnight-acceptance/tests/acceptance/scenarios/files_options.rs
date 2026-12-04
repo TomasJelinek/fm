@@ -24,7 +24,7 @@ const LEFT: PaneId = PaneId::Left;
 const FULL: &str = "Verification: full SHA-256.";
 const QUICK: &str = "Quick verification: size + first/middle/last 64 KiB";
 const MOVE_POLICY: &str = "Same-volume items are renamed without reading file contents.";
-const MISSING: &str = "Enter the full path of an existing destination folder.";
+const NOT_A_FOLDER: &str = "Enter the full path of an existing destination folder.";
 /// What the dialog says under an empty destination field when Enter is pressed.
 const TYPE_FIRST: &str = "Type the destination folder first.";
 const VERIFY_OPTION: &str = "Verify entire copied file with SHA-256 (recommended)";
@@ -151,8 +151,24 @@ fn check_links(app: &mut App, before: &[String], what: &str, failures: &mut Vec<
     }
 }
 
-/// Type `destination` and press Enter: the dialog must refuse it and stay open.
-fn refused(app: &mut App, destination: &str, start: usize) -> Result<(), String> {
+/// What the dialog asks before it makes a missing destination folder for `verb`.
+fn create_question(verb: &str) -> String {
+    format!("does not exist. Choose {verb} again to create it, or change the destination.")
+}
+
+/// A destination folder that does not exist: the separator at its end keeps one file
+/// from taking its name.
+fn missing_folder(target: &std::path::Path) -> String {
+    format!(
+        "{}{}",
+        target.join("missing").display(),
+        std::path::MAIN_SEPARATOR
+    )
+}
+
+/// Type `destination` and press Enter: the dialog must stay open, saying `expected` (or
+/// for an empty field, what is missing), and start nothing.
+fn refused(app: &mut App, destination: &str, expected: &str, start: usize) -> Result<(), String> {
     input::fill(app.slint(), "Destination folder", destination)?;
     app.settle();
     input::key(app.slint(), Key::Return);
@@ -179,9 +195,9 @@ fn refused(app: &mut App, destination: &str, start: usize) -> Result<(), String>
             jobs.len()
         ));
     }
-    if !destination.is_empty() && error != MISSING {
+    if !destination.is_empty() && !error.contains(expected) {
         return Err(format!(
-            "the destination {destination:?} shows {error:?} instead of {MISSING:?}"
+            "the destination {destination:?} shows {error:?} instead of {expected:?}"
         ));
     }
     // Enter with an empty field says, under the field, what is missing.
@@ -264,16 +280,17 @@ pub fn copy_options(context: &mut Context) -> Result<(), String> {
     check_links(&mut app, &trace, "Copy", &mut failures);
     app.screenshot(context, "copy-dialog", "F5 of one file");
 
-    // Destinations the dialog refuses: a relative path, nothing, then a missing folder.
+    // Destinations the dialog refuses: a relative path and nothing. A missing folder is
+    // asked about first; Escape answers no.
     let start = app.copies.len();
     for destination in ["relative/dir".to_owned(), String::new()] {
-        if let Err(error) = refused(&mut app, &destination, start) {
+        if let Err(error) = refused(&mut app, &destination, NOT_A_FOLDER, start) {
             failures.push(error);
             break;
         }
     }
-    let missing = target.join("missing").to_string_lossy().into_owned();
-    match refused(&mut app, &missing, start) {
+    let missing = missing_folder(&target);
+    match refused(&mut app, &missing, &create_question("Copy"), start) {
         Ok(()) => {
             app.screenshot(
                 context,
@@ -344,14 +361,16 @@ pub fn copy_options(context: &mut Context) -> Result<(), String> {
     if let Err(error) = tab_order(&mut app, "Move") {
         failures.push(error);
     }
-    // Move refuses the same destinations as Copy, and its Cancel button moves nothing.
+    // Move refuses the same destinations as Copy and asks the same about a missing
+    // folder, and its Cancel button moves nothing.
     let start = app.copies.len();
-    for destination in [
-        "relative/dir".to_owned(),
-        String::new(),
-        target.join("missing").to_string_lossy().into_owned(),
+    let asks = create_question("Move");
+    for (destination, expected) in [
+        ("relative/dir".to_owned(), NOT_A_FOLDER),
+        (String::new(), NOT_A_FOLDER),
+        (missing_folder(&target), asks.as_str()),
     ] {
-        if let Err(error) = refused(&mut app, &destination, start) {
+        if let Err(error) = refused(&mut app, &destination, expected, start) {
             failures.push(format!("Move: {error}"));
             break;
         }

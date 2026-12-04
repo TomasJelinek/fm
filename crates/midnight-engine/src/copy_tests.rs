@@ -36,6 +36,8 @@ mod eta;
 mod io_slot;
 #[path = "move_tests.rs"]
 mod moves;
+#[path = "copy_named_tests.rs"]
+mod named;
 #[path = "move_native_tests.rs"]
 mod native_moves;
 #[path = "copy_pause_tests.rs"]

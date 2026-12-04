@@ -458,7 +458,10 @@ empty-match searches cannot activate a leftover nonmatching keyboard cursor.
 
 F5 Copy opens the destination dialog without changing the clipboard. The selection
 and other-panel destination are captured at the gesture; later panel changes do
-not retarget it. Edited destinations must be absolute paths to existing folders.
+not retarget it. Edited destinations must be absolute paths. For one file the last
+part may be a new name for it; a separator at the end means a folder. A folder that
+does not exist is created, with its missing parents, when Copy or Move is chosen again
+after the dialog asks.
 F6 opens the same captured-destination workflow for moves of up to 1,000,000
 native items, including ordinary directories and selected nested directories in adopted
 native trees. Ctrl+X publishes a Cut clipboard from native flat or captured tree

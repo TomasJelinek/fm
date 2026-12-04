@@ -153,7 +153,7 @@ fn answer_destination_check(
     commands: &Rc<RefCell<Vec<Command>>>,
     path: &std::path::Path,
     result: Result<bool, FsError>,
-) {
+) -> DestinationCheckRequest {
     let check = commands
         .borrow()
         .iter()
@@ -178,23 +178,25 @@ fn answer_destination_check(
             },
         );
     });
+    check
 }
 
-/// Copy and Move refuse a typed destination that is not an existing folder in the
-/// dialog, with its own text and the keyboard still in the destination field, and
-/// start no job. Once the folder exists, OK starts the transfer.
+/// Copy and Move keep the dialog open, with the keyboard still in the destination field
+/// and no job started, when the typed folder does not exist (they ask whether to make
+/// it) or is not a folder (they refuse it). OK again on the missing folder makes it and
+/// starts the transfer.
 #[test]
-fn copy_refuses_a_destination_that_is_not_an_existing_folder() {
-    refuse_a_destination_that_is_not_an_existing_folder(Key::F5, false);
+fn copy_asks_to_make_a_missing_destination_and_refuses_a_file() {
+    ask_or_refuse_a_destination_that_is_not_a_folder(Key::F5, false);
 }
 
 #[test]
-fn move_refuses_a_destination_that_is_not_an_existing_folder() {
-    refuse_a_destination_that_is_not_an_existing_folder(Key::F6, true);
+fn move_asks_to_make_a_missing_destination_and_refuses_a_file() {
+    ask_or_refuse_a_destination_that_is_not_a_folder(Key::F6, true);
 }
 
 /// One dialog per test: the windowing platform can be installed once per test thread.
-fn refuse_a_destination_that_is_not_an_existing_folder(shortcut: Key, moving: bool) {
+fn ask_or_refuse_a_destination_that_is_not_a_folder(shortcut: Key, moving: bool) {
     {
         let (mut ui, windows) = multi_window_ui();
         let base = std::env::temp_dir().join("copy destination check");
@@ -253,6 +255,11 @@ fn refuse_a_destination_that_is_not_an_existing_folder(shortcut: Key, moving: bo
         // The dialog opens with the keyboard in the destination field.
         let editor = focused().expect("a focused destination field");
         assert!(editor.downcast::<TextInput>().is_some());
+        // A separator at the end means a folder: the one file never takes these names.
+        let folder =
+            |name: &str| format!("{}{}", base.join(name).display(), std::path::MAIN_SEPARATOR);
+        let verb = if moving { "Move" } else { "Copy" };
+        let asks = format!("does not exist. Choose {verb} again to create it");
         for (name, result) in [
             ("missing", Err(std::io::ErrorKind::NotFound)),
             ("file.txt", Ok(false)),
@@ -260,7 +267,7 @@ fn refuse_a_destination_that_is_not_an_existing_folder(shortcut: Key, moving: bo
         ] {
             let path = base.join(name);
             input::chord(&child, &[Key::Control], "a");
-            input::key(&child, path.to_string_lossy().as_ref());
+            input::key(&child, folder(name).as_str());
             commands.borrow_mut().clear();
             input::key(&child, Key::Return);
             ui.draw();
@@ -280,11 +287,15 @@ fn refuse_a_destination_that_is_not_an_existing_folder(shortcut: Key, moving: bo
                 "{name}: the dialog stays open"
             );
             let error = ui.window.get_copy_draft_error();
-            assert_eq!(
-                error.as_str(),
-                "Enter the full path of an existing destination folder.",
-                "{name}"
-            );
+            if name == "missing" {
+                assert!(error.contains(&asks), "{name}: {error}");
+            } else {
+                assert_eq!(
+                    error.as_str(),
+                    "Enter the full path of an existing destination folder.",
+                    "{name}"
+                );
+            }
             assert!(
                 accessible_item(&child, AccessibleRole::Text, error.as_str())
                     .is_some_and(|item| item.is_visible()),
@@ -296,14 +307,27 @@ fn refuse_a_destination_that_is_not_an_existing_folder(shortcut: Key, moving: bo
                 "{name}: the keyboard stays in the destination field"
             );
         }
-        // The folder exists now: the same OK starts the transfer.
+        // Asked again about the missing folder, OK makes it and starts the transfer.
+        let typed = folder("missing");
         let folder = base.join("missing");
         input::chord(&child, &[Key::Control], "a");
-        input::key(&child, folder.to_string_lossy().as_ref());
+        input::key(&child, typed.as_str());
         commands.borrow_mut().clear();
         input::key(&child, Key::Return);
         ui.draw();
-        answer_destination_check(&state, &begin, &commands, &folder, Ok(true));
+        let not_found = FsError::from_io(
+            "check destination",
+            &folder,
+            std::io::ErrorKind::NotFound.into(),
+        );
+        let check = answer_destination_check(&state, &begin, &commands, &folder, Err(not_found));
+        assert!(!check.create);
+        refresh(&ui.window, &state.borrow());
+        assert!(ui.window.get_copy_draft_error().contains(&asks));
+        input::key(&child, Key::Return);
+        ui.draw();
+        let check = answer_destination_check(&state, &begin, &commands, &folder, Ok(true));
+        assert!(check.create, "the second OK makes the folder");
         refresh(&ui.window, &state.borrow());
         ui.draw();
         let queued = commands.borrow();

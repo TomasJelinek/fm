@@ -1,6 +1,9 @@
 //! One admission path for paste, drops and immutable panel selections.
 use super::*;
-use std::path::PathBuf;
+use std::{
+    ffi::{OsStr, OsString},
+    path::{Component, PathBuf},
+};
 
 #[cfg(test)]
 #[path = "copy_root_bound_tests.rs"]
@@ -76,6 +79,7 @@ impl From<CapturedTransferRequest> for CopyInput {
             _completions: None,
             audited_native_children: None,
             preserve,
+            target_name: None,
             sources: Sources::Captured(CapturedOwner(Some(request.sources))),
         }
     }
@@ -94,6 +98,7 @@ impl From<ArchiveCopyRequest> for CopyInput {
             _completions: None,
             audited_native_children: None,
             preserve: request.metadata == TransferMetadataPolicy::PreserveTimesAndAttributes,
+            target_name: None,
             sources: Sources::Archive(ArchiveOwner(Some(Box::new(request)))),
         }
     }
@@ -158,6 +163,9 @@ pub(super) struct CopyInput {
     /// `TransferMetadataPolicy::PreserveTimesAndAttributes`: no bound, no preflight; the
     /// job gives each copy its source's times and attributes (`Job::set_preserve_metadata`).
     pub(super) preserve: bool,
+    /// The name the only root's copy takes in `destination` instead of its own
+    /// (`Command::EnqueueTransferAs`); None keeps every root's name.
+    pub(super) target_name: Option<OsString>,
 }
 
 impl From<CopyRequest> for CopyInput {
@@ -173,6 +181,7 @@ impl From<CopyRequest> for CopyInput {
             _completions: None,
             audited_native_children: None,
             preserve: false,
+            target_name: None,
             sources: Sources::Paths(Arc::new(request.clipboard)),
         }
     }
@@ -191,6 +200,7 @@ impl From<SelectedCopyRequest> for CopyInput {
             _completions: None,
             audited_native_children: None,
             preserve: false,
+            target_name: None,
             sources: Sources::Selection(request.files),
         }
     }
@@ -259,6 +269,20 @@ pub(super) fn source_link_policy(
     }
 }
 
+/// One plain basename: not empty, without NUL or a path separator, and not `.` or `..`.
+/// The destination still decides which names it can store (Windows reserved names,
+/// trailing dots, length).
+pub(super) fn is_plain_basename(name: &OsStr) -> bool {
+    let path = Path::new(name);
+    !name.is_empty()
+        && !name.as_encoded_bytes().contains(&0)
+        && path.file_name() == Some(name)
+        && matches!(
+            (path.components().next(), path.components().count()),
+            (Some(Component::Normal(_)), 1)
+        )
+}
+
 fn options_id(request: &CopyOptionsRequest) -> OperationId {
     match &request.input {
         CopyOptionsInput::Native(request) => metadata_id(request),
@@ -276,6 +300,12 @@ macro_rules! copy_family {
         pub(crate) fn copy_command_id(command: &Command) -> Option<OperationId> {
             match command {
                 $(Command::$variant($request) => Some($id),)+
+                // One item under a name of its own: the ID of the command it wraps, which
+                // is one of the above (never another wrapper).
+                Command::EnqueueTransferAs(wrapped) => match &wrapped.transfer {
+                    $(Command::$variant($request) => Some($id),)+
+                    _ => None,
+                },
                 _ => None,
             }
         }
@@ -288,6 +318,19 @@ macro_rules! copy_family {
             pub(super) fn from_command(command: Command) -> Result<Self, Command> {
                 match command {
                     $(Command::$variant($request) => Ok($input),)+
+                    Command::EnqueueTransferAs(wrapped) => {
+                        let TransferAsRequest { name, transfer } = *wrapped;
+                        match transfer {
+                            $(Command::$variant($request) => {
+                                let mut input: Self = $input;
+                                input.target_name = Some(name);
+                                Ok(input)
+                            })+
+                            transfer => Err(Command::EnqueueTransferAs(Box::new(
+                                TransferAsRequest { name, transfer },
+                            ))),
+                        }
+                    }
                     command => Err(command),
                 }
             }
@@ -389,6 +432,7 @@ impl CopyInput {
             _completions: None,
             audited_native_children: None,
             preserve: false,
+            target_name: None,
             sources: Sources::SharedPaths(request.clipboard),
         }
     }
@@ -423,6 +467,15 @@ impl CopyInput {
     }
 
     pub(super) fn validate(&self) -> Result<(), FsError> {
+        if let Some(name) = &self.target_name
+            && !is_plain_basename(name)
+        {
+            return Err(error(
+                &self.destination,
+                io::ErrorKind::InvalidInput,
+                "A new name must be one file name, without a folder.",
+            ));
+        }
         // Copy and Move keep links as links (Preserve) or copy what they point to
         // (FollowLinks; a Move then removes only the link). Required modified time
         // keeps links refused.

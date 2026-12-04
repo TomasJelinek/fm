@@ -12,6 +12,7 @@ mod choices;
 mod controls;
 mod copy_completion;
 pub(super) mod copy_dialog;
+mod copy_dialog_destination;
 mod directory_link_tooltip;
 mod drag_drop;
 mod elevation;

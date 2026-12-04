@@ -65,6 +65,10 @@ impl Presenter {
             if let Some(check) = self.copies.destination_check.take() {
                 check.cancel.cancel();
             }
+            // Choosing a folder answers no to creating the typed one.
+            if self.copies.create_question.take().is_some() {
+                draft.error.clear();
+            }
             self.copies.destination_picker = Some(request);
         } else {
             draft.error = "The folder chooser is busy. Try Browse again.".into();

@@ -402,6 +402,42 @@ offer Retry once; that Retry then reports the stopped worker. Known limit: a Ret
 not open the archive again for the copy (ARCH-08 in the
 [backlog](../implementation-backlog.md)).
 
+## The dialog's destination
+
+The Copy/Move dialog starts a transfer only into a folder that exists, asking the backend
+before it starts one into a folder no panel shows (`Command::CheckTransferDestination`,
+answered by `Event::TransferDestinationChecked` from the engine's `transfer_destination`
+worker; presenter in `copy_dialog_destination.rs`). The dialog stays open, its options
+kept, until the transfer starts:
+
+1. The typed path is checked. A folder takes the items. When the backend cannot tell
+   (no permission to look, a provider that cannot say), the transfer starts and the job
+   reports what stops it.
+2. For one file (a native or archive file, or a tree capture of one native file; never
+   pasted paths, whose kinds only the job learns) a path that is not a folder may name
+   the file's copy, unless the user ended it with a separator: its folder is checked
+   next, and the transfer starts there with the path's last part as the name
+   (`Command::EnqueueTransferAs` wrapping the transfer). A file of that name there is the
+   job's ordinary conflict.
+3. A folder that does not exist (the typed one, or the named file's folder) is not
+   created at once: the dialog asks, and Copy or Move again on the same destination
+   answers yes. Any other destination, Browse or closing the dialog withdraws the
+   question. The yes is `DestinationCheckRequest::create`: the worker creates the folder
+   with its missing parents from the nearest existing folder
+   (`MutationService::prepare_create`, as F7 does) and answers as a check of the folder
+   made. It holds every share of the namespace gate while it creates, as any non-transfer
+   file operation does, so it waits until no transfer runs; a newer question or the
+   dialog's close cancels a creation still waiting.
+
+A path through a file, or a file where a folder is needed, is refused with "Enter the
+full path of an existing destination folder."
+
+The engine accepts a new name only as one plain basename (not `.`, `..` or a path) for
+a transfer whose one root is not a folder or a folder link, and never for a streamed
+selection; anything else fails the job before it writes (`CopyInput::validate`,
+`copy_preparation.rs`). The name replaces the root's own at the destination pin and at
+publication (`Job::set_root_name`); a conflict's Rename still names the copy anew.
+
 ## Conflict policies
 
 Replace/Replace all keep originals. Merge/Merge all keep existing children and

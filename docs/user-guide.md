@@ -66,6 +66,15 @@ Copy and Move (F5, F6) open with the opposite panel's folder as the destination.
 a different path or use the **…** button to choose a folder. Browse opens at the folder in
 the field and keeps your transfer options. Press **Copy** or **Move** to start.
 
+For one file, the path may end with a new name: `D:\out\report-2.txt` copies or moves
+the file into `D:\out` as `report-2.txt`, and a file of that name there is asked about as
+any existing name is. A path that ends with a separator (`\`, or `/` on Linux) is always a
+folder. A folder that does not exist is never made silently: the dialog names it and
+stays open. Press **Copy** or **Move** again to create it, with any missing folders
+above it, and start; change the destination or close the dialog to create nothing.
+This works for several items and folders too; only a new name needs a single file
+(not a folder).
+
 Copy and Move ask how to handle links, alike on Windows and Linux. **Copy the
 files links point to** copies a link to a file as that file and a link to a folder as
 the folder with everything in it, verified like any copy; a Move then removes only the

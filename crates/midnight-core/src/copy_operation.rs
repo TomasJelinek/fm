@@ -56,6 +56,17 @@ pub struct ClipboardMoveRequest {
     pub destination: PathBuf,
 }
 
+/// One item copied or moved under a name of its own, as the Copy/Move dialog's
+/// destination `D:\out\report-2.txt` asks for one file: `transfer` is a Copy-family
+/// command of exactly one item that is not a folder, and `name` the basename its copy
+/// takes in that command's destination folder. The engine refuses any other `transfer`,
+/// and a `name` that is not one plain basename.
+#[derive(Debug)]
+pub struct TransferAsRequest {
+    pub name: OsString,
+    pub transfer: crate::Command,
+}
+
 /// F5 captures the shared selection and projection without expanding them on the UI thread.
 #[derive(Clone, Debug)]
 pub struct SelectedCopyRequest {

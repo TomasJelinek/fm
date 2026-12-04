@@ -784,6 +784,10 @@ impl EngineServices {
             transfer_leases::IoBudget::new(midnight_work_budget::shared_io()),
             &mut actors,
         );
+        let destination_creation = transfer_destination::Creation {
+            mutations: self.mutations.clone(),
+            gate: mutation_gate.clone(),
+        };
         let operations = operations::Controller::new(
             resources.operations,
             operations::Services {
@@ -880,6 +884,7 @@ impl EngineServices {
             scope.clone(),
             self.filesystem.clone(),
             link_transfers,
+            destination_creation,
             self.outbox.clone(),
             &mut tasks,
         );
@@ -1170,7 +1175,8 @@ impl EngineServices {
                             | Command::EnqueueMove(_) | Command::EnqueueSelectedMove(_)
                             | Command::EnqueueClipboardMove(_) | Command::EnqueueTransferWithMetadata(_)
                             | Command::EnqueueCopyWithOptions(_) | Command::EnqueueArchiveCopy(_)
-                            | Command::EnqueueCapturedTransfer(_)) => unreachable!("Copy requires its guarded envelope"),
+                            | Command::EnqueueCapturedTransfer(_)
+                            | Command::EnqueueTransferAs(_)) => unreachable!("Copy requires its guarded envelope"),
                         Some(Command::DecideCopy(decision)) => copies.decide(decision).await,
                         Some(Command::CancelCopy(id)) => copies.cancel(id),
                         Some(Command::CopyCancelConfirmation { id, token, action }) =>

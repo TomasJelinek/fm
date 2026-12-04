@@ -164,6 +164,9 @@ impl Preparation {
             }
         }
         if let Some(PlannedInput::Streamed(request)) = &self.planned {
+            if self.input.target_name.is_some() {
+                return Err(one_named_item(&self.input.destination));
+            }
             let request = request.clone();
             let (endpoints, reads) = streamed_endpoints(&self.service, &request, cancel)?;
             status
@@ -184,6 +187,19 @@ impl Preparation {
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .requested_roots = roots.len() as u64;
+        // A new name is for one item that is not a folder (the Copy/Move dialog offers it
+        // for one file); its destination pin below names it.
+        if self.input.target_name.is_some()
+            && (roots.len() != 1
+                || roots.iter().any(|root| {
+                    matches!(
+                        root.entry().item.kind,
+                        EntryKind::Directory | EntryKind::DirectoryLink
+                    )
+                }))
+        {
+            return Err(one_named_item(&self.input.destination));
+        }
         let access = if self.input.intent == TransferIntent::Move {
             TransferNamespaceAccess::Write
         } else {
@@ -197,13 +213,16 @@ impl Preparation {
             // writes there (only reads: a followed source is never changed).
             let pin = root.native_namespace_scope(cancel)?;
             endpoints.push((access, pin));
-            let name = root.entry().item.path.file_name().ok_or_else(|| {
-                error(
-                    &root.entry().item.path,
-                    io::ErrorKind::InvalidInput,
-                    "Transfer source needs a basename.",
-                )
-            })?;
+            let name = match &self.input.target_name {
+                Some(name) => name.as_os_str(),
+                None => root.entry().item.path.file_name().ok_or_else(|| {
+                    error(
+                        &root.entry().item.path,
+                        io::ErrorKind::InvalidInput,
+                        "Transfer source needs a basename.",
+                    )
+                })?,
+            };
             let pin = match &self.destination_pin {
                 Some(destination) => destination.directory.native_child_namespace_scope(
                     name,
@@ -282,6 +301,11 @@ impl Preparation {
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .requested_roots = requested_roots as u64;
+        if self.input.target_name.is_some()
+            && (requested_roots != 1 || matches!(resolved, Resolved::Streamed(_)))
+        {
+            return Err(one_named_item(&self.input.destination));
+        }
         let mut job = ownership::Armed::new(match resolved {
             Resolved::Streamed(request) => worker::Job::prepare_streamed(
                 request,
@@ -357,6 +381,7 @@ impl Preparation {
         }
         job.set_verification(self.input.verification);
         job.set_preserve_metadata(self.input.preserve);
+        job.set_root_name(self.input.target_name.clone());
         job.prepare_discovery();
         if let Some(completions) = &self.input._completions {
             job.set_drop_completions(completions.clone());
@@ -1197,4 +1222,14 @@ fn folder_pin(
             Ok(None)
         }
     }
+}
+
+/// Why a transfer under a new name does not start: the name is for one item that is not
+/// a folder.
+fn one_named_item(destination: &Path) -> FsError {
+    error(
+        destination,
+        io::ErrorKind::InvalidInput,
+        "A new name can be given only to a single item that is not a folder.",
+    )
 }

@@ -229,6 +229,8 @@ pub enum Command {
     EnqueueTransferWithMetadata(Box<crate::MetadataTransferRequest>),
     EnqueueCopyWithOptions(Box<crate::CopyOptionsRequest>),
     EnqueueArchiveCopy(crate::ArchiveCopyRequest),
+    /// A Copy-family command of one item whose copy takes another name.
+    EnqueueTransferAs(Box<crate::TransferAsRequest>),
     DecideCopy(crate::CopyDecision),
     DecideRename(crate::CopyDecision),
     /// Answers a `DeleteFailure` of the same job and version: Retry, Skip,

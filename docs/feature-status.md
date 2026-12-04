@@ -256,6 +256,9 @@ How to read it:
   file is copied and verified as Copy does before its source is removed. Copy and Move
   take up to 1,000,000 selected items: a large selection starts copying its first item at once, totals the rest while it copies and opens each
   item only when it reaches it. I/O errors pause for Retry, Skip, Skip all or Cancel.
+  The dialog's destination may name one file's copy (`D:\out\report-2.txt`), and a
+  destination folder that does not exist is created, with its missing parents, once the
+  user chooses Copy or Move again after the dialog asks.
   "Preserve times and attributes" (on unless Options turns it off) gives copied files and
   folders their sources' times (Windows: created, modified, accessed; Linux: modified,
   accessed) and attributes (Windows: Read-only, Hidden, System, Archive, Not content

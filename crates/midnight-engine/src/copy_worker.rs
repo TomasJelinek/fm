@@ -4,7 +4,7 @@ use midnight_platform_common::transfer::{CopyPhase, VerifiedFileCopy};
 use std::{
     collections::{HashSet, VecDeque},
     ffi::OsString,
-    path::{Component, PathBuf},
+    path::PathBuf,
 };
 #[path = "copy_job_construction.rs"]
 mod construction;
@@ -174,6 +174,8 @@ pub(super) struct Job {
     warning: Option<failures::Committed>,
     /// `TransferMetadataPolicy::PreserveTimesAndAttributes`, frozen with the request.
     preserve: bool,
+    /// The name the only root's copy takes instead of its own (`set_root_name`).
+    root_name: Option<OsString>,
     skipped_errors: HashSet<failures::Scope>,
     halt: bool,
     decision: Option<CopyChoice>,
@@ -270,6 +272,12 @@ impl Job {
     pub(super) fn set_verification(&mut self, verification: TransferVerification) {
         self.verification = verification;
         self.progress.verification = verification;
+    }
+
+    /// The only root's copy takes `name` instead of its own name. Preparation sets it
+    /// once it has seen that there is one root and it is not a folder.
+    pub(super) fn set_root_name(&mut self, name: Option<OsString>) {
+        self.root_name = name;
     }
 
     pub(super) fn attach_tracker(&mut self, tracker: Arc<Mutex<Tracker>>) {
@@ -523,16 +531,7 @@ impl Job {
                     self.current = Some(work.into_inner());
                 }
                 CopyChoice::Rename(name) => {
-                    let valid = !name.is_empty()
-                        && !name.as_encoded_bytes().contains(&0)
-                        && Path::new(&name).file_name() == Some(name.as_os_str())
-                        && matches!(
-                            (
-                                Path::new(&name).components().next(),
-                                Path::new(&name).components().count()
-                            ),
-                            (Some(Component::Normal(_)), 1)
-                        );
+                    let valid = input::is_plain_basename(&name);
                     // The destination decides which basenames it can represent (Windows:
                     // reserved names, ':' or trailing dots; every platform: overlong
                     // names). Probe before accepting, so a typo never reaches
@@ -828,7 +827,8 @@ impl Job {
             ));
             return Step::Continue;
         };
-        let name = name.to_owned();
+        // A root copied under a name of its own; preparation admitted only one root.
+        let name = self.root_name.clone().unwrap_or_else(|| name.to_owned());
         self.current = Some(EntryWork {
             removal,
             entry: source.entry().clone(),

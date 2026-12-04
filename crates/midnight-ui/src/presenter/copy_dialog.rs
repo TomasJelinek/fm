@@ -1,12 +1,16 @@
 //! A copy draft retains shared identities; only backend admission expands selected paths.
 use super::*;
 use midnight_core::{CopyLinkPolicy, CopyOptionsInput, CopyOptionsRequest};
+#[path = "copy_dialog_destination.rs"]
+mod destination;
 #[path = "copy_dialog_items.rs"]
 mod items;
 #[path = "copy_dialog_links.rs"]
 mod links;
 #[path = "copy_dialog_picker.rs"]
 mod picker;
+pub(crate) use destination::CreateQuestion;
+use destination::{CheckStep, Choices};
 pub(crate) use items::DraftItems;
 pub(crate) use links::{DraftLinks, LinkChoiceView};
 
@@ -255,27 +259,29 @@ pub(crate) struct CopyDraft {
 pub(crate) const DESTINATION_FOLDER_REQUIRED: &str =
     "Enter the full path of an existing destination folder.";
 
-/// A typed destination that no panel shows, while the backend checks that it is an
-/// existing folder. Its answer resumes the confirmation with these choices.
-/// Cancel and forget a pending destination check unless it checks `keep`.
+/// Cancel and forget a pending destination check unless it is for the typed `keep`.
 fn supersede_destination_check(check: &mut Option<DestinationCheck>, keep: Option<&Path>) {
     if check
         .as_ref()
-        .is_some_and(|pending| keep != Some(pending.path.as_path()))
+        .is_some_and(|pending| keep != Some(pending.typed.as_path()))
         && let Some(pending) = check.take()
     {
         pending.cancel.cancel();
     }
 }
 
+/// A typed destination that no panel shows, while the backend checks it (or its folder,
+/// or creates the folder: `step`). Its answer resumes the confirmation with `choices`.
 pub(crate) struct DestinationCheck {
     pub(crate) token: String,
     request: DesktopRequestId,
+    /// The destination as typed, which an OK again compares.
+    typed: PathBuf,
+    /// What the backend reads or creates.
     path: PathBuf,
+    step: CheckStep,
     cancel: Cancellation,
-    metadata: TransferMetadataPolicy,
-    start_policy: TransferStartPolicy,
-    links: Option<CopyLinkPolicy>,
+    choices: Choices,
 }
 
 impl CopyDraft {
@@ -617,21 +623,37 @@ impl Presenter {
             supersede_destination_check(&mut self.copies.destination_check, None);
             return;
         }
+        let edited = destination;
         let destination = match picker::resolve_destination(
             &draft.destination,
             self.copies.picked_destination.as_ref(),
-            destination,
+            edited,
         ) {
             Ok(path) => path,
             Err(message) => {
                 draft.error = message.into();
                 supersede_destination_check(&mut self.copies.destination_check, None);
+                self.copies.create_question = None;
                 return;
             }
         };
+        // One file may go to a path that is not a folder, under that path's name.
+        let named = draft.single_file() && destination::may_name_a_file(edited, &destination);
+        let choices = Choices {
+            metadata,
+            start_policy,
+            links,
+        };
+        // OK again on the destination the dialog asked about creating: yes, create it.
+        if self.answer_create_question(token, &destination, choices, send) {
+            return;
+        }
         // This OK replaces an earlier one still checking another typed folder: that
         // check's answer must not start a transfer the user no longer confirms.
         supersede_destination_check(&mut self.copies.destination_check, Some(&destination));
+        let Some(draft) = self.copies.draft.as_mut() else {
+            return;
+        };
         let intent = draft.intent;
         if let CopyDraftInput::Tree { capture, .. } = &draft.input
             && (capture.intent != intent || capture.sources.intent() != intent)
@@ -663,66 +685,84 @@ impl Presenter {
                 }
                 return;
             }
-            self.submit_copy_draft(destination, metadata, start_policy, links, send);
+            self.submit_copy_draft(destination, None, choices, send);
         } else {
-            self.check_copy_destination(token, destination, metadata, start_policy, links, send);
+            self.check_copy_destination(
+                token,
+                destination.clone(),
+                destination,
+                CheckStep::Typed { named },
+                choices,
+                send,
+            );
         }
     }
 
+    /// Start the draft's transfer into the folder `destination`; with `name`, its one
+    /// item's copy takes that name there.
     fn submit_copy_draft(
         &mut self,
         destination: PathBuf,
-        metadata: TransferMetadataPolicy,
-        start_policy: TransferStartPolicy,
-        links: Option<CopyLinkPolicy>,
+        name: Option<std::ffi::OsString>,
+        choices: Choices,
         send: &dyn Fn(Command) -> bool,
     ) {
         let Some(draft) = self.copies.draft.as_ref() else {
             return;
         };
         let intent = draft.intent;
-        let links = links.filter(|_| draft.directory_link_options_available());
+        let links = choices
+            .links
+            .filter(|_| draft.directory_link_options_available());
         let input = draft.input.clone();
         let roots = input.roots() as u64;
         let target = destination.clone();
         let options = DraftTransferOptions {
-            metadata,
+            metadata: choices.metadata,
             verification: self.transfer_verification(),
-            start_policy,
+            start_policy: choices.start_policy,
             links,
         };
         if self.submit_transfer(
             destination,
             roots,
             intent,
-            move |id| input.command(id, target, intent, options),
+            move |id| {
+                let transfer = input.command(id, target, intent, options);
+                match name {
+                    Some(name) => {
+                        Command::EnqueueTransferAs(Box::new(TransferAsRequest { name, transfer }))
+                    }
+                    None => transfer,
+                }
+            },
             send,
         ) {
             self.retire_copy_draft();
         }
     }
 
-    /// Ask the backend whether `path` is an existing folder; its answer resumes the
-    /// confirmation (`transfer_destination_checked`). The dialog stays as it is.
+    /// Ask the backend about `path` for the typed destination `typed` (`step`: whether
+    /// it is a folder, or create it); its answer resumes the confirmation
+    /// (`transfer_destination_checked`). The dialog stays as it is.
     fn check_copy_destination(
         &mut self,
         token: &str,
+        typed: PathBuf,
         path: PathBuf,
-        metadata: TransferMetadataPolicy,
-        start_policy: TransferStartPolicy,
-        links: Option<CopyLinkPolicy>,
+        step: CheckStep,
+        choices: Choices,
         send: &dyn Fn(Command) -> bool,
     ) {
         if let Some(check) = self
             .copies
             .destination_check
             .as_mut()
-            .filter(|check| check.token == token && check.path == path)
+            .filter(|check| check.token == token && check.typed == typed)
         {
-            // OK again while the same folder is checked: one answer, the latest choices.
-            check.metadata = metadata;
-            check.start_policy = start_policy;
-            check.links = links;
+            // OK again while the same destination is checked: one answer, the latest
+            // choices.
+            check.choices = choices;
             return;
         }
         if let Some(previous) = self.copies.destination_check.take() {
@@ -730,12 +770,14 @@ impl Presenter {
         }
         let request = self.desktop.request();
         let cancel = Cancellation::default();
+        let create = matches!(step, CheckStep::Create { .. });
         let sent = send(Command::CheckTransferDestination(DestinationCheckRequest {
             request,
             path: path.clone(),
             // A link choice needs the folder's own link facts for its default and warning.
-            links: links.is_some(),
+            links: choices.links.is_some(),
             source: self.copy_draft_links_source(),
+            create,
             cancel: cancel.clone(),
         }));
         if !sent {
@@ -745,75 +787,22 @@ impl Presenter {
             return;
         }
         if let Some(draft) = self.copies.draft.as_mut() {
-            draft.error.clear();
+            // Creating waits until no transfer or file operation runs.
+            draft.error = if create {
+                destination::creating_text(&path)
+            } else {
+                String::new()
+            };
         }
         self.copies.destination_check = Some(DestinationCheck {
             token: token.to_owned(),
             request,
+            typed,
             path,
+            step,
             cancel,
-            metadata,
-            start_policy,
-            links,
+            choices,
         });
-    }
-
-    /// The backend's answer for the destination the dialog is checking. A folder lets
-    /// the transfer start; a missing path or something else keeps the dialog open with
-    /// its own text. When the backend cannot tell (no permission to look, an
-    /// unsupported provider), the transfer starts and reports what stops it.
-    pub(super) fn transfer_destination_checked(
-        &mut self,
-        checked: DestinationCheckResult,
-        send: &dyn Fn(Command) -> bool,
-    ) {
-        let Some(check) = self
-            .copies
-            .destination_check
-            .take_if(|check| check.request == checked.request && check.path == checked.path)
-        else {
-            return;
-        };
-        if !self
-            .copies
-            .draft
-            .as_ref()
-            .is_some_and(|draft| draft.token == check.token && !draft.retire_requested)
-        {
-            return;
-        }
-        let folder = match &checked.result {
-            Ok(folder) => *folder,
-            Err(error) => !matches!(
-                error.kind,
-                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-            ),
-        };
-        if !folder {
-            if let Some(draft) = self.copies.draft.as_mut() {
-                draft.error = DESTINATION_FOLDER_REQUIRED.into();
-            }
-        } else if !self.owned_command_scope_available() {
-            self.copy_dialog_reclaim_busy(&check.token);
-        } else if let Some(message) = self.copy_move_refusal(&check.path, checked.links.as_ref()) {
-            if let Some(draft) = self.copies.draft.as_mut() {
-                draft.error = message;
-            }
-        } else if let Some(message) = self.copy_links_hold(&check.path, check.links, checked.links)
-        {
-            // The typed folder's link handling is shown, or explained, before starting.
-            if let Some(draft) = self.copies.draft.as_mut() {
-                draft.error = message;
-            }
-        } else {
-            self.submit_copy_draft(
-                check.path,
-                check.metadata,
-                check.start_policy,
-                check.links,
-                send,
-            );
-        }
     }
 
     fn request_archive_copy_dialog(&mut self, pane: PaneId) {
@@ -1001,6 +990,7 @@ impl Presenter {
         if let Some(check) = self.copies.destination_check.take() {
             check.cancel.cancel();
         }
+        self.copies.create_question = None;
         self.retire_copy_draft_links();
         if let Some(draft) = self.copies.draft.take() {
             self.retired.push(Box::new(draft));

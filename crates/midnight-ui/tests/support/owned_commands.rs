@@ -45,8 +45,23 @@ struct FixtureScope {
 impl OwnedCommandScope for FixtureScope {
     fn send(&self, command: Command) -> bool {
         // Protect the shared owners before the bool sender can drop or refuse
-        // the original. Exhaustiveness makes new payload variants need review.
-        match &command {
+        // the original.
+        self.protect(&command);
+        (self.send)(command)
+    }
+
+    fn retire(&self, value: DeferredDrop) {
+        self.owner.retired.borrow_mut().push(value);
+    }
+}
+
+impl FixtureScope {
+    /// Retire a clone of each shared owner of `command`. Exhaustiveness makes new
+    /// payload variants need review.
+    fn protect(&self, command: &Command) {
+        match command {
+            // One item under a name of its own: the owners of the transfer it wraps.
+            Command::EnqueueTransferAs(request) => self.protect(&request.transfer),
             Command::EnqueueCapturedTransfer(request) => {
                 self.retire(Box::new(request.sources.clone()));
             }
@@ -275,11 +290,6 @@ impl OwnedCommandScope for FixtureScope {
             | Command::Refresh { .. }
             | Command::Shutdown => {}
         }
-        (self.send)(command)
-    }
-
-    fn retire(&self, value: DeferredDrop) {
-        self.owner.retired.borrow_mut().push(value);
     }
 }
 

@@ -1,7 +1,7 @@
 //! Whether a typed Copy/Move destination is an existing folder, asked before the
 //! dialog admits a job, and what its filesystem does with links, from which the dialog
-//! chooses its default link handling. Advisory and read-only: the transfer checks
-//! everything again.
+//! chooses its default link handling. Advisory: the transfer checks everything again.
+//! Read-only, except that a check the user agreed to may create a missing folder.
 use crate::{Cancellation, DesktopRequestId, FsError};
 use std::path::PathBuf;
 
@@ -13,6 +13,10 @@ pub struct DestinationCheckRequest {
     pub links: bool,
     /// The folder that holds the selection, for `TransferLinkFacts::same_volume`.
     pub source: Option<PathBuf>,
+    /// Create the folder, with its missing parents, when nothing exists at `path`; set
+    /// only after the user agreed. The answer is then that of a check of the folder
+    /// made: `Ok(true)` once it exists, or why it could not be made.
+    pub create: bool,
     pub cancel: Cancellation,
 }
 

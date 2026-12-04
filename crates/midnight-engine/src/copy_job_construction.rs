@@ -424,6 +424,7 @@ impl Job {
             committed: None,
             warning: None,
             preserve: false,
+            root_name: None,
             skipped_errors: HashSet::new(),
             halt: false,
             decision: None,

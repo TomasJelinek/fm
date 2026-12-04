@@ -75,7 +75,7 @@ with their variable.
 | T-D01 | F5 shows the selection and its source folder | `files_copy_options` | summary names `a.txt`; the source folder is its tooltip | PASS |
 | T-D02 | The destination is the other panel's folder | `files_copy_options` | "Destination folder" value | PASS |
 | T-D03 | A typed existing folder is the destination | `files_copy_kinds`, `files_transfer_jobs`, `files_transfer_errors` | files arrive in the typed folder | PASS |
-| T-D04 | A missing folder is refused in the dialog | `files_copy_options` | dialog stays open, "Enter the full path of an existing destination folder.", no job | PASS: ACC-OPT-01 (a missing folder admitted as a job) no longer happens |
+| T-D04 | A missing folder is asked about in the dialog; Escape answers no | `files_copy_options` | dialog stays open with "The folder “…” does not exist. Choose Copy again to create it, or change the destination." (Move: "Choose Move again"), no job, nothing created | Not run since the question replaced the refusal (4 December 2026); before, PASS as a refusal |
 | T-D05 | A relative path is refused | `files_copy_options` | same | PASS |
 | T-D06 | An empty destination cannot be confirmed | `files_copy_options` | Enter starts nothing | PASS |
 | T-D07 | Escape copies nothing | `files_copy_options` | target folder empty | PASS |

@@ -95,10 +95,13 @@ measurement.
   options; the compact layout (under 280 px high) uses 8, 4
   and 8 px, keeps the header and the actions fixed and scrolls the rest. At most one
   note shows, a glyph and its text under the control it concerns, first of: Enter's
-  request for a destination; a refusal (a destination that is not an existing folder, a
+  request for a destination; a refusal (a destination that is not a folder, a
   Move from another drive to a provider's location that refuses one;
-  error colours) under the destination; and what keeping links does where none are
-  created (`keep_warning`, the first Enter's hold) under the Links box (a warning).
+  error colours), or the question before a missing folder is made ("The folder “…” does
+  not exist. Choose Copy again to create it, or change the destination.", then
+  "Creating the folder “…”…" while it is made), under the destination; and what
+  keeping links does where none are created (`keep_warning`, the first Enter's hold)
+  under the Links box (a warning).
   The compact layout shows every note under the destination, near the top. Why the
   default link handling was chosen starts the Links box's tooltip (and is its
   accessible description), and what the job verifies (the draft's policy) is the Copy or

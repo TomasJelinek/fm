@@ -1,6 +1,6 @@
 use super::*;
 
-fn loaded() -> (Presenter, PathBuf) {
+pub(super) fn loaded() -> (Presenter, PathBuf) {
     let root = std::env::temp_dir().join("F5 文档");
     let mut p = Presenter::new(root.clone(), root.join("target"));
     let navigation = begin(&mut p, PaneId::Left, root.to_str().unwrap());
@@ -209,7 +209,7 @@ pub(in crate::presenter) fn assert_ambiguous_destination_is_refused(name: std::f
 }
 
 /// The destination check a confirmation asked for, the latest first.
-fn destination_check(commands: &[Command]) -> DestinationCheckRequest {
+pub(super) fn destination_check(commands: &[Command]) -> DestinationCheckRequest {
     commands
         .iter()
         .rev()
@@ -221,7 +221,7 @@ fn destination_check(commands: &[Command]) -> DestinationCheckRequest {
 }
 
 /// Answer `check` as the backend does; the answer may start the transfer.
-fn answer_destination_check(
+pub(super) fn answer_destination_check(
     p: &mut Presenter,
     check: &DestinationCheckRequest,
     result: Result<bool, FsError>,
@@ -238,18 +238,18 @@ fn answer_destination_check(
     );
 }
 
-/// A typed destination that is not an existing folder keeps the Copy or Move dialog
-/// open with its own text and starts nothing. Once the folder exists, OK proceeds.
+/// For several items, a typed destination that is a file (or a path through one) keeps
+/// the Copy or Move dialog open with its own text and starts nothing. Once a folder is
+/// there, OK proceeds. A missing folder is offered for creation instead
+/// (`copy_dialog_destination`).
 #[test]
-fn a_typed_destination_that_is_not_an_existing_folder_is_refused_in_the_dialog() {
+fn a_typed_destination_that_is_not_a_folder_is_refused_in_the_dialog() {
     for moving in [false, true] {
-        for result in [
-            Err(io::ErrorKind::NotFound),
-            Err(io::ErrorKind::NotADirectory),
-            Ok(false),
-        ] {
+        for result in [Err(io::ErrorKind::NotADirectory), Ok(false)] {
             let what = format!("moving {moving}, {result:?}");
             let (mut p, root) = loaded();
+            select_row(&mut p, PaneId::Left, 1, true);
+            select_row(&mut p, PaneId::Left, 2, true);
             if moving {
                 p.request_move_dialog(PaneId::Left, &|_| true);
             } else {
