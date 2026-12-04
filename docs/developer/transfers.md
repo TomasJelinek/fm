@@ -545,8 +545,8 @@ Escape, the window's close button (X) and the dialog's header close button close
 only the decision window and preserve the attention state; Jobs → Resolve opens the
 exact pending decision. Only Cancel job cancels the job from that window. A deferred
 Copy/Move decision keeps later destructive mutations waiting behind the predecessor
-fence until it is answered. Successful Copy/Move closes only automatically opened
-progress, after all associated work succeeds. Manually opened Jobs remains open. Completed
+fence until it is answered. A Copy/Move that completes, with warnings only too, closes
+only automatically opened progress, after all associated work succeeds. Manually opened Jobs remains open. Completed
 records remain for the current session, including when progress closes. The Jobs
 ledger is separate from the operation window. Copy, Move, Delete and Recycle use the same
 `JobProgressWindow` component, with operation-specific counts and units. Each active

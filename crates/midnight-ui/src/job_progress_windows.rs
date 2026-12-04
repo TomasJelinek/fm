@@ -15,6 +15,24 @@ use std::{
     rc::Rc,
 };
 
+/// A job that completed, with warnings (a skipped name, an original kept in a recovery
+/// folder, times or attributes not kept) or without, and has no error, failure or
+/// question: an automatically opened window closes, and Jobs keeps how it ended.
+fn completed_without_errors(row: &OperationRow) -> bool {
+    row.completed && !row.failed && !row.attention
+}
+
+/// Whether a Copy, Move or Delete that the windows see for the first time opens its
+/// window: while it runs, after errors or something that needs the user's attention
+/// (`failed` includes a Move's source left in a temporary location), and after a
+/// cancellation, to say what was and was not done. Warnings alone open none.
+fn worth_a_window(row: &OperationRow) -> bool {
+    row.active
+        || row.failed
+        || row.attention
+        || (!row.completed && !row.transfer_outcome.is_empty())
+}
+
 impl DialogThemeTarget for JobProgressWindow {
     fn apply_theme(
         &self,
@@ -190,11 +208,7 @@ impl Windows {
                             _ => {}
                         }
                     }
-                    close = record.automatic
-                        && row.completed
-                        && !row.failed
-                        && !row.attention
-                        && row.transfer_outcome.is_empty();
+                    close = record.automatic && completed_without_errors(&row);
                     true
                 } else {
                     false
@@ -213,10 +227,7 @@ impl Windows {
                 self.dismiss(&row.identity, None);
             }
             let unseen = !exists && self.seen.borrow_mut().insert(row.identity.clone());
-            if unseen
-                && matches!(row.kind, 0 | 1)
-                && (row.active || row.failed || !row.transfer_outcome.is_empty())
-            {
+            if unseen && matches!(row.kind, 0 | 1) && worth_a_window(&row) {
                 self.open(p, row, true);
             }
         }
@@ -650,3 +661,7 @@ impl Windows {
         self.publish_open_jobs_now();
     }
 }
+
+#[cfg(test)]
+#[path = "job_progress_windows_tests.rs"]
+mod tests;

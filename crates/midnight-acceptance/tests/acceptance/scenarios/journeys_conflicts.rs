@@ -10,8 +10,8 @@
 //!    stays.
 //! 4. F5 onto a folder that holds three of the names: each question names its file;
 //!    Replace (alpha), Skip (bravo), Copy as (delta).
-//! 5. The job ends Completed with one skip and one recovery copy; its window stays and
-//!    says so; no notice.
+//! 5. The job ends Completed with one skip and one recovery copy: warnings only, so its
+//!    window closes by itself and no notice follows; Jobs keeps the outcome.
 //! 6. On disk: replaced, kept, renamed and recovered exactly; nothing unmarked, hidden or
 //!    filtered out was copied; the sources are unchanged.
 //! 7. Panels: the new name is listed; the recovery folder is a dot-name, hidden while
@@ -27,7 +27,10 @@ use crate::{
 };
 use midnight_core::{CopyOperationState, PaneId};
 use midnight_ui::PanelChoices;
-use slint::{ComponentHandle, platform::Key};
+use slint::{
+    ComponentHandle,
+    platform::{Key, WindowAdapter},
+};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -59,7 +62,7 @@ pub fn scenario() -> crate::Scenario {
         name: "journeys_filtered_conflicts",
         isolation: crate::Isolation::Parallel,
         area: "journeys",
-        summary: "A *.txt panel filter, a Num + mask selection and Ctrl+H, then F5 onto existing names with Replace, Skip and Copy as: the job window's outcome, the disk, both panels (recovery folder follows Ctrl+H) and the Jobs history.",
+        summary: "A *.txt panel filter, a Num + mask selection and Ctrl+H, then F5 onto existing names with Replace, Skip and Copy as: the job window closing after warnings only, the disk, both panels (recovery folder follows Ctrl+H) and the Jobs history.",
         run: filtered_conflicts,
         timeout: Duration::from_secs(8 * 60),
     }
@@ -277,52 +280,32 @@ fn steps(
     );
     journey.step("F5 asks once per conflict: Replace alpha, Skip bravo, Copy as delta");
 
-    // 5. The job's window says what happened; no notice repeats it.
-    let outcome = [
-        "Files copied: 2",
-        "1 skipped item was not copied.",
-        "1 file was kept in a recovery folder; Copy details shows where.",
-    ];
-    // A tool window is sized before it is read: an unsized one has no area, so none of
-    // its text is in view.
-    for window in journey::titled(app, "Copy") {
-        crate::app::layout_tool(&window, 760, 560);
-    }
-    app.settle();
-    let shown = wait(app, "the Copy window's outcome", STEP, |app| {
-        journey::titled(app, "Copy").iter().any(|window| {
-            let text = journey::window_text(window);
-            outcome.iter().all(|line| text.contains(line))
-        })
+    // 5. Warnings alone (a skip, a kept original) hold no window and raise no notice.
+    let closed = wait(app, "the Copy window to close by itself", STEP, |app| {
+        journey::titled(app, "Copy")
+            .iter()
+            .all(|window| !window.window().is_visible())
     });
-    let windows = journey::titled(app, "Copy");
     journey.check(
-        "the job window lists the copied, skipped and recovered files",
-        shown.map_err(|error| {
+        "the job's window closes by itself after warnings only",
+        closed.map_err(|error| {
             format!(
                 "{error}; Copy windows say {:?}",
-                windows.iter().map(journey::window_text).collect::<Vec<_>>()
+                journey::titled(app, "Copy")
+                    .iter()
+                    .map(journey::window_text)
+                    .collect::<Vec<_>>()
             )
         }),
     );
     journey.check(
-        "no notice follows the job whose window shows its outcome",
+        "no notice follows a job that completed with warnings",
         match files::shown_notice(app) {
             None => Ok(()),
             Some(notice) => Err(format!("{notice:?}")),
         },
     );
-    if let Some(window) = windows.last() {
-        // A tool window is sized before it is rendered: an unsized one has no area.
-        crate::app::layout_tool(window, 760, 560);
-        app.settle();
-        app.screenshot_window(context, window, "outcome", "The Copy job's outcome");
-        journey.check(
-            "the finished job's window closes",
-            journey::close_window(app, window, "the Copy job window"),
-        );
-    }
-    journey.step("the Copy window stays with the outcome (2 copied, 1 skipped, 1 recovered)");
+    journey.step("the Copy window closes by itself (2 copied, 1 skipped, 1 recovered)");
 
     // 6. On disk.
     for (path, wanted) in [

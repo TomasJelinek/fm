@@ -6,8 +6,8 @@
 //!    it.
 //! 2. A rubber band from the gutter marks two files.
 //! 3. The footer's F5 cell and the dialog's Copy button copy them; the name conflict is
-//!    answered with Replace · keep original. The kept original is a warning, so the
-//!    job's window stays with that outcome; its Close button closes it.
+//!    answered with Replace · keep original. The kept original is a warning only, so
+//!    the job's window closes by itself.
 //! 4. A file dragged onto a folder row of the other panel is moved into that folder
 //!    (one volume: Move), confirmed with the dialog's Move button if one opens.
 //! 5. The Size header sorts by size and, clicked again, reverses; the Name header
@@ -57,8 +57,6 @@ const QUICK_NOTE: &str = "Drag cancelled: released within 0.4 s";
 /// The folders of step 9's list.
 const ROWS: usize = 60;
 const LONG: &str = "one, the longest of the three files\n";
-/// The Copy window's outcome line for the original kept by Replace · keep original.
-const KEPT: &str = "1 file was kept in a recovery folder; Copy details shows where.";
 
 pub fn scenario() -> crate::Scenario {
     crate::Scenario {
@@ -265,32 +263,27 @@ fn steps(
         "b-two.txt replaced",
         journey::holds(&other.join("b-two.txt"), "two new\n"),
     );
-    // The kept original is a warning: the job's window stays and says so.
-    let copies: Vec<_> = journey::titled(app, "Copy")
-        .into_iter()
-        .filter(|window| window.window().is_visible())
-        .collect();
-    for window in &copies {
-        crate::app::layout_tool(window, 760, 560);
-    }
-    let said = wait(app, "the Copy window's outcome", STEP, |app| {
+    // The kept original is a warning only: the job's window closes by itself.
+    let closed = wait(app, "the Copy window to close by itself", STEP, |app| {
         journey::titled(app, "Copy")
             .iter()
-            .any(|window| journey::window_text(window).contains(KEPT))
+            .all(|window| !window.window().is_visible())
     });
     journey.check(
-        "the copy's window stays and says the original was kept",
-        said.map_err(|error| {
+        "the copy's window closes by itself after the kept original",
+        closed.map_err(|error| {
             format!(
                 "{error}; Copy windows say {:?}",
-                copies.iter().map(journey::window_text).collect::<Vec<_>>()
+                journey::titled(app, "Copy")
+                    .iter()
+                    .map(journey::window_text)
+                    .collect::<Vec<_>>()
             )
         }),
     );
-    close_finished(app, "Copy")?;
     journey.step(
         "footer F5, Copy, Replace · keep original: both files in the other panel; the job's \
-         window kept the outcome until its Close button",
+         window closed by itself",
     );
 
     // 4. A drag onto a folder row.

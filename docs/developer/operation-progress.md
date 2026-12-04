@@ -255,8 +255,12 @@ or retained diagnostics. It does not mix an active transfer with previous jobs.
   was requested, unless the panel left the folder meanwhile. Opening an entry does not
   wait; it uses the rows on screen.
 - Closing Jobs only closes the ledger. It does not cancel independent operations.
-- Successfully completed automatic progress closes. A manually reopened progress
-  window stays open; so does manually opened Jobs.
+- Automatic progress closes when its job completes, with warnings only too (a skip, a
+  kept original, metadata not preserved): Jobs keeps how it ended. Errors, a failure
+  (`OperationRow::failed`, which includes a Move's source left in a temporary location
+  and unconfirmed source durability), a question or a cancellation keep the window or
+  open it (`job_progress_windows.rs`). A manually reopened progress window stays open;
+  so does manually opened Jobs.
 - A Move counts a change it made as unconfirmed (`source_removal_durability_unconfirmed`,
   "Source changes the system could not confirm as saved to disk: N") only when a step
   it takes to save that change to disk fails, never merely because the platform has no

@@ -183,8 +183,12 @@ X, Escape and Cancel operation first ask whether to cancel that exact job, with
 Continue as the default. Confirming requests cancellation, including cleanup of
 unpublished temporary files; Continue leaves the job and its progress window as they
 were, so closing never turns into silent background work.
-Successful automatically opened progress closes. Manually reopened progress and
-manually opened Jobs stay open. Finished jobs stay listed in Jobs for the session
+An automatically opened progress window closes when its job completes, also when it
+completed with warnings only (a skipped name, an original kept in a recovery folder,
+times or attributes that could not be kept): Jobs lists such a job as "Completed with
+warnings" with the details. The window stays open, or opens, after errors, a failure,
+a cancellation or a question. Manually reopened progress and manually opened Jobs stay
+open. Finished jobs stay listed in Jobs for the session
 until cleared there; Jobs also opens each job's progress window.
 See [operation progress behavior and limits](developer/operation-progress.md)
 and [error recovery](verification/2026-11-08-transfer-errors.md).
