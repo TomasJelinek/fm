@@ -15,6 +15,11 @@ follow the order of the paths, video jumps and faster video playback, a photo's 
 details, a file comparison's difference a third down the view, Calculate folder sizes
 that no longer stops working, and the metadata editor waiting for a folder's re-read;
 COMPARE-03 is a known issue.
+Main's version is 0.7.4, not yet published; its [notes](releases/0.7.4.md) list what
+main holds since 0.7.3: a new name for one copied file and a question before a missing
+destination folder is made, the text comparison's size, line-ending symbols and colours,
+a video that keeps playing when its sound device goes away, and the fixes of the
+plugin and interface review.
 The [0.7.2 preview](releases/0.7.2.md) was published on
 2 December from `67eaed43` (tag `v0.7.2`, with a signed `SHA256SUMS`;
 [release record](verification/2026-12-02-release-0.7.2.md)): a Find Log window,

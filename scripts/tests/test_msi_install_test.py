@@ -76,7 +76,8 @@ class Logic(unittest.TestCase):
         self.assertEqual(msi_test.previous_versions("0.7.1"), ["0.6.1", "0.6.2", "0.6.3", "0.6.4", "0.6.5", "0.6.6", "0.6.7", "0.7.0"])
         self.assertEqual(msi_test.previous_versions("0.7.2"), ["0.6.1", "0.6.2", "0.6.3", "0.6.4", "0.6.5", "0.6.6", "0.6.7", "0.7.0", "0.7.1"])
         self.assertEqual(msi_test.previous_versions("0.7.3"), ["0.6.1", "0.6.2", "0.6.3", "0.6.4", "0.6.5", "0.6.6", "0.6.7", "0.7.0", "0.7.1", "0.7.2"])
-        self.assertEqual(msi_test.previous_versions("0.8.0"), ["0.6.1", "0.6.2", "0.6.3", "0.6.4", "0.6.5", "0.6.6", "0.6.7", "0.7.0", "0.7.1", "0.7.2"])
+        self.assertEqual(msi_test.previous_versions("0.7.4"), ["0.6.1", "0.6.2", "0.6.3", "0.6.4", "0.6.5", "0.6.6", "0.6.7", "0.7.0", "0.7.1", "0.7.2", "0.7.3"])
+        self.assertEqual(msi_test.previous_versions("0.8.0"), ["0.6.1", "0.6.2", "0.6.3", "0.6.4", "0.6.5", "0.6.6", "0.6.7", "0.7.0", "0.7.1", "0.7.2", "0.7.3"])
         self.assertEqual(msi_test.previous_versions("0.6.1"), [])
         self.assertLess(msi_test.parse_version(msi_test.OLDER_VERSION), (0, 6, 1))
 
