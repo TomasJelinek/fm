@@ -68,7 +68,7 @@ pub(crate) fn query(path: &Path, cancel: &Cancellation) -> Result<VolumeInformat
         (identity.stx_mask & StatxFlags::MNT_ID.bits() != 0).then_some(identity.stx_mnt_id);
     if let Some(mount) = mount_id.and_then(|id| {
         let bytes = read_bounded(Path::new("/proc/self/mountinfo"), 1024 * 1024)?;
-        parse_mount(&bytes, id, identity.stx_dev_major, identity.stx_dev_minor)
+        parse_mount(&bytes, id)
     }) {
         information.root = Some(mount.root);
         information.filesystem = Some(mount.filesystem);
@@ -123,11 +123,15 @@ struct Mount {
     source: OsString,
 }
 
-fn parse_mount(input: &[u8], id: u64, major: u32, minor: u32) -> Option<Mount> {
+/// The mount with ID `id` in `input`, a `/proc/self/mountinfo` text. The caller's held
+/// descriptor pins that mount, and a mount ID is not reused while its mount is referenced,
+/// so the line is identified by its ID alone; a second line with the ID refuses. Its
+/// `major:minor` is the superblock's device, which is not the held object's `stx_dev` on a
+/// Btrfs subvolume or an overlayfs file, so it is not compared.
+fn parse_mount(input: &[u8], id: u64) -> Option<Mount> {
     if input.len() > 1024 * 1024 {
         return None;
     }
-    let device = format!("{major}:{minor}");
     let mut found = None;
     for (index, line) in input.split(|byte| *byte == b'\n').enumerate() {
         if index >= 8192 {
@@ -143,7 +147,7 @@ fn parse_mount(input: &[u8], id: u64, major: u32, minor: u32) -> Option<Mount> {
         if fields.len() < 6 || std::str::from_utf8(fields[0]).ok()?.parse::<u64>().ok()? != id {
             continue;
         }
-        if fields[2] != device.as_bytes() || found.is_some() {
+        if found.is_some() {
             return None;
         }
         let root = PathBuf::from(OsString::from_vec(unescape(fields[4])?));
@@ -226,14 +230,21 @@ mod tests {
     use std::os::unix::ffi::OsStrExt;
 
     #[test]
-    fn mount_selection_uses_exact_held_id_and_device_not_a_guessed_path_prefix() {
-        let input = b"1 0 8:1 / / rw - ext4 /dev/sda1 rw\n2 1 8:2 / /mnt/space\\040raw\\377 rw - xfs /dev/sdb1 rw\n3 1 8:3 / /mnt/space\\040raw\\377 rw - btrfs /dev/sdc1 rw\n";
-        let found = parse_mount(input, 2, 8, 2).unwrap();
+    fn mount_selection_uses_the_held_mount_id_not_a_guessed_path_prefix() {
+        let input = b"1 0 8:1 / / rw - ext4 /dev/sda1 rw\n2 1 8:2 / /mnt/space\\040raw\\377 rw - xfs /dev/sdb1 rw\n3 1 8:3 / /mnt/space\\040raw\\377 rw - btrfs /dev/sdc1 rw\n4 1 0:32 /@home /home rw - btrfs /dev/sda3 rw\n";
+        let found = parse_mount(input, 2).unwrap();
         assert_eq!(found.root.as_os_str().as_bytes(), b"/mnt/space raw\xff");
         assert_eq!(found.filesystem, "xfs");
         assert_eq!(found.source, "/dev/sdb1");
-        assert!(parse_mount(input, 2, 8, 99).is_none());
-        assert!(parse_mount(input, 99, 8, 2).is_none());
+        assert!(parse_mount(input, 99).is_none());
+        // A Btrfs subvolume's objects report its anonymous device (0:35, say), not the
+        // superblock's 0:32 that the mount line shows; the ID still finds the mount.
+        let subvolume = parse_mount(input, 4).unwrap();
+        assert_eq!(subvolume.filesystem, "btrfs");
+        assert_eq!(subvolume.source, "/dev/sda3");
+        // An ID listed twice names no mount.
+        let twice = [&input[..], b"4 1 0:33 / /other rw - ext4 /dev/sdd1 rw\n"].concat();
+        assert!(parse_mount(&twice, 4).is_none());
     }
 
     #[test]

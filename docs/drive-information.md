@@ -51,11 +51,13 @@ exact native form and are never rebuilt from display text.
   quota-limited "total" is never shown as the volume's capacity: when the real total
   cannot be read, Total and Used stay unavailable.
 - **Linux** holds an `O_PATH` descriptor (it opens no file content), reads capacity
-  and mount restrictions with `fstatvfs`, and finds the mount by matching the held
-  object's `statx` mount ID and device against `/proc/self/mountinfo` (read up to
-  1 MiB), so bind mounts and different spellings of a mount path are told apart. The
-  label comes from the device's udev record, when there is one. The storage class is
-  discarded if the path no longer names the held mount by the time it is known.
+  and mount restrictions with `fstatvfs`, and finds the mount by the held object's
+  `statx` mount ID in `/proc/self/mountinfo` (read up to 1 MiB), so bind mounts and
+  different spellings of a mount path are told apart. The held descriptor keeps that ID
+  from being reused; the device is not compared, since a Btrfs subvolume's objects
+  report a device of their own. The label comes from the device's udev record, when
+  there is one; a Btrfs subvolume's device has none, so it shows no label. The storage
+  class is discarded if the path no longer names the held mount by the time it is known.
 
 ## When drives come and go
 
