@@ -270,6 +270,8 @@ impl VideoSession {
     /// reads, before sending the next. Rapid seeks replace the queued intent. The first
     /// picture since opening or a seek is asked for alone; after it, a playing session
     /// asks for frames only with `SOUND_AHEAD` of sound buffered, and for PCM alone below.
+    /// A pull asks for one frame: the helper answers only after all of a pull's frames, so
+    /// the first frames of a larger pull came late on a busy machine and were skipped.
     pub fn next_request(&mut self) -> Option<DecoderRequest> {
         if self.active.is_some() {
             return None;
@@ -301,7 +303,7 @@ impl VideoSession {
         } else if matches!(audio, AudioDemand::Frames(_)) && buffered < SOUND_AHEAD {
             0
         } else {
-            (VIDEO_QUEUE - self.queued.len()) as u8
+            u8::from(self.queued.len() < VIDEO_QUEUE)
         };
         if video_frames == 0 && matches!(audio, AudioDemand::Discard) {
             return None;

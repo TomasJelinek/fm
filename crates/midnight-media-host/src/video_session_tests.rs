@@ -365,15 +365,16 @@ fn a_playing_session_refills_its_sound_before_it_asks_for_frames() {
             .unwrap();
         written += MAX_PCM_BLOCK_FRAMES as u64;
     }
-    // Then frames for the whole free queue, with the PCM there is room for.
-    assert_eq!(credit(session.next_request()), (4, block));
+    // Then one frame a pull, so that each arrives as soon as it is decoded, with the PCM
+    // there is room for.
+    assert_eq!(credit(session.next_request()), (1, block));
     session
-        .accept(pcm_reply(vec![frame_at(1), frame_at(2)], written), start)
+        .accept(pcm_reply(vec![frame_at(1)], written), start)
         .unwrap();
     let playback = session.tick(start, &cancelled).unwrap().playback;
     let buffered = playback.host_queued_frames + playback.audio.unwrap().queued_frames;
     assert_eq!(buffered, written as usize + MAX_PCM_BLOCK_FRAMES);
-    assert_eq!(credit(session.next_request()), (2, block));
+    assert_eq!(credit(session.next_request()), (1, block));
 }
 
 fn one_second_preview(now: Instant) -> VideoSession {

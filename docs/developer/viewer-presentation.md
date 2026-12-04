@@ -499,9 +499,12 @@ A playing video's frames reach the window on time and without a copy after the p
   alone, a playing session asks for frames only with at least 500 ms of sound buffered
   in the host and on the device (`SOUND_AHEAD`). Below that it asks for PCM alone, which
   the helper's audio decoder answers in a few milliseconds. The host queue holds up to
-  one second (`MAX_HOST_FRAMES`), so the sound plays on through a slow pull. A decoder
-  too slow for the video's rate then shows late or skipped frames while the sound keeps
-  playing.
+  one second (`MAX_HOST_FRAMES`), so the sound plays on through a slow pull. A pull asks
+  for one frame (the queue holds four): the helper answers only after all of a pull's
+  frames, so on a busy machine the first frames of a four-frame pull came after their
+  time and were skipped, and 1080p60 showed 10–13 frames a second instead of 26–64. A
+  decoder too slow for the video's rate shows late or skipped frames while the sound
+  keeps playing ([record](../verification/2026-12-04-video-sound.md)).
 - The helpers' side, frame memory that is reused, GPU decoding and the Media Foundation
   decoder's worker threads, is described in the
   [video plugin's README](../../plugins/midnight-thumbnail-video/README.md).

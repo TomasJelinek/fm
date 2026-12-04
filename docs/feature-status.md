@@ -433,7 +433,9 @@ How to read it:
   through DXVA when the machine can (else in software), yet costs 1.4–2.6 times VLC's
   processor time per frame with VLC decoding in software; GPU decoding ran only on an
   Intel adapter, and software playback fell behind when every processor was busy with
-  other work (MEDIA-05).
+  other work (MEDIA-05); sound is refilled before pictures are asked for, so it no longer
+  breaks up when decoding is slow, measured on Windows only and not listened to
+  ([record](verification/2026-12-04-video-sound.md)).
 - **Documents:** [viewer presentation](developer/viewer-presentation.md),
   [viewer preferences](developer/viewer-preferences.md),
   [viewer scrolling](developer/viewer-scrolling.md),
