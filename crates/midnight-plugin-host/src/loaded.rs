@@ -61,8 +61,11 @@ impl Loaded {
         }
     }
     pub fn open(info: &PluginInfo) -> Result<Self, Error> {
-        crate::trust::check(&info.entry_library)?;
-        crate::trust::check(&info.package_dir)?;
+        // Discovery's checks again, at load: the package walk checks the package folder with
+        // every folder above it, then each object inside it, the library included.
+        if info.entry_library.parent() != Some(info.package_dir.as_path()) {
+            return Err(Error("Library must be directly inside its package".into()));
+        }
         if info.entry_library.canonicalize()? != info.entry_library {
             return Err(Error("Library changed to redirected path".into()));
         }

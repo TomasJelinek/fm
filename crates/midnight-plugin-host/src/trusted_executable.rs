@@ -102,8 +102,15 @@ fn validate_location(package: &Path, executable: &Path) -> Result<(), Error> {
             "Executable package must be a non-symlink directory".into(),
         ));
     }
+    // The package with every folder above it, then the executable on its own: its own
+    // ancestors are the package's, so walking them again would check nothing new.
     crate::validate_plugin_path(package)?;
-    crate::validate_plugin_path(executable)?;
+    crate::trust::EntryCheck::new()?.check(executable)?;
+    if executable.canonicalize()? != executable {
+        return Err(Error(
+            "Plugin path redirects outside its installation".into(),
+        ));
+    }
     Ok(())
 }
 

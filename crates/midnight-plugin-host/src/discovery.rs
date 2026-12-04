@@ -284,8 +284,8 @@ fn package(path: &Path) -> Result<PluginInfo, Error> {
         }),
         "Viewer mode requires an undeclared model",
     )?;
+    // One filename: the package walk below checks the library with the package's objects.
     let library = path.join(name);
-    crate::trust::check(&library)?;
     require(
         library.canonicalize()? == library && library.is_file(),
         "Library path is redirected or not a regular file",

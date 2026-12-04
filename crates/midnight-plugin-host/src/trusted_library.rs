@@ -25,8 +25,13 @@ impl TrustedLibrary {
         if library.parent() != Some(package) || !package.is_absolute() {
             return Err(Error("Library must be directly inside its package".into()));
         }
-        crate::validate_plugin_path(package)?;
-        crate::validate_plugin_path(library)?;
+        // The package walk checks the package folder with every folder above it, then each
+        // object inside it, the library included.
+        if library.canonicalize()? != library {
+            return Err(Error(
+                "Plugin path redirects outside its installation".into(),
+            ));
+        }
         crate::package_trust::check(package)?;
         Ok(Self(Library::open(library)?))
     }
