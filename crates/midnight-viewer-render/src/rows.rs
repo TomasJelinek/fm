@@ -23,7 +23,7 @@
 //! character; a group of several such rows would order them by whichever row the group, and
 //! so the scroll history, started with. Rows without them need no resolution and group
 //! freely; a page of them answers exactly as one layout.
-use crate::tables::{Composite, PlacedPage, Styles, clipped_colors, colors_in};
+use crate::tables::{Composite, PlacedPage, Styles, clipped_colors};
 use crate::{ColorSpan, LayoutError, StyleSpan, TextOptions, TextPage, TextRenderer};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
@@ -125,6 +125,13 @@ impl TextRenderer {
             return Err(LayoutError::LimitExceeded);
         }
         validate_ranges(text, spans, styles)?;
+        // What a group of `range` holds of one layout's limits besides bytes and lines,
+        // asked once per row as a group grows: two binary searches each.
+        let reach = (
+            Reach::new(spans.iter().map(|span| &span.range)),
+            Reach::new(styles.iter().map(|style| &style.range)),
+        );
+        let marks = |range: &Range<usize>| (reach.0.count(range), reach.1.count(range));
         let styles = Styles::new(styles);
         let options = TextOptions { ..*options };
         let options_key = options_key(&options);
@@ -135,8 +142,6 @@ impl TextRenderer {
                 &styles.clip(range),
             )
         };
-        // What a group of `range` holds of one layout's limits besides bytes and lines.
-        let marks = |range: &Range<usize>| (colors_in(spans, range), styles.count(range));
         let mut reusable = previous.map_or_else(Vec::new, |(page, shift)| {
             reusable_groups(page, shift, text, &key)
         });
@@ -316,6 +321,35 @@ fn reusable_groups(
         }
     }
     groups
+}
+
+/// Counts the non-empty ranges (colour spans or styles, in any order, overlapping or not)
+/// that reach into a range. A non-empty range `r` reaches into a non-empty `a..b` when
+/// `r.start < b` and `r.end > a`; a range that ends by `a` starts before `b`, so the count
+/// is the starts before `b` less the ends at or before `a`: two binary searches over the
+/// starts and ends sorted once, instead of a scan of every range per question.
+struct Reach {
+    starts: Vec<usize>,
+    ends: Vec<usize>,
+}
+
+impl Reach {
+    fn new<'a>(ranges: impl Iterator<Item = &'a Range<usize>>) -> Self {
+        let (mut starts, mut ends): (Vec<_>, Vec<_>) = ranges
+            .filter(|range| !range.is_empty())
+            .map(|range| (range.start, range.end))
+            .unzip();
+        starts.sort_unstable();
+        ends.sort_unstable();
+        Self { starts, ends }
+    }
+
+    /// How many ranges reach into `range`, which is not empty.
+    fn count(&self, range: &Range<usize>) -> usize {
+        debug_assert!(!range.is_empty());
+        self.starts.partition_point(|start| *start < range.end)
+            - self.ends.partition_point(|end| *end <= range.start)
+    }
 }
 
 /// The end of a group of whole rows from `start`: before the row that would bring it past

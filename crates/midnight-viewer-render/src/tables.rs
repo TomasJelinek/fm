@@ -383,7 +383,9 @@ fn sorted_disjoint<'a>(ranges: impl IntoIterator<Item = &'a Range<usize>>) -> bo
         .all(|range| std::mem::replace(&mut end, range.end) <= range.start)
 }
 
-/// How many colour spans, sorted and disjoint, reach into `range`.
+/// How many colour spans, sorted and disjoint, reach into `range` (the tests' oracle for
+/// the row groups' counter).
+#[cfg(test)]
 pub(crate) fn colors_in(spans: &[ColorSpan], range: &Range<usize>) -> usize {
     window(spans, range, true, |span| &span.range)
         .iter()
@@ -426,14 +428,6 @@ impl<'a> Styles<'a> {
             all,
             sorted: sorted_disjoint(all.iter().map(|style| &style.range)),
         }
-    }
-
-    /// How many styles reach into `range`.
-    pub(crate) fn count(&self, range: &Range<usize>) -> usize {
-        window(self.all, range, self.sorted, |style| &style.range)
-            .iter()
-            .filter(|style| intersection(&style.range, range).is_some())
-            .count()
     }
 
     pub(crate) fn clip(&self, range: &Range<usize>) -> Vec<StyleSpan> {

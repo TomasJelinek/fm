@@ -377,7 +377,10 @@ fn groups_stay_within_one_layouts_limits() {
         let groups = rows.row_groups().unwrap();
         assert!(layout.groups > 1, "{layout:?}");
         for group in &groups {
-            assert!(colors_in(spans, group) <= crate::MAX_SPANS, "{group:?}");
+            assert!(
+                crate::tables::colors_in(spans, group) <= crate::MAX_SPANS,
+                "{group:?}"
+            );
             assert!(crate::hard_line_count(&text[group.clone()]) <= crate::MAX_LINES);
         }
         assert_eq!(rows.line_count(), text.lines().count() + 1);
@@ -542,4 +545,34 @@ fn changed_groups_are_shaped_again() {
         .range
         .clone();
     assert_eq!(layout.reused_bytes, last.start, "{layout:?}");
+}
+
+/// The row groups' counter agrees with a scan of every range: unordered, overlapping,
+/// nested, touching and empty ranges, asked about every non-empty range of a short text.
+#[test]
+fn reach_counts_the_ranges_that_reach_into_a_range_as_a_scan_does() {
+    let ranges = [
+        5..9,
+        0..3,
+        2..2,
+        3..4,
+        1..12,
+        9..9,
+        4..6,
+        11..12,
+        7..8,
+        0..12,
+        6..6,
+    ];
+    let reach = Reach::new(ranges.iter());
+    for start in 0..12 {
+        for end in start + 1..=12 {
+            let range = start..end;
+            let scanned = ranges
+                .iter()
+                .filter(|other| crate::tables::intersection(other, &range).is_some())
+                .count();
+            assert_eq!(reach.count(&range), scanned, "{range:?}");
+        }
+    }
 }
