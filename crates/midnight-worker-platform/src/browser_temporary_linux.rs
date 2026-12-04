@@ -100,12 +100,17 @@ impl Directory {
                     return Err(error.into());
                 }
             };
-            let metadata = directory.metadata()?;
-            if metadata.uid() != geteuid().as_raw() || metadata.mode() & 0o777 != 0o700 {
+            let private = directory.metadata().and_then(|metadata| {
+                if metadata.uid() != geteuid().as_raw() || metadata.mode() & 0o777 != 0o700 {
+                    return Err(io::Error::other(
+                        "New browser temporary directory is not private",
+                    ));
+                }
+                Ok(())
+            });
+            if let Err(error) = private {
                 let _ = fs::unlinkat(&parent, &name, AtFlags::REMOVEDIR);
-                return Err(io::Error::other(
-                    "New browser temporary directory is not private",
-                ));
+                return Err(error);
             }
             return Ok(Self {
                 path: path.join(&name),

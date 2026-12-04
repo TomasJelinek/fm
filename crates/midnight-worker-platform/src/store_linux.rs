@@ -80,6 +80,19 @@ impl Root {
                 }
                 Err(error) => return Err(error.into()),
             });
+            // The root's path is handed on (the browser opens its profile by path), so no
+            // other account may rename an ancestor away and plant its own tree: each is
+            // owned by root or the user, and sticky where other accounts can write it, as
+            // for the browser's temporary folder and cgroup parent.
+            let ancestor = directory.metadata()?;
+            if ![0, geteuid().as_raw()].contains(&ancestor.uid())
+                || (ancestor.mode() & 0o022 != 0 && ancestor.mode() & 0o1000 == 0)
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "Cache root ancestry permits foreign replacement",
+                ));
+            }
         }
         let metadata = directory.metadata()?;
         if metadata.uid() != geteuid().as_raw() || metadata.mode() & 0o077 != 0 {

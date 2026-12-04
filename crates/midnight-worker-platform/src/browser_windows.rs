@@ -199,6 +199,7 @@ pub(super) fn spawn(
     if job.is_null() {
         return Err(io::Error::last_os_error());
     }
+    // SAFETY: a valid job handle that nothing else owns; the `OwnedHandle` closes it once.
     let job = unsafe { OwnedHandle::from_raw_handle(job) };
     let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE

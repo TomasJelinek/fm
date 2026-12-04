@@ -16,7 +16,7 @@ use std::{
     io,
     os::{fd::OwnedFd, unix::process::CommandExt},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Child, Command, ExitStatus, Stdio},
 };
 
 pub struct Process {
@@ -32,11 +32,23 @@ impl Process {
     pub fn id(&self) -> u32 {
         self.child.id()
     }
+    /// Terminate every process of the browser's cgroup. Termination completes
+    /// asynchronously.
     pub fn kill(&mut self) -> io::Result<()> {
         self.cgroup.kill()
     }
+    /// Wait for the broker, then end and await every remaining process of its cgroup, so
+    /// the session profile is no longer in use when this returns. `Ok(false)` reports a
+    /// nonzero broker exit status. After a [`kill`](Self::kill), the broker and the rest of
+    /// its tree get `TREE_EXIT` from that first termination together, as on Windows: a
+    /// tree still exiting then (a process in uninterruptible sleep on a slow file system)
+    /// is reported as `TimedOut` instead of holding the viewer's worker, and the drops
+    /// after it wait no longer. A broker that was never killed is awaited without a bound.
     pub fn wait(&mut self) -> io::Result<bool> {
-        let status = self.child.wait()?;
+        let status = match self.cgroup.terminated() {
+            Some(terminated) => wait_until(&mut self.child, terminated + cgroup::TREE_EXIT)?,
+            None => self.child.wait()?,
+        };
         // A broker may exit before descendants, including children with independent groups.
         self.cgroup.kill()?;
         self.cgroup.wait_empty()?;
@@ -58,6 +70,22 @@ impl Drop for Process {
     fn drop(&mut self) {
         let _ = self.kill();
         let _ = self.wait();
+    }
+}
+/// Wait for a terminated broker to exit, until `deadline`. Polled like the cgroup's
+/// `cgroup.events`; only a killed broker is awaited this way.
+fn wait_until(child: &mut Child, deadline: std::time::Instant) -> io::Result<ExitStatus> {
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
+        }
+        if std::time::Instant::now() >= deadline {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "Chromium broker still running after tree termination",
+            ));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
     }
 }
 /// Whether a session's recording process may still run. Only a definitely missing process

@@ -59,6 +59,8 @@ fn no_reparse(file: &File, directory: bool) -> io::Result<()> {
 struct Descriptor(*mut std::ffi::c_void);
 impl Drop for Descriptor {
     fn drop(&mut self) {
+        // SAFETY: the descriptor was allocated by the security API for this owner alone and
+        // is freed once; a null pointer is accepted by `LocalFree`.
         unsafe {
             LocalFree(self.0);
         }
@@ -131,6 +133,10 @@ fn check_private(file: &File) -> io::Result<()> {
     if acl.is_null() {
         return Err(io::Error::other("Cache needs a private DACL"));
     }
+    // SAFETY (this loop): `acl` is the non-null DACL inside the security descriptor that
+    // `_descriptor` keeps allocated until the function returns. `GetAce` hands out pointers
+    // into it for indexes below `AceCount` only; every ACE starts with an `ACE_HEADER`, and
+    // an `ACCESS_ALLOWED_ACE` is read only after its type and size were checked.
     for index in 0..unsafe { (*acl).AceCount } {
         let mut ace = ptr::null_mut();
         if unsafe { GetAce(acl, index as u32, &mut ace) } == 0 {
@@ -346,6 +352,7 @@ impl Root {
         };
         if result < 0 {
             return Err(io::Error::from_raw_os_error(
+                // SAFETY: a pure conversion of a status value; no memory is involved.
                 unsafe { RtlNtStatusToDosError(result) } as i32,
             ));
         }

@@ -27,6 +27,25 @@ fn cache_never_follows_root_or_record_symlinks() {
     assert_eq!(std::fs::read(sentinel).unwrap(), b"do not touch");
 }
 
+/// Below a folder that other accounts can write without the sticky bit, another account
+/// could rename the cache root away and plant its own: refused, and nothing is created.
+/// The same folder with the sticky bit (as `/tmp`) is accepted.
+#[test]
+fn cache_root_below_a_folder_others_can_replace_is_refused() {
+    let parent = std::env::var_os("MIDNIGHT_NATIVE_TEST_ROOT")
+        .unwrap_or_else(|| env!("CARGO_TARGET_TMPDIR").into());
+    std::fs::create_dir_all(&parent).unwrap();
+    let root = tempfile::tempdir_in(parent).unwrap();
+    let shared = root.path().join("shared");
+    std::fs::create_dir(&shared).unwrap();
+    std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o777)).unwrap();
+    let error = PrivateStore::open(&shared.join("cache")).err().unwrap();
+    assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+    assert!(!shared.join("cache").exists());
+    std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o1777)).unwrap();
+    PrivateStore::open(&shared.join("cache")).unwrap();
+}
+
 #[test]
 fn cache_buckets_refuse_links_and_nonprivate_directories() {
     let parent = std::env::var_os("MIDNIGHT_NATIVE_TEST_ROOT")

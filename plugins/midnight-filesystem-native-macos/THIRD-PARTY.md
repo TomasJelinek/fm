@@ -7,7 +7,7 @@ selected branch of `MIT OR Apache-2.0`; it permits development, application use
 and distribution without mandatory fees, subscriptions or royalties. Preserve
 the following full copyright/license notice with distributed copies.
 
-`midnight-filesystem-plugin-api` and `midnight-filesystem-plugin-sdk` 0.1.0 are
+`midnight-filesystem-plugin-api` and `midnight-filesystem-plugin-sdk` 0.2.0 are
 project-owned. No private application dependency is present. This
 inventory does not assign or change the project's own license.
 

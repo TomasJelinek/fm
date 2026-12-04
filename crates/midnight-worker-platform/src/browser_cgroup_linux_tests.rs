@@ -56,10 +56,10 @@ fn all_tree_limits_are_written_and_checked_before_launch() {
 fn missing_tree_limit_is_an_error_and_never_creates_a_fake_control() {
     let (temporary, directory) = controls();
     std::fs::remove_file(temporary.path().join("pids.max")).unwrap();
-    assert_eq!(
-        configure_limits(&directory).unwrap_err().kind(),
-        io::ErrorKind::NotFound
-    );
+    let error = configure_limits(&directory).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::NotFound);
+    // The error names the missing control.
+    assert!(error.to_string().contains("pids.max"), "{error}");
     assert!(!temporary.path().join("pids.max").exists());
 }
 

@@ -417,26 +417,30 @@ fn ensure_worker_profile_again() -> io::Result<()> {
 
 /// One bounded `ensure_worker_profile` through `CreateAppContainerProfile`.
 fn create_worker_profile(name: &[u16]) -> io::Result<()> {
-    ensure_worker_profile(PROFILE_PATIENCE, || {
-        // SAFETY: fixed terminated name, no granted capabilities, and writable SID output.
-        // Windows requires the per-user profile to exist; merely deriving its SID makes
-        // CreateProcess fail.
-        let mut sid = null_mut();
-        let result = unsafe {
-            CreateAppContainerProfile(
-                name.as_ptr(),
-                name.as_ptr(),
-                name.as_ptr(),
-                null(),
-                0,
-                &mut sid,
-            )
-        };
-        if result >= 0 {
-            drop(Sid(sid));
-        }
-        result
-    })
+    ensure_worker_profile(
+        PROFILE_PATIENCE,
+        || {
+            // SAFETY: fixed terminated name, no granted capabilities, and writable SID output.
+            // Windows requires the per-user profile to exist; merely deriving its SID makes
+            // CreateProcess fail.
+            let mut sid = null_mut();
+            let result = unsafe {
+                CreateAppContainerProfile(
+                    name.as_ptr(),
+                    name.as_ptr(),
+                    name.as_ptr(),
+                    null(),
+                    0,
+                    &mut sid,
+                )
+            };
+            if result >= 0 {
+                drop(Sid(sid));
+            }
+            result
+        },
+        std::thread::sleep,
+    )
 }
 
 /// Whether a failed `CreateProcessW` of an existing `executable` is the AppContainer profile
@@ -517,10 +521,12 @@ fn create_suspended(
 
 /// Call `create` (one `CreateAppContainerProfile`, returning its HRESULT) until the profile
 /// exists: created now or already there. Every failure is retried, with a growing pause of at
-/// most 160 ms, until `patience` has passed; then the last failure is reported.
+/// most 160 ms (`pause`, `std::thread::sleep` outside tests), until `patience` has passed;
+/// then the last failure is reported.
 fn ensure_worker_profile(
     patience: std::time::Duration,
     mut create: impl FnMut() -> i32,
+    mut pause: impl FnMut(std::time::Duration),
 ) -> io::Result<()> {
     const ALREADY_EXISTS: i32 = 0x800700b7u32 as i32;
     let started = std::time::Instant::now();
@@ -536,7 +542,7 @@ fn ensure_worker_profile(
             )));
         }
         attempt += 1;
-        std::thread::sleep(std::time::Duration::from_millis(10 << attempt.min(4)));
+        pause(std::time::Duration::from_millis(10 << attempt.min(4)));
     }
 }
 
@@ -831,29 +837,45 @@ mod tests {
         for last in [0, ALREADY_EXISTS] {
             let mut results = failures.iter().copied().chain([last]);
             let mut calls = 0;
-            ensure_worker_profile(Duration::from_secs(60), || {
-                calls += 1;
-                results.next().unwrap()
-            })
+            // The pauses are recorded, not slept: the back-off grows to 160 ms.
+            let mut pauses = Vec::new();
+            ensure_worker_profile(
+                Duration::from_secs(60),
+                || {
+                    calls += 1;
+                    results.next().unwrap()
+                },
+                |pause| pauses.push(pause.as_millis()),
+            )
             .unwrap();
             assert_eq!(calls, failures.len() + 1);
+            assert_eq!(pauses, [20, 40, 80, 160, 160, 160]);
         }
     }
 
     #[test]
     fn ensuring_the_profile_reports_the_last_failure_once_its_patience_is_spent() {
         let mut calls = 0;
-        let error = ensure_worker_profile(Duration::ZERO, || {
-            calls += 1;
-            0x800703fau32 as i32
-        })
+        let error = ensure_worker_profile(
+            Duration::ZERO,
+            || {
+                calls += 1;
+                0x800703fau32 as i32
+            },
+            std::thread::sleep,
+        )
         .unwrap_err();
         assert_eq!(calls, 1);
         assert!(error.to_string().contains("0x800703fa"), "{error}");
 
+        // Patience is measured in real time, so this one sleeps.
         let started = Instant::now();
-        let error =
-            ensure_worker_profile(Duration::from_millis(300), || 0x8000ffffu32 as i32).unwrap_err();
+        let error = ensure_worker_profile(
+            Duration::from_millis(300),
+            || 0x8000ffffu32 as i32,
+            std::thread::sleep,
+        )
+        .unwrap_err();
         assert!(started.elapsed() >= Duration::from_millis(300));
         assert!(error.to_string().contains("0x8000ffff"), "{error}");
     }

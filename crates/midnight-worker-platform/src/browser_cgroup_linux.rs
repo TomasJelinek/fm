@@ -25,12 +25,18 @@ const DIRECTORY_FLAGS: OFlags = OFlags::RDONLY
 const PARENT_ENV: &str = "MIDNIGHT_WEB_VIEWER_CGROUP_PARENT";
 const CONTROL_LIMIT: u64 = 4096;
 static NEXT: AtomicU64 = AtomicU64::new(1);
+/// Bound for the whole Chromium tree, the broker included, to exit after the first
+/// termination of its cgroup, as on Windows (`browser_windows.rs`).
+pub(super) const TREE_EXIT: Duration = Duration::from_secs(2);
 
 pub(super) struct Session {
     parent: File,
     directory: File,
     name: String,
     kill: File,
+    /// When the tree was first terminated: every later wait, the broker's included, shares
+    /// the one `TREE_EXIT` bound from then, so a wait repeated by a drop never waits longer.
+    terminated: Option<Instant>,
 }
 
 fn unavailable(error: impl std::fmt::Display) -> io::Error {
@@ -88,6 +94,7 @@ impl Session {
                 directory,
                 name,
                 kill,
+                terminated: None,
             }),
             Err(error) => {
                 remove_owned(&parent, &directory, &name);
@@ -118,12 +125,22 @@ impl Session {
         Ok(())
     }
 
+    /// Terminate every process of the cgroup. Termination completes asynchronously.
     pub(super) fn kill(&mut self) -> io::Result<()> {
+        // Before the write: even a failed termination request bounds the waits after it.
+        self.terminated.get_or_insert_with(Instant::now);
         write_value(&mut self.kill, b"1\n")
     }
 
+    /// When the tree was first terminated (`kill`), if it was.
+    pub(super) fn terminated(&self) -> Option<Instant> {
+        self.terminated
+    }
+
+    /// Wait until the cgroup holds no process, at most until `TREE_EXIT` after the first
+    /// termination (or from now, before any).
     pub(super) fn wait_empty(&self) -> io::Result<()> {
-        let deadline = Instant::now() + Duration::from_secs(2);
+        let deadline = self.terminated.unwrap_or_else(Instant::now) + TREE_EXIT;
         loop {
             let events = read_control(&self.directory, "cgroup.events")?;
             if events.lines().any(|line| line == "populated 0") {
@@ -142,6 +159,7 @@ impl Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
+        // After the process's own waits this is one check: their shared bound has passed.
         let _ = self.kill();
         if self.wait_empty().is_ok() {
             remove_owned(&self.parent, &self.directory, &self.name);
@@ -193,12 +211,20 @@ fn write_value(file: &mut File, value: &[u8]) -> io::Result<()> {
 }
 
 fn open_control(directory: &File, name: &str, access: OFlags) -> io::Result<File> {
-    let control = File::from(fs::openat(
-        directory,
-        name,
-        access | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY,
-        Mode::empty(),
-    )?);
+    // The control's name in the error: a missing `memory.swap.max` (a kernel without swap
+    // accounting) is otherwise a bare "No such file or directory".
+    let control = File::from(
+        fs::openat(
+            directory,
+            name,
+            access | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY,
+            Mode::empty(),
+        )
+        .map_err(|error| {
+            let error = io::Error::from(error);
+            io::Error::new(error.kind(), format!("cgroup control {name}: {error}"))
+        })?,
+    );
     let metadata = control.metadata()?;
     if !metadata.is_file() || metadata.uid() != geteuid().as_raw() || metadata.mode() & 0o022 != 0 {
         return Err(io::Error::new(

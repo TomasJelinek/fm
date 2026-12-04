@@ -14,6 +14,23 @@ fn only_definitely_missing_processes_are_reported_as_ended() {
     assert!(super::process_alive(u32::MAX));
 }
 
+/// A killed broker is awaited only until the shared bound: one still running then is
+/// reported as timed out instead of holding the viewer's worker.
+#[test]
+fn a_broker_still_running_at_the_bound_is_reported_as_timed_out() {
+    let mut child = std::process::Command::new("/bin/sleep")
+        .arg("30")
+        .spawn()
+        .unwrap();
+    let started = std::time::Instant::now();
+    let error = super::wait_until(&mut child, started).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+    assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    child.kill().unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    assert!(!super::wait_until(&mut child, deadline).unwrap().success());
+}
+
 #[test]
 fn browser_temporary_cleanup_never_follows_content_symlinks() {
     let outside = tempfile::tempdir().unwrap();
