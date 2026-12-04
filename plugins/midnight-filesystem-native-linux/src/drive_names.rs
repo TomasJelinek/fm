@@ -20,6 +20,10 @@ mod tests;
 const MAX_COLUMNS: usize = 16;
 /// Columns kept before the ellipsis; the rest of the room, less the ellipsis, after it.
 const HEAD_COLUMNS: usize = 8;
+/// Folders a shared name takes from the end of its path, one per round, before it shows
+/// the whole path: every round renames each crowded drive, so a deep path must not
+/// cost a round per folder.
+const MAX_STEPS: usize = 8;
 
 /// One listed mount: its raw path and its filesystem label, if it has one.
 pub(crate) struct Mount<'a> {
@@ -47,8 +51,9 @@ pub(crate) fn names(mounts: &[Mount<'_>]) -> Vec<String> {
         .map(|(mount, parts)| candidate(mount, parts, 0).unwrap_or_default())
         .collect();
     loop {
-        // Every drive of a shared name takes one step towards its whole path. Steps are
-        // finite and the whole paths of distinct mounts differ, so this ends.
+        // Every drive of a shared name takes one step towards its whole path, and past
+        // `MAX_STEPS` the whole path itself. Steps are finite and the whole paths of
+        // distinct mounts differ, so this ends after at most `MAX_STEPS + 2` rounds.
         let mut sharing: HashMap<&str, Vec<usize>> = HashMap::new();
         for (index, name) in names.iter().enumerate() {
             sharing.entry(name).or_default().push(index);
@@ -60,8 +65,15 @@ pub(crate) fn names(mounts: &[Mount<'_>]) -> Vec<String> {
             .collect();
         let mut moved = false;
         for index in crowded {
-            if let Some(next) = candidate(&mounts[index], &parts[index], steps[index] + 1) {
-                steps[index] += 1;
+            let step = if steps[index] < MAX_STEPS {
+                steps[index] + 1
+            } else {
+                parts[index].len() + 1
+            };
+            if step > steps[index]
+                && let Some(next) = candidate(&mounts[index], &parts[index], step)
+            {
+                steps[index] = step;
                 names[index] = next;
                 moved = true;
             }

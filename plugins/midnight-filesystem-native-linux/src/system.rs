@@ -48,13 +48,6 @@ pub fn open_path(path: &Path, flags: i32, context: &CallContext<'_>) -> Result<F
     {
         return Err(Failure::from_io(std::io::Error::from_raw_os_error(errno)));
     }
-    // SAFETY: static terminated root and no variadic creation mode because O_CREAT is absent.
-    let mut directory = owned(unsafe {
-        libc::open(
-            c"/".as_ptr(),
-            libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC,
-        )
-    })?;
     // Preserve '.'/'..' and trailing-slash semantics instead of std Path's
     // lexical normalization; the kernel interprets every native component.
     let raw = path.as_os_str().as_bytes();
@@ -63,6 +56,25 @@ pub fn open_path(path: &Path, flags: i32, context: &CallContext<'_>) -> Result<F
     } else {
         flags
     };
+    // A path the kernel takes whole resolves in one call, exactly as the walk below:
+    // every directory component follows its symbolic links and `..` applies to what it
+    // resolved to, and only the last component gets `flags`. Validations repeat this
+    // open around every read, so a deep folder saves two system calls per component.
+    if raw.len() < libc::PATH_MAX as usize {
+        let whole = CString::new(raw)
+            .map_err(|_| Failure::new(ErrorCode::Invalid, "NUL in native path."))?;
+        // SAFETY: terminated path and no variadic creation mode because O_CREAT is absent.
+        let file = owned(unsafe { libc::open(whole.as_ptr(), flags | libc::O_CLOEXEC) })?;
+        cancel(context)?;
+        return Ok(file);
+    }
+    // SAFETY: static terminated root and no variadic creation mode because O_CREAT is absent.
+    let mut directory = owned(unsafe {
+        libc::open(
+            c"/".as_ptr(),
+            libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC,
+        )
+    })?;
     let mut components = raw
         .split(|byte| *byte == b'/')
         .filter(|part| !part.is_empty())

@@ -39,7 +39,9 @@ caller available; mount fields come from the held descriptor's mount ID.
 Procfs/sysfs-style content without a reliable known length is explicitly
 Unsupported. Reads are live validated regular files, not snapshots: content is
 opened once, and each validation checks the current name through a metadata-only
-`O_PATH` descriptor.
+`O_PATH` descriptor. A path shorter than `PATH_MAX` is opened in one call; a longer
+one is walked a component at a time through directory descriptors, which the kernel
+resolves the same way (`open_path` in `src/system.rs`).
 
 Prepared Rename pins the selected entry and its parent before a name is chosen.
 The parent must be owned by the user or root and either sticky or writable only

@@ -121,6 +121,18 @@ fn wide_characters_take_two_columns_and_marks_stay_with_their_letter() {
     );
 }
 
+/// A name still shared after `MAX_STEPS` folders shows the whole path at once, rather
+/// than taking one more folder per round down a deep path.
+#[test]
+fn a_name_shared_past_eight_folders_shows_the_whole_path() {
+    let deep = |top: &str| format!("/{top}{}/m", "/x".repeat(10));
+    let (one, two) = (deep("a"), deep("b"));
+    assert_eq!(
+        shown(&[(one.as_bytes(), None), (two.as_bytes(), None)]),
+        [&one[1..], &two[1..]]
+    );
+}
+
 #[test]
 fn shortened_names_that_collide_fall_back_to_folders_then_to_the_whole_path() {
     assert_eq!(

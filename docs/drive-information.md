@@ -189,8 +189,8 @@ GVfs locations included:
   at a time, until every name differs: two sticks labelled `USB` at
   `/media/<user>/USB` and `/media/<user>/USB1` show **USB** and **USB1**;
   `/mnt/backup/data` and `/srv/data` show **backup/data** and **srv/data**. Only when
-  every shorter form is taken does a name show the whole path, without its leading
-  `/`.
+  every shorter form is taken, or a name is still shared after 8 folders, does it show
+  the whole path, without its leading `/`.
 - Control characters and bytes that are not UTF-8 show escaped (`\t`, `\xFF`).
 
 The root comes first; the other drives follow in the order of their names. Hovering a
