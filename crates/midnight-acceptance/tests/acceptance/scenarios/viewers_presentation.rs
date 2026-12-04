@@ -4,7 +4,8 @@
 //!   Previous match buttons walk four matches in order (the highlight moves to each
 //!   one's line and column), "No further match." past the last, Whole words narrows them
 //!   to two, Aa (case sensitive) to none, and Clear find text empties the query and
-//!   removes the highlight. Escape closes the viewer while the search field has focus.
+//!   removes the highlight. Escape in the search field closes the Find bar, and the next
+//!   Escape the viewer.
 //! - The mode picker: Source ↔ Text (syntax colours go and come back), Markdown ↔ Text
 //!   (the raw markup shows).
 //! - Lines (source line numbers) off removes the gutter, and stays off for the next
@@ -130,7 +131,7 @@ fn run(context: &mut Context) -> Result<(), String> {
         }
         let result = open(&mut app, file).and_then(|viewing| {
             let result = section(&mut app, context, &viewing);
-            // A section may close its viewer itself (Escape in the Find bar). One that
+            // A section may close its viewer itself (two Escapes from the Find bar). One that
             // stopped early may leave the zoom field open, where Escape closes only the
             // field; the section's own failure is the one reported.
             let closed = if viewing.slint().is_visible() {
@@ -419,15 +420,20 @@ fn find_bar(app: &mut App, context: &mut Context, viewing: &Viewing) -> Result<(
             "after Clear find text the page still differs from the unsearched page at {left:?}"
         ));
     }
-    // Escape closes the viewer even while the search field has the focus.
+    // Escape in the search field closes the Find bar first, as in the file comparison:
+    // the text gets the keyboard and the query stays. The next Escape closes the viewer.
     input::chord(viewing.slint(), &[Key::Control], "f");
     app.settle();
     input::type_text(viewing.slint(), "x");
     input::key(viewing.slint(), Key::Escape);
+    viewing.wait(app, "Escape to close the Find bar", STEP, |window| {
+        !window.get_find_shown() && window.get_content_focused() && window.get_query() == "x"
+    })?;
+    input::key(viewing.slint(), Key::Escape);
     let deadline = std::time::Instant::now() + STEP;
     while support::software_window(app, viewing.slint()).is_some() {
         if std::time::Instant::now() >= deadline {
-            return Err("Escape in the search field did not close the viewer".into());
+            return Err("a second Escape after closing Find did not close the viewer".into());
         }
         app.idle(Duration::from_millis(10));
     }

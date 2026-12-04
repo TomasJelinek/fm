@@ -1,7 +1,7 @@
 //! Full screen for every viewer mode: the toggle (the last button of the footer or of the
 //! video's controls, `viewer.fullscreen`, Alt+Enter, and a double click on an image, a PDF
-//! page or a video) and Escape's order, which leaves full screen before it closes the
-//! viewer.
+//! page or a video) and Escape's order, which closes the Find bar and leaves full screen
+//! before it closes the viewer.
 //!
 //! The window stays in full screen when it shows another mode or the next file, and in a
 //! window opened in full screen because the main window was. Slint's
@@ -40,14 +40,29 @@ pub(super) fn toggle(open: &OpenWindow) -> bool {
     true
 }
 
-/// Escape: it ends the innermost thing first. The typed zoom field closes and keeps the
-/// zoom, then an open Exif panel closes, then a whole-file Copy in progress stops (as
-/// `viewer.close` stops it), then the window leaves full screen, whoever entered it, and
-/// only then the viewer closes.
+/// Escape, whatever has the keyboard (the page of an HTML document too): it ends the
+/// innermost thing first. The typed zoom field closes and keeps the zoom, then an open
+/// Exif panel closes, then an open Find bar (as in the file comparison), then a whole-file
+/// Copy in progress stops (as `viewer.close` stops it), then the window leaves full
+/// screen, whoever entered it, and only then the viewer closes.
 pub(super) fn escape(open: &OpenWindow) {
-    if !end_zoom_edit(open) && !photo_panel::close(open) && !cancel_copy(open) && !leave(open) {
+    if !end_zoom_edit(open)
+        && !photo_panel::close(open)
+        && !close_find(open)
+        && !cancel_copy(open)
+        && !leave(open)
+    {
         close(open);
     }
+}
+
+/// Close the Find bar; the text gets the keyboard. False when the bar does not show.
+fn close_find(open: &OpenWindow) -> bool {
+    if !open.window.get_find_shown() {
+        return false;
+    }
+    open.window.invoke_close_find();
+    true
 }
 
 /// Stop a whole-file Copy in progress. False, sending nothing, while none runs.

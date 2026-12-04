@@ -5,7 +5,7 @@
 #[path = "support/window_polish.rs"]
 mod polish;
 use crate::support::modeless;
-use i_slint_core::items::AccessibleRole;
+use i_slint_core::{accessibility::AccessibleStringProperty, items::AccessibleRole};
 use midnight_core::*;
 use midnight_ui::{CommandOutputRow, CommandOutputWindow, MainWindow, Presenter};
 use modeless::{Windows, accessible_item, click, draw};
@@ -288,15 +288,73 @@ fn find_moves_between_matching_lines() {
         text: Key::Return.into(),
     });
     draw(&native, 900, 600, "output-find-first");
-    assert!(item_exists(&native, AccessibleRole::Text, "Line 5 of 41"));
-    click(&native, "Next");
-    assert!(item_exists(&native, AccessibleRole::Text, "Line 15 of 41"));
-    click(&native, "Previous");
-    click(&native, "Previous");
-    assert!(
-        item_exists(&native, AccessibleRole::Text, "Line 35 of 41"),
+    assert_eq!(find_result(&native), "Line 5 of 41");
+    click(&native, "Next match");
+    assert_eq!(find_result(&native), "Line 15 of 41");
+    click(&native, "Previous match");
+    click(&native, "Previous match");
+    assert_eq!(
+        find_result(&native),
+        "Line 35 of 41",
         "Previous wraps around"
     );
+    // The shared Find bar: one row from the field to its ×.
+    let row: Vec<_> = [
+        "Find in output",
+        "Case sensitive",
+        "Find whole words",
+        "Previous match",
+        "Next match",
+        "Close Find",
+    ]
+    .into_iter()
+    .map(|label| {
+        let item = accessible_item(&native, AccessibleRole::Button, label)
+            .or_else(|| accessible_item(&native, AccessibleRole::Checkbox, label))
+            .or_else(|| accessible_item(&native, AccessibleRole::TextInput, label))
+            .unwrap_or_else(|| panic!("{label}"));
+        polish::bounds(&item)
+    })
+    .collect();
+    for pair in row.windows(2) {
+        assert!(
+            (pair[0].1 + pair[0].3 / 2.0 - pair[1].1 - pair[1].3 / 2.0).abs() < 2.0
+                && pair[1].0 >= pair[0].0 + pair[0].2 - 0.5,
+            "the Find bar keeps one row: {row:?}"
+        );
+    }
+    // Aa: "removing" is not "Removing". Off again, Find starts at the top; Whole words
+    // keeps the line found.
+    click_check(&native, "Case sensitive");
+    assert_eq!(find_result(&native), "Not found");
+    click_check(&native, "Case sensitive");
+    assert_eq!(find_result(&native), "Line 5 of 41");
+    click_check(&native, "Find whole words");
+    assert_eq!(find_result(&native), "Line 5 of 41");
+    draw(&native, 900, 600, "output-find-options");
+    // Escape closes Find and forgets the line found; a running program keeps its window.
+    window.dispatch_event(WindowEvent::KeyPressed {
+        text: Key::Escape.into(),
+    });
+    window.dispatch_event(WindowEvent::KeyReleased {
+        text: Key::Escape.into(),
+    });
+    assert!(accessible_item(&native, AccessibleRole::Text, "Find result").is_none());
+    assert!(app.is_open(3));
+}
+
+/// What the Find bar says about the line found.
+fn find_result(native: &MinimalSoftwareWindow) -> String {
+    accessible_item(native, AccessibleRole::Text, "Find result")
+        .and_then(|item| item.accessible_string_property(AccessibleStringProperty::Value))
+        .map(|value| value.to_string())
+        .unwrap_or_default()
+}
+
+fn click_check(native: &MinimalSoftwareWindow, label: &str) {
+    let check = accessible_item(native, AccessibleRole::Checkbox, label)
+        .unwrap_or_else(|| panic!("{label}"));
+    modeless::click_item(native, &check, label);
 }
 
 #[test]
@@ -389,17 +447,37 @@ fn the_output_window_fits_small_and_large_fonts_in_both_densities_and_themes() {
     window.set_close_on_success_available(true);
     window.set_note("Copied 33 lines.".into());
     window.show().unwrap();
+    window.invoke_begin();
     let native = natives.borrow()[0].clone();
+    let key = |text: slint::SharedString| {
+        native
+            .window()
+            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        native
+            .window()
+            .dispatch_event(WindowEvent::KeyReleased { text });
+    };
     // Light (2) and dark (1) themes; 8, 12 and 32 px; desktop (0) and touch (1).
     for (theme, density, font) in [(2, 0, 8), (2, 0, 12), (1, 1, 12), (1, 0, 32), (2, 1, 32)] {
         window.invoke_apply_preferences(theme, density, "".into(), font, font);
         for running in [false, true] {
             window.set_running(running);
             window.set_failed(!running);
+            // The running window is drawn with its Find bar open (Ctrl+F), with a line found.
+            if running {
+                native.window().dispatch_event(WindowEvent::KeyPressed {
+                    text: Key::Control.into(),
+                });
+                key("f".into());
+                native.window().dispatch_event(WindowEvent::KeyReleased {
+                    text: Key::Control.into(),
+                });
+                window.set_match_note("Line 12 of 33".into());
+            }
             for (width, height) in [(320, 200), (760, 520), (1340, 820)] {
                 let name = format!(
                     "output-t{theme}-d{density}-f{font}-{}",
-                    if running { "running" } else { "failed" }
+                    if running { "running-find" } else { "failed" }
                 );
                 draw(&native, width, height, &name);
                 let findings = polish::layout_findings(native.window());
@@ -407,9 +485,34 @@ fn the_output_window_fits_small_and_large_fonts_in_both_densities_and_themes() {
                     findings.is_empty(),
                     "{name} at {width}x{height}: {findings:#?}"
                 );
-                // The actions stay reachable at every size.
-                for label in ["Stop", "Copy all", "Clear", "Find", "Close"] {
+                // The actions, and the open Find bar, stay reachable at every size. With a
+                // 32 px font in the smallest window, Previous and Next give the field their
+                // room (Return, Shift+Return, F3 and Shift+F3 remain).
+                let tight = font == 32 && width == 320;
+                let steps = ["Previous match", "Next match"];
+                if running {
+                    for label in steps {
+                        assert_eq!(
+                            accessible_item(&native, AccessibleRole::Button, label).is_some(),
+                            !tight,
+                            "{label} in {name} at {width}x{height}"
+                        );
+                    }
+                }
+                let find_bar = [
+                    "Find in output",
+                    "Case sensitive",
+                    "Find whole words",
+                    "Close Find",
+                ];
+                let shown = ["Stop", "Copy all", "Clear", "Find", "Close"]
+                    .iter()
+                    .chain(if running { &find_bar[..] } else { &[] })
+                    .chain(if running && !tight { &steps[..] } else { &[] });
+                for &label in shown {
                     let button = accessible_item(&native, AccessibleRole::Button, label)
+                        .or_else(|| accessible_item(&native, AccessibleRole::Checkbox, label))
+                        .or_else(|| accessible_item(&native, AccessibleRole::TextInput, label))
                         .unwrap_or_else(|| panic!("{label} in {name}"));
                     let (x, y, w, h) = polish::bounds(&button);
                     assert!(
@@ -421,6 +524,10 @@ fn the_output_window_fits_small_and_large_fonts_in_both_densities_and_themes() {
                         (x, y, w, h)
                     );
                 }
+            }
+            if running {
+                key(Key::Escape.into());
+                window.set_match_note("".into());
             }
         }
     }

@@ -450,7 +450,7 @@ pub(super) fn route_key(
 ) -> bool {
     if input.key == "Escape" {
         if input.pressed {
-            close(open);
+            fullscreen::escape(open);
         }
         return true;
     }

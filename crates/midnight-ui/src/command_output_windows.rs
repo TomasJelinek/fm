@@ -15,6 +15,7 @@ use std::{
     rc::Rc,
     time::Duration,
 };
+use unicode_segmentation::UnicodeSegmentation;
 
 #[cfg(test)]
 #[path = "command_output_windows_tests.rs"]
@@ -133,11 +134,25 @@ impl Rows {
     }
 
     /// The next row from `from` (exclusive) on, or before it when `backward`, whose text
-    /// contains `needle` ignoring case as `str::to_lowercase` does; wraps around. Each line
-    /// is lower-cased into one reused buffer (`contains_lowercased`), so a search over the
-    /// 50,000 retained lines allocates a fixed few times instead of once per line.
-    pub(crate) fn find(&self, needle: &str, from: i32, backward: bool) -> Option<usize> {
-        let needle = needle.to_lowercase();
+    /// contains `needle`; wraps around. With `options.case_sensitive` the text is read as
+    /// it is; otherwise both ignore case as `str::to_lowercase` does, each line lower-cased
+    /// into one reused buffer (`contains_lowercased`), so a search over the 50,000 retained
+    /// lines allocates a fixed few times instead of once per line.
+    /// `options.whole_words` takes only matches that no word character touches.
+    pub(crate) fn find(
+        &self,
+        needle: &str,
+        from: i32,
+        backward: bool,
+        options: FindOptions,
+    ) -> Option<usize> {
+        let folded;
+        let needle = if options.case_sensitive {
+            needle
+        } else {
+            folded = needle.to_lowercase();
+            folded.as_str()
+        };
         if needle.is_empty() {
             return None;
         }
@@ -157,16 +172,29 @@ impl Rows {
                     Some(row) => row,
                     None => &partial[index - lines.len()],
                 };
-                contains_lowercased(&row.text, &needle, &mut buffer)
+                if options.case_sensitive {
+                    contains(&row.text, needle, options.whole_words)
+                } else {
+                    contains_lowercased(&row.text, needle, options.whole_words, &mut buffer)
+                }
             })
     }
+}
+
+/// The Find bar's Aa and Whole words.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct FindOptions {
+    pub(crate) case_sensitive: bool,
+    pub(crate) whole_words: bool,
 }
 
 /// The lower-cased line buffer's first size, in bytes; a longer line grows it.
 const FIND_BUFFER: usize = 1024;
 
 /// Whether `text` lower-cased as `str::to_lowercase` does contains `needle`, which is
-/// lower-cased already. The lower case goes into `buffer`, which is reused:
+/// lower-cased already, as a whole word when `whole_words` (a character and its lower
+/// case are both word characters or neither, so the lower case has the same word
+/// boundaries). The lower case goes into `buffer`, which is reused:
 /// - ASCII text: its bytes, lower-cased in place. Its lower case is ASCII, so a needle
 ///   that is not cannot be in it (a Kelvin sign's lower case is an ASCII k, so a
 ///   needle can become ASCII, but text cannot become anything else).
@@ -174,7 +202,7 @@ const FIND_BUFFER: usize = 1024;
 ///   `str::to_lowercase` writes for every character but a capital sigma.
 /// - Text with a capital sigma: `str::to_lowercase` itself, into a string of its own, since
 ///   that sigma's lower case depends on the letters around it (final sigma).
-fn contains_lowercased(text: &str, needle: &str, buffer: &mut String) -> bool {
+fn contains_lowercased(text: &str, needle: &str, whole_words: bool, buffer: &mut String) -> bool {
     buffer.clear();
     if text.is_ascii() {
         if !needle.is_ascii() {
@@ -183,11 +211,57 @@ fn contains_lowercased(text: &str, needle: &str, buffer: &mut String) -> bool {
         buffer.push_str(text);
         buffer.make_ascii_lowercase();
     } else if text.contains('\u{03A3}') {
-        return text.to_lowercase().contains(needle);
+        return contains(&text.to_lowercase(), needle, whole_words);
     } else {
         buffer.extend(text.chars().flat_map(char::to_lowercase));
     }
-    buffer.contains(needle)
+    contains(buffer, needle, whole_words)
+}
+
+/// Whether `text` contains `needle`, which is not empty; with `whole_words` only where
+/// no word character (`word_character`) touches it on either side. Candidates overlap:
+/// each next one starts a character after the last one's start, so "x x" is a whole
+/// word in "xx x x".
+fn contains(text: &str, needle: &str, whole_words: bool) -> bool {
+    if !whole_words {
+        return text.contains(needle);
+    }
+    let mut from = 0;
+    while let Some(found) = text[from..].find(needle) {
+        let start = from + found;
+        let end = start + needle.len();
+        if !text[..start]
+            .chars()
+            .next_back()
+            .is_some_and(word_character)
+            && !text[end..].chars().next().is_some_and(word_character)
+        {
+            return true;
+        }
+        from = start + text[start..].chars().next().map_or(1, char::len_utf8);
+    }
+    false
+}
+
+/// A letter, digit, mark, connector or other character that continues a word: the word
+/// characters of the viewer's, the file comparison's and the filesystem Find's whole
+/// words (`word_character` in midnight-viewer-engine, midnight-compare-engine and
+/// midnight-engine).
+fn word_character(value: char) -> bool {
+    if value.is_ascii() {
+        return value.is_ascii_alphanumeric() || value == '_';
+    }
+    if value.is_alphanumeric() {
+        return true;
+    }
+    let mut bytes = [0; 5];
+    bytes[0] = b'a';
+    let length = 1 + value.encode_utf8(&mut bytes[1..]).len();
+    std::str::from_utf8(&bytes[..length]).is_ok_and(|text| {
+        text.unicode_words()
+            .next()
+            .is_some_and(|word| word.len() == text.len())
+    })
 }
 
 impl Model for Rows {
@@ -541,31 +615,25 @@ fn install_callbacks(
     {
         let rows = rows.clone();
         let window_weak = window.as_weak();
-        window.on_find(move |needle, backward| {
-            let Some(window) = window_weak.upgrade() else {
-                return;
-            };
-            match rows.find(&needle, window.get_match_row(), backward) {
-                Some(index) => {
-                    window.set_match_row(index as i32);
-                    window.set_match_note(
-                        format!("Line {} of {}", index + 1, rows.row_count()).into(),
-                    );
-                }
-                None => {
-                    window.set_match_row(-1);
-                    window.set_match_note(if needle.is_empty() {
-                        SharedString::default()
-                    } else {
-                        "Not found".into()
-                    });
-                }
+        window.on_find(move |backward| {
+            if let Some(window) = window_weak.upgrade() {
+                find(&window, &rows, window.get_match_row(), backward);
+            }
+        });
+    }
+    {
+        let rows = rows.clone();
+        let window_weak = window.as_weak();
+        // Aa or Whole words changed: the line found so far is the first one read again.
+        window.on_refind(move || {
+            if let Some(window) = window_weak.upgrade() {
+                find(&window, &rows, window.get_match_row() - 1, false);
             }
         });
     }
     {
         let window_weak = window.as_weak();
-        window.on_find_closed(move || {
+        window.on_clear_match(move || {
             if let Some(window) = window_weak.upgrade() {
                 window.set_match_row(-1);
                 window.set_match_note(SharedString::default());
@@ -580,6 +648,30 @@ fn install_callbacks(
         }
         slint::CloseRequestResponse::KeepWindowShown
     });
+}
+
+/// Finds the window's query with its Aa and Whole words from row `from` (exclusive) on,
+/// or before it when `backward`, and shows the line found or "Not found".
+fn find(window: &CommandOutputWindow, rows: &Rows, from: i32, backward: bool) {
+    let needle = window.get_query();
+    let options = FindOptions {
+        case_sensitive: window.get_case_sensitive(),
+        whole_words: window.get_whole_words(),
+    };
+    match rows.find(&needle, from, backward, options) {
+        Some(index) => {
+            window.set_match_row(index as i32);
+            window.set_match_note(format!("Line {} of {}", index + 1, rows.row_count()).into());
+        }
+        None => {
+            window.set_match_row(-1);
+            window.set_match_note(if needle.is_empty() {
+                SharedString::default()
+            } else {
+                "Not found".into()
+            });
+        }
+    }
 }
 
 fn close(

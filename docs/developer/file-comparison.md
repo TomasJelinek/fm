@@ -302,11 +302,15 @@ schema 47 writes them in `viewer` (`comparison_font_size` once a size was chosen
 when off); older files read as no size, hidden endings and colours on
 (`midnight-platform-common/src/settings/comparison_text_tests.rs`).
 
-The Find bar ends with a **×** that closes it; Escape does the same while the bar shows,
-whatever has the keyboard (the compared text included), and closes the window once the
-bar is closed and over image and byte comparisons, which have no bar. Closing clears the
-highlighted match and keeps the query, selected when Ctrl+F opens the bar again; the
-field's own × clears the query (`OpenWindow::close_find`, `escape`).
+The Find bar is the text viewer's (`FindBar` in `crates/midnight-ui/ui/find-bar.slint`):
+one row with the field, the current match ("Match 1 of 2 · File A · line 76", elided
+where the row is short), Aa, Whole words, Previous, Next and a **×** that closes it; the
+**Find** button at the end of the toolbar opens it. Escape does the same as the × while
+the bar shows, whatever has the keyboard (the compared text included), and closes the
+window once the bar is closed and over image and byte comparisons, which have no bar.
+Closing clears the highlighted match and keeps the query, selected when Ctrl+F opens the
+bar again; **Clear find text**, the × in the field's end, clears the query
+(`OpenWindow::close_find`, `escape`).
 
 ### Scrolling text and bytes
 

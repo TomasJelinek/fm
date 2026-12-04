@@ -204,7 +204,7 @@ in the light palettes. Such a field rests with its own token:
 
 | Token | Use |
 | --- | --- |
-| `input-border` | Resting border of a text field on `window-background`: the main window's command line, and the command output window's Command line and Find in output fields (`ThemedLineEdit` with `rest-border`). |
+| `input-border` | Resting border of a text field on `window-background`: the main window's command line, the command output window's Command line (`ThemedLineEdit` with `rest-border`), and the field of the Find bar (`find-bar.slint`) in the text viewer, the file comparison and the command output window. |
 
 Rules, checked for every palette by
 `window_fields_rest_with_a_visible_border_and_show_focus_two_pixels_wide`

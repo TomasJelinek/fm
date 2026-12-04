@@ -8,7 +8,7 @@ import { CompactPicker, Tip } from "../../midnight-ui/ui/controls.slint";
 import { ThemedLineEdit, ThemedSpinBox } from "../../midnight-ui/ui/content-controls.slint";
 
 import { PositionBar } from "viewer-position-bar.slint";
-import { ViewerFindBar } from "viewer-find-bar.slint";
+import { FindBar, FindButton } from "../../midnight-ui/ui/find-bar.slint";
 import { FullscreenButton, MediaControls, MediaControlsState } from "viewer-media-controls.slint";
 import { PhotoPanel, PhotoField } from "viewer-photo-panel.slint";
 export { MediaControlsState, PhotoField }
@@ -254,25 +254,34 @@ export component ViewerWindow inherits Window {
     // rows are planned from it, not from the window's own size, which depends on them.
     in property <length> available-width;
     in property <length> available-height;
-    // Rows of controls between an open Find bar and the text.
+    // Rows of controls above the text, and above an open Find bar.
     private property <bool> web-row-requested: !root.media-visible && root.web-mode;
     private property <bool> typography-requested: !root.media-visible && !root.image-mode
         && root.font-available && (root.typography-visible || root.markdown-mode || root.source-mode);
     // A window too short for an open Find bar, those rows, the rows below the text and one
     // control height of text hides those rows first: the Find bar, the status and the
-    // footer keep their places. The Find bar's Close (and text mode's Aa) brings the rows
-    // back, Find or Ctrl+F opens Find again, and the HTML zoom keys keep working.
+    // footer keep their places. The Find bar's × (and text mode's Aa) brings the rows
+    // back, Ctrl+F opens Find again, and the HTML zoom keys keep working.
     private property <bool> find-displaces-rows: find-bar.visible
         && (root.web-row-requested || root.typography-requested)
         && root.available-height > 0px
-        && root.available-height < 2 * root.layout-padding
-            + find-bar.rows-height(root.available-width - 2 * root.layout-padding)
+        && root.available-height < 2 * root.layout-padding + find-bar.row-height
             + (root.web-row-requested ? root.tool-row-height + root.layout-spacing : 0px)
             + (root.typography-requested ? root.tool-row-height + root.layout-spacing : 0px)
             + 2 * root.control-height + 16px + 3 * root.layout-spacing
             + (root.compact-status ? root.status-row-height + root.layout-spacing : 0px);
+    // Find, as in the file comparison: its button ends the first row above the text, or a
+    // row of its own that the open Find bar takes over, and the bar sits just above the
+    // text. Text and Hex have no other row.
+    private property <bool> find-available: !root.media-visible && !root.image-mode;
+    private property <bool> web-row-shown: root.web-row-requested && !root.find-displaces-rows;
+    private property <bool> typography-shown: root.typography-requested && !root.find-displaces-rows;
+    private property <bool> find-row-shown: root.find-available && !find-bar.visible
+        && !root.web-row-shown && !root.typography-shown;
     control-metrics := Button { visible: false; text: "Aa"; }
     in-out property <bool> search-visible;
+    // The Find bar shows: Escape closes it before anything else of the window.
+    out property <bool> find-shown: find-bar.visible;
     in-out property <string> query;
     in-out property <bool> case-sensitive;
     in-out property <bool> whole-words;
@@ -347,6 +356,9 @@ export component ViewerWindow inherits Window {
     public function focus-search() {
         if !root.media-visible { root.search-visible = true; find-bar.focus-query(); }
     }
+    // The Find bar's × and Escape: the bar closes and the text has the keyboard. The query
+    // and the match found stay; Find, Ctrl+F or F3 goes on from them.
+    public function close-find() { root.search-visible = false; content-focus.focus(); }
     public function focus-content() { content-focus.focus(); }
     public function apply-palette(light: bool) {
         Theme.font-family = root.ui-font-family;
@@ -371,21 +383,7 @@ export component ViewerWindow inherits Window {
         VerticalLayout {
             padding: root.layout-padding;
             spacing: root.layout-spacing;
-            find-bar := ViewerFindBar {
-                visible: !root.media-visible && root.search-visible && !root.image-mode;
-                height: self.visible ? self.preferred-height : 0px;
-                font-size: root.effective-ui-size; control-height: root.control-height;
-                compact: root.compact; web-mode: root.web-mode;
-                closable: root.find-displaces-rows;
-                query <=> root.query; case-sensitive <=> root.case-sensitive;
-                whole-words <=> root.whole-words;
-                whole-words-available: root.whole-words-available;
-                search(backwards) => { root.search(backwards); }
-                clear-query => { root.clear-search(); }
-                case-changed(value) => { root.change-case-sensitive(value); }
-                close => { root.search-visible = false; content-focus.focus(); }
-            }
-            if root.web-row-requested && !root.find-displaces-rows: HorizontalLayout {
+            if root.web-row-shown: HorizontalLayout {
                     spacing: 4px; height: root.tool-row-height;
                     // A small browser's controls: Back and Forward through the pages opened
                     // from links, and Reload of the shown file. A narrow window keeps the
@@ -447,9 +445,12 @@ export component ViewerWindow inherits Window {
                     TippedActionButton { font-size: root.effective-ui-size; control-height: root.control-height; compact: root.compact; text: "+"; min-width: 36px; max-width: 36px;
                         accessible-label: "Zoom HTML in"; tip: "Zoom HTML in (Ctrl++)";
                         clicked => { root.image-command(2); content-focus.focus(); } }
+                    FindButton { font-size: root.effective-ui-size; control-height: root.control-height; compact: root.compact;
+                        clicked => { root.find(); } }
             }
-            if root.typography-requested && !root.find-displaces-rows: HorizontalLayout {
-                spacing: 6px; height: root.tool-row-height;
+            if root.typography-shown: HorizontalLayout {
+                // Narrow, the row keeps room for Find at its end down to 320 px windows.
+                spacing: root.narrow-typography ? 4px : 6px; height: root.tool-row-height;
                 if root.source-mode: WrappingCheckBox { font-size: root.effective-ui-size; control-height: root.control-height;
                     text: "Lines"; checked <=> root.line-numbers;
                     accessible-name: "Source line numbers";
@@ -479,7 +480,7 @@ export component ViewerWindow inherits Window {
                     model: root.font-families;
                     current-index: root.font-family-index;
                     label: root.viewer-font-family;
-                    min-width: root.narrow-typography ? 90px : 150px; horizontal-stretch: 1;
+                    min-width: root.narrow-typography ? 70px : 150px; horizontal-stretch: 1;
                     accessible-name: "Viewer font family";
                     selected(index) => {
                         root.font-family-index = index;
@@ -492,6 +493,31 @@ export component ViewerWindow inherits Window {
                     horizontal-stretch: 0;
                     accessible-label: "Viewer font size";
                     edited(value) => { root.change-font-size(value); } }
+                if !root.web-row-shown: FindButton {
+                    font-size: root.effective-ui-size; control-height: root.control-height; compact: root.compact;
+                    clicked => { root.find(); } }
+            }
+            if root.find-row-shown: HorizontalLayout {
+                height: root.tool-row-height;
+                Rectangle { horizontal-stretch: 1; }
+                FindButton { font-size: root.effective-ui-size; control-height: root.control-height; compact: root.compact;
+                    clicked => { root.find(); } }
+            }
+            find-bar := FindBar {
+                visible: root.find-available && root.search-visible;
+                height: self.visible ? self.preferred-height : 0px;
+                font-size: root.effective-ui-size; control-height: root.control-height;
+                compact: root.compact;
+                query <=> root.query; case-sensitive <=> root.case-sensitive;
+                whole-words <=> root.whole-words;
+                whole-words-available: root.whole-words-available;
+                whole-words-tip: root.whole-words-available ? "Match complete words."
+                    : root.web-mode ? "Whole-word matching is not available in the HTML viewer."
+                    : "Whole-word matching is not available in binary view. Search matches source bytes.";
+                search(backwards) => { root.search(backwards); }
+                edited(text) => { if text == "" { root.clear-search(); } }
+                case-changed(value) => { root.change-case-sensitive(value); }
+                close => { root.close-find(); }
             }
             HorizontalLayout {
                 spacing: root.media-visible ? 0px : 2px;
@@ -744,7 +770,7 @@ export component ViewerWindow inherits Window {
                 HorizontalLayout {
                     x: 0px; y: 0px; width: parent.width; height: parent.height;
                     // Width comes only from what the buttons leave over: a longer status (for example
-                    // "Loading requested position…") must never push Find, Wrap or Aa sideways.
+                    // "Loading requested position…") must never push Wrap or Aa sideways.
                     Text { visible: !root.compact-status; min-width: 0px; preferred-width: 0px; max-width: root.compact-status ? 0px : 1000000px; text: root.shown-status; color: root.media-error && root.link-status == "" ? Theme.error-text : Theme.text; font-size: root.status-size; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; }
                     if !root.media-visible && root.image-mode: GridLayout {
                         spacing: 3px;
@@ -860,10 +886,6 @@ export component ViewerWindow inherits Window {
                             }
                         }
                     }
-                    if !root.media-visible && !root.image-mode: ActionButton { font-size: root.effective-ui-size; control-height: root.control-height; compact: root.compact;
-                        text: "Find"; horizontal-stretch: 0;
-                        clicked => { root.find(); }
-                    }
                     if !root.media-visible && !root.image-mode && !root.web-mode: WrappingCheckBox { font-size: root.effective-ui-size; control-height: root.control-height; text: "Wrap"; checked <=> root.wrap-enabled; enabled: root.wrap-available;
                         accessible-name: "Word wrap";
                         toggled => { root.change-wrap(self.checked); content-focus.focus(); } }
@@ -875,7 +897,7 @@ export component ViewerWindow inherits Window {
                             if !(root.typography-requested && root.find-displaces-rows) {
                                 root.typography-visible = !root.typography-visible;
                             }
-                            if root.find-displaces-rows { root.search-visible = false; content-focus.focus(); }
+                            if root.find-displaces-rows { root.close-find(); }
                         }
                     }
                     if !root.media-visible && !root.image-mode: CompactPicker { model: root.modes; current-index: root.mode-index;

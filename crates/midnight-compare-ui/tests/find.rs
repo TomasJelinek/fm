@@ -201,7 +201,7 @@ fn find_keys_search_both_files_center_hits_clear_stale_results_and_close_with_th
         item(root.clone(), "Close").is_none(),
         "text comparison needs only its window close control"
     );
-    assert!(item(root.clone(), "Whole words").is_some());
+    assert!(item(root.clone(), "Find whole words").is_some());
     for (width, height, label) in [
         (800, 600, "compare-find-normal"),
         (360, 320, "compare-find-narrow"),
@@ -238,6 +238,34 @@ fn find_keys_search_both_files_center_hits_clear_stale_results_and_close_with_th
             renderer.render(&mut render, width as usize);
         });
         bitmap::snapshot(&render, width as usize, height as usize, label);
+        // The Find bar is the viewer's: one row inside the window at both widths, its
+        // controls in order from the field to its ×, the summary between them.
+        let root = ItemRc::new_root(WindowInner::from_pub(window.window()).component());
+        let mut right = 0.0_f32;
+        let mut middle = None;
+        for label in [
+            "Find in compared files",
+            "Find result",
+            "Case sensitive",
+            "Find whole words",
+            "Previous match",
+            "Next match",
+            "Close Find",
+        ] {
+            let control = item(root.clone(), label)
+                .unwrap_or_else(|| panic!("{label} is not shown at {width}x{height}"));
+            let geometry = control.geometry();
+            let origin = control.map_to_native_window(geometry.origin);
+            let center = origin.y + geometry.size.height / 2.0;
+            assert!(
+                geometry.size.width > 0.0
+                    && origin.x >= right - 0.5
+                    && origin.x + geometry.size.width <= width as f32 + 0.5
+                    && (center - *middle.get_or_insert(center)).abs() < 3.0,
+                "{label} leaves the Find bar's one row at {width}x{height}: {origin:?} {geometry:?}"
+            );
+            right = origin.x + geometry.size.width;
+        }
     }
     // Inspect real delayed hovers for both captured paths. Width alone is insufficient
     // when an unclamped embedded popup can start near the right edge of its host.

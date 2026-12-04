@@ -17,12 +17,24 @@ size. An unavailable saved family remains selected until explicitly replaced;
 the renderer uses its usual glyph fallback. Programmatic restoration does not
 save a new edit.
 
+**Find** ends this row (or the HTML viewer's row of Back, Forward, Reload, Online,
+JavaScript and zoom); Text and Hex, which have no such row, show it in a row of its own
+that the open Find bar takes over. The Find bar (`FindBar` in
+`crates/midnight-ui/ui/find-bar.slint`, shared with the file comparison and the command
+output window) sits just above the text, below these rows, and is always one row: the
+field, Aa, Whole words, Previous, Next and the **×** that closes it. Below
+`font size × 26 + 230 px` Previous and Next become ↑ and ↓, Whole words *Words* and the
+field's placeholder *Find*. Where even that row would leave the field less than
+`max(80 px, font size × 3)`, a large font in a small window, Previous and Next give way
+to Return, Shift+Return, F3 and Shift+F3. The check boxes and buttons take the row's
+height, so they stay centred on the field at every font size, and the field rests with
+`input-border` (it lies on the window background).
+
 An open Find bar keeps its place in a short window. When the window cannot hold the
-Find bar, this row (or the HTML viewer's row of Back, Forward, Reload, Online, JavaScript
-and zoom), the status and footer rows and one control height of text, the row gives way
-and the Find bar shows **Close**, which closes Find and brings the row back; in plain
-text **Aa** does the same. Find or Ctrl+F opens Find again in its place, and the HTML zoom keys work
-throughout. The decision uses the window size that the viewer applies with its
+Find bar, the row above it, the status and footer rows and one control height of text,
+the row gives way; the bar's **×** closes Find and brings the row back, and in plain
+text **Aa** does the same. Ctrl+F opens Find again in its place, and the HTML zoom keys
+work throughout. The decision uses the window size that the viewer applies with its
 compact layout, so the footer, the Find bar and the status line stay inside the
 window at the 320×200 minimum with touch density and in short wider windows with
 32-pixel interface fonts. The Lines box and the other source controls fit 480×320 and
@@ -638,7 +650,8 @@ are; text reflows to the new width as on any resize.
   surface turns off DXGI's own Alt+Enter handling (`DXGI_MWA_NO_ALT_ENTER`), so it never
   competes with the viewer's.
 - **Escape:** `fullscreen::escape`, on both the native and the Slint key path, ends the
-  innermost state first: the typed zoom field, then an open Exif panel, then a
+  innermost state first: the typed zoom field, then an open Exif panel, then an open Find
+  bar (`find-shown`; the HTML page's Escape takes the same path), then a
   whole-file Copy in progress (`OpenWindow::copying`, which sends
   `ViewerInput::CancelCopy` as `viewer.close` does), then full screen, and only then
   closes the viewer. Escape therefore never closes a window in full screen, whoever put
@@ -687,11 +700,14 @@ compositors are not verified.
 
 ## Find
 
-The **Find** button opens the search field through the same action as **Ctrl+F**.
+The **Find** button opens the Find bar through the same action as **Ctrl+F**.
 **F3** finds the next match and **Shift+F3** the previous match; these are the default
-shortcuts and can be remapped. The search text is kept when Find is opened again. The
-button is offered for text, binary, Source, Markdown and HTML views; image and PDF
-document views hide it. Known limit: Office HTML search covers the generated bounded
+shortcuts and can be remapped. The search text is kept, and selected, when Find is
+opened again. The **×** at the bar's end and Escape close it; the query and the match
+found stay. The button is offered for text, binary, Source, Markdown and HTML views;
+image and PDF document views hide it. The bar, its labels and its keys are the file
+comparison's ([file comparison](file-comparison.md)); the viewer reports its matches on
+the status line, the comparison after the field. Known limit: Office HTML search covers the generated bounded
 page, not the complete workbook or document.
 
 ## Source highlighting and dense pages

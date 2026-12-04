@@ -273,7 +273,18 @@ gate, refuses an existing file with AlreadyExists and replaces it (keeping the
 replaced file for recovery where the filesystem can) only when the request carries the
 user's consent; `Event::UserCommandOutputSaved` answers.
 
-Tests: `user_command_output_tests.rs` in core (terminal lines, bounds, session),
+The window's Find is the text viewer's Find bar (`find-bar.slint`), opened by **Find** at
+the end of the status line, Ctrl+F or F3. `Rows::find` in
+`crates/midnight-ui/src/command_output_windows.rs` reads the window's lines, with Aa as
+they are, otherwise ignoring case as `str::to_lowercase` does into one reused buffer, and
+with Whole words only where no word character touches the match (the viewer's word
+characters). A search over the 50,000 retained lines makes a fixed few allocations.
+Changing Aa or Whole words searches again from the line found; closing Find or emptying
+its field forgets it.
+
+Tests: `command_output_windows_tests.rs` and `tests/command_output_window.rs` in the UI
+crate (Find with its options, allocation counts, the bar's one row and the window's
+layout with Find open at 8, 12 and 32 px fonts), `user_command_output_tests.rs` in core (terminal lines, bounds, session),
 `user_command_output_tests.rs` in the engine (supervision with fake programs: streams,
 a 64 MiB flood, Stop and its forced kill, notifications) and
 the engine's `tests/user_command_output_run.rs` (a real program end to end, per-item runs, Stop,

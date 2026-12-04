@@ -1,6 +1,12 @@
 use super::*;
 use std::time::SystemTime;
 
+/// Aa and Whole words off, as the Find bar opens.
+const IGNORE_CASE: FindOptions = FindOptions {
+    case_sensitive: false,
+    whole_words: false,
+};
+
 fn session() -> std::sync::Arc<UserCommandOutputSession> {
     UserCommandOutputSession::new(
         UserCommandRequestId(1),
@@ -87,13 +93,86 @@ fn find_wraps_around_in_both_directions_ignoring_case() {
         None,
     );
     rows.apply(&session.read_since(0));
-    assert_eq!(rows.find("REMOVING", -1, false), Some(0));
-    assert_eq!(rows.find("removing", 0, false), Some(2));
-    assert_eq!(rows.find("removing", 2, false), Some(0), "wraps");
-    assert_eq!(rows.find("removing", -1, true), Some(2));
-    assert_eq!(rows.find("removing", 0, true), Some(2), "wraps backward");
-    assert_eq!(rows.find("absent", -1, false), None);
-    assert_eq!(rows.find("", -1, false), None);
+    assert_eq!(rows.find("REMOVING", -1, false, IGNORE_CASE), Some(0));
+    assert_eq!(rows.find("removing", 0, false, IGNORE_CASE), Some(2));
+    assert_eq!(
+        rows.find("removing", 2, false, IGNORE_CASE),
+        Some(0),
+        "wraps"
+    );
+    assert_eq!(rows.find("removing", -1, true, IGNORE_CASE), Some(2));
+    assert_eq!(
+        rows.find("removing", 0, true, IGNORE_CASE),
+        Some(2),
+        "wraps backward"
+    );
+    assert_eq!(rows.find("absent", -1, false, IGNORE_CASE), None);
+    assert_eq!(rows.find("", -1, false, IGNORE_CASE), None);
+}
+
+/// Aa reads the text as it is. Whole words takes a match only where no word character
+/// touches it: also after a line's first candidate fails, with Unicode letters, marks and
+/// connectors as word characters, and when case is ignored.
+#[test]
+fn find_matches_case_and_whole_words() {
+    let session = session();
+    let rows = Rows::default();
+    session.append(
+        OutputStream::Stdout,
+        [
+            "Error: build failed",
+            "errors: 2",
+            "an error_code here",
+            "xx x x",
+            "naïve café",
+            "ERROR again",
+            "cafe\u{301}s",
+        ]
+        .map(String::from)
+        .to_vec(),
+        None,
+    );
+    rows.apply(&session.read_since(0));
+    // Every row found going down from the top, once round.
+    let all = |needle: &str, case_sensitive, whole_words| {
+        let options = FindOptions {
+            case_sensitive,
+            whole_words,
+        };
+        let (mut found, mut from) = (Vec::new(), -1);
+        while let Some(index) = rows.find(needle, from, false, options) {
+            if found.contains(&index) {
+                break;
+            }
+            found.push(index);
+            from = index as i32;
+        }
+        found
+    };
+    assert_eq!(all("error", false, false), [0, 1, 2, 5]);
+    assert_eq!(all("error", true, false), [1, 2]);
+    assert_eq!(
+        all("error", false, true),
+        [0, 5],
+        "not in errors or error_code"
+    );
+    assert_eq!(all("Error", true, true), [0]);
+    assert_eq!(
+        all("x x", false, true),
+        [3],
+        "the second candidate of the line"
+    );
+    assert_eq!(all("x x", true, true), [3]);
+    assert_eq!(all("CAFÉ", false, true), [4]);
+    assert_eq!(all("CAFÉ", true, true), Vec::<usize>::new());
+    assert_eq!(all("caf", false, true), Vec::<usize>::new());
+    assert_eq!(
+        all("cafe", false, true),
+        Vec::<usize>::new(),
+        "a combining mark continues the word"
+    );
+    assert_eq!(all("naïve", true, true), [4]);
+    assert_eq!(all("", true, true), Vec::<usize>::new());
 }
 
 /// `MAX_OUTPUT_LINES` (50,000) retained lines of build output, some of them not ASCII
@@ -130,7 +209,26 @@ fn find_reads_every_line_without_allocating_per_line() {
         ("σοφος", -1, Some(42)),
     ] {
         let (found, allocations) =
-            crate::allocation_meter::count(|| rows.find(needle, from, false));
+            crate::allocation_meter::count(|| rows.find(needle, from, false, IGNORE_CASE));
+        assert_eq!(found, wanted, "{needle:?}");
+        assert!(
+            allocations <= 4,
+            "{needle:?}: {allocations} allocations over {MAX_OUTPUT_LINES} lines"
+        );
+    }
+    // Aa reads the lines as they are and Whole words adds no allocation either.
+    for (needle, case_sensitive, wanted) in [
+        ("Compiling crate-3", true, Some(3)),
+        ("compiling crate-3", true, None),
+        ("COMPILING CRATE-3", false, Some(3)),
+        ("STRASSE", false, None),
+    ] {
+        let options = FindOptions {
+            case_sensitive,
+            whole_words: true,
+        };
+        let (found, allocations) =
+            crate::allocation_meter::count(|| rows.find(needle, 10, false, options));
         assert_eq!(found, wanted, "{needle:?}");
         assert!(
             allocations <= 4,
@@ -192,7 +290,11 @@ fn find_ignores_case_as_unicode_lower_casing_does() {
         let wanted = lines
             .iter()
             .position(|line| !folded.is_empty() && line.to_lowercase().contains(&folded));
-        assert_eq!(rows.find(needle, -1, false), wanted, "{needle:?}");
+        assert_eq!(
+            rows.find(needle, -1, false, IGNORE_CASE),
+            wanted,
+            "{needle:?}"
+        );
     }
 }
 
@@ -223,7 +325,9 @@ fn find_benchmark() {
             samples[4], samples[8]
         );
     };
-    time("Find (miss)", &|| rows.find("NOT PRESENT", -1, false));
+    time("Find (miss)", &|| {
+        rows.find("NOT PRESENT", -1, false, IGNORE_CASE)
+    });
     let texts: Vec<SharedString> = (0..rows.row_count())
         .map(|index| rows.row_data(index).unwrap().text)
         .collect();

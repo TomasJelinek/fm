@@ -410,6 +410,13 @@ How to read it:
   Escape also stops a whole-file copy before it leaves full screen or closes. Tested on
   Slint's software platform and in the shortcut map only; not yet seen on a real screen
   on any platform (VIEW-13).
+- **Find, after 0.7.5 (Windows, unit- and window-tested; Linux and acceptance not
+  run):** the text viewer (text, hex, source, Markdown, HTML), the text comparison and
+  a Run directly command's output window share one Find bar, one row in every window
+  size: the field, Aa, Whole words, Previous, Next and a × that closes it; Escape closes
+  it first, whatever has the keyboard. The **Find** button moved to the row above the
+  text: from the viewer's footer and from the output window's action row. The output
+  window's Find gained Aa (it ignored case only) and Whole words.
 - **Links:** Markdown and HTML documents follow a link when it is clicked: a fragment
   scrolls to its heading, a file that a viewer shows opens in the same window, a folder
   or any other file is shown in the active panel, and web and mail links open with the

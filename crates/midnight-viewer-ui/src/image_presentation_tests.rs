@@ -1362,7 +1362,9 @@ fn opening_small_image_keeps_physical_pixels_while_dpi_and_compact_chrome_settle
         let first_image = opening_color_bounds([19, 171, 83]);
         let first_marker = opening_color_bounds([239, 47, 101]);
         if compact {
-            assert!(open.window.get_content_height() < opening_height);
+            // The compact image chrome (a status row in place of the text's Find row)
+            // changed the content's size after the frame was requested.
+            assert_ne!(open.window.get_content_height(), opening_height);
         }
         let viewport = image_viewport(&open).map(|value| value as u32);
         present_outputs(

@@ -3,7 +3,7 @@ import { ListView } from "scroll-view.slint";
 import { HintedActionButton } from "hinted-inputs.slint";
 import { ThemedLineEdit } from "content-controls.slint";
 import { WrappingCheckBox } from "wrapping-check-box.slint";
-import { CloseButton } from "close-button.slint";
+import { FindBar, FindButton } from "find-bar.slint";
 import { FallbackIcons } from "action-icons.slint";
 import { ToolWindow } from "tool-window.slint";
 import { Theme } from "theme.slint";
@@ -43,7 +43,11 @@ export component CommandOutputWindow inherits ToolWindow {
     // The output's fixed-width font: the host names one the system has.
     in property <string> mono-family: "monospace";
     in-out property <bool> close-on-success;
-    // The row Find found (-1: none) and what Find says.
+    // Find: the text viewer's Find bar (find-bar.slint), its query and options, the row it
+    // found (-1: none) and what it says ("Line 5 of 41", "Not found").
+    in-out property <string> query;
+    in-out property <bool> case-sensitive;
+    in-out property <bool> whole-words;
     in property <int> match-row: -1;
     in property <string> match-note;
     // Save as… is choosing or writing a file; the question when the file exists.
@@ -56,8 +60,12 @@ export component CommandOutputWindow inherits ToolWindow {
     callback clear();
     callback close-session();
     callback close-on-success-toggled(bool);
-    callback find(string, bool);
-    callback find-closed();
+    // Finds the query from the row found on, or before it when true.
+    callback find(bool);
+    // Aa or Whole words changed: finds again from the row found.
+    callback refind();
+    // Find closed or its query emptied: no row is found.
+    callback clear-match();
     public function apply-preferences(scheme: int, density: int, family: string, desktop: int, touch: int) {
         root.apply-tool-theme(scheme, density, family, desktop, touch);
     }
@@ -72,6 +80,12 @@ export component CommandOutputWindow inherits ToolWindow {
     private property <bool> compact: root.height < max(360px, Theme.font-size * 20);
     private property <bool> find-open;
     private property <length> row-height: ceil(Theme.font-size * 1.45 / 1px) * 1px;
+    // A compact window holds the status row, the Find bar, one output line, the save
+    // question when it is asked and the actions, with the layout's padding and spacing.
+    private property <bool> status-gives-way: root.find-open && root.compact
+        && root.height < 2 * 6px + 3 * 4px + status-row.preferred-height + find-bar.row-height
+            + root.row-height + 2px + footer.preferred-height
+            + (root.save-prompt != "" ? footer.preferred-height + 4px : 0px);
     private property <length> char-width: sample.preferred-width / 10;
     // Follow the newest line until the user scrolls up; scrolling to the end follows again.
     private property <bool> follow: true;
@@ -93,12 +107,11 @@ export component CommandOutputWindow inherits ToolWindow {
     }
     function open-find() {
         root.find-open = true;
-        find-field.focus-value();
-        find-field.select-all();
+        find-bar.focus-query();
     }
     function close-find() {
         root.find-open = false;
-        root.find-closed();
+        root.clear-match();
         keys.focus();
     }
     sample := Text {
@@ -114,7 +127,7 @@ export component CommandOutputWindow inherits ToolWindow {
                 root.open-find(); return accept;
             }
             if event.text == Key.F3 {
-                if root.find-open && find-field.text != "" { root.find(find-field.text, event.modifiers.shift); }
+                if root.find-open && root.query != "" { root.find(event.modifiers.shift); }
                 else { root.open-find(); }
                 return accept;
             }
@@ -123,23 +136,36 @@ export component CommandOutputWindow inherits ToolWindow {
         VerticalLayout {
             padding: root.compact ? 6px : 10px;
             spacing: root.compact ? 4px : 6px;
-            HorizontalLayout {
-                spacing: 8px;
-                if root.running : VerticalLayout {
-                    alignment: center;
-                    ProgressIndicator {
-                        indeterminate: true; width: max(40px, Theme.font-size * 3); height: 6px;
-                        accessible-label: "Running";
+            // A window too short for the status row, the open Find bar, one line of output
+            // and the actions (a large font in a small window) gives the status row's place
+            // to the Find bar until Find closes, as the text viewer's rows above its Find
+            // bar do.
+            Rectangle {
+                height: root.status-gives-way ? 0px : status-row.preferred-height;
+                visible: !root.status-gives-way; clip: true;
+                status-row := HorizontalLayout {
+                    spacing: 8px;
+                    if root.running : VerticalLayout {
+                        alignment: center;
+                        ProgressIndicator {
+                            indeterminate: true; width: max(40px, Theme.font-size * 3); height: 6px;
+                            accessible-label: "Running";
+                        }
                     }
-                }
-                Text {
-                    text: root.status; horizontal-stretch: 1;
-                    wrap: root.compact ? TextWrap.no-wrap : TextWrap.word-wrap;
-                    overflow: root.compact ? TextOverflow.elide : TextOverflow.clip;
-                    font-size: Theme.font-size; font-weight: 600;
-                    color: root.failed ? Theme.error-text : Theme.strong-text;
-                    vertical-alignment: center;
-                    accessible-role: text; accessible-label: "Status: " + root.status;
+                    Text {
+                        text: root.status; horizontal-stretch: 1;
+                        wrap: root.compact ? TextWrap.no-wrap : TextWrap.word-wrap;
+                        overflow: root.compact ? TextOverflow.elide : TextOverflow.clip;
+                        font-size: Theme.font-size; font-weight: 600;
+                        color: root.failed ? Theme.error-text : Theme.strong-text;
+                        vertical-alignment: center;
+                        accessible-role: text; accessible-label: "Status: " + root.status;
+                    }
+                    // Find sits above the output, as in the text viewer and the comparison.
+                    FindButton {
+                        compact: true; hint: "Find text in the output (Ctrl+F; F3 finds the next line).";
+                        clicked => { root.open-find(); }
+                    }
                 }
             }
             if !root.compact : GridLayout {
@@ -169,38 +195,21 @@ export component CommandOutputWindow inherits ToolWindow {
             if root.dropped != "" && !root.compact : Text {
                 text: root.dropped; color: Theme.secondary-text; font-size: Theme.small-font; wrap: word-wrap;
             }
-            // Always present (Find focuses its field), without height while closed.
-            Rectangle {
-                height: root.find-open ? max(Theme.control-height, 32px) : 0px;
-                visible: root.find-open; clip: true;
-                HorizontalLayout {
-                    spacing: 6px;
-                    find-field := ThemedLineEdit {
-                        placeholder-text: "Find in output"; clear-button: true;
-                        rest-border: Theme.input-border; accessible-label: "Find in output";
-                        accepted(text) => { root.find(text, false); }
-                        key-pressed(event) => {
-                            if event.text == Key.Escape { root.close-find(); return accept; }
-                            if event.text == Key.Return && event.modifiers.shift { root.find(self.text, true); return accept; }
-                            reject
-                        }
-                    }
-                    HintedActionButton {
-                        text: "Previous"; compact: true; glyph-only: root.narrow; fallback-icon: FallbackIcons.back;
-                        hint: "Find the previous line with this text (Shift+F3)";
-                        clicked => { root.find(find-field.text, true); }
-                    }
-                    HintedActionButton {
-                        text: "Next"; compact: true; glyph-only: root.narrow; fallback-icon: FallbackIcons.forward;
-                        hint: "Find the next line with this text (F3)";
-                        clicked => { root.find(find-field.text, false); }
-                    }
-                    if root.match-note != "" && !root.narrow : Text {
-                        text: root.match-note; color: Theme.secondary-text; font-size: Theme.small-font;
-                        vertical-alignment: center; accessible-role: text; accessible-label: root.match-note;
-                    }
-                    CloseButton { label: "Close Find"; key: "Escape"; clicked => { root.close-find(); } }
-                }
+            // Always present (Find focuses its field), without height while closed. Escape
+            // closes it from the window's request-close, whatever has the keyboard.
+            find-bar := FindBar {
+                visible: root.find-open;
+                height: self.visible ? self.preferred-height : 0px;
+                compact: true;
+                placeholder: "Find in output"; field-label: "Find in output";
+                summary: root.match-note;
+                query <=> root.query; case-sensitive <=> root.case-sensitive;
+                whole-words <=> root.whole-words;
+                search(backward) => { root.find(backward); }
+                edited(text) => { if text == "" { root.clear-match(); } }
+                case-changed(value) => { root.refind(); }
+                whole-words-changed(value) => { root.refind(); }
+                close => { root.close-find(); }
             }
             Rectangle {
                 vertical-stretch: 1;
@@ -264,7 +273,7 @@ export component CommandOutputWindow inherits ToolWindow {
                     clicked => { root.confirm-save(false); }
                 }
             }
-            HorizontalLayout {
+            footer := HorizontalLayout {
                 // Glyph-only buttons sit closer, leaving the note its room.
                 spacing: root.narrow ? Theme.gap : 6px;
                 HintedActionButton {
@@ -290,11 +299,6 @@ export component CommandOutputWindow inherits ToolWindow {
                     enabled: root.rows.length > 0;
                     hint: "Remove the lines shown so far. A running program keeps running.";
                     clicked => { root.clear(); }
-                }
-                HintedActionButton {
-                    text: "Find"; compact: true; glyph-only: root.narrow; fallback-icon: FallbackIcons.find;
-                    hint: "Find text in the output (Ctrl+F; F3 finds the next line).";
-                    clicked => { root.open-find(); }
                 }
                 Text {
                     text: root.note; horizontal-stretch: 1; color: Theme.secondary-text;

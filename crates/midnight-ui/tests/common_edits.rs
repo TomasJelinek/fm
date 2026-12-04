@@ -107,10 +107,10 @@ const EXCEPTIONS: &[(&str, &str, &str, &str)] = &[
         "a photo's read-only, wrapping Exif value: selectable to copy, nothing to clear",
     ),
     (
-        "viewer-find-bar.slint",
+        "find-bar.slint",
         "ThemedLineEdit",
         "search-edit",
-        "the viewer's find bar, whose frame already holds its own inline clear",
+        "the viewer's and the comparison's Find bar, whose frame already holds its own inline clear",
     ),
     (
         "comparison-dialog.slint",

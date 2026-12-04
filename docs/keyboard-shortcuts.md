@@ -538,7 +538,7 @@ Viewer windows have their own configurable shortcut context:
 
 | Keys | Viewer action |
 | --- | --- |
-| Escape | Close the viewer, including when search has focus; an open Exif panel of a photo closes first, a running whole-file copy stops first, and a viewer in full screen leaves full screen first, so Escape never closes a viewer in full screen |
+| Escape | Close the viewer, including when search has focus; an open Exif panel of a photo closes first, then an open Find bar (whatever has the keyboard, the page of an HTML document too), a running whole-file copy stops first, and a viewer in full screen leaves full screen first, so Escape never closes a viewer in full screen |
 | Alt+Enter | Full screen for the viewer, and back (`viewer.fullscreen`), in every view (image, PDF, video, text, source, Markdown, hex and HTML); also the last button of the footer and of the video's controls, and a double click on an image, a PDF page or a video. It works while one of the viewer's controls has the focus, and the viewer stays in full screen across views and files |
 | Space / Alt+Right in content | Next regular file in captured panel order, wrapping at the end; in very large folders the order is a window around the opened file. In an HTML page with a page to go forward to, Alt+Right goes forward instead |
 | Backspace / Alt+Left in content | Previous regular file in the same captured order, wrapping at the beginning. In an HTML page with a page to go back to, Alt+Left goes back instead |

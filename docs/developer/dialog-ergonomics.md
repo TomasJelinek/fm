@@ -646,8 +646,9 @@ the theme's `active-frame`; the field keeps its geometry, so no text moves when 
 focus does. On a dialog surface or a pane the resting border is `frame`. A field drawn
 straight on the window background has no fill that tells it apart, so it rests with
 `input-border`, which reaches 3:1 against the window in every theme: the main window's
-command line, and the command output window's Command line and Find in output
-(`ThemedLineEdit`'s `rest-border`). The command line draws its focus frame over the
+command line and the command output window's Command line (`ThemedLineEdit`'s
+`rest-border`), and the field of the Find bar (`find-bar.slint`) in the text viewer, the
+file comparison and the command output window. The command line draws its focus frame over the
 shell, history and Run controls inside it, so the frame stays whole. Rule and values:
 [field borders](../theme-provenance.md#field-borders).
 
@@ -667,7 +668,7 @@ comparator and fails for any other text field that is not listed with its reason
 | Date and time segments (Attributes › Times) | each segment steps with the arrows |
 | Number boxes (`ThemedSpinBox`, the colour picker's channels, viewer font size) | they step with − and + or arrows |
 | Viewer zoom entry | a transient editor that leaving cancels, so an × would only cancel |
-| Viewer find bar | its frame already holds its own inline clear |
+| Find bar (viewer and file comparison) | its frame already holds its own inline clear |
 | Compare directories' time tolerance | a short number field with its unit |
 
 Pickers: a dialog uses one kind of dropdown for its fields. Make File List's Presets,

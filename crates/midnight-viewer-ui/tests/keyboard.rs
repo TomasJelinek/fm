@@ -56,11 +56,12 @@ fn actual_search_widget_keeps_spaces_and_exposes_escape_to_host() {
     });
     window.set_document_pages(4096);
     let mut compact_pixels = vec![slint::Rgb8Pixel::default(); 320 * 200];
-    // A compact PDF reserves two footer rows for page and zoom controls. Keep
-    // the larger viewport contract for text/images; ui_polish also clicks every
-    // PDF footer action at this minimum size and checks its actual bounds.
+    // A compact PDF reserves two footer rows for page and zoom controls, and text a
+    // row above it for Find. Keep the larger viewport contract for text/images;
+    // ui_polish also clicks every PDF footer action at this minimum size and checks
+    // its actual bounds.
     for (mode, image, page, minimum_height) in [
-        ("text", false, 0, 100.0),
+        ("text", false, 0, 88.0),
         ("image", true, 0, 100.0),
         ("PDF", true, 2, 40.0),
     ] {
@@ -265,6 +266,13 @@ fn viewer_manager_routes_canonical_chords_and_preserves_search_context() {
             Some(&("needle café 世界".into(), false))
         );
     }
+    // The first Escape closes the Find bar, as in the file comparison; the next closes
+    // the viewer even when viewer.close is remapped.
+    key(&window, Key::Escape);
+    assert!(
+        window.window().is_visible() && !window.get_search_visible(),
+        "Escape closes the Find bar first"
+    );
     key(&window, Key::Escape);
     assert!(
         !window.window().is_visible(),

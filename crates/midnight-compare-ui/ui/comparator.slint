@@ -6,7 +6,7 @@ import { Theme } from "../../midnight-ui/ui/theme.slint";
 import { FileChoiceForm } from "file-choice.slint";
 import { PathText } from "../../midnight-ui/ui/path-text.slint";
 import { ImageComparison } from "image-comparison.slint";
-import { CompareFindBar } from "compare-find-bar.slint";
+import { FindBar, FindButton } from "../../midnight-ui/ui/find-bar.slint";
 export { TooltipPlacement }
 
 component FontChoice inherits CompactPicker {
@@ -303,10 +303,9 @@ export component ComparatorWindow inherits Window {
                     accessible-checkable: true; accessible-checked: root.bytes-mode;
                     clicked => { root.show-bytes(!root.bytes-mode); content.focus(); }
                 }
-                if !root.image-mode && !root.bytes-mode: ActionButton {
+                if !root.image-mode && !root.bytes-mode: FindButton {
                     font-size: root.effective-ui-size; control-height: root.control-height;
-                    compact: root.compact; horizontal-stretch: 0; text: "Find…";
-                    accessible-label: "Find in compared files (Ctrl+F)";
+                    compact: root.compact;
                     clicked => { root.focus-search(); }
                 }
                 // Sized by its glyph and caption: a fixed compact width would cut "Close".
@@ -355,16 +354,19 @@ export component ComparatorWindow inherits Window {
                 }
                 Rectangle { horizontal-stretch: 1; }
             }
-            if root.search-visible && !root.image-mode && !root.bytes-mode: CompareFindBar {
-                height: 2 * root.control-height + 4px;
+            if root.search-visible && !root.image-mode && !root.bytes-mode: FindBar {
+                height: self.preferred-height;
                 focus-request: root.search-focus-request;
                 font-size: root.effective-ui-size; control-height: root.control-height;
                 compact: root.compact;
+                placeholder: "Find in both files"; field-label: "Find in compared files";
                 query <=> root.query; case-sensitive <=> root.case-sensitive;
                 whole-words <=> root.whole-words; summary: root.search-summary;
+                init => { self.focus-query(); }
                 search(backwards) => { root.search(backwards); }
                 edited => { root.search-edited(); }
-                options-changed => { root.search-options-changed(); }
+                case-changed => { root.search-options-changed(); }
+                whole-words-changed => { root.search-options-changed(); }
                 close => { root.close-search(); }
             }
             HorizontalLayout {

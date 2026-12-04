@@ -1356,7 +1356,12 @@ current keys. Terms such as [panel](glossary.md#panel), [tab](glossary.md#tab) a
   (the default for new commands) or **Console window**. The output window shows the
   command line, folder and start time, the output as it arrives (errors marked) and
   the exit code and duration at the end, with **Stop**, **Copy all**, **Save as…**,
-  **Clear**, **Find** (Ctrl+F) and **Close when finished successfully**. A per-item
+  **Clear** and **Close when finished successfully**. **Find** (Ctrl+F), at the end of
+  the status line, opens the text viewer's Find bar above the output: the field, the
+  line found (*Line 5 of 41*), **Aa**, **Whole words**, **Previous**, **Next** and a
+  **×** that closes it, as Escape does; F3 and Shift+F3 find the next and previous
+  line. In a window too small for all of it, the status line makes way for the open
+  bar, and then Previous and Next give way to Enter, Shift+Enter, F3 and Shift+F3. A per-item
   command runs one item after another in one window. The program's input is empty,
   so a program that asks a question gets no answer: use Console window for such
   programs. Closing the window while the program runs stops it and the processes it
@@ -1556,8 +1561,10 @@ current keys. Terms such as [panel](glossary.md#panel), [tab](glossary.md#tab) a
   Any number of comparison windows can be open; at most two prepare a comparison at
   once, and the others show *Waiting for other comparisons to finish…* until their
   turn. Text comparison supports files up to 64 MiB and 1,000,000 lines of at most
-  16 KiB each. **Find…** (Ctrl+F) searches both files; the × at the end of the Find
-  bar, or Escape, closes it, and a second Escape closes the window. Beside the font,
+  16 KiB each. **Find** (Ctrl+F) opens the text viewer's Find bar, which searches both
+  files and shows the current match after its field, such as *Match 1 of 2 · File A ·
+  line 76*; the × at the end of the bar, or Escape, closes it, and a second Escape
+  closes the window. Beside the font,
   **Size** sets the text size (8 to 48). A line ending shows as a dim symbol, ␍␊ for
   CRLF and ␊ for LF: by default only where the two files' endings differ, on every
   line with the **¶** button. Source
@@ -2339,8 +2346,8 @@ application place its windows, the desktop is asked to center the viewer over th
 window. GNOME does, which covers the main window exactly while it lies within the
 screen's work area, and a viewer that GNOME would maximize because it is large stays at
 the main window's size; a desktop without that support places the viewer by its own
-rules. Escape closes it, including from its
-search field. Space or Alt+Right in the content area advances through the captured
+rules. Escape closes it, also from its search field; while the Find bar is open, the
+first Escape closes the bar, whatever has the keyboard. Space or Alt+Right in the content area advances through the captured
 panel order, wrapping after the last regular file; Backspace or Alt+Left goes back.
 In very large folders
 (an order beyond 8 MiB of paths, roughly 25,000–65,000 files) navigation cycles
@@ -2349,7 +2356,14 @@ start or end of the folder. Space and Backspace load the file they open as it is
 at that moment, so a file changed after the viewer started shows its current
 content. A single-file view, such as a Find result, reopens the same captured
 file instead, so a change to that file is not loaded.
-Ctrl+F opens search; F3/Shift+F3 find the next/previous match. Scrollbars, the
+**Find**, at the end of the row above the text (a row of its own in Text and Hex),
+or Ctrl+F opens the Find bar just above the text, the same bar as in the file
+comparison and a command's output window: the field, **Aa** (match case), **Whole
+words**, **Previous** and **Next** in one row, ending with a **×** that closes it, as
+Escape does. A narrow window keeps the one row: Previous and Next become ↑ and ↓, and
+Whole words *Words*; with a large font in a very small window, Previous and Next give
+way to Enter, Shift+Enter, F3 and Shift+F3. Opening Find again
+selects the query, so typing replaces it; F3/Shift+F3 find the next/previous match. Scrollbars, the
 wheel, arrows, Page Up/Down and Ctrl+Home/End navigate without loading the
 complete file. Drag selects text and Ctrl+C copies the selection. In a text, source or
 Markdown viewer, Ctrl+A selects the whole file, and the status line shows "Whole file
@@ -2391,7 +2405,8 @@ embedded Chromium inside the normal viewer. Its runtime is a separate plugin
 package included by the normal build helpers; building `midnight-explorer.exe` alone does not
 install Chromium. Build/package steps are in the
 [independent provider README](../plugins/midnight-viewer-html/README.md).
-Ctrl+F searches and Escape closes the viewer. It works as a small browser: the row above
+**Find** or Ctrl+F searches; Escape closes the Find bar first, also while the page has
+the keyboard, and then the viewer. It works as a small browser: the row above
 the page has **Back** and **Forward**, enabled while there is a page to go to, and
 **Reload**, which reads the file again from disk (F5 or Ctrl+R; Alt+Left and Alt+Right go
 back and forward too while there is a page in that direction, and otherwise still cycle

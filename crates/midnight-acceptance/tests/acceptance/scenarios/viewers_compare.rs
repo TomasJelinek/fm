@@ -8,9 +8,9 @@
 //! compared as text, and its Hex button shows the bytes.
 //!
 //! Further: every difference key (Shift+F7, Alt+Down, Alt+Up, Alt+Right, Alt+Left) and
-//! the Previous difference button; Find in both files (the Find… button and Ctrl+F,
-//! Enter, F3, Shift+F3, "Match N of M · File · line", Aa, Whole words, the field's ×
-//! clearing the query, and Escape and the bar's × closing the bar before Escape closes
+//! the Previous difference button; Find in both files (the Find button and Ctrl+F,
+//! Enter, F3, Shift+F3, "Match N of M · File · line", Aa, Whole words, Clear find text
+//! emptying the query, and Escape and the bar's × closing the bar before Escape closes
 //! the window);
 //! scrolling the compared text as the text viewer scrolls (an arrow moves 28 logical
 //! pixels, PageDown the whole view, one native wheel notch Chromium's distance through
@@ -488,28 +488,13 @@ fn over_limit(
     Ok(())
 }
 
-/// Click the Find field, then its inline × (the common edit's clear, 16 px wide and 6 px
-/// from the field's end while the field has the keyboard and text).
-fn clear_query(window: &slint::Window) -> Result<(), String> {
-    const LABEL: &str = "Find in compared files";
-    input::click(window, AccessibleRole::TextInput, LABEL)?;
-    let field = inspect::find(window, AccessibleRole::TextInput, LABEL)
-        .ok_or_else(|| format!("no visible TextInput {LABEL:?}"))?;
-    let (x, y, width, height) = inspect::rect(&field);
-    input::click_at(
-        window,
-        slint::LogicalPosition::new(x + width - 14.0, y + height / 2.0),
-    );
-    Ok(())
-}
-
-/// Find in both files: the Find… button opens the bar; Enter, F3 and Shift+F3 step
-/// through the two matches with their file and line; Aa and Whole words narrow them;
-/// the field's own × empties the query.
+/// Find in both files: the Find button opens the bar (the text viewer's, one row);
+/// Enter, F3 and Shift+F3 step through the two matches with their file and line; Aa and
+/// Whole words narrow them; Clear find text, the × in the field's end, empties the query.
 fn find(app: &mut App, context: &mut Context, comparing: Comparing) -> Result<(), String> {
     let window = comparing.window.clone_strong();
     let result = (|| {
-        input::click_button(comparing.slint(), "Find in compared files (Ctrl+F)")?;
+        input::click_button(comparing.slint(), "Find")?;
         comparing.wait(app, "the find bar", STEP, |window| {
             window.get_search_visible()
         })?;
@@ -576,7 +561,11 @@ fn find(app: &mut App, context: &mut Context, comparing: Comparing) -> Result<()
             AccessibleRole::Checkbox,
             "Case sensitive",
         )?;
-        input::click(comparing.slint(), AccessibleRole::Checkbox, "Whole words")?;
+        input::click(
+            comparing.slint(),
+            AccessibleRole::Checkbox,
+            "Find whole words",
+        )?;
         input::click(
             comparing.slint(),
             AccessibleRole::TextInput,
@@ -585,9 +574,13 @@ fn find(app: &mut App, context: &mut Context, comparing: Comparing) -> Result<()
         input::replace_text(comparing.slint(), "lin");
         input::key(comparing.slint(), Key::Return);
         comparing.wait(app, "Whole words: no word lin", STEP, summary("No matches"))?;
-        input::click(comparing.slint(), AccessibleRole::Checkbox, "Whole words")?;
-        clear_query(comparing.slint())?;
-        comparing.wait(app, "the field's × to clear the query", STEP, |window| {
+        input::click(
+            comparing.slint(),
+            AccessibleRole::Checkbox,
+            "Find whole words",
+        )?;
+        input::click_button(comparing.slint(), "Clear find text")?;
+        comparing.wait(app, "Clear find text to empty the query", STEP, |window| {
             window.get_query().is_empty() && window.get_search_summary().is_empty()
         })?;
         // Escape closes the open Find bar before the window; Ctrl+F opens it again and

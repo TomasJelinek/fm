@@ -1665,8 +1665,13 @@ impl Viewing {
         app.settle();
     }
 
-    /// Escape closes the viewer; wait until its window is gone.
+    /// Escape closes the viewer (an open Find bar first, as Escape closes it before the
+    /// window); wait until its window is gone.
     pub fn close(self, app: &mut App) -> Result<(), String> {
+        if self.window.get_find_shown() {
+            input::key(self.slint(), Key::Escape);
+            app.settle();
+        }
         input::key(self.slint(), Key::Escape);
         let deadline = Instant::now() + Duration::from_secs(10);
         while software_window(app, self.slint()).is_some() {

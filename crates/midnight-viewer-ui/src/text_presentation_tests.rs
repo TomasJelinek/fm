@@ -581,7 +581,10 @@ fn source_opening_keeps_first_glyph_geometry_when_its_toolbar_appears() {
         open.window
             .window()
             .set_size(slint::LogicalSize::new(900.0, 600.0));
-        open.window.set_image_mode(false);
+        // From an image, which has no row above the content: the source toolbar appears
+        // with the first source frame. (Text has the Find row there, which the toolbar
+        // replaces at the same height.)
+        open.window.set_image_mode(true);
         open.window.set_source_mode(false);
         image_presentation_tests::bitmap();
         let initial = window_geometry(&open.window);

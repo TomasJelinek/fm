@@ -581,7 +581,17 @@ fn visible_find_focuses_query_and_fits_supported_viewer_footers() {
                 height,
                 &format!("find-closed-{mode}"),
             );
-            let mut labels = vec!["Find"];
+            // Find heads the text, as in the file comparison; the footer keeps the rest.
+            let find_button = control(&window, "Find", width as f32, height as f32);
+            let rect = find_button.geometry();
+            let origin = find_button.map_to_native_window(rect.origin);
+            assert!(find_button.is_visible() && rect.size.width > 0.0 && rect.size.height > 0.0);
+            assert!(
+                origin.y + rect.size.height <= window.get_content_top() + 0.5
+                    && origin.x + rect.size.width <= width as f32 + 0.5,
+                "Find must sit above the text in mode {mode} at {width}x{height}"
+            );
+            let mut labels = vec![];
             if !web {
                 labels.push("Word wrap");
             }
@@ -627,14 +637,30 @@ fn visible_find_focuses_query_and_fits_supported_viewer_footers() {
             assert_eq!(window.get_query(), "needle with spaces");
             window.invoke_focus_content();
             assert!(window.get_content_focused());
-            click_control(
-                &window,
-                control(&window, "Find", width as f32, height as f32),
-            );
+            // Text and Binary have no other row above the text: the open bar holds the
+            // Find button's place, and Ctrl+F gives its field the keyboard again.
+            if shown(&window, "Find") {
+                assert!(
+                    mode != 1 && mode != 3,
+                    "the bar takes the Find row in mode {mode}"
+                );
+                click_control(
+                    &window,
+                    control(&window, "Find", width as f32, height as f32),
+                );
+            } else {
+                assert!(
+                    mode == 1 || mode == 3,
+                    "Find stays in its row in mode {mode}"
+                );
+                window.invoke_find();
+            }
             assert_eq!(finds.get(), before + 2);
             assert_eq!(window.get_query(), "needle with spaces");
+            assert!(!window.get_content_focused());
+            // Find again selects the query, as in the file comparison: typing replaces it.
             type_query(&window, "!");
-            assert_eq!(window.get_query(), "needle with spaces!");
+            assert_eq!(window.get_query(), "!");
         }
     }
     assert_eq!(finds.get(), 20);
@@ -1618,8 +1644,9 @@ fn source_toolbar_controls_stay_inside_small_windows_and_take_clicks() {
                     "Lines",
                     "Viewer font family",
                     "Viewer font size",
+                    "Find",
                 ][..],
-                &["Find", "Word wrap", "Viewer mode", "Full screen"],
+                &["Word wrap", "Viewer mode", "Full screen"],
             ] {
                 let mut right = 0.0_f32;
                 let mut middle = None;
@@ -1662,7 +1689,7 @@ fn source_toolbar_controls_stay_inside_small_windows_and_take_clicks() {
                 );
             }
             // With Find open too, the typography row gives way where the window cannot also
-            // keep a control height of text, and the Find bar's Close brings it back.
+            // keep a control height of text, and the Find bar's × brings it back.
             window.set_query("needle".into());
             window.invoke_focus_search();
             draw(
@@ -1674,12 +1701,13 @@ fn source_toolbar_controls_stay_inside_small_windows_and_take_clicks() {
             );
             let case = format!("{case} with Find open");
             let covered = !shown(&window, "Source line numbers");
-            assert_eq!(
+            assert!(
                 shown(&window, "Close Find"),
-                covered,
-                "Close is offered exactly while the row is hidden at {case}"
+                "the open Find bar always offers its × at {case}"
             );
-            if width == 320 {
+            // The one-row bar leaves the row in place at 320 x 200 with desktop spacing;
+            // touch spacing there still needs its room (see the next test).
+            if (width, height, density) == (320, 200, 1) {
                 assert!(
                     covered,
                     "the minimum window keeps text before the row at {case}"
@@ -1688,11 +1716,9 @@ fn source_toolbar_controls_stay_inside_small_windows_and_take_clicks() {
                 assert!(!covered, "480 x 320 has room for both at {case}");
             }
             let mut labels: Vec<_> = FIND_BAR.into_iter().chain(SOURCE_FOOTER).collect();
-            labels.extend(if covered {
-                &["Close Find"][..]
-            } else {
-                &SOURCE_TYPOGRAPHY[..]
-            });
+            if !covered {
+                labels.extend(SOURCE_TYPOGRAPHY);
+            }
             assert_inside_and_apart(&window, &labels, window_width, window_height, &case);
             if covered {
                 click_control(
@@ -1726,21 +1752,23 @@ fn source_toolbar_controls_stay_inside_small_windows_and_take_clicks() {
     window.hide().unwrap();
 }
 
-const FIND_BAR: [&str; 6] = [
+const FIND_BAR: [&str; 7] = [
     "Find in file",
     "Clear find text",
     "Case sensitive",
     "Find whole words",
     "Previous match",
     "Next match",
+    "Close Find",
 ];
-const SOURCE_TYPOGRAPHY: [&str; 4] = [
+const SOURCE_TYPOGRAPHY: [&str; 5] = [
     "Source line numbers",
     "Lines",
     "Viewer font family",
     "Viewer font size",
+    "Find",
 ];
-const SOURCE_FOOTER: [&str; 3] = ["Find", "Word wrap", "Viewer mode"];
+const SOURCE_FOOTER: [&str; 2] = ["Word wrap", "Viewer mode"];
 
 /// What the viewer applies for a window of this logical size (lib.rs, apply_window_size).
 fn lay_out(window: &ViewerWindow, width: u32, height: u32) {
@@ -1800,9 +1828,10 @@ fn assert_inside_and_apart(
     }
 }
 
-/// Markdown's, Text's and the HTML viewer's rows above the text give way to an open Find
-/// bar in windows too short for both, in compact and wider layouts with large fonts, so
-/// the footer stays inside the window. Close (and Aa in Text mode) brings each row back.
+/// Markdown's, Text's and the HTML viewer's rows above the text (each ending with Find)
+/// give way to an open Find bar in windows too short for both, in compact and wider
+/// layouts with large fonts, so the footer stays inside the window. The bar's × (and Aa
+/// in Text mode) brings each row back.
 #[test]
 fn rows_above_the_text_give_way_to_find_in_short_windows_and_come_back() {
     let native = MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer);
@@ -1827,14 +1856,15 @@ fn rows_above_the_text_give_way_to_find_in_short_windows_and_come_back() {
                 "Markdown presentation",
                 "Viewer font family",
                 "Viewer font size",
+                "Find",
             ],
-            &["Find", "Word wrap", "Viewer mode"],
+            &["Word wrap", "Viewer mode"],
             "Close Find",
         ),
         (
             "text",
-            &["Viewer font family", "Viewer font size"],
-            &["Find", "Word wrap", "Font and presentation", "Viewer mode"],
+            &["Viewer font family", "Viewer font size", "Find"],
+            &["Word wrap", "Font and presentation", "Viewer mode"],
             "Font and presentation",
         ),
         (
@@ -1844,8 +1874,9 @@ fn rows_above_the_text_give_way_to_find_in_short_windows_and_come_back() {
                 "Run this page's JavaScript",
                 "Zoom HTML out",
                 "Zoom HTML in",
+                "Find",
             ],
-            &["Find", "Viewer mode"],
+            &["Viewer mode"],
             "Close Find",
         ),
     ];
@@ -1882,11 +1913,7 @@ fn rows_above_the_text_give_way_to_find_in_short_windows_and_come_back() {
                 !shown(&window, row[0]) && shown(&window, "Close Find"),
                 "the row gives way to Find at {case}"
             );
-            let labels: Vec<_> = FIND_BAR
-                .into_iter()
-                .chain(footer.iter().copied())
-                .chain(["Close Find"])
-                .collect();
+            let labels: Vec<_> = FIND_BAR.into_iter().chain(footer.iter().copied()).collect();
             assert_inside_and_apart(&window, &labels, window_width, window_height, &case);
             click_control(&window, control(&window, back, window_width, window_height));
             draw(

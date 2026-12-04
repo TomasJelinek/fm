@@ -128,7 +128,7 @@ fn find_buttons_and_f3_share_word_options_and_clear_removes_query() {
 }
 
 #[test]
-fn rendered_find_bar_fits_normal_and_narrow_windows_and_clear_is_clickable() {
+fn rendered_find_bar_keeps_one_row_in_normal_and_narrow_windows_and_clear_is_clickable() {
     use i_slint_core::{
         accessibility::{AccessibilityAction, AccessibleStringProperty},
         item_tree::ItemRc,
@@ -204,19 +204,28 @@ fn rendered_find_bar_fits_normal_and_narrow_windows_and_clear_is_clickable() {
             assert!(area[2] > area[0] && area[3] > area[1], "empty {label}");
             geometry.push(area);
         }
+        // One row at every width: the bar never takes two lines, and its controls follow
+        // one another from the field to Next.
         let row = |bounds: [f32; 4]| (bounds[1] + bounds[3]) / 2.0;
-        if width == 800 {
-            assert!((row(geometry[0]) - row(geometry[5])).abs() < 2.0);
-        } else {
+        for area in &geometry[1..] {
             assert!(
-                geometry[2][1] >= geometry[0][3],
-                "narrow options overlap query"
+                (row(geometry[0]) - row(*area)).abs() < 2.0,
+                "the Find bar leaves its row at {width}px: {geometry:?}"
             );
-            assert!((row(geometry[2]) - row(geometry[5])).abs() < 2.0);
+        }
+        for pair in geometry.windows(2) {
+            assert!(
+                pair[1][0] >= pair[0][2] - 0.5,
+                "Find bar controls overlap at {width}px: {geometry:?}"
+            );
         }
         assert!(
             geometry[1][0] >= geometry[0][2],
             "clear button covers entered text"
+        );
+        assert!(
+            bounds(&control(&open, "Close Find"))[0] >= geometry[5][2] - 0.5,
+            "Close Find ends the row at {width}px"
         );
         control(&open, "Find whole words").accessible_action(&AccessibilityAction::Default);
         assert!(open.window.get_whole_words());

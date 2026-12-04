@@ -623,7 +623,7 @@ fn comparison_actions_fit_small_window_and_do_not_expand_across_normal_window() 
                 } else {
                     "Next difference"
                 },
-                "Find in compared files (Ctrl+F)",
+                "Find",
             ] {
                 let item = find(
                     ItemRc::new_root(WindowInner::from_pub(window.window()).component()),
@@ -645,7 +645,7 @@ fn comparison_actions_fit_small_window_and_do_not_expand_across_normal_window() 
                         "{label} should fit its caption, not expand across the toolbar: {rect:?}"
                     );
                 }
-                if label == "Find in compared files (Ctrl+F)" {
+                if label == "Find" {
                     continue;
                 }
                 let position = slint::LogicalPosition::new(
