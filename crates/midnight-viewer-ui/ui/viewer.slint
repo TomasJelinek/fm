@@ -112,10 +112,8 @@ export component ViewerWindow inherits Window {
     in property <string> image-tip;
     callback open-photo-map();
     private property <bool> media-visible: root.media-controls.session != "";
-    // Full screen (`fullscreen.rs`): offered for an image and a video, not for a PDF or
-    // other paged document, HTML or text. The window's own `full-screen` says whether it is.
-    out property <bool> fullscreen-available: root.media-visible
-        || (root.image-mode && !root.web-mode && root.document-page == 0);
+    // Full screen (`fullscreen.rs`), in every mode: the last button of the footer or of the
+    // video's controls. The window's own `full-screen` says whether it is.
     callback toggle-fullscreen();
     in property <image> surface;
     in property <bool> tiled;
@@ -847,7 +845,7 @@ export component ViewerWindow inherits Window {
                                 tip: "Zoom image in (Ctrl++)";
                                 clicked => { root.image-command(2); content-focus.focus(); }
                             }
-                            if root.fullscreen-available: FullscreenButton {
+                            FullscreenButton {
                                 active: root.full-screen;
                                 font-size: root.effective-ui-size; control-height: root.control-height;
                                 compact: true; width: max(32px, root.control-height);
@@ -879,6 +877,12 @@ export component ViewerWindow inherits Window {
                             ? root.modes[root.mode-index] : "";
                         accessible-name: "Viewer mode"; width: 130px; popup-above: true;
                         selected(index) => { root.change-mode(index); } }
+                    if !root.media-visible && !root.image-mode: FullscreenButton {
+                        active: root.full-screen;
+                        font-size: root.effective-ui-size; control-height: root.control-height;
+                        compact: true; width: max(32px, root.control-height);
+                        clicked => { root.toggle-fullscreen(); content-focus.focus(); }
+                    }
                 }
             }
         }

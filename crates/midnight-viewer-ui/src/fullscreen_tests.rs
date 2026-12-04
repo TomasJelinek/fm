@@ -1,6 +1,6 @@
-//! Full screen for an image or a video (`fullscreen.rs`): where it is offered, the button,
-//! Alt+Enter through the configured shortcuts, Escape's order, leaving it for other
-//! content, and that it sends no input and saves nothing.
+//! Full screen (`fullscreen.rs`): the button in every mode, Alt+Enter through the
+//! configured shortcuts, Escape's order (a whole-file Copy, then full screen, then the
+//! window), full screen kept across modes, and that it sends no input and saves nothing.
 use super::*;
 use crate::image_presentation_tests::{self, bitmap, present};
 use i_slint_core::{
@@ -14,8 +14,8 @@ use midnight_core::{
 use slint::{ComponentHandle, platform::Key};
 use std::{cell::RefCell, time::Duration};
 
-/// An opened viewer that shows a synthetic image, with its timer stopped (the tests call
-/// `sync` themselves), the application's default shortcuts, and its input recorded.
+/// An opened viewer that shows a synthetic image, with its timer stopped, the
+/// application's default shortcuts, and its input recorded.
 fn image() -> (
     image_presentation_tests::TestRuntime,
     image_presentation_tests::TestWindows,
@@ -115,13 +115,12 @@ fn playing(session: MediaSessionId) -> MediaSnapshot {
 #[test]
 fn the_image_footer_button_enters_and_leaves_full_screen_and_says_which() {
     let (_runtime, _manager, open, sent) = image();
-    assert!(open.window.get_fullscreen_available());
     assert!(shows(&open, "Full screen") && !shows(&open, "Exit full screen"));
     open.window.invoke_toggle_fullscreen();
-    assert!(is_full_screen(&open) && open.fullscreen.get());
+    assert!(is_full_screen(&open));
     assert!(shows(&open, "Exit full screen") && !shows(&open, "Full screen"));
     open.window.invoke_toggle_fullscreen();
-    assert!(!is_full_screen(&open) && !open.fullscreen.get());
+    assert!(!is_full_screen(&open));
     assert!(shows(&open, "Full screen"));
     // The image keeps its fit and zoom: the switch itself sends the viewer nothing (the
     // window's new size reaches it as any resize does).
@@ -161,54 +160,84 @@ fn escape_leaves_full_screen_after_the_zoom_field_and_the_exif_panel_and_before_
 }
 
 #[test]
-fn a_viewer_opened_in_full_screen_closes_on_escape_as_before() {
+fn escape_also_leaves_a_full_screen_the_window_was_opened_with() {
     // A main window in full screen opens its viewers in full screen (`WindowPlacement`).
     let (_runtime, _manager, open, _sent) = image();
     open.window.window().set_fullscreen(true);
     assert!(shows(&open, "Exit full screen"));
     press_escape(&open);
+    assert!(!is_full_screen(&open) && !open.closed.get());
+    press_escape(&open);
     assert!(open.closed.get());
 }
 
 #[test]
-fn the_button_also_leaves_a_full_screen_the_window_was_opened_with() {
+fn the_button_and_alt_enter_also_leave_a_full_screen_the_window_was_opened_with() {
     let (_runtime, _manager, open, _sent) = image();
     open.window.window().set_fullscreen(true);
     assert!(alt_enter(&open, false));
     assert!(!is_full_screen(&open));
-    // Entered again by the viewer, Escape leaves it first.
-    assert!(alt_enter(&open, false));
-    press_escape(&open);
+    open.window.window().set_fullscreen(true);
+    open.window.invoke_toggle_fullscreen();
     assert!(!is_full_screen(&open) && !open.closed.get());
 }
 
 #[test]
-fn documents_text_and_html_offer_no_full_screen_and_leave_the_viewers_own() {
-    let (_runtime, _manager, open, _sent) = image();
+fn every_mode_offers_full_screen_and_keeps_it_across_modes() {
+    let (_runtime, _manager, open, sent) = image();
     assert!(alt_enter(&open, false));
     // A PDF page: the image mode with a page number.
     open.window.set_document_page(1);
-    assert!(!open.window.get_fullscreen_available());
-    assert!(!shows(&open, "Exit full screen") && !shows(&open, "Full screen"));
-    sync(&open);
-    assert!(!is_full_screen(&open) && !open.fullscreen.get());
-    assert!(!alt_enter(&open, false), "Alt+Enter does nothing there");
-    assert!(!toggle(&open) && !is_full_screen(&open));
+    open.window.set_document_pages(3);
+    open.window.set_document_layout(0);
+    assert!(shows(&open, "Exit full screen"));
     open.window.set_document_page(0);
-    // Text, as a frame of another mode or file presents it.
+    open.window.set_document_layout(-1);
+    // Text, binary (hex), source, Markdown and HTML, as a frame of another mode or the
+    // next file presents them: the window stays in full screen, and the button and
+    // Alt+Enter work there too.
+    for mode in [1, 3, 2, 4, crate::VIEWER_MODE_HTML] {
+        crate::apply_mode(&open, mode, false, false);
+        assert!(is_full_screen(&open), "mode {mode} keeps full screen");
+        assert!(
+            shows(&open, "Exit full screen") && !shows(&open, "Full screen"),
+            "mode {mode}"
+        );
+        assert!(alt_enter(&open, false));
+        assert!(!is_full_screen(&open) && shows(&open, "Full screen"));
+        open.window.invoke_toggle_fullscreen();
+        assert!(is_full_screen(&open), "mode {mode}");
+    }
+    // In text, Escape leaves full screen and keeps the viewer open.
+    crate::apply_mode(&open, 1, false, false);
+    press_escape(&open);
+    assert!(!is_full_screen(&open) && !open.closed.get());
+    assert!(sent.borrow().is_empty(), "{:?}", sent.borrow());
+}
+
+#[test]
+fn escape_stops_a_whole_file_copy_before_it_leaves_full_screen_or_closes() {
+    let (_runtime, _manager, open, sent) = image();
+    crate::apply_mode(&open, 1, false, false);
+    // Without full screen: the first Escape stops the copy, the next closes.
+    open.copying.set(true);
+    press_escape(&open);
+    assert!(!open.closed.get(), "the copy stops, the window stays");
+    assert!(matches!(
+        sent.borrow().as_slice(),
+        [ViewerInput::CancelCopy]
+    ));
+    // In full screen: the copy, then full screen, then the window.
     assert!(alt_enter(&open, false));
-    crate::apply_mode(&open, 1, false, false);
-    assert!(!open.window.get_fullscreen_available());
-    sync(&open);
-    assert!(!is_full_screen(&open));
-    // HTML.
-    crate::apply_mode(&open, crate::VIEWER_MODE_HTML, false, false);
-    assert!(!open.window.get_fullscreen_available());
-    // A window opened in full screen keeps it for text, as before.
-    open.window.window().set_fullscreen(true);
-    crate::apply_mode(&open, 1, false, false);
-    sync(&open);
-    assert!(is_full_screen(&open));
+    open.copying.set(true);
+    press_escape(&open);
+    assert!(is_full_screen(&open) && !open.closed.get());
+    assert_eq!(sent.borrow().len(), 2, "{:?}", sent.borrow());
+    press_escape(&open);
+    assert!(!is_full_screen(&open) && !open.closed.get());
+    press_escape(&open);
+    assert!(open.closed.get());
+    assert_eq!(sent.borrow().len(), 2, "no further CancelCopy");
 }
 
 #[test]
@@ -218,24 +247,20 @@ fn a_playing_video_keeps_playing_across_the_switch() {
     let session = MediaSessionId(1);
     assert!(open.media_controls.begin(session));
     assert!(open.media_controls.apply(playing(session)));
-    assert!(open.window.get_fullscreen_available());
     assert!(shows(&open, "Full screen"));
     // From the video's Play button, which keeps the focus after a click.
     assert!(alt_enter(&open, true));
     assert!(is_full_screen(&open));
-    sync(&open);
-    assert!(is_full_screen(&open), "the video keeps it");
     assert!(shows(&open, "Exit full screen"));
     open.window.invoke_toggle_fullscreen();
     assert!(!is_full_screen(&open));
     assert!(open.window.get_media_controls().playing);
     assert!(sent.borrow().is_empty(), "{:?}", sent.borrow());
-    // The next file shows text: the viewer leaves the full screen it entered.
+    // The next file shows text: the window stays in full screen.
     assert!(alt_enter(&open, false));
     open.media_controls.retire_active();
     crate::apply_mode(&open, 1, false, false);
-    sync(&open);
-    assert!(!is_full_screen(&open));
+    assert!(is_full_screen(&open) && shows(&open, "Exit full screen"));
 }
 
 #[test]
@@ -246,7 +271,6 @@ fn full_screen_saves_no_preference_or_geometry() {
     let record = changes.clone();
     manager.set_preferences_listener(Rc::new(move |change| record.borrow_mut().push(change)));
     assert!(alt_enter(&open, false));
-    sync(&open);
     press_escape(&open);
     assert!(alt_enter(&open, false));
     open.window.invoke_toggle_fullscreen();

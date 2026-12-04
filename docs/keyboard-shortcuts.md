@@ -538,8 +538,8 @@ Viewer windows have their own configurable shortcut context:
 
 | Keys | Viewer action |
 | --- | --- |
-| Escape | Close the viewer, including when search has focus; while a whole-file copy runs, the first Escape stops it instead, and an open Exif panel of a photo closes first. In a full screen that the viewer entered (Alt+Enter or its button), Escape first leaves full screen |
-| Alt+Enter | Full screen for an image or a video, and back (`viewer.fullscreen`); also the last button of the image footer and of the video's controls. It works while one of the viewer's controls has the focus. PDF documents, text, source, Markdown, hex and HTML views have no full screen: there it does nothing, and a viewer in full screen that shows such content leaves it |
+| Escape | Close the viewer, including when search has focus; an open Exif panel of a photo closes first, a running whole-file copy stops first, and a viewer in full screen leaves full screen first, so Escape never closes a viewer in full screen |
+| Alt+Enter | Full screen for the viewer, and back (`viewer.fullscreen`), in every view (image, PDF, video, text, source, Markdown, hex and HTML); also the last button of the footer and of the video's controls. It works while one of the viewer's controls has the focus, and the viewer stays in full screen across views and files |
 | Space / Alt+Right in content | Next regular file in captured panel order, wrapping at the end; in very large folders the order is a window around the opened file. In an HTML page with a page to go forward to, Alt+Right goes forward instead |
 | Backspace / Alt+Left in content | Previous regular file in the same captured order, wrapping at the beginning. In an HTML page with a page to go back to, Alt+Left goes back instead |
 | Tab / Shift+Tab in content | Next / previous link of the shown Markdown page, with a focus ring; Tab starts at the first link in view (`viewer.next-link`, `viewer.previous-link`). From the last link Tab moves on to the window's controls, and so does Shift+Tab without a focused link. HTML pages keep these keys |

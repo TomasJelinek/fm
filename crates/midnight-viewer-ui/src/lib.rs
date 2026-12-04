@@ -325,8 +325,6 @@ struct OpenWindow {
     closed: Cell<bool>,
     /// A whole-file Copy runs on the backend (`ViewerOutput::Copying`): Escape stops it.
     copying: Cell<bool>,
-    /// The viewer put the window in full screen (`fullscreen.rs`).
-    fullscreen: Cell<bool>,
     ready: RefCell<Option<OpenReady>>,
     opening_succeeded: Cell<bool>,
     preparation: RefCell<Option<pixel_preparation::Preparation>>,
@@ -742,7 +740,6 @@ impl ViewerWindows {
             timer: Timer::default(),
             closed: Cell::new(false),
             copying: Cell::new(false),
-            fullscreen: Cell::new(false),
             ready: RefCell::new(Some(ready)),
             opening_succeeded: Cell::new(false),
             preparation: RefCell::new(None),
@@ -809,7 +806,6 @@ impl ViewerWindows {
                 image_motion::refresh_scale(&open);
                 pump_geometry(&open);
                 present_output(&open, &service, copy.as_ref());
-                fullscreen::sync(&open);
                 flush_document_layout(&open);
                 image_motion::fallback(&open);
                 flush_position(&open);

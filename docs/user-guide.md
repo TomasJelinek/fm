@@ -2312,23 +2312,24 @@ output device goes away during a video (unplugged headphones, a USB headset), th
 goes on: its sound moves to the current default output at the same position, or, when
 there is none, the video plays without sound and the status line says why.
 
-An image or a video can fill the screen. The last button of the image footer (after
-the zoom's +) and of the video's controls (after the volume slider), or Alt+Enter,
-enters full screen and leaves it again; the button shows four corners pointing out
-while a press enters full screen and pointing in while it leaves it, and its tooltip
-and accessible name say which (**Full screen** or **Exit full screen**). Alt+Enter also
-works while one of the viewer's buttons has the focus, such as Play after a click, and
-can be changed in Options › Keyboard (`viewer.fullscreen`). In full screen the controls
-stay below the image or video. Escape first closes the typed zoom field and an open Exif
-panel, then leaves full screen; the next Escape closes the viewer. Leaving full screen
-gives the window back its size and position from before. The image keeps its fit or
-zoom as after any change of the window's size, and a video goes on playing. PDF
-documents, text, source, Markdown, hex and HTML views have no full screen: they show no
-button and Alt+Enter does nothing there, and a viewer in full screen leaves it when it
-shows such content, for example the next file with Space. A viewer that opened in full
-screen because the main window was in full screen keeps it as before, and Escape
-closes it at once. Full screen is not saved: the next viewer opens over the main window
-as before.
+Every viewer can fill the screen: images, PDF documents, videos, text, source,
+Markdown, hex and HTML. The last button of the viewer's footer (after the zoom's + for
+an image or a PDF document, after the mode chooser in the other views) and of the
+video's controls (after the volume slider), or Alt+Enter, enters full screen and leaves
+it again; the button shows four corners pointing out while a press enters full screen
+and pointing in while it leaves it, and its tooltip and accessible name say which
+(**Full screen** or **Exit full screen**). Alt+Enter also works while one of the
+viewer's buttons has the focus, such as Play after a click, and can be changed in
+Options › Keyboard (`viewer.fullscreen`). In full screen the controls stay below the
+content, and the viewer stays in full screen when it shows another mode or the next
+file, for example with Space. Escape never closes a viewer in full screen: it first
+closes the typed zoom field and an open Exif panel and stops a whole-file copy, then
+leaves full screen, and the next Escape closes the viewer. That holds as well for a
+viewer that opened in full screen because the main window was in full screen. Leaving
+full screen gives the window back the size and position it had before it entered full
+screen. An image keeps its fit or zoom as after any change of the window's size, and a
+video goes on playing. Full screen is not saved: the next viewer opens over the main
+window as before.
 
 Each viewer opens exactly over the main window, at its size and position, and
 maximized or full screen when the main window is. Under Wayland, which lets no

@@ -198,15 +198,15 @@ component SkipButton inherits ActionButton {
     Tooltip { text: @markdown("\{root.tip}"); }
 }
 
-// Full screen for an image or a video (`fullscreen.rs`), in the image footer and in the
-// video's controls: its glyph, caption and tooltip say whether a press enters or leaves it.
+// Full screen (`fullscreen.rs`), last in the viewer's footer and in the video's controls:
+// its glyph, caption and tooltip say whether a press enters or leaves it.
 export component FullscreenButton inherits ActionButton {
     in property <bool> active;
     glyph-only: true;
     text: root.active ? "Exit full screen" : "Full screen";
     fallback-icon: root.active ? FallbackIcons.fullscreen-exit : FallbackIcons.fullscreen;
     accessible-description: root.active ? "Leave full screen (Alt+Enter or Escape)"
-        : "Show the image or video on the whole screen (Alt+Enter)";
+        : "Show the viewer on the whole screen (Alt+Enter)";
     private property <string> tip: root.active ? "Exit full screen (Alt+Enter, Escape)"
         : "Full screen (Alt+Enter)";
     Tooltip { text: @markdown("\{root.tip}"); }

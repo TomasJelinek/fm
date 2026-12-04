@@ -588,7 +588,7 @@ fn visible_find_focuses_query_and_fits_supported_viewer_footers() {
             if mode == 1 {
                 labels.push("Font and presentation");
             }
-            labels.push("Viewer mode");
+            labels.extend(["Viewer mode", "Full screen"]);
             let mut previous_right = 0.0;
             for label in labels {
                 let item = control(&window, label, width as f32, height as f32);
@@ -1485,11 +1485,8 @@ fn app_touch_theme_keeps_compact_image_and_document_footer_inside_and_disjoint()
             "Zoom image out",
             "Image zoom percentage",
             "Zoom image in",
+            "Full screen",
         ];
-        // Full screen is for images and videos, not documents (`fullscreen.rs`).
-        if layout < 0 {
-            labels.push("Full screen");
-        }
         if layout >= 0 {
             labels.extend([
                 "Previous document page (Ctrl+PageUp)",
@@ -1622,7 +1619,7 @@ fn source_toolbar_controls_stay_inside_small_windows_and_take_clicks() {
                     "Viewer font family",
                     "Viewer font size",
                 ][..],
-                &["Find", "Word wrap", "Viewer mode"],
+                &["Find", "Word wrap", "Viewer mode", "Full screen"],
             ] {
                 let mut right = 0.0_f32;
                 let mut middle = None;

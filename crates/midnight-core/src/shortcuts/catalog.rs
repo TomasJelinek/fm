@@ -249,11 +249,11 @@ fn build() -> Vec<ShortcutDefinition> {
         ViewerOnlyContent,
         &["M"],
     );
-    // Only while an image or a video is shown (midnight-viewer-ui `fullscreen.rs`). Also
-    // while a control has the focus, which Alt+Enter would otherwise press.
+    // In every viewer mode (midnight-viewer-ui `fullscreen.rs`), also while a control has
+    // the focus, which Alt+Enter would otherwise press.
     add(
         "viewer.fullscreen",
-        "Full screen for the viewed image or video",
+        "Enter or leave full screen in the viewer",
         ViewerAny,
         &["Alt+Enter"],
     );
