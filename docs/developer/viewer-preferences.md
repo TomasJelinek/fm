@@ -304,7 +304,15 @@ read; other writers' markup is skipped whole and never shown as document text.
   worksheet `sheetData` cells, shared strings, and from the style sheet the number
   formats (`numFmts`) and each cell style's format (`cellXfs`). Views, names,
   calculation settings, compatibility (`mc:`) and revision markup, extension lists,
-  other formatting, filters, tables and print settings are skipped.
+  other formatting, filters, tables and print settings are skipped. Charts,
+  pictures, comments, form controls and OLE objects are skipped and the sheet page
+  says "Some charts, pictures, comments or other contents of this sheet are not
+  shown." The notice also comes from the worksheet's relationships, of which only
+  the types are read: drawing, VML drawing, image, OLE object, embedded package,
+  control and comment relationships give it, hyperlinks do not. A relationships part
+  that cannot be read gives it too, since it could name any of them. Chart, dialog,
+  macro and external sheets keep their place in the catalog; their page says what
+  they are, for example "This sheet is a chart, which the preview does not show."
 - A number shows in its cell's format and aligns right
   ([numfmt.rs](../../crates/midnight-office-preview/src/numfmt.rs)): decimals,
   thousands separators and scaling, percentages, currency symbols and literal text,
@@ -317,6 +325,13 @@ read; other writers' markup is skipped whole and never shown as document text.
   Colours, fraction formats (shown as General), fill characters and column widths are
   not applied. A style sheet's first 65,536 cell styles and 4,096 custom formats of up
   to 1,024 characters are read; cells of further ones show as General.
+- A sheet page (XLSX or ODS) is a window of 128 rows by 32 columns. Cells are
+  stored in row order, so a page reads the sheet only down to the first filled cell
+  below its window: a long sheet costs each page only the rows above that cell, and
+  the unread rest of the sheet is not checked. The window's text is at most 512 KiB,
+  counted as the page shows it (with HTML escapes); after that, each further cell
+  keeps the text that still fits, possibly none, marked " [truncated]". A
+  text-heavy window thus opens instead of failing, and its page stays under 1 MiB.
 - DOCX reads the document's style sheet and numbering definitions
   ([word_styles.rs](../../crates/midnight-office-preview/src/word_styles.rs)). A
   paragraph is a heading by its style's name (`heading 1` to `heading 9`, `Title`),
@@ -335,29 +350,14 @@ read; other writers' markup is skipped whole and never shown as document text.
   bullet character or automatic number (arabic, letters or roman, with its
   punctuation and start) shows, and content placeholders show the default bullet.
   Bullets that a layout or master changes are not read. The slide number placeholder
-  and the notes page's slide image and number are left out. Charts, pictures, comments, form controls and OLE objects are skipped and
-  the sheet page says "Some charts, pictures, comments or other contents of this
-  sheet are not shown." The notice also comes from the worksheet's relationships,
-  of which only the types are read: drawing, VML drawing, image, OLE object,
-  embedded package, control and comment relationships give it, hyperlinks do not.
-  A relationships part that cannot be read gives it too, since it could name any of
-  them. Chart, dialog, macro and external sheets keep their place in the catalog;
-  their page says what they are, for example "This sheet is a chart, which the
-  preview does not show."
-- A sheet page (XLSX or ODS) is a window of 128 rows by 32 columns. Cells are
-  stored in row order, so a page reads the sheet only down to the first filled cell
-  below its window: a long sheet costs each page only the rows above that cell, and
-  the unread rest of the sheet is not checked. The window's text is at most 512 KiB,
-  counted as the page shows it (with HTML escapes); after that, each further cell
-  keeps the text that still fits, possibly none, marked " [truncated]". A
-  text-heavy window thus opens instead of failing, and its page stays under 1 MiB.
+  and the notes page's slide image and number are left out.
 - DOCX, PPTX, ODT and ODP pages with only pictures or objects say "This slide
   contains only pictures, charts or other objects that the preview does not show."
   (or "This part of the document …") instead of failing. Extension lists (creation
   IDs), slide backgrounds, transitions, timing and ODP animations, and LibreOffice's
-  form, field and change-tracking declarations do not claim omitted objects. Speaker
-  notes are not slide text: an ODP slide's are skipped, and a PPTX slide's are a
-  part of their own, which the preview does not read.
+  form, field and change-tracking declarations do not claim omitted objects. An ODP
+  slide's speaker notes are not slide text and are skipped; a PPTX slide's notes
+  part follows the slide under its own heading.
 - ODS skips scripts, forms, conditional formats and other sheet-level markup;
   shapes, charts, pictures and comments are skipped with the sheet notice. The open
   reads all sheets and notes which ones hold such objects, so every page of such a

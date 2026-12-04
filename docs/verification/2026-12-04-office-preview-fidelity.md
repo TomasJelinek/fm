@@ -103,7 +103,7 @@ document was refused.
 | Run with `w:vanish` (hidden text) | not shown | `Visible hidden end` | Wrong content |
 | No-break hyphen, soft hyphen | e‑mail, hy­phen | `email`, `hyphen` | Missing content |
 | Tracked property changes, `w14:` properties | not visible | "Some drawings, objects or unsupported layout contents are omitted." | False notice |
-| Table of contents entries | Introduction …… 1 | leading tab characters before each entry | Wrong formatting (another change; see [Overlap](#overlap-with-other-work)) |
+| Table of contents entries | Introduction …… 1 | leading tab characters before each entry | Wrong formatting (fixed by a related change; see [Related change](#related-change-on-main)) |
 | Text box | its text, "Key fact: revenue grew 12 %." | the omitted notice only | Missing content (still open) |
 | Footnote | reference mark and note text | neither | Missing content (still open) |
 | Header and footer | their text | nothing | Missing content (still open) |
@@ -135,9 +135,10 @@ document was refused.
 
 ## Changes
 
-Each change has tests that failed against the code before it and pass after it.
+Each change below is one "Office preview:" commit on the branch, and has tests that
+failed against the code before it and pass after it.
 
-### XLSX numbers in their cell formats (commit a203c6a4)
+### XLSX numbers in their cell formats
 
 - **What changed.** The workbook's style sheet is read for its number formats
   (`numFmts`) and each cell style's format (`cellXfs`), along with the workbook's
@@ -164,7 +165,7 @@ Each change has tests that failed against the code before it and pass after it.
 After: `2024-01-01 | North | 1,200 | 19.99 Kč | 23,988.00 | 23.42%`;
 `4. December 2024 | 2024-12-04 | 36:00:00 | 4-Dec-24 | … | 123,457k | 6.02E+23`.
 
-### Word headings, list numbers and tables (commit 82fe0b56)
+### Word headings, list numbers and tables
 
 - **What changed.** The document's style sheet and numbering part are read.
   - Headings come from the style's name (`heading N`, `Title`) or its outline level,
@@ -191,7 +192,7 @@ After: `# 1 Introduction`, `1. Grow revenue`, `a) Cloud hosting`, `◦ Euro`,
 `## 2.1 Regional results`, and `Totals for both quarters | | 1 250` with the value
 under Q3.
 
-### PowerPoint title first, bullets, numbers and speaker notes (commit da0a6470)
+### PowerPoint title first, bullets, numbers and speaker notes
 
 - **What changed.** A slide page reads as PowerPoint's outline does.
   - The title placeholder comes first, as a heading.
@@ -219,15 +220,15 @@ After, slide 3: `## Process`, `1. Step one`, `2. Step two`, `a) Sub-step` (inden
 
 ### Test results
 
-On the branch with all three changes:
+On the branch with all three changes, rebased onto the related change below:
 
-- `cargo test -p midnight-office-preview --locked`: 108 unit tests, 3 performance
-  tests (1 ignored, as before) and 19 XLSX integration tests passed.
+- `cargo test -p midnight-office-preview --locked`: 113 unit tests, 3 performance
+  tests (1 ignored, as before) and 23 XLSX integration tests passed.
 - `cargo clippy -p midnight-office-preview --lib --tests --locked -- -D warnings`:
   no warnings.
 - `rustfmt --edition 2024 --check`: clean.
-- Three existing XLSX integration expectations changed: numeric cells now carry
-  `class="n"`.
+- XLSX integration expectations for numeric cells now include `class="n"`: three
+  existing ones, and five in tests that the related change added.
 
 ## Proposals
 
@@ -253,22 +254,25 @@ Sizes are rough estimates for one developer, including tests.
 
 Formula evaluation stays out of scope: the preview shows stored results, as documented.
 
-## Overlap with other work
+## Related change on main
 
-Another change in progress covers these items, so this work did not touch them:
+A separate change, "a sheet page reads only down to its window and shortens heavy
+text" (commit a233135c), covered three findings, and this work did not touch them.
+The three changes above were rebased onto it.
 
-- **Table-of-contents tab stops.** The Word sample still shows entries as
-  `\t\t1\tIntroduction\t1`, because `w:tabs` tab stops become leading tabs.
-- **Whole-worksheet parsing.** The 20,000-row sheet's first page parses the whole
-  worksheet. In the development build it took 2.1 s before these changes, and 2.6 to
-  4.2 s after them while other builds ran on the machine. Formatting runs only for
-  window cells, so the spread is attributed to load, not measured in isolation.
-- **ODP speaker notes and animations.** This work adds PPTX notes under a **Speaker
-  notes** heading; the ODP change may want the same heading.
+- **Table-of-contents tab stops.** Before it, the Word sample showed entries as
+  `\t\t1\tIntroduction\t1`, because `w:tabs` tab stops became leading tabs. On the
+  rebased branch they show as `1\tIntroduction\t1`.
+- **Whole-worksheet parsing.** The 20,000-row sheet's first page parsed the whole
+  worksheet: 2.1 s in the development build before these changes, and 2.6 to 4.2 s
+  with them while other builds ran on the machine. On the rebased branch the page
+  reads only down to its window and took 63 ms. Formatting runs only for window cells.
+- **ODP speaker notes and animations.** They are no longer shown as slide text. ODP
+  pages still leave the notes out; PPTX pages show theirs under a **Speaker notes**
+  heading.
 
-`presentation::scan` now takes the page's `Collector` and `Dialect::Drawing(Pass)`, and
-`odp.rs` creates and finishes the collector. Merging the ODP change will need that
-adjustment.
+The two changes meet in `presentation::scan`, which now takes the page's `Collector`
+and `Dialect::Drawing(Pass)` and also skips ODP notes and animations.
 
 ## Not checked
 
