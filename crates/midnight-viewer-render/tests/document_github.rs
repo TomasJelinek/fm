@@ -117,6 +117,64 @@ fn list_depth_changes_indentation_without_expanding_every_gap_to_a_blank_line() 
 }
 
 #[test]
+fn blocks_nested_in_list_items_and_quotes_indent_with_their_container() {
+    let text = "Top\n\n1. Item\n\nContinued\n\nlet nested = 1;\n\nInside\n\n│ Deeper quote";
+    let at = |part: &str| text.find(part).unwrap();
+    let nested = |range, kind, depth| DocumentBlock {
+        depth,
+        ..block(range, kind)
+    };
+    let blocks = [
+        block(0..3, DocumentKind::Paragraph),
+        nested(at("1.")..at("1.") + 7, DocumentKind::Paragraph, 1),
+        nested(at("Cont")..at("Cont") + 9, DocumentKind::Paragraph, 1),
+        nested(at("let")..at("let") + 15, DocumentKind::Code, 1),
+        nested(at("Inside")..at("Inside") + 6, DocumentKind::Heading(2), 2),
+        nested(at("│")..text.len(), DocumentKind::Quote, 2),
+    ];
+    let mut renderer = TextRenderer::default();
+    let page = renderer
+        .layout_document(text, &options(), &style(&blocks))
+        .unwrap();
+    let x = |part| page.caret_geometry(at(part)).unwrap().x0;
+    let top = x("Top");
+    // An ordered item's paragraph and its continuation start where depth-1 bullets do.
+    assert!(x("1.") >= top + 30.0, "{} {}", x("1."), top);
+    assert_eq!(x("Cont"), x("1."));
+    assert!(
+        x("let") >= x("1.") + 15.0,
+        "code keeps its inset inside the item"
+    );
+    assert!(x("Inside") >= x("1.") + 30.0, "a depth-2 heading");
+    assert!(x("Deeper") >= top + 30.0, "a depth-2 quote");
+    let view = Viewport {
+        width: 400,
+        height: 400,
+        origin: [0.0; 2],
+        background: [255; 4],
+        selection_color: [80, 130, 200, 255],
+        selection_text: [0; 4],
+    };
+    let raster = renderer.rasterize(&page, view, None).unwrap();
+    let pixel = |x: f64, y: f64| {
+        let offset = ((y as usize) * 400 + x as usize) * 4;
+        raster.rgba[offset..offset + 4].to_vec()
+    };
+    let code = page.caret_geometry(at("let")).unwrap();
+    assert_eq!(
+        pixel(2.0, code.y0 + 1.0),
+        [255; 4],
+        "no code background at the margin"
+    );
+    assert_ne!(pixel(x("1.") + 2.0, code.y0 + 1.0), [255; 4]);
+    // The nested quote's bar is drawn at its own level, one em before its text.
+    let quote = page.caret_geometry(at("Deeper")).unwrap();
+    assert_eq!(pixel(2.0, quote.y0 + 1.0), [255; 4]);
+    assert_ne!(pixel(17.0, quote.y0 + 1.0), [255; 4]);
+    assert_eq!(page.selected_text(0..text.len()).unwrap(), text);
+}
+
+#[test]
 fn github_tables_size_to_content_with_cell_padding_and_alternating_rows() {
     use midnight_viewer_render::{CellAlignment, TableCell, TableRow};
     let text = "Name\tValue\n\nx\t1\n\ny\t2";

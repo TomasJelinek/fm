@@ -62,6 +62,14 @@ independently of the selected prose font. Read-only tasks use portable `[x]` / `
 markers instead of font-dependent emoji or ballot glyphs;
 strikethrough is painted as a decoration rather than leaving `~~` markers visible.
 
+In GitHub, list items and quotes are indented by their nesting depth, and a paragraph,
+heading, code block or rule nested in them starts where the items of its depth do, two
+ems a level: an ordered item's numbered paragraph lines up with the bullets beside it,
+and an item's further paragraphs and code blocks stay inside the item. A nested quote
+draws its bar at its own level, one em before its text (`place_document_block` in
+`midnight-viewer-render`'s `document.rs`). Compact and Comfortable lay out the same
+blocks as plain lines, without indentation.
+
 The independently built Markdown plugin supplies optional semantic table and
 strike metadata through the public API. Older hosts can display the same row
 text without those decorations. Limits and bounded-context/plain-text fallbacks

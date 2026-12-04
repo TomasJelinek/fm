@@ -154,11 +154,23 @@ impl TextRenderer {
                 range.end -= 1;
             }
         }
+        // A paragraph, heading, code block or rule nested in list items or quotes starts
+        // where the items of its depth do, two ems a level: an ordered item's numbered
+        // paragraph lines up with the bullets beside it, and a continuation paragraph
+        // or code block stays inside its item. Quotes and bullets indent by depth.
+        let nest = em * 2.0 * f32::from(block.depth);
         let (indent, padding) = match block.kind {
-            DocumentKind::Code => (em, em),
+            DocumentKind::Code => (nest + em, em),
             DocumentKind::Quote => (em * f32::from(block.depth.max(1)), 0.0),
             DocumentKind::ListItem => (em * 2.0 * f32::from(block.depth.max(1)), 0.0),
-            _ => (0.0, 0.0),
+            _ => (nest, 0.0),
+        };
+        // Where the block's decoration starts: a quote's bar one em before its text, so
+        // nested quotes show a bar for their own level.
+        let left = if block.kind == DocumentKind::Quote {
+            em * f32::from(block.depth.max(1) - 1)
+        } else {
+            nest
         };
         let ratio = match block.kind {
             DocumentKind::Heading(level) => heading_ratio(level),
@@ -224,12 +236,15 @@ impl TextRenderer {
             .max(page.width() + indent + padding);
         match block.kind {
             DocumentKind::Code => grid.backgrounds.push(Fill {
-                rect: rect(0.0, top, width, top + height),
+                rect: rect(left, top, width, top + height),
                 color: colors.subtle,
                 radius: 6.0 * options.scale,
             }),
-            DocumentKind::Quote => grid.borders.push(rect(0.0, top, em * 0.25, top + height)),
-            DocumentKind::Rule => grid.borders.push(rect(0.0, top, width, top + height)),
+            DocumentKind::Quote => {
+                grid.borders
+                    .push(rect(left, top, left + em * 0.25, top + height))
+            }
+            DocumentKind::Rule => grid.borders.push(rect(left, top, width, top + height)),
             _ => {}
         }
         if block.kind != DocumentKind::Code {
@@ -261,7 +276,7 @@ impl TextRenderer {
         if matches!(block.kind, DocumentKind::Heading(1 | 2)) {
             grid.height += block_options.size * options.scale * 0.3;
             grid.borders
-                .push(rect(0.0, grid.height, width, grid.height + options.scale));
+                .push(rect(left, grid.height, width, grid.height + options.scale));
             grid.height += options.scale;
         }
         Ok(())
