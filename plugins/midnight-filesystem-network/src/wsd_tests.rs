@@ -205,6 +205,71 @@ fn a_used_up_request_is_renewed_for_discovery_and_never_shortened() {
     assert_eq!(context.deadline(), later);
 }
 
+fn answer_from(endpoint: &str, from: &str, addresses: &[&str]) -> Answer {
+    Answer {
+        endpoint: endpoint.into(),
+        addresses: addresses.iter().map(|address| (*address).into()).collect(),
+        from: from.parse().unwrap(),
+    }
+}
+
+/// Answers are not authenticated: one host may name at most `MAX_PER_ADDRESS` computers,
+/// so it cannot fill the discovery, and an endpoint is taken once.
+#[test]
+fn one_address_names_a_few_computers_at_most() {
+    let mut answers = Vec::new();
+    for index in 0..MAX_COMPUTERS {
+        admit(
+            &mut answers,
+            answer_from(&format!("urn:uuid:{index}"), "192.168.1.66", &[]),
+        );
+    }
+    assert_eq!(answers.len(), MAX_PER_ADDRESS);
+    admit(&mut answers, answer_from("urn:uuid:0", "192.168.1.20", &[]));
+    assert_eq!(answers.len(), MAX_PER_ADDRESS, "an endpoint is taken once");
+    admit(
+        &mut answers,
+        answer_from("urn:uuid:pc", "192.168.1.20", &[]),
+    );
+    assert_eq!(answers.last().unwrap().endpoint, "urn:uuid:pc");
+}
+
+/// A one-shot metadata server on the loopback interface naming `name`; its address.
+fn metadata_server(name: &str) -> String {
+    let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let body = format!(
+        "<soap:Envelope><soap:Body><wsx:Metadata><wsx:MetadataSection>\
+<pub:Computer xmlns:pub=\"http://schemas.microsoft.com/windows/pub/2005/07\">{name}/Workgroup:WORKGROUP</pub:Computer>\
+</wsx:MetadataSection></wsx:Metadata></soap:Body></soap:Envelope>"
+    );
+    let address = format!("http://{}/computer/", listener.local_addr().unwrap());
+    let reply = format!(
+        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    std::thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            let mut request = [0; 4096];
+            let _ = stream.read(&mut request);
+            let _ = stream.write_all(reply.as_bytes());
+        }
+    });
+    address
+}
+
+/// The metadata request goes only to the address the answer came from; an address the
+/// answer names elsewhere, such as this computer's loopback, is never contacted.
+#[test]
+fn only_the_answering_address_is_asked_for_its_name() {
+    let end = Instant::now() + Duration::from_secs(5);
+    let address = metadata_server("PC1");
+    // The server answers any request with the name, so None means it was not asked.
+    let elsewhere = answer_from("urn:uuid:pc", "192.168.1.20", &[&address]);
+    assert_eq!(computer_name(&elsewhere, end), None);
+    let own = answer_from("urn:uuid:pc", "127.0.0.1", &[&address]);
+    assert_eq!(computer_name(&own, end).as_deref(), Some("PC1"));
+}
+
 #[test]
 fn elements_are_found_by_local_name_whatever_their_prefix() {
     let xml = "<a:X k=\"v\">one</a:X><X>two</X><b:X/><Y>no</Y><a:XY>no</a:XY>";

@@ -2,6 +2,9 @@ use super::*;
 use crate::adapter::Record;
 use std::{collections::HashSet, sync::atomic::AtomicU64};
 
+/// The records one listing keeps, and the repeats in a row it passes over.
+const MAX_RECORDS: usize = 4096;
+
 struct PageRequest {
     page: u64,
     maximum: u32,
@@ -320,44 +323,56 @@ impl<A: Adapter> NetworkFilesystem<A> {
             result
         }))
     }
+    /// The next record of the listing. A target that a live source reports again is
+    /// passed over, since its row is already listed; a source that repeats targets
+    /// `MAX_RECORDS` times in a row fails as changed.
     fn read_record(
         data: &mut CursorData<A>,
         context: &Context<'_>,
     ) -> Result<Option<Record>, Failure> {
-        let record = match &mut data.source {
-            Source::Live(live) => A::next(&mut live.cursor, context)?,
-            Source::Cached { snapshot, index } => {
-                let record = snapshot.records.get(*index).cloned();
-                if record.is_some() {
-                    *index += 1;
+        for _ in 0..MAX_RECORDS {
+            let record = match &mut data.source {
+                Source::Live(live) => A::next(&mut live.cursor, context)?,
+                Source::Cached { snapshot, index } => {
+                    let record = snapshot.records.get(*index).cloned();
+                    if record.is_some() {
+                        *index += 1;
+                    }
+                    return Ok(record);
                 }
-                return Ok(record);
-            }
-            Source::Finished => return Ok(None),
-        };
-        if let Some(record) = &record {
+                Source::Finished => return Ok(None),
+            };
+            let Some(record) = record else {
+                return Ok(None);
+            };
             A::validate(&record.target)?;
             if data.seen.contains(&record.target) {
-                return Err(failure(ErrorCode::SourceChanged));
+                continue;
             }
-            if data.accumulated.len() >= 4096 {
-                return Err(limit());
-            }
-            let bytes = record
-                .target
-                .key
-                .len()
-                .checked_mul(2)
-                .and_then(|size| size.checked_add(record.display.len()))
-                .and_then(|size| size.checked_add(256))
-                .ok_or_else(limit)?;
-            data.charge.as_mut().ok_or_else(limit)?.grow(bytes)?;
-            data.seen.try_reserve(1).map_err(|_| limit())?;
-            data.accumulated.try_reserve(1).map_err(|_| limit())?;
-            data.seen.insert(record.target.clone());
-            data.accumulated.push(record.clone());
+            Self::accumulate(data, &record)?;
+            return Ok(Some(record));
         }
-        Ok(record)
+        Err(failure(ErrorCode::SourceChanged))
+    }
+    /// Keep `record` for the listing's cache and duplicate check, within its budgets.
+    fn accumulate(data: &mut CursorData<A>, record: &Record) -> Result<(), Failure> {
+        if data.accumulated.len() >= MAX_RECORDS {
+            return Err(limit());
+        }
+        let bytes = record
+            .target
+            .key
+            .len()
+            .checked_mul(2)
+            .and_then(|size| size.checked_add(record.display.len()))
+            .and_then(|size| size.checked_add(256))
+            .ok_or_else(limit)?;
+        data.charge.as_mut().ok_or_else(limit)?.grow(bytes)?;
+        data.seen.try_reserve(1).map_err(|_| limit())?;
+        data.accumulated.try_reserve(1).map_err(|_| limit())?;
+        data.seen.insert(record.target.clone());
+        data.accumulated.push(record.clone());
+        Ok(())
     }
     fn retire(&self, id: u64, cursor: &Cursor<A>) {
         let retired = {

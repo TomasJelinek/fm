@@ -41,6 +41,9 @@ const _: () =
     assert!(BUDGET.as_millis() >= LISTEN.as_millis() + METADATA.as_millis() + RESERVE.as_millis());
 /// The most answers (computers) one discovery reads.
 const MAX_COMPUTERS: usize = 64;
+/// The most computers that answers from one address may name: a computer answers for
+/// itself, so one host cannot crowd the others out of `MAX_COMPUTERS`.
+const MAX_PER_ADDRESS: usize = 4;
 /// The largest probe answer or metadata reply that is read.
 const MAX_REPLY: usize = 64 * 1024;
 /// The longest computer name that is listed (DNS host names are at most 253 bytes).
@@ -176,17 +179,28 @@ fn probe(
             continue;
         };
         for answer in probe_matches(text, &id, from.ip()) {
-            if answers.len() < MAX_COMPUTERS
-                && !answers
-                    .iter()
-                    .any(|known| known.endpoint == answer.endpoint)
-            {
-                answers.push(answer);
-            }
+            admit(&mut answers, answer);
         }
     }
     // `cycle` over at least one socket never ends; the deadline above returns.
     Ok(answers)
+}
+
+/// Take `answer` unless its endpoint already answered, the discovery is full, or its
+/// address already named `MAX_PER_ADDRESS` computers.
+pub(crate) fn admit(answers: &mut Vec<Answer>, answer: Answer) {
+    if answers.len() < MAX_COMPUTERS
+        && !answers
+            .iter()
+            .any(|known| known.endpoint == answer.endpoint)
+        && answers
+            .iter()
+            .filter(|known| known.from == answer.from)
+            .count()
+            < MAX_PER_ADDRESS
+    {
+        answers.push(answer);
+    }
 }
 
 /// The probe: for any device, as Explorer probes; computers answer as `pub:Computer`.
@@ -241,9 +255,14 @@ pub(crate) fn probe_matches(text: &str, id: &str, from: IpAddr) -> Vec<Answer> {
 }
 
 /// The computer's own name from its metadata, or `None` when no address answers in time.
-fn computer_name(answer: &Answer, end: Instant) -> Option<String> {
+/// Only the answering computer is asked: an address its answer names elsewhere (another
+/// host, this computer's loopback) is never contacted.
+pub(crate) fn computer_name(answer: &Answer, end: Instant) -> Option<String> {
     answer.addresses.iter().find_map(|address| {
         let (socket, host, path) = http_address(address)?;
+        if socket.ip() != answer.from {
+            return None;
+        }
         let now = Instant::now();
         if now >= end {
             return None;

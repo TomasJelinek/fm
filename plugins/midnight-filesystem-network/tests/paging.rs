@@ -16,11 +16,15 @@ static BEGIN_DEADLINE: Mutex<Option<Instant>> = Mutex::new(None);
 static NEXT_DEADLINES: Mutex<Vec<Instant>> = Mutex::new(Vec::new());
 /// Seconds `begin` renews its request by (0: none), as a fallback after a native wait does.
 static RENEW: AtomicU64 = AtomicU64::new(0);
+/// Times the cursor reports the record before this index again (usize::MAX: none).
+static REPEAT_AT: AtomicUsize = AtomicUsize::new(usize::MAX);
+static REPEATS: AtomicUsize = AtomicUsize::new(0);
 struct Fixture;
 struct Cursor {
     index: usize,
     count: usize,
     fail_at: usize,
+    repeats: usize,
 }
 impl Drop for Cursor {
     fn drop(&mut self) {
@@ -65,6 +69,7 @@ impl Adapter for Fixture {
             index: 0,
             count: COUNT.load(Ordering::SeqCst),
             fail_at: FAIL_AT.load(Ordering::SeqCst),
+            repeats: REPEATS.load(Ordering::SeqCst),
         })
     }
     fn next(cursor: &mut Cursor, context: &Context<'_>) -> Result<Option<Record>, Failure> {
@@ -77,8 +82,13 @@ impl Adapter for Fixture {
         if cursor.index == cursor.count {
             return Ok(None);
         }
-        let index = cursor.index;
-        cursor.index += 1;
+        let mut index = cursor.index;
+        if index == REPEAT_AT.load(Ordering::SeqCst) && cursor.repeats > 0 {
+            cursor.repeats -= 1;
+            index -= 1;
+        } else {
+            cursor.index += 1;
+        }
         Ok(Some(Record {
             target: Target {
                 kind: NodeKind::Server,
@@ -119,6 +129,8 @@ fn reset(count: usize, fail: usize) {
     NEXTS.store(0, Ordering::SeqCst);
     DROPS.store(0, Ordering::SeqCst);
     RENEW.store(0, Ordering::SeqCst);
+    REPEAT_AT.store(usize::MAX, Ordering::SeqCst);
+    REPEATS.store(0, Ordering::SeqCst);
     *BEGIN_DEADLINE.lock().unwrap() = None;
     NEXT_DEADLINES.lock().unwrap().clear();
 }
@@ -184,6 +196,43 @@ fn a_deadline_renewed_by_begin_is_the_first_page_deadline() {
     let begin = BEGIN_DEADLINE.lock().unwrap().unwrap();
     assert!(begin >= before + Duration::from_secs(60));
     assert_eq!(*NEXT_DEADLINES.lock().unwrap(), vec![begin]);
+}
+
+/// A target that a live listing reports again is listed once; only a source that keeps
+/// repeating it, past what one listing can hold, fails as changed.
+#[test]
+fn a_target_listed_again_is_listed_once() {
+    let _serial = SERIAL.lock().unwrap_or_else(|error| error.into_inner());
+    reset(3, usize::MAX);
+    REPEAT_AT.store(2, Ordering::SeqCst);
+    REPEATS.store(2, Ordering::SeqCst);
+    let client = support::Client::new::<Fixture>();
+    let (mount, root) = client.root();
+    let (cursor, _, done, entries) = page(client.call(Request::ListBegin {
+        mount,
+        directory: root.id,
+        max_entries: 64,
+    }));
+    assert!(done);
+    assert_eq!(entries.len(), 3);
+    let mut ids: Vec<_> = entries.iter().map(|node| node.id).collect();
+    ids.dedup();
+    assert_eq!(ids.len(), 3);
+    assert_eq!(NEXTS.load(Ordering::SeqCst), 6);
+    assert_eq!(client.call(Request::CloseList { cursor }), Response::Unit);
+    reset(3, usize::MAX);
+    REPEAT_AT.store(1, Ordering::SeqCst);
+    REPEATS.store(usize::MAX, Ordering::SeqCst);
+    let client = support::Client::new::<Fixture>();
+    let (mount, root) = client.root();
+    failed(
+        client.call(Request::ListBegin {
+            mount,
+            directory: root.id,
+            max_entries: 64,
+        }),
+        ErrorCode::SourceChanged,
+    );
 }
 
 #[test]

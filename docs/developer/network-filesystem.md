@@ -22,7 +22,10 @@ minor 5. Network packages cannot serve as the installed native filesystem provid
 The host reuses its audited C transport, trust checks and response-buffer leases.
 
 Resolve/stat/parent/manual parsing perform no discovery. Listing is incremental,
-with exact cursor ordinals, bounded resource ownership and complete-only caching.
+with exact cursor ordinals, bounded resource ownership and complete-only caching. A
+target that a live listing reports again is passed over, since its row is listed;
+a source that repeats 4096 targets in a row fails as changed (`read_record` in
+`catalog/listing.rs`).
 The host requests one entry in the first page, then up to 128 per page so a slow
 second device cannot delay the first visible result (`max_entries` in
 `network/listing.rs`). ListBegin and its first page share one ten-second deadline
@@ -169,7 +172,8 @@ element names it; one that does not answer is listed by its address. This comput
 listed too, by `COMPUTERNAME`, as Explorer lists it. The computers are servers, as a typed
 `\\name` is, so opening one lists its shares through MPR. Answers are untrusted:
 replies are read only for this probe's message identity, bounded (64 KiB each, 64
-computers), only address literals are contacted, and only plain host names (letters,
+computers, at most 4 of them named by answers from one address), only address literals
+of the answering computer itself are contacted, and only plain host names (letters,
 digits, `-`, `_`, `.`, at most 253 bytes) are listed. With no computer found, the
 listing fails as unavailable and says to type `\\name`.
 Linux loads system GIO/GObject/GLib lazily and uses GVfs target URIs. Discovery rows
