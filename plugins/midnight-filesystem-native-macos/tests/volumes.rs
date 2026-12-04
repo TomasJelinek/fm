@@ -2,6 +2,7 @@
 #![allow(unsafe_code)]
 mod support;
 use midnight_filesystem_plugin_api::*;
+use std::os::unix::fs::symlink;
 use support::*;
 
 #[test]
@@ -65,4 +66,21 @@ fn native_volumes_keep_raw_roots_and_report_independent_capacity() {
         ),
         ErrorCode::Cancelled,
     );
+}
+
+/// WP2 of the plugin review: a link to a folder on another filesystem describes that
+/// filesystem, as navigation lists the folder; before, it described the link's parent.
+#[test]
+fn a_link_to_a_folder_describes_the_folders_filesystem() {
+    let fixture = Fixture::new();
+    let link = fixture.path.join("devices");
+    symlink("/dev", &link).unwrap();
+    let client = Client::new();
+    let Response::VolumeInformation(info) = client.call(Request::VolumeInformation {
+        address: address(&link),
+    }) else {
+        panic!("Volume information failed")
+    };
+    assert_eq!(info.filesystem.unwrap().bytes, b"devfs");
+    assert_eq!(info.root.unwrap().bytes, b"/dev");
 }

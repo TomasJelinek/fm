@@ -49,3 +49,22 @@ read. Retained files and blocking calls own their resources until actual return.
 Native package notices record the inspected libc MIT branch and full copyright
 notice. Root aggregate inventory and application packaging are parent-owned
 follow-ups; the package is not represented as enabled macOS application support.
+
+## Update of 4 December 2026
+
+The [plugin review](../../docs/verification/2026-12-04-review-plugins-and-apis.md) found
+two defects, both fixed in `src/system.rs`:
+
+- **WP2:** storage kind, capacity and volume information of a link to a folder took the
+  link's parent's `statfs`. The last component is now followed, as navigation follows
+  it, so the folder's filesystem is described.
+- **WP3:** the folders above the last component were opened read-only, which made the
+  traversal stricter than a kernel path lookup (the limit named above). They are now
+  opened with `O_SEARCH`, which needs search permission only on macOS 13 and later.
+
+Two Darwin-only tests cover them (`a_link_to_a_folder_describes_the_folders_filesystem`,
+`a_folder_that_may_be_searched_but_not_listed_is_passed_through`), so ten Darwin-only
+test functions exist. On the Windows workspace host with Rust 1.99.1: `cargo fmt
+--check` passes; strict Clippy with `--all-targets` passes for the host,
+`x86_64-apple-darwin` and `aarch64-apple-darwin`; the portable tests pass (6). The
+Darwin tests, old and new, have still **not run on macOS**.

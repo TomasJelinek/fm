@@ -69,6 +69,27 @@ impl Parent {
         }
         stat_at(self.directory.as_raw_fd(), &self.name)
     }
+    /// The metadata of what the last component names once a link is followed.
+    fn stat_target(&self) -> Result<libc::stat, Failure> {
+        if self.requires_directory {
+            return self.stat();
+        }
+        // SAFETY: libc::stat is a plain output record and all bytes are initialized.
+        let mut value: libc::stat = unsafe { std::mem::zeroed() };
+        // SAFETY: borrowed live directory descriptor, terminated name and complete output record.
+        if unsafe {
+            libc::fstatat(
+                self.directory.as_raw_fd(),
+                self.name.as_ptr(),
+                &mut value,
+                0,
+            )
+        } != 0
+        {
+            return Err(os_error());
+        }
+        Ok(value)
+    }
     pub(crate) fn open(&self, flags: libc::c_int) -> Result<File, Failure> {
         let flags = flags | libc::O_CLOEXEC | libc::O_NOCTTY;
         let flags = if self.requires_directory {
@@ -81,6 +102,11 @@ impl Parent {
     }
 }
 
+/// Traversal opens a folder for search only (`O_SEARCH`), so a folder whose names may be
+/// looked up but not listed (mode 0711, for example) can be passed through, as a path
+/// lookup allows. macOS 12 and earlier still check read permission for this flag.
+const TRAVERSE: libc::c_int = libc::O_SEARCH | libc::O_CLOEXEC;
+
 pub(crate) fn parent(path: &Path, context: &CallContext<'_>) -> Result<Parent, Failure> {
     cancel(context)?;
     let raw = path.as_os_str().as_bytes();
@@ -90,13 +116,8 @@ pub(crate) fn parent(path: &Path, context: &CallContext<'_>) -> Result<Parent, F
             "Absolute NUL-free native path required.",
         ));
     }
-    // SAFETY: fixed terminated root, read-only directory access, no creation flags.
-    let mut directory = owned(unsafe {
-        libc::open(
-            c"/".as_ptr(),
-            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
-        )
-    })?;
+    // SAFETY: fixed terminated root, search-only directory access, no creation flags.
+    let mut directory = owned(unsafe { libc::open(c"/".as_ptr(), TRAVERSE) })?;
     // Raw splitting preserves dot/dot-dot and trailing slash semantics; Path::components
     // would normalize away some entered components before the kernel sees them.
     let mut components = raw
@@ -116,13 +137,7 @@ pub(crate) fn parent(path: &Path, context: &CallContext<'_>) -> Result<Parent, F
         }
         // SAFETY: retained directory descriptor and one terminated component. The kernel
         // requires a directory, so traversal cannot open a device/FIFO for its contents.
-        directory = owned(unsafe {
-            libc::openat(
-                directory.as_raw_fd(),
-                name.as_ptr(),
-                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
-            )
-        })?;
+        directory = owned(unsafe { libc::openat(directory.as_raw_fd(), name.as_ptr(), TRAVERSE) })?;
     }
     Ok(Parent {
         directory,
@@ -197,9 +212,11 @@ pub(crate) fn path_filesystem(
     context: &CallContext<'_>,
 ) -> Result<libc::statfs, Failure> {
     let parent = parent(path, context)?;
-    let value = parent.stat()?;
+    // The last component is followed, as navigation follows a link to a folder: the
+    // panel then lists the target, so its filesystem is the one to describe.
+    let value = parent.stat_target()?;
     let filesystem = if value.st_mode & libc::S_IFMT == libc::S_IFDIR {
-        filesystem(&parent.open(libc::O_RDONLY | libc::O_DIRECTORY)?)?
+        filesystem(&parent.open(libc::O_SEARCH)?)?
     } else {
         if value.st_dev != stat_file(&parent.directory)?.st_dev {
             return Err(Failure::new(

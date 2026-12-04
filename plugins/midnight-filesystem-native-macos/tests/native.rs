@@ -7,7 +7,7 @@ use std::{
     fs::{self, File, FileTimes},
     os::unix::{
         ffi::{OsStrExt, OsStringExt},
-        fs::symlink,
+        fs::{PermissionsExt, symlink},
     },
     path::Path,
 };
@@ -253,4 +253,30 @@ fn cancellation_and_native_trailing_components_preserve_boundaries() {
         client.cancelled(Request::CloseMount { mount }, true),
         Response::Unit
     );
+}
+
+/// WP3 of the plugin review: a folder whose names may be looked up but not listed is
+/// passed through, as a path lookup allows. macOS 12 and earlier still check read
+/// permission there; root passes either way.
+#[test]
+fn a_folder_that_may_be_searched_but_not_listed_is_passed_through() {
+    struct Listable<'a>(&'a Path);
+    impl Drop for Listable<'_> {
+        fn drop(&mut self) {
+            // The fixture's removal lists the folder.
+            fs::set_permissions(self.0, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+    }
+    let fixture = Fixture::new();
+    let folder = fixture.path.join("search-only");
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join("file"), b"reachable").unwrap();
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o300)).unwrap();
+    let _listable = Listable(&folder);
+    let client = Client::new();
+    let (mount, node) = client.resolve(&folder.join("file"));
+    assert_eq!(node.kind, Kind::File);
+    let reader = client.open(mount, node.id);
+    assert_eq!(client.call(Request::CloseRead { reader }), Response::Unit);
+    assert_eq!(client.call(Request::CloseMount { mount }), Response::Unit);
 }

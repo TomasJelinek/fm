@@ -12,7 +12,10 @@ file reads, mounted roots, capacity and optional volume details. Native Unix byt
 remain addresses and names; display text may be lossy for invalid Unicode. Darwin
 filesystem normalization is not repeated in the provider. Component-relative
 lookup preserves dot/dot-dot and trailing slash semantics without an application
-PATH_MAX limit. Explicit directory navigation follows native directory links;
+PATH_MAX limit. The folders above the last component are opened for search only
+(`O_SEARCH`), so a folder whose names may be looked up but not listed is passed through,
+as a kernel path lookup allows; macOS 12 and earlier still check read permission for
+this open. Explicit directory navigation follows native directory links;
 metadata listing does not follow final links or open file contents. A row whose
 metadata cannot be read (for example in a readable but not searchable directory)
 keeps the kernel's entry type without metadata, as the Linux provider does.
@@ -35,7 +38,8 @@ a mount whose root could be truncated or is not absolute instead of failing the
 whole list, and volume information reports such a root as unavailable. Rich
 information keeps physical total/free and caller-available capacity separate.
 The native volume label is explicitly unavailable; a mount basename is not
-presented as its label.
+presented as its label. Storage kind, capacity and volume information follow a final
+link, as navigation does: a link to a folder describes the folder's filesystem.
 Known network filesystem types are Network. All other storage is Unknown until
 positive native physical SSD evidence is implemented; APFS alone is not SSD proof.
 
@@ -60,7 +64,8 @@ explicit `_build` location and never touch system Trash. The dynamic test loads
 the dylib alongside the Cargo test executables and checks callback provenance.
 The native suite covers raw kernel names, selected binary bytes, independent
 read/EOF, replacement and edits, FIFO/device/link refusal, directory-link
-navigation, cancellation, paths longer than 2200 bytes and volume queries.
+navigation, a folder that may be searched but not listed, cancellation, paths longer
+than 2200 bytes and volume queries, also through a link to another filesystem's folder.
 Non-UTF-8 creation is exercised where the fixture filesystem permits it; the
 portable raw-byte policy test does not depend on filesystem acceptance.
 
