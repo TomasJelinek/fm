@@ -1,8 +1,10 @@
-//! The video stream: one source reader that selects only the first video stream, decodes it in
-//! software to a YCbCr layout this helper converts itself, and drops frames before a seek target.
+//! The video stream: one source reader that selects only the first video stream, decodes it
+//! (in software, or through DXVA for playback when a GPU device is given) to a YCbCr layout this
+//! helper converts itself, and drops frames before a seek target.
 use super::{
     convert::{self, Format, Layout, Matrix},
     failure,
+    gpu::{self, Gpu},
     remote::Reads,
     source_reader,
 };
@@ -16,21 +18,22 @@ use std::io;
 use windows::{
     Win32::{
         Media::MediaFoundation::{
-            CODECAPI_AVDecNumWorkerThreads, ICodecAPI, IMFActivate, IMFMediaType, IMFSample,
-            IMFSourceReader, IMFSourceReaderEx, MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_RATE,
-            MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE, MF_MT_MINIMUM_DISPLAY_APERTURE, MF_MT_SUBTYPE,
-            MF_MT_TRANSFER_FUNCTION, MF_MT_VIDEO_NOMINAL_RANGE, MF_MT_VIDEO_PRIMARIES,
-            MF_MT_VIDEO_ROTATION, MF_MT_YUV_MATRIX, MF_PD_DURATION, MF_SOURCE_READER_ALL_STREAMS,
+            CODECAPI_AVDecNumWorkerThreads, ICodecAPI, IMF2DBuffer2, IMFActivate, IMFDXGIBuffer,
+            IMFMediaBuffer, IMFMediaType, IMFSample, IMFSourceReader, IMFSourceReaderEx,
+            MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE,
+            MF_MT_MINIMUM_DISPLAY_APERTURE, MF_MT_SUBTYPE, MF_MT_TRANSFER_FUNCTION,
+            MF_MT_VIDEO_NOMINAL_RANGE, MF_MT_VIDEO_PRIMARIES, MF_MT_VIDEO_ROTATION,
+            MF_MT_YUV_MATRIX, MF_PD_DURATION, MF_SOURCE_READER_ALL_STREAMS,
             MF_SOURCE_READER_FIRST_VIDEO_STREAM, MF_SOURCE_READER_MEDIASOURCE,
             MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED, MF_SOURCE_READERF_ENDOFSTREAM,
-            MF_SOURCE_READERF_ERROR, MFCreateMediaType, MFGetStrideForBitmapInfoHeader,
-            MFMediaType_Video, MFNominalRange_0_255, MFT_CATEGORY_VIDEO_DECODER,
-            MFT_ENUM_FLAG_ASYNCMFT, MFT_ENUM_FLAG_LOCALMFT, MFT_ENUM_FLAG_SORTANDFILTER,
-            MFT_ENUM_FLAG_SYNCMFT, MFT_REGISTER_TYPE_INFO, MFTEnumEx, MFVideoArea,
-            MFVideoFormat_I420, MFVideoFormat_MPEG2, MFVideoFormat_NV12, MFVideoFormat_P010,
-            MFVideoFormat_YUY2, MFVideoFormat_YV12, MFVideoPrimaries_BT2020, MFVideoTransFunc_2084,
-            MFVideoTransFunc_HLG, MFVideoTransFunc_sRGB, MFVideoTransferMatrix_BT601,
-            MFVideoTransferMatrix_BT709,
+            MF_SOURCE_READERF_ERROR, MF2DBuffer_LockFlags_Read, MFCreateMediaType,
+            MFGetStrideForBitmapInfoHeader, MFMediaType_Video, MFNominalRange_0_255,
+            MFT_CATEGORY_VIDEO_DECODER, MFT_ENUM_FLAG_ASYNCMFT, MFT_ENUM_FLAG_LOCALMFT,
+            MFT_ENUM_FLAG_SORTANDFILTER, MFT_ENUM_FLAG_SYNCMFT, MFT_REGISTER_TYPE_INFO, MFTEnumEx,
+            MFVideoArea, MFVideoFormat_I420, MFVideoFormat_MPEG2, MFVideoFormat_NV12,
+            MFVideoFormat_P010, MFVideoFormat_YUY2, MFVideoFormat_YV12, MFVideoPrimaries_BT2020,
+            MFVideoTransFunc_2084, MFVideoTransFunc_HLG, MFVideoTransFunc_sRGB,
+            MFVideoTransferMatrix_BT601, MFVideoTransferMatrix_BT709,
         },
         System::{
             Com::{
@@ -79,9 +82,18 @@ pub(super) struct VideoReader {
 }
 
 impl VideoReader {
-    pub(super) fn open(reads: &Reads, output: OutputBounds) -> io::Result<Self> {
+    /// A reader that decodes through DXVA on `gpu` when it can, else in software: any failure
+    /// to open with the device is retried without it.
+    pub(super) fn open(reads: &Reads, output: OutputBounds, gpu: Option<&Gpu>) -> io::Result<Self> {
+        if let Some(opened) = gpu.and_then(|gpu| Self::open_with(reads, output, Some(gpu)).ok()) {
+            return Ok(opened);
+        }
+        Self::open_with(reads, output, None)
+    }
+
+    fn open_with(reads: &Reads, output: OutputBounds, gpu: Option<&Gpu>) -> io::Result<Self> {
         output_length(output.width, output.height)?;
-        let reader = source_reader(reads)?;
+        let reader = source_reader(reads, gpu)?;
         // SAFETY: every call below uses the live reader on its owning thread.
         unsafe {
             reader.SetStreamSelection(ALL, false).map_err(failure)?;
@@ -282,6 +294,87 @@ impl VideoReader {
         // the slice is dropped before the unlock.
         let (width, height) = unsafe {
             let buffer = sample.ConvertToContiguousBuffer().map_err(failure)?;
+            if let Some(converted) = self.convert_surface(&buffer, &mut rgba) {
+                converted?
+            } else {
+                self.convert_locked(&buffer, &mut rgba)?
+            }
+        };
+        Ok(Frame {
+            presentation_micros: time.max(0) / 10,
+            width,
+            height,
+            rgba,
+        })
+    }
+
+    /// A picture decoded on the GPU, converted where its read-back copy is mapped: at the
+    /// mapping's pitch, with the chroma plane after as many rows as the texture is high. Locking
+    /// it as one contiguous buffer would copy it once more. `None` when `buffer` is no GPU surface
+    /// of a two-plane layout, or its mapping does not hold the frame.
+    ///
+    /// # Safety
+    /// `buffer` is live and used only on this thread.
+    unsafe fn convert_surface(
+        &self,
+        buffer: &IMFMediaBuffer,
+        rgba: &mut Vec<u8>,
+    ) -> Option<io::Result<(u32, u32)>> {
+        if !matches!(self.format.layout, Layout::Nv12 | Layout::P010) {
+            return None;
+        }
+        // SAFETY: the caller's live buffer, on this thread.
+        let rows = unsafe { gpu::texture_rows(&buffer.cast::<IMFDXGIBuffer>().ok()?) }?;
+        let surface = buffer.cast::<IMF2DBuffer2>().ok()?;
+        let (mut first, mut pitch, mut start, mut length) =
+            (std::ptr::null_mut(), 0i32, std::ptr::null_mut(), 0u32);
+        // SAFETY: valid output pointers; the mapping stays valid until `Unlock2D`, and the slice
+        // made from it is dropped before that.
+        unsafe {
+            surface
+                .Lock2DSize(
+                    MF2DBuffer_LockFlags_Read,
+                    &raw mut first,
+                    &raw mut pitch,
+                    &raw mut start,
+                    &raw mut length,
+                )
+                .ok()?;
+            let converted = u32::try_from(pitch)
+                .ok()
+                .filter(|&pitch| pitch > 0 && first == start && !start.is_null())
+                .and_then(|pitch| {
+                    let format = Format {
+                        rows,
+                        stride: pitch,
+                        ..self.format
+                    };
+                    format.fits(length as usize).then(|| {
+                        convert::convert_into(
+                            std::slice::from_raw_parts(start, length as usize),
+                            &format,
+                            self.output,
+                            rgba,
+                        )
+                    })
+                });
+            let _ = surface.Unlock2D();
+            converted
+        }
+    }
+
+    /// `buffer` locked as one contiguous buffer and converted.
+    ///
+    /// # Safety
+    /// `buffer` is live and used only on this thread.
+    unsafe fn convert_locked(
+        &self,
+        buffer: &IMFMediaBuffer,
+        rgba: &mut Vec<u8>,
+    ) -> io::Result<(u32, u32)> {
+        // SAFETY: the buffer is locked only for this conversion and the slice is dropped before
+        // the unlock.
+        unsafe {
             let mut data = std::ptr::null_mut();
             let mut length = 0u32;
             buffer
@@ -294,18 +387,12 @@ impl VideoReader {
                     std::slice::from_raw_parts(data, length as usize),
                     &self.format,
                     self.output,
-                    &mut rgba,
+                    rgba,
                 )
             };
             let _ = buffer.Unlock();
-            converted?
-        };
-        Ok(Frame {
-            presentation_micros: time.max(0) / 10,
-            width,
-            height,
-            rgba,
-        })
+            converted
+        }
     }
 }
 

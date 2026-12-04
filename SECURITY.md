@@ -2046,13 +2046,26 @@ classifications.
   that run in the same AppContainer and job and link no FFmpeg. Media Foundation sees
   only a read-only, seekable byte stream over the host-brokered capture, with no URL or
   path, so no source can reopen the file, follow a reference or reach the network; each
-  read is a positioned broker request that the helper's pipe thread serves. Decoding is
-  software only: no Direct3D manager, no hardware transforms and DXVA disabled, so no GPU
-  driver code loads. Before reading any content, each helper turns on Windows' binary
+  read is a positioned broker request that the helper's pipe thread serves. The
+  thumbnail helper decodes in software only (no Direct3D manager, no hardware transforms,
+  DXVA disabled), so browsing a folder never hands content to a GPU driver. The playback
+  helper, which runs only for a video the user opened, decodes through DXVA when the
+  default adapter offers a Direct3D 11 video device: it creates that device and gives
+  Media Foundation a DXGI device manager, so Microsoft's own decoder submits the
+  compressed pictures to the GPU, and the helper reads each decoded picture back and
+  converts it itself. Hardware transforms (vendor decoders registered with Media
+  Foundation) stay off. This loads the adapter's user-mode display and video driver from
+  Windows' driver store into the playback helper, and the bitstream reaches the kernel
+  graphics driver through it: GPU driver defects reachable from video content are part of
+  the playback helper's attack surface, as in browsers and media players, inside the same
+  AppContainer and job. Without such a device, or when opening with it fails, playback
+  decodes in software. Before reading any content, each helper turns on Windows' binary
   signature policy for Microsoft-signed images only (`SetProcessMitigationPolicy`,
   `MicrosoftSignedOnly`): Windows' own decoders and Microsoft's Store codec extensions
   load, an unsigned or third-party decoder or byte-stream handler registered system-wide
-  (a codec pack's) cannot. The helpers convert, scale and rotate decoded pictures
+  (a codec pack's) cannot, and a display driver loads only when Microsoft signed it (the
+  WHQL-signed Intel driver of the [4 December record](docs/verification/2026-12-04-video-playback-speed.md)
+  did). The helpers convert, scale and rotate decoded pictures
   themselves, refuse HDR and BT.2020 video like the bundled profile, and send the host
   only frames, PCM and numeric failure causes; a missing decoder is a codec number that
   the host words. No capability is added to the AppContainer, and nothing is

@@ -78,9 +78,9 @@ impl Format {
         }
     }
 
-    /// Reject geometry that does not fit the buffer before any sample is read.
-    fn check(&self, length: usize) -> io::Result<()> {
-        let fits = self.width > 0
+    /// The geometry is valid and fits a buffer of `length` bytes.
+    pub(super) fn fits(&self, length: usize) -> bool {
+        self.width > 0
             && self.height > 0
             && u64::from(self.width) * u64::from(self.height) <= 32 * 1024 * 1024
             && matches!(self.rotation, 0 | 90 | 180 | 270)
@@ -89,8 +89,12 @@ impl Format {
                 .checked_add(self.height)
                 .is_some_and(|bottom| bottom <= self.rows)
             && self.row_bytes().is_some_and(|row| row <= self.stride)
-            && self.required().is_some_and(|required| required <= length);
-        if !fits {
+            && self.required().is_some_and(|required| required <= length)
+    }
+
+    /// Reject geometry that does not fit the buffer before any sample is read.
+    fn check(&self, length: usize) -> io::Result<()> {
+        if !self.fits(length) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "Decoded video frame does not match its format",

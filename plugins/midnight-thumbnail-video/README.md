@@ -103,10 +103,17 @@ or the extension.
   follow a reference or use the network. Each read is a positioned broker request,
   served by the helper's pipe thread while Media Foundation decodes on its own thread
   (`system/media_foundation/remote.rs`).
-- Decoding: software only. The source readers get no Direct3D manager, hardware
-  transforms stay off and DXVA is disabled, so no GPU driver code loads into the
-  helper. One reader decodes the first video stream, a second one the first audio
-  stream, so PCM demand stays independent of the video. A video pull is bounded like the
+- Decoding: thumbnails in software only (no Direct3D device or manager, no hardware
+  transforms, DXVA disabled, so no content reaches a GPU driver). Playback decodes
+  through DXVA when the default adapter offers a Direct3D 11 video device
+  (`system/media_foundation/gpu.rs`): Media Foundation's own decoder gets the device's
+  DXGI manager, hardware transforms stay off, and each decoded picture is read back and
+  converted where its copy is mapped. Without such a device, or when opening with it
+  fails, playback decodes in software. The display driver loads only if it passes the
+  Microsoft-signed policy (WHQL-signed drivers do). GPU and software decoding gave the
+  same pictures byte for byte (`compare_gpu_with_software`). One reader decodes the first
+  video stream, a second one the first audio stream, so PCM demand stays independent of
+  the video. A video pull is bounded like the
   other families' (`src/decode_budget.rs`): it may drop 65,536 frames before a seek target
   and make 1,048,576 sample reads, so a seek far into a long group of pictures decodes from
   its key frame. Media Foundation demuxes on its own threads, so bytes are not counted.

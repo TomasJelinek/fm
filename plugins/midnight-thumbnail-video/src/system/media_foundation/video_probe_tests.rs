@@ -6,11 +6,14 @@
 //! `MIDNIGHT_VIDEO_PROBE_RATE` (frames per second) each read waits for its frame's due time, as
 //! playback does, instead of decoding as fast as the decoder can. `MIDNIGHT_VIDEO_PROBE_THREADS`
 //! replaces the decoder's worker threads that the reader chose (`-1` lets the decoder choose).
-//! Decoding is the process CPU time around each `ReadSample`, because Media Foundation decodes
-//! on its own threads; conversion is the thread CPU time around each conversion. No clip is
-//! kept in the tree. Measurements: docs/verification/2026-12-04-video-playback-speed.md.
+//! `MIDNIGHT_VIDEO_PROBE_GPU=1` decodes through DXVA as playback does when it can, and
+//! `MIDNIGHT_VIDEO_PROBE_SIGNED=1` first admits only Microsoft-signed images, as the helpers do;
+//! with the GPU, conversion includes reading the picture back. Decoding is the process CPU time
+//! around each `ReadSample`, because Media Foundation decodes on its own threads; conversion is
+//! the thread CPU time around each conversion. No clip is kept in the tree. Measurements:
+//! docs/verification/2026-12-04-video-playback-speed.md.
 use super::{
-    super::{Answer, Command, Platform, remote::Remote},
+    super::{Answer, Command, Platform, gpu::Gpu, remote::Remote},
     DecodeBudget, OutputBounds, VideoReader,
 };
 use std::{
@@ -18,9 +21,13 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-use windows::Win32::{
-    Foundation::FILETIME,
-    System::Threading::{GetCurrentProcess, GetCurrentThread, GetProcessTimes, GetThreadTimes},
+use windows::{
+    Win32::{
+        Foundation::FILETIME,
+        Media::MediaFoundation::IMFDXGIBuffer,
+        System::Threading::{GetCurrentProcess, GetCurrentThread, GetProcessTimes, GetThreadTimes},
+    },
+    core::Interface,
 };
 
 fn ticks(time: FILETIME) -> u64 {
@@ -96,6 +103,8 @@ fn measure_conversion() {
 #[derive(Default)]
 struct Totals {
     frames: u32,
+    /// The first sample's buffer was a GPU surface.
+    on_gpu: bool,
     decode_cpu: Duration,
     decode_wall: Duration,
     /// Per bound: (output size, conversion CPU, conversion wall).
@@ -134,15 +143,25 @@ fn measure_media_foundation_stages() {
     let threads: Option<i32> = std::env::var("MIDNIGHT_VIDEO_PROBE_THREADS")
         .ok()
         .and_then(|threads| threads.parse().ok());
+    let use_gpu = std::env::var("MIDNIGHT_VIDEO_PROBE_GPU").is_ok_and(|value| value == "1");
+    if std::env::var("MIDNIGHT_VIDEO_PROBE_SIGNED").is_ok_and(|value| value == "1") {
+        super::super::restrict_images().unwrap();
+    }
     let bytes = std::fs::read(&clip).unwrap();
     let totals = Arc::new(Mutex::new(Totals::default()));
     let shared = totals.clone();
     let mut remote = Remote::spawn(bytes.len() as u64, move |reads, commands, replies| {
         let platform = Platform::start();
+        let gpu = use_gpu.then(|| {
+            Gpu::open()
+                .map_err(|error| eprintln!("no GPU: {error}"))
+                .ok()
+        });
+        let gpu = gpu.flatten();
         while let Ok(command) = commands.recv() {
             let answer = match (&platform, command) {
                 (Ok(_), Command::Next(_)) => (|| {
-                    let mut reader = VideoReader::open(&reads, bounds[0])?;
+                    let mut reader = VideoReader::open(&reads, bounds[0], gpu.as_ref())?;
                     if let Some(threads) = threads {
                         super::limit_threads(&reader.reader, threads);
                     }
@@ -170,6 +189,11 @@ fn measure_media_foundation_stages() {
                             break;
                         };
                         totals.decode_wall += wall.elapsed();
+                        if totals.frames == 0 {
+                            // SAFETY: a live sample; the buffer is a counted reference.
+                            totals.on_gpu = unsafe { sample.GetBufferByIndex(0) }
+                                .is_ok_and(|buffer| buffer.cast::<IMFDXGIBuffer>().is_ok());
+                        }
                         let stages = bounds.iter().zip(totals.convert.iter_mut());
                         for ((bound, stage), spare) in stages.zip(spares.iter_mut()) {
                             reader.output = (bound.width, bound.height);
@@ -204,6 +228,7 @@ fn measure_media_foundation_stages() {
     let _ = remote.call(&mut source, Command::Close);
     let totals = totals.lock().unwrap();
     println!("clip: {clip}");
+    println!("decoded on the GPU: {}", totals.on_gpu);
     println!(
         "frames {}: decode {:.2} ms CPU, waiting for a sample {:.2} ms wall per frame",
         totals.frames,
@@ -217,4 +242,90 @@ fn measure_media_foundation_stages() {
             per_frame(*wall, totals.frames)
         );
     }
+}
+
+/// The GPU decodes the same pictures as software: H.264 decoding is exact, and both paths share
+/// the converter, so every frame of `MIDNIGHT_VIDEO_PROBE_CLIP` must match byte for byte (at most
+/// `MIDNIGHT_VIDEO_PROBE_FRAMES`, 300). Reports when no frame came from the GPU.
+#[test]
+#[ignore = "probe: needs a clip in MIDNIGHT_VIDEO_PROBE_CLIP and a GPU that decodes it"]
+fn compare_gpu_with_software() {
+    let Ok(clip) = std::env::var("MIDNIGHT_VIDEO_PROBE_CLIP") else {
+        eprintln!("MIDNIGHT_VIDEO_PROBE_CLIP is not set");
+        return;
+    };
+    let limit: u32 = std::env::var("MIDNIGHT_VIDEO_PROBE_FRAMES")
+        .ok()
+        .and_then(|frames| frames.parse().ok())
+        .unwrap_or(300);
+    let bytes = std::fs::read(&clip).unwrap();
+    let bound = OutputBounds {
+        width: 1920,
+        height: 1080,
+    };
+    let report = Arc::new(Mutex::new(String::new()));
+    let shared = report.clone();
+    let mut remote = Remote::spawn(bytes.len() as u64, move |reads, commands, replies| {
+        let platform = Platform::start();
+        while let Ok(command) = commands.recv() {
+            let answer = match (&platform, command) {
+                (Ok(_), Command::Next(_)) => (|| {
+                    let gpu = Gpu::open()?;
+                    let mut hardware = VideoReader::open(&reads, bound, Some(&gpu))?;
+                    let mut software = VideoReader::open(&reads, bound, None)?;
+                    let (mut frames, mut on_gpu, mut differing) = (0u32, 0u32, 0u32);
+                    let mut largest = 0u8;
+                    while frames < limit {
+                        let mut budget = DecodeBudget::default();
+                        let (Some((a, time)), Some((b, _))) =
+                            (hardware.read(&mut budget)?, software.read(&mut budget)?)
+                        else {
+                            break;
+                        };
+                        // SAFETY: a live sample; the buffer is a counted reference.
+                        if unsafe { a.GetBufferByIndex(0) }
+                            .is_ok_and(|buffer| buffer.cast::<IMFDXGIBuffer>().is_ok())
+                        {
+                            on_gpu += 1;
+                        }
+                        let a = hardware.frame(&a, time, Vec::new())?;
+                        let b = software.frame(&b, time, Vec::new())?;
+                        assert_eq!((a.width, a.height), (b.width, b.height));
+                        let difference = a
+                            .rgba
+                            .iter()
+                            .zip(&b.rgba)
+                            .map(|(x, y)| x.abs_diff(*y))
+                            .max()
+                            .unwrap_or(0);
+                        if difference > 0 {
+                            differing += 1;
+                        }
+                        largest = largest.max(difference);
+                        frames += 1;
+                    }
+                    *shared.lock().unwrap() = format!(
+                        "frames {frames}: {on_gpu} from the GPU, {differing} differing, largest \
+                         difference {largest}"
+                    );
+                    Ok(Answer::Closed)
+                })(),
+                (_, Command::Close) => Ok(Answer::Closed),
+                (Err(error), _) => Err(io::Error::new(error.kind(), error.to_string())),
+                _ => Err(io::Error::other("unexpected probe command")),
+            };
+            if !replies.send(answer) {
+                break;
+            }
+        }
+        drop(platform);
+    })
+    .unwrap();
+    let mut source = io::Cursor::new(bytes);
+    remote.call(&mut source, Command::Next(Vec::new())).unwrap();
+    let _ = remote.call(&mut source, Command::Close);
+    let report = report.lock().unwrap();
+    println!("clip: {clip}");
+    println!("{report}");
+    assert!(report.contains(" 0 differing"), "{report}");
 }

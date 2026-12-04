@@ -3,11 +3,10 @@
 The goal: a video plays in the viewer as smoothly as in VLC, at its own rate, at 1080p and
 above, with processor time and memory comparable to VLC's. This record measures the Windows
 playback path in release builds, stage by stage and end to end, against VLC 3.0.23 on the
-same clips, and what six changes saved. GPU decoding stays off: the helper still decodes in
-software and loads no GPU driver code, so the sandbox contract in
-[SECURITY.md](../../SECURITY.md) is unchanged.
-[GPU decoding](#gpu-decoding-a-decision-for-the-owner) sets out what turning it on would
-change, for a separate decision.
+same clips, and what six changes saved with software decoding. Then, by the owner's
+decision, the playback helper decodes on the GPU through DXVA when the machine can, on the
+adapter Windows picks; [GPU decoding](#gpu-decoding) gives what that changed in the
+sandbox and what it saves. Thumbnails still decode in software.
 
 ## Results in brief
 
@@ -27,8 +26,12 @@ of the probe and its helper per frame.
 - Processor time per frame fell by 44–49%. It is still 3.4–4.7 times VLC's software
   playback (6.1–8.5 times before), and VLC's figure includes its window, which the probe
   has not. The Media Foundation decoder alone costs 1.4 to 3.5 times VLC's whole software
-  playback; the rest is mostly the helper's conversion to RGBA and the pipe
-  ([GPU decoding](#gpu-decoding-a-decision-for-the-owner)).
+  playback; the rest is mostly the helper's conversion to RGBA and the pipe.
+- Decoding on the GPU (the Intel adapter here) cut that by another 40–54%: 7.1–8.7 ms per
+  1080p frame and 18.6 ms per 2160p frame, with the same even gaps. That is 1.4–2.6 times
+  VLC's software playback; VLC with its own hardware decoding cost 1.1–5.5 ms. The
+  helper's private memory grows by about 100 MB at 1080p and 170 MB at 2160p, and it now
+  maps the display driver ([GPU decoding](#gpu-decoding)).
 - Private memory of the probe and its helper: 115–129 MB at 1080p (223–236 MB before)
   and 306–311 MB at 2160p (721–736 MB before); VLC's was 252–258 and 695–699 MB. The
   probe holds no window's copy of the picture.
@@ -39,7 +42,8 @@ of the probe and its helper per frame.
   behind at 1080p60 (8 frames a second before; after, 9–11 in five of six runs and 51 in
   one) while VLC reported no late picture. The helper is the side that starves: raising
   its priority class gave 14 and 37 frames a second, and raising both processes 35 and
-  46 ([on a saturated machine](#on-a-saturated-machine)).
+  46 ([on a saturated machine](#on-a-saturated-machine)). Priorities stay as they are, by
+  the owner's decision; GPU decoding did not run on a saturated machine.
 
 ## Method
 
@@ -382,40 +386,145 @@ every second over each run and includes the run itself (about 5%).
   one period of the sound (`PresentationClock`). The media bar's position stays the audio
   clock's.
 
-## GPU decoding: a decision for the owner
+## GPU decoding
 
-GPU decoding stays off. This section gives what it would change, for a separate decision.
+The owner decided on 4 December to decode on the GPU when the machine can, on the adapter
+Windows picks; the playback helper now does. Thumbnails still decode in software.
 
-- **The gap.** After these changes, 1080p60 costs 14.4 ms of processor time per frame:
-  12.5 ms in the helper and 1.9 ms in the host. Of the helper's share, decoding is about
-  6.5 ms (stage probe) and conversion 2.3–5.0 ms; the rest is the pipe, the audio and
-  demuxing. VLC plays the same clip in software for 3.4–3.6 ms a frame, and decodes it
-  with no output for 2.3–2.8 ms. A decoder that cost nothing would still leave about
-  8 ms, more than twice VLC's whole playback: GPU decoding alone does not reach VLC.
-- **What DXVA would change in the sandbox.**
-  - The playback helper would create a Direct3D 11 device and give Media Foundation a
-    Direct3D manager. That loads the GPU vendor's user-mode driver into the AppContainer
-    process and lets content-controlled bitstreams reach the kernel graphics driver
-    through it. [SECURITY.md](../../SECURITY.md) excludes both today: no GPU driver code
-    loads in a helper.
-  - The helpers admit only Microsoft-signed images. Whether a vendor's user-mode driver
-    loads under that policy was not checked; if it does not, the policy must be relaxed
-    for the playback helper.
-  - The [3 December record](2026-12-03-video-playback-cpu.md) measured DXVA decoding with
-    NV12 read back at 2.2 ms per 1080p frame on another machine, against 10.9 ms in
-    software there. VLC's whole playback with its hardware decoding cost 1.0–1.1 ms a
-    frame here.
-- **Alternatives that keep the contract.**
-  - Keep software decoding (this change): real time at 1080p60 and 2160p30, at 3.4–4.7
-    times VLC's processor time per frame.
-  - Send the decoder's NV12 over the pipe instead of RGBA and convert on the GPU in the
-    window (a shader in the renderer). That removes the helper's conversion and five
-    eighths of the pipe traffic, and shrinks the window's per-frame copy the same way. It
-    is the larger change, and GPU decoding would gain from it too.
-  - Decode H.264 with libavcodec, about 2–3 times cheaper than Media Foundation here
-    (VLC's software decoder). The bundled profile leaves H.264 out: the
-    [dependency policy](../dependency-policy.md) adds no patent-encumbered codec of the
-    project's own, so this is a licensing decision, not a technical one.
+### What changed
+
+- The playback helper opens a Direct3D 11 device with video support on the adapter
+  Windows picks by default (`D3D11CreateDevice` with no adapter named) and gives Media
+  Foundation's source reader a DXGI device manager for it
+  (`plugins/midnight-thumbnail-video/src/system/media_foundation/gpu.rs`). Microsoft's
+  own decoder then decodes through DXVA; hardware transforms (vendor decoders registered
+  with Media Foundation) stay off.
+- Each decoded picture is read back from the GPU. The helper converts the read-back copy
+  where it is mapped (`IMF2DBuffer2::Lock2DSize`), at the mapping's pitch with the chroma
+  plane after the texture's rows; locking it as one contiguous buffer, as software
+  pictures are, would copy it once more. Any other buffer is converted as before.
+- When there is no such device, or opening the reader with it fails, the reader is
+  opened again in software. The thumbnail helper and the audio reader keep DXVA disabled.
+- The binary signature policy is unchanged: before any content, each helper admits only
+  Microsoft-signed images. [SECURITY.md](../../SECURITY.md) now describes the playback
+  helper's new attack surface: the adapter's user-mode driver in the helper, and
+  content-controlled bitstreams reaching the kernel graphics driver through it.
+
+### In the sandbox
+
+- This machine has two adapters: the processor's Intel Iris Xe, which Windows picks by
+  default, and a discrete GPU. Everything below ran on the Intel adapter.
+- The release playback helper, started by the viewer service in its AppContainer and job,
+  played 1080p60 at 60 frames a second and mapped Direct3D 11 and DXGI, Microsoft's H.264
+  decoder (`msmpeg2vdec.dll`) and ten modules of the Intel display driver from Windows'
+  driver store, among them its user-mode Direct3D driver (`igd10iumd64.dll`), its DXVA
+  driver (`igd11dxva64.dll`) and its shader compiler (`igc64.dll`).
+- They loaded under the Microsoft-signed-only policy because the driver is WHQL-signed:
+  Windows verifies its files through the driver package's catalog, signed by Microsoft's
+  Windows Hardware Compatibility Publisher. The discrete GPU's driver is WHQL-signed the
+  same way; it was not run.
+- The signed-only test (`tests/media_foundation.rs`,
+  `media_foundation_decodes_with_only_signed_images_and_loads_only_windows_code`) now
+  also checks that its thumbnails add no module from the driver store. Its own process,
+  outside the sandbox, has five modules of the Intel driver mapped before it decodes
+  anything (among them `igd10um64xe.dll` and `mfx_media_merit_64.dll`); what maps them
+  was not found, so the check counts only what the thumbnails add. The real thumbnail
+  helper's modules were not listed.
+- Both helpers now import `d3d11.dll`, so it and `dxgi.dll` map when either starts.
+  Loading `d3d11.dll` into a fresh process mapped those two and no driver code; only
+  creating a device loads the display driver, and only the playback helper does.
+
+### Same pictures
+
+`compare_gpu_with_software` decoded 300 frames of each clip through DXVA and in
+software, both converted by the helper's converter: 1080p60 and 2160p30 each gave 300
+frames from the GPU and 0 differing bytes.
+
+### Playback against software decoding and VLC
+
+The method of [End to end](#end-to-end), 1920 × 1080 canvas: the software helper (this
+change before GPU decoding), the GPU helper and VLC, interleaved per clip, two rounds:
+round 1 from 12:53 (load 14–25% between clips), round 2 from 12:56 (11–29%). The GPU
+helper was built before its last change, which takes the chroma plane's offset from the
+texture's height instead of the mapping's length; the stage probe saw both give the same
+rows (1088 at 1080p, 2160 at 2160p).
+
+| Clip | Decoding | Round | CPU (helper + probe) | Per frame | Frames a second | Gaps (ms) | Private MB |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1080p30 | software | 1 | 46.7% (37.6 + 9.1) | 15.6 ms | 30.00 | 31.3 / 33.3 / 35.5 / 36.7 | 126 |
+| | | 2 | 39.7% (35.5 + 4.2) | 13.2 ms | 30.00 | 31.3 / 33.3 / 35.4 / 36.6 | 116 |
+| | GPU | 1 | 26.2% (16.5 + 9.7) | 8.7 ms | 30.00 | 31.0 / 33.4 / 35.7 / 36.5 | 238 |
+| | | 2 | 23.6% (16.6 + 7.0) | 7.9 ms | 30.00 | 31.2 / 33.3 / 35.3 / 36.4 | 228 |
+| 1080p60 | software | 1 | 81.1% (72.4 + 8.7) | 13.5 ms | 60.00 | 14.4 / 16.8 / 18.7 / 19.9 | not counted |
+| | | 2 | 77.8% (65.7 + 12.1) | 13.0 ms | 60.00 | 14.6 / 16.6 / 18.9 / 20.1 | 133 |
+| | GPU | 1 | 42.5% (33.4 + 9.1) | 7.1 ms | 59.99 | 14.5 / 16.8 / 18.7 / 20.1 | 228 |
+| | | 2 | 46.7% (34.8 + 11.9) | 7.8 ms | 60.02 | 14.5 / 16.7 / 18.9 / 25.8 | 228 |
+| 2160p30 | software | 1 | 121.0% (112.1 + 8.9) | 40.3 ms | 30.00 | 31.5 / 33.3 / 35.4 / 36.6 | 304 |
+| | | 2 | 115.3% (108.5 + 6.8) | 38.4 ms | 30.00 | 31.4 / 33.3 / 35.3 / 36.3 | 287 |
+| | GPU | 1 | 55.9% (48.7 + 7.2) | 18.6 ms | 30.00 | 31.4 / 33.4 / 35.4 / 36.7 | 472 |
+| | | 2 | 55.7% (48.8 + 6.9) | 18.6 ms | 30.00 | 31.4 / 33.3 / 35.2 / 36.6 | 467 |
+
+| Clip | VLC | CPU, rounds 1 / 2 | Per frame | Private MB |
+| --- | --- | --- | --- | --- |
+| 1080p30 | software, shown | 9.8% / 9.9% | 3.3 / 3.3 ms | 255 / 256 |
+| | hardware, shown | 4.7% / 9.1% | 1.6 / 3.0 ms | 329 / 332 |
+| 1080p60 | software, shown | 24.2% / 22.5% | 4.0 / 3.8 ms | 257 / 257 |
+| | hardware, shown | 9.8% / 10.8% | 1.6 / 1.8 ms | 326 / 335 |
+| 2160p30 | software, shown | 39.9% / 28.9% | 13.3 / 9.6 ms | 696 / 699 |
+| | hardware, shown | 16.6% / 3.3% | 5.5 / 1.1 ms | 859 / 854 |
+
+- GPU decoding cut the processor time per frame by 40–47% at 1080p and 52–54% at
+  2160p. Every run kept its rate with the same even gaps; one GPU run's largest gap was
+  25.8 ms.
+- Against VLC's software playback in the same round it costs 2.4–2.6 times at 1080p30,
+  1.8–2.1 at 1080p60 and 1.4–1.9 at 2160p30 (software decoding: 4.0–4.7, 3.4, 3.0–4.0).
+  VLC's figure still includes its window and the probe's does not. VLC's own hardware
+  decoding cost 1.1–5.5 ms a frame, unevenly from run to run.
+- The helper's private memory grows by 95–112 MB at 1080p and 168–180 MB at 2160p with
+  the Direct3D device, its driver and the decoder's pictures; VLC with hardware decoding
+  used 69–78 and 155–163 MB more than in software. Round 1's 1080p60 software memory is
+  not counted: the script's process tree took in unrelated processes that had reused a
+  process number; the CPU column counts only the helper and the probe.
+- The first frame came 1.1–3.7 s after opening in both modes, with no consistent
+  difference.
+
+### Stages
+
+`measure_media_foundation_stages`, release, 300 frames as fast as the decoder goes,
+converted to the 1920 × 1080 bounds, from 13:01, once the machine's load had stayed under
+25% for 30 s. "Signed" runs first admit only Microsoft-signed images, as the helpers do.
+For a GPU picture the conversion includes reading it back. An earlier run of the same
+probes under other load is not used.
+
+| Clip | Decoding | Decode, CPU | Waiting for a sample | Read back and convert, CPU / wall |
+| --- | --- | --- | --- | --- |
+| 1080p60 | software | 5.99 ms | 0.51 ms | 2.76 / 3.40 ms |
+| | software, signed | 6.15 ms | 0.50 ms | 2.71 / 3.46 ms |
+| | GPU | 0.99 ms | 0.24 ms | 2.29 / 5.04 ms |
+| | GPU, signed | 0.99 ms | 0.21 ms | 1.82 / 4.91 ms |
+| 2160p30 | software | 20.16 ms | 1.56 ms | 15.21 / 15.32 ms |
+| | software, signed | 20.52 ms | 1.76 ms | 15.57 / 15.89 ms |
+| | GPU | 1.51 ms | 0.28 ms | 11.20 / 17.41 ms |
+| | GPU, signed | 1.41 ms | 0.27 ms | 11.67 / 18.08 ms |
+
+- Decoding's processor time falls from about 6 to 1 ms per 1080p frame and from about 20
+  to 1.5 ms per 2160p frame, and the helper waits less for each sample.
+- Reading a GPU picture back and converting it took less processor time than converting a
+  software picture, but 1.5–2.2 ms longer: the thread waits for the GPU's copy. Playback
+  had that time; it kept its rate in every run above.
+- Admitting only Microsoft-signed images made no difference these runs could show.
+
+### What remains
+
+- After decoding moved to the GPU, the helper's share is mostly reading each picture
+  back, converting it to RGBA and writing it to the pipe, and the probe's share reading
+  it. Sending NV12 over the pipe and converting on the GPU in the window would remove the
+  conversion and five eighths of the pipe traffic (MEDIA-05).
+- A device lost during playback (a driver update or reset) is not replaced by software
+  decoding: the helper falls back only when it opens the reader.
+- Not run: the discrete GPU or any other vendor's adapter, a saturated machine with GPU
+  decoding, 10-bit (P010) or other codecs through DXVA, and Linux, where the helpers still
+  decode in software. The GPU's own load and power were not measured.
 
 ## Tests and checks
 
@@ -431,12 +540,15 @@ Development profile unless named; Windows only.
 - `cargo clippy -p midnight-media-host -p midnight-media-output -p midnight-viewer-engine
   --all-targets --locked -- -D warnings` and `cargo fmt -- --check` for the three crates
   were clean.
-- `plugins/midnight-thumbnail-video`, with the pinned FFmpeg 9.0.2 build:
-  - `cargo test --features system,playback-worker`: 59 unit tests passed and 2 ignored
+- `plugins/midnight-thumbnail-video`, with the pinned FFmpeg 9.0.2 build, on the final
+  tree with GPU decoding:
+  - `cargo test --features system,playback-worker`: 59 unit tests passed and 3 ignored
     (the probes), 4 decode, 10 Media Foundation (1 ignored) and 16 playback tests
     passed.
-  - `cargo test --no-default-features --features system`: 47 unit tests passed and 2
+  - `cargo test --no-default-features --features system`: 47 unit tests passed and 3
     ignored, 10 Media Foundation tests passed and 1 ignored.
+  - The probes `compare_gpu_with_software` and `measure_media_foundation_stages`, release,
+    as in [GPU decoding](#gpu-decoding).
   - `cargo clippy --all-targets --locked -- -D warnings` was clean for these feature
     sets: `system,playback-worker`; `system,playback-worker` and `system` without default
     features; and `playback-worker` (the bundled profile).
@@ -456,8 +568,7 @@ Development profile unless named; Windows only.
 - The pipe still carries RGBA, 4 bytes a pixel, written by the helper and read by the
   host: about 8 MB a frame at 1080p.
 - The converter is scalar; it has no SIMD path.
-- Priorities: nothing raises the helper's or the playback threads' priority. Raising the
-  helper's priority class helped on a saturated machine in both runs
-  ([on a saturated machine](#on-a-saturated-machine)); whether to raise it, and which
-  threads, is left for a separate change.
+- Priorities: nothing raises the helper's or the playback threads' priority, by the
+  owner's decision, although raising the helper's priority class helped on a saturated
+  machine in both runs ([on a saturated machine](#on-a-saturated-machine)).
 - Full validation and the acceptance suite were not run.

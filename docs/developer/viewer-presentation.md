@@ -402,8 +402,9 @@ decoder for a video (MMV2 failure cause 5, with the codec's number and the decod
 tried), the viewer starts the platform helper on the same capture: on Windows the
 Media Foundation helper, which decodes H.264, HEVC, AV1, MPEG-2/4, VC-1/WMV and Motion
 JPEG with AAC, MP3 or Windows Media Audio, the usual content of `.mp4` and `.wmv`
-files; on Linux the helper that loads the distribution's FFmpeg, else GStreamer, which
-also read `.wmv` and `.asf` (ASF) files. On Windows, a file named `.mp4`, `.m4v`,
+files, on the GPU through DXVA when the machine has a Direct3D 11 video device and in
+software otherwise; on Linux the helper that loads the distribution's FFmpeg, else
+GStreamer, which also read `.wmv` and `.asf` (ASF) files. On Windows, a file named `.mp4`, `.m4v`,
 `.mov`, `.3gp`, `.asf`, `.wmv` or `.avi` (by its suffix; the host does not parse the
 video) starts with the Media Foundation helper instead, and the bundled helper follows
 when that one cannot open it for any reason but cancellation. The first helper starts
@@ -464,8 +465,8 @@ A playing video's frames reach the window on time and without a copy after the p
   further ahead of it than the audio clock's last advance (at most 40 ms). A device that
   stops taking samples holds the picture within one period of the sound. The media bar's
   position stays the audio clock's.
-- The helpers' side, frame memory that is reused and the Media Foundation decoder's
-  worker threads, is described in the
+- The helpers' side, frame memory that is reused, GPU decoding and the Media Foundation
+  decoder's worker threads, is described in the
   [video plugin's README](../../plugins/midnight-thumbnail-video/README.md).
 
 ### Losing the audio device

@@ -419,9 +419,11 @@ How to read it:
   scrolling pacing is not measured on Linux or with a physical wheel, and rows longer
   than one layout show in pieces (VIEW-PERF-01, SCROLL-02); a video's volume lasts for
   one viewer window and is not saved, and no check has listened to its level (MEDIA-04);
-  Windows video playback keeps its rate at 1080p60 and 2160p30 in software but costs
-  several times VLC's processor time per frame and falls behind when every processor is
-  busy with other work, and GPU decoding is undecided (MEDIA-05).
+  Windows video playback keeps its rate at 1080p60 and 2160p30 and decodes on the GPU
+  through DXVA when the machine can (else in software), yet costs 1.4–2.6 times VLC's
+  processor time per frame with VLC decoding in software; GPU decoding ran only on an
+  Intel adapter, and software playback fell behind when every processor was busy with
+  other work (MEDIA-05).
 - **Documents:** [viewer presentation](developer/viewer-presentation.md),
   [viewer preferences](developer/viewer-preferences.md),
   [viewer scrolling](developer/viewer-scrolling.md),
