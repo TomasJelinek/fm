@@ -1,5 +1,7 @@
 //! A bounded presentation-only wheel glide (`glide.rs`), independent of native input APIs.
-use crate::glide::{START_SLOPE, glide_duration, glide_scale, progress, progress_slope};
+use crate::glide::{
+    START_SLOPE, bounded_scale, glide_duration, glide_scale, progress, progress_slope,
+};
 use std::time::Duration;
 
 // Wake high-refresh displays often enough; spend time only at a real redraw.
@@ -61,7 +63,7 @@ impl WheelMotion {
     }
 
     /// [`Self::push`] with an explicit glide scale (0: the whole distance on the next frame).
-    pub fn push_scaled(&mut self, x: f32, y: f32, now: Duration, scale: f32) -> bool {
+    pub(crate) fn push_scaled(&mut self, x: f32, y: f32, now: Duration, scale: f32) -> bool {
         if !x.is_finite() || !y.is_finite() || (x == 0.0 && y == 0.0) {
             return false;
         }
@@ -103,12 +105,8 @@ impl WheelMotion {
         // Repeating input paces the glide, also where the previous glide already ended
         // (a short glide between key repeats); input after a pause is not paced.
         if let Some(previous) = previous {
-            // As `glide_duration` reads the scale: not finite counts as 1.
-            let scale = if scale.is_finite() {
-                f64::from(scale.max(0.0))
-            } else {
-                1.0
-            };
+            // As `glide_duration` reads the scale.
+            let scale = f64::from(bounded_scale(scale));
             let interval = (now.saturating_sub(previous).as_secs_f64() * INTERVAL_RATIO)
                 .max(MIN_GLIDE.as_secs_f64());
             if let Ok(paced) = Duration::try_from_secs_f64(interval * scale) {

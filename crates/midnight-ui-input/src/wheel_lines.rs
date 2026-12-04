@@ -16,7 +16,7 @@ const DEFAULT_LINES: u32 = 3;
 /// Windows offers 1 to 100 lines per notch.
 const MAX_LINES: u32 = 100;
 /// Chromium's notch where the system has no lines-per-notch setting (Linux).
-pub const FIXED_NOTCH_PIXELS: f32 = 120.0;
+const FIXED_NOTCH_PIXELS: f32 = 120.0;
 /// The share of the visible extent that a page scrolls (`kMinFractionToStepWhenPaging`).
 const PAGE_FRACTION: f32 = 0.875;
 
@@ -27,7 +27,7 @@ pub enum WheelSetting {
     Lines(u32),
     /// One screen per notch (Windows).
     Page,
-    /// No setting: Chromium's fixed notch (Linux, [`FIXED_NOTCH_PIXELS`]).
+    /// No setting: Chromium's fixed notch of 120 logical px (Linux).
     Fixed,
 }
 
@@ -47,7 +47,7 @@ impl Default for WheelSetting {
 /// along the notch's axis is `page` logical pixels (0 when unknown), as Chromium moves it:
 /// [`LINE_PIXELS`] (100) at three lines, in proportion to other line counts, 87.5 % of
 /// `page` for one screen per notch ([`LINE_PIXELS`] when the page is unknown), and
-/// [`FIXED_NOTCH_PIXELS`] (120) without a setting. The lines and the fixed notch are times
+/// `FIXED_NOTCH_PIXELS` (120) without a setting. The lines and the fixed notch are times
 /// the application's wheel speed ([`crate::wheel_speed_scale`], Options › Appearance ›
 /// Scrolling speed); one screen per notch stays the system's page.
 pub fn notch_pixels_for(setting: WheelSetting, page: f32) -> f32 {

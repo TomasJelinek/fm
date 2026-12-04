@@ -4,6 +4,7 @@
 
 mod placement;
 mod post_window_event;
+mod touchpad_scrollbar;
 
 #[test]
 fn every_test_file_is_a_module() {

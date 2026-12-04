@@ -223,6 +223,11 @@ struct State {
 }
 
 struct Export {
+    /// The exported surface's id, kept as this export's key for the rest of the process
+    /// (or until `MAX_EXPORTS` newer exports evict it), also after its window is gone. It
+    /// is only compared then: winit's surfaces belong to the same wayland-backend, so the
+    /// id holds the proxy's liveness flag, and a later surface never equals it, even at
+    /// the same address.
     surface: ObjectId,
     exported: ZxdgExportedV2,
     handle: Option<String>,
@@ -263,8 +268,9 @@ fn bind(display: usize) -> Foreign {
 
 impl Bound {
     fn surface(&self, surface: usize) -> Option<WlSurface> {
-        // SAFETY: the window's live surface proxy from winit, used only as a request
-        // argument while that window exists.
+        // SAFETY: the window's live surface proxy from winit. The returned proxy is a
+        // request argument only while that window exists; its id can outlive the window as
+        // an export's key (`Export::surface`), which is compared and never dereferenced.
         let id = unsafe { ObjectId::from_ptr(WlSurface::interface(), surface as *mut _) }.ok()?;
         WlSurface::from_id(&self.connection, id).ok()
     }

@@ -106,8 +106,12 @@ as far as Electron applications do (`midnight_ui_input::notch_pixels_for`,
 
 The distance is in logical pixels (Chromium's DIPs), so it is the same on screen at every
 display scale; `LINE_PIXELS` (100, in `kinetic_native.rs`) is the Windows default. A
-Windows precision touchpad reports its finger motion and its system momentum as wheel
-lines, which follow the finger at `LINE_PIXELS` per line. A tilt wheel's horizontal
+Windows precision touchpad reports its finger motion and its system momentum as
+fractional wheel lines, multiples of 1/120 line exactly like a high-resolution wheel's
+steps, so nothing tells them apart: they move their share of the notch distance for
+the system's setting and the **Scrolling speed**, with the glide, as those steps do.
+Only X11 finger lines are recognized as touchpad motion (at `LINE_PIXELS` per line,
+below). A tilt wheel's horizontal
 notch moves as far as a vertical one (Chromium reads `SPI_GETWHEELSCROLLCHARS` for it; a
 known difference).
 
@@ -220,8 +224,10 @@ system's distance. The slider takes the same keys as Scrolling glide's and names
   `ScrollView` or `ListView` reaches Slint as one wheel at that share of Winit's 60 px per
   line: phased like Winit's, so Slint eases it as before, or unphased when the glide is
   off. A notch with Ctrl, Alt or Super acts rather than scrolls and is not scaled.
-- Touchpad finger motion (pixels, X11 and Windows touchpad lines at `LINE_PIXELS`), its
-  momentum and keyboard scrolling do not scale.
+- Touchpad finger motion (pixels, and X11 finger lines at `LINE_PIXELS`), its
+  synthesised momentum and keyboard scrolling do not scale. A Windows precision
+  touchpad's lines and its system momentum do: Windows reports them as a
+  high-resolution wheel's fractional notches ([wheel distance](#wheel-distance)).
 
 Tests: `midnight-core` `wheel_speed_tests` (stops, percentages, scales);
 `midnight-platform-common` `settings::wheel_speed_tests` (schema 38, an old file reads as
@@ -324,7 +330,10 @@ Feeding it is `kinetic_native.rs`:
   deltas and no lift; a gap of three report intervals (30–60 ms) ends that stream.
   The observer delivers a pixel gesture that began with `Started` and X11 finger
   lines itself. Precise pixels outside such a gesture keep Slint's route; their
-  lift still starts the shared momentum.
+  lift still starts the shared momentum. A gesture ends when the pointer leaves the
+  window, since the compositor then sends its end to another window. The Fluent
+  scrollbar under a finger stream, which the observer notifies of each report as
+  for a wheel, is looked up once per pointer position, not for every report.
 - Wheel notches keep the eased wheel glide and stop any momentum: whole lines, and
   on X11 the 1/120-line steps of high-resolution wheels (libinput's v120 units, for
   example 8 × 0.125 line per detent). A fractional line that is not a whole number

@@ -8,6 +8,13 @@ pub fn escape_pressed(event: &KeyEvent) -> bool {
     event.text == slint::SharedString::from(Key::Escape)
 }
 
+/// Slint's codes for keys other than characters lie in the private-use range that Unicode
+/// leaves to function keys. Those without a shortcut name below (Menu, Pause, Scroll
+/// Lock, Print Screen, Stop, Back) are no shortcut: captured, one would be stored and
+/// shown as an unprintable character.
+const FUNCTION_KEYS: std::ops::RangeInclusive<char> = '\u{F700}'..='\u{F8FF}';
+
+/// The shortcut chord of a key press; `None` for a key that has no shortcut name.
 pub fn chord(event: &KeyEvent) -> Option<ShortcutChord> {
     let mut chars = event.text.chars();
     let first = chars.next()?;
@@ -68,6 +75,8 @@ pub fn chord(event: &KeyEvent) -> Option<ShortcutChord> {
         format!("F{}", index + 1)
     } else if first == '+' {
         "Plus".into()
+    } else if FUNCTION_KEYS.contains(&first) {
+        return None;
     } else {
         first.to_string()
     };
@@ -77,4 +86,37 @@ pub fn chord(event: &KeyEvent) -> Option<ShortcutChord> {
     chord.shift = event.modifiers.shift;
     chord.meta = event.modifiers.meta;
     Some(chord)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pressed(key: impl Into<slint::SharedString>, control: bool) -> KeyEvent {
+        let mut event = KeyEvent::default();
+        event.text = key.into();
+        event.modifiers.control = control;
+        event
+    }
+
+    #[test]
+    fn function_keys_without_a_shortcut_name_are_no_chord() {
+        for key in [
+            Key::Menu,
+            Key::Pause,
+            Key::ScrollLock,
+            Key::SysReq,
+            Key::Stop,
+            Key::Back,
+        ] {
+            assert_eq!(chord(&pressed(key, false)), None, "{key:?}");
+            assert_eq!(chord(&pressed(key, true)), None, "Ctrl+{key:?}");
+        }
+        // Named keys of the same range, and ordinary characters, still are.
+        let display = |key: slint::SharedString| chord(&pressed(key, true)).unwrap().display();
+        assert_eq!(display(Key::F24.into()), "Ctrl+F24");
+        assert_eq!(display(Key::PageDown.into()), "Ctrl+PageDown");
+        assert_eq!(display(Key::UpArrow.into()), "Ctrl+Up");
+        assert_eq!(display("é".into()), "Ctrl+é");
+    }
 }

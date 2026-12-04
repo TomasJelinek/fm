@@ -26,7 +26,7 @@ mod wheel_lines;
 mod wheel_motion;
 mod wheel_speed;
 
-pub use glide::{glide_duration, glide_scale, set_glide_scale};
+pub use glide::{glide_scale, set_glide_scale};
 pub use kinetic_native::{LINE_PIXELS, WheelSource};
 pub use logical::{chord, escape_pressed};
 pub use native::{ShortcutState, native_escape_pressed};
@@ -37,9 +37,9 @@ pub use native_scroll::{
 };
 pub use placement::WindowPlacement;
 pub use post_window_event::{PostWindowEventObserver, observe_post_window_events};
-pub use scroll_keys::{KEY_COLUMN_PIXELS, KEY_LINE_PIXELS, key_scroll};
+pub use scroll_keys::{KEY_LINE_PIXELS, key_scroll};
 pub use scroll_press::PressState;
 pub use tooltip::synchronize_tooltip_anchors;
-pub use wheel_lines::{FIXED_NOTCH_PIXELS, WheelSetting, notch_pixels_for};
+pub use wheel_lines::{WheelSetting, notch_pixels_for};
 pub use wheel_motion::{WHEEL_FRAME, WheelMotion};
 pub use wheel_speed::{set_wheel_speed_scale, wheel_speed_scale};

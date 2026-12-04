@@ -38,7 +38,7 @@ const MAX_SCALE: f32 = 8.0;
 
 /// The glide scale of this thread (the UI thread's event loop, which every window shares): 1.0 is Chromium's timing (the default), 0 moves wheel
 /// notches at once and synthesises no touchpad momentum, larger values lengthen both. It
-/// multiplies the glide's duration ([`glide_duration`]) and the momentum's decay time.
+/// multiplies the glide's duration (`glide_duration`) and the momentum's decay time.
 pub fn glide_scale() -> f32 {
     SCALE.with(Cell::get)
 }
@@ -46,17 +46,22 @@ pub fn glide_scale() -> f32 {
 /// Set this thread's [`glide_scale`] for glides that start from now on (0 to 8; not
 /// finite: 1).
 pub fn set_glide_scale(scale: f32) {
-    let scale = if scale.is_finite() {
+    SCALE.with(|cell| cell.set(bounded_scale(scale)));
+}
+
+/// A glide scale as [`set_glide_scale`] keeps it: 0 to [`MAX_SCALE`], 1 when not finite.
+pub(crate) fn bounded_scale(scale: f32) -> f32 {
+    if scale.is_finite() {
         scale.clamp(0.0, MAX_SCALE)
     } else {
         1.0
-    };
-    SCALE.with(|cell| cell.set(scale));
+    }
 }
 
 /// How long Chromium glides a wheel scroll of `pixels` (the larger axis): 200 ms up to
-/// 120 px, falling linearly to 100 ms at 480 px and beyond, times `scale`.
-pub fn glide_duration(pixels: f64, scale: f32) -> Duration {
+/// 120 px, falling linearly to 100 ms at 480 px and beyond, times `scale` (bounded as
+/// [`bounded_scale`] bounds it, so the longest glide lasts 1.6 s).
+pub(crate) fn glide_duration(pixels: f64, scale: f32) -> Duration {
     let pixels = if pixels.is_finite() {
         pixels.abs()
     } else {
@@ -65,12 +70,7 @@ pub fn glide_duration(pixels: f64, scale: f32) -> Duration {
     let slope = (SHORTEST_FRAMES - LONGEST_FRAMES) / (RAMP_END - RAMP_START);
     let frames =
         (LONGEST_FRAMES + (pixels - RAMP_START) * slope).clamp(SHORTEST_FRAMES, LONGEST_FRAMES);
-    let scale = if scale.is_finite() {
-        f64::from(scale.max(0.0))
-    } else {
-        1.0
-    };
-    Duration::from_secs_f64(frames * FRAME_SECONDS * scale)
+    Duration::from_secs_f64(frames * FRAME_SECONDS * f64::from(bounded_scale(scale)))
 }
 
 /// The cubic Bézier coordinate at parameter `t` of control values 0, `a`, `b`, 1.
@@ -178,6 +178,11 @@ mod tests {
         assert!((millis(glide_duration(100.0, 2.0)) - 400.0).abs() < 1e-6);
         assert_eq!(glide_duration(100.0, 0.0), Duration::ZERO);
         assert!((millis(glide_duration(f64::NAN, 1.0)) - 200.0).abs() < 1e-6);
+        // A scale beyond the setting's range is bounded rather than overflowing.
+        assert!((millis(glide_duration(100.0, f32::MAX)) - 1600.0).abs() < 1e-6);
+        assert!((millis(glide_duration(f64::MAX, f32::MAX)) - 800.0).abs() < 1e-6);
+        assert!((millis(glide_duration(100.0, f32::INFINITY)) - 200.0).abs() < 1e-6);
+        assert_eq!(glide_duration(100.0, -1.0), Duration::ZERO);
     }
 
     #[test]

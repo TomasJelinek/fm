@@ -52,6 +52,14 @@ enum Target {
     },
 }
 
+/// The Fluent scrollbar (or none) under a touchpad stream, looked up once per pointer
+/// position and popup instead of walking the item tree for every finger report.
+struct TouchpadBar {
+    point: LogicalPoint,
+    scope: ItemWeak,
+    bar: Option<Target>,
+}
+
 /// What momentum scrolls, resolved once per fling instead of on every frame.
 enum KineticView {
     /// The host's [`KineticSurface`].
@@ -279,6 +287,7 @@ pub struct NativeScroll {
     kinetic: NativeKinetic,
     source: WheelSource,
     kinetic_view: Option<KineticView>,
+    touchpad_bar: Option<TouchpadBar>,
     kinetic_sink: Option<KineticSink>,
     kinetic_surface: Option<KineticSurface>,
     glide_region: Option<GlideRegion>,
@@ -316,6 +325,7 @@ impl NativeScroll {
             kinetic,
             source: WheelSource::Other,
             kinetic_view: None,
+            touchpad_bar: None,
             kinetic_sink: None,
             kinetic_surface: None,
             glide_region: None,
@@ -450,6 +460,7 @@ impl NativeScroll {
         self.cancel_wheel();
         self.kinetic.cancel();
         self.kinetic_view = None;
+        self.touchpad_bar = None;
         self.timer.stop();
     }
 
@@ -509,6 +520,13 @@ impl NativeScroll {
         self.source = self
             .kinetic
             .observe(event, cursor, window.scale_factor(), now(window));
+        // A finger stream that ended, or other wheel input, looks its bar up again.
+        if let WindowEvent::MouseWheel { phase, .. } = event
+            && (self.source != WheelSource::Touchpad
+                || matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled))
+        {
+            self.touchpad_bar = None;
+        }
         self.stop_unglided_momentum();
         if !self.kinetic.kinetic.flinging() || !was_flinging {
             self.kinetic_view = None;
@@ -642,6 +660,36 @@ impl NativeScroll {
         self.kinetic.kinetic.observe_position(position, now);
     }
 
+    /// [`notify_scrollbar_wheel`] for finger motion, with the bar under the pointer
+    /// looked up once per position and popup; a bar that moved, closed or stopped
+    /// containing the point is looked up again.
+    fn notify_touchpad_bar(&mut self, window: &slint::Window, point: LogicalPoint, x: f32, y: f32) {
+        let scope = scope(window).0.downgrade();
+        let known = self.touchpad_bar.as_ref().is_some_and(|known| {
+            known.point == point
+                && known.scope == scope
+                && known
+                    .bar
+                    .as_ref()
+                    .is_none_or(|bar| bar.valid(window, point, None))
+        });
+        if !known {
+            self.touchpad_bar = Some(TouchpadBar {
+                point,
+                scope,
+                bar: Target::at(window, point, None),
+            });
+        }
+        if let Some(bar) = self
+            .touchpad_bar
+            .as_ref()
+            .and_then(|known| known.bar.as_ref())
+            && bar.accepts(x, y)
+        {
+            bar.scrolled();
+        }
+    }
+
     /// Route an event already passed to [`Self::track`].
     pub fn route(
         &mut self,
@@ -702,7 +750,7 @@ impl NativeScroll {
                     }
                 };
                 if x.is_finite() && y.is_finite() && (x != 0.0 || y != 0.0) {
-                    notify_scrollbar_wheel(window, point, x, y);
+                    self.notify_touchpad_bar(window, point, x, y);
                     window.dispatch_event(slint::platform::WindowEvent::PointerScrolled {
                         position: slint::LogicalPosition::new(point.x, point.y),
                         delta_x: x,

@@ -4,7 +4,7 @@
 /// Logical pixels Up and Down move.
 pub const KEY_LINE_PIXELS: f32 = 28.0;
 /// Logical pixels Left and Right move.
-pub const KEY_COLUMN_PIXELS: f32 = 40.0;
+const KEY_COLUMN_PIXELS: f32 = 40.0;
 
 /// The logical distance (x, y; positive moves the view right or down) of the scroll key
 /// `action` over content whose view is `page` logical pixels tall: a line, a column, or

@@ -1,7 +1,9 @@
 //! The application's mouse-wheel speed (Options › Appearance › Scrolling speed): one scale
 //! on the system's notch distance that every host reads through
 //! [`crate::notch_pixels_for`] when a notch arrives. 1 is the system's distance; one screen
-//! per notch, touchpad finger motion and keyboard scrolling do not scale.
+//! per notch, touchpad finger motion and keyboard scrolling do not scale. A Windows
+//! precision touchpad's lines do: Windows reports them as a high-resolution wheel's
+//! fractional notches.
 //!
 //! It belongs to the UI thread, where every scroll surface lives, so each thread (each
 //! test among them) starts with the system's distance.

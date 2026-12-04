@@ -20,7 +20,10 @@ use std::time::Duration;
 /// Logical pixels of one wheel line (one notch) at Windows' default three lines per
 /// notch, shared by every host that scales wheel lines itself (the file panels, the
 /// viewers, the comparator): Chromium's 100/3 px per line. `notch_pixels_for` scales it
-/// by the system's wheel setting, which each host supplies; touchpad lines use it as is.
+/// by the system's wheel setting, which each host supplies; X11 finger lines use it as
+/// is. Windows reports a precision touchpad's lines as a high-resolution wheel's
+/// fractional notches, which nothing tells apart (and its momentum is the system's), so
+/// they move their share of the notch distance like any notch.
 pub const LINE_PIXELS: f32 = 100.0;
 /// A whole-line delta right after fractional ones belongs to the same touchpad stream.
 const TOUCHPAD_STREAM: Duration = Duration::from_millis(150);
@@ -50,7 +53,8 @@ pub(crate) struct NativeKinetic {
     /// their own distance, so momentum is handed to them in lines too.
     pub(crate) lines: bool,
     /// A pixel gesture began with `Started` and has not ended. It follows the
-    /// native phases only; stopping momentum does not end it.
+    /// native phases, and ends when the pointer leaves the window, whose compositor
+    /// then sends the gesture's end elsewhere; stopping momentum does not end it.
     gesture: bool,
     modifiers: ModifiersState,
     /// Synthesise momentum; off where the platform delivers its own.
@@ -174,9 +178,12 @@ impl NativeKinetic {
                     self.cancel();
                 }
             }
+            WindowEvent::CursorLeft { .. } => {
+                self.cancel();
+                self.gesture = false;
+            }
             WindowEvent::MouseInput { .. }
             | WindowEvent::Touch(_)
-            | WindowEvent::CursorLeft { .. }
             | WindowEvent::Focused(false)
             | WindowEvent::Destroyed
             | WindowEvent::ScaleFactorChanged { .. }
@@ -338,6 +345,16 @@ mod tests {
         assert_eq!(
             native.observe(&pixel(-40.0, TouchPhase::Moved), point(), 2.0, now + ms(20)),
             WheelSource::Touchpad
+        );
+        // The pointer leaving does: the gesture's end goes to another window, so later
+        // pixels without `Started` keep Slint's route again.
+        let left = WindowEvent::CursorLeft {
+            device_id: DeviceId::dummy(),
+        };
+        native.observe(&left, None, 2.0, now + ms(30));
+        assert_eq!(
+            native.observe(&pixel(-40.0, TouchPhase::Moved), point(), 2.0, now + ms(40)),
+            WheelSource::Precise
         );
     }
 

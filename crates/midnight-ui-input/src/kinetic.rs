@@ -46,7 +46,7 @@ const MIN_UNPHASED_FLING_SPEED: f64 = 700.0;
 /// The newest reports of an unphased flick move at least this share of the average.
 const SLOWING_RATIO: f64 = 0.75;
 /// 0.2 px per 60 Hz frame: the crawl dropped here (`STOP_SPEED * TIME_CONSTANT`,
-/// 6 px) is invisible.
+/// 9.6 px at the default glide scale) is invisible.
 const STOP_SPEED: f64 = 12.0;
 const MAX_SPEED: f64 = 6000.0;
 /// A late redraw (a missed vsync, a slow debug frame) advances by its real time,
