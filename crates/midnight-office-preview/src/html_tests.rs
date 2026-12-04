@@ -286,6 +286,7 @@ fn sheet_body_escape_overflow_remains_typed_without_partial_html() {
                 row,
                 column,
                 text: "\"".repeat(128),
+                numeric: false,
             })
         })
         .collect();

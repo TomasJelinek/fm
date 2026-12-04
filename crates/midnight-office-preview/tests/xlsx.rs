@@ -753,15 +753,15 @@ fn rows_and_cells_without_coordinates_follow_their_predecessors() {
     let mut session = open(package(sheet, SHARED));
     let page = html(&mut session, OfficeTarget::SheetFirst { sheet: SheetId(0) });
     assert!(
-        page.contains(r#"<tr><th scope="row">1</th><td>1</td><td>b</td><td></td>"#),
+        page.contains(r#"<tr><th scope="row">1</th><td class="n">1</td><td>b</td><td></td>"#),
         "{page}"
     );
     assert!(
-        page.contains(r#"<tr><th scope="row">4</th><td></td><td>7</td><td>8</td><td></td>"#),
+        page.contains(r#"<tr><th scope="row">4</th><td></td><td class="n">7</td><td class="n">8</td><td></td>"#),
         "{page}"
     );
     assert!(
-        page.contains(r#"<tr><th scope="row">5</th><td>9</td><td></td>"#),
+        page.contains(r#"<tr><th scope="row">5</th><td class="n">9</td><td></td>"#),
         "{page}"
     );
 }
@@ -803,7 +803,9 @@ fn a_page_stops_reading_at_the_first_populated_cell_below_its_window() {
     ));
     let mut session = open(package(&damaged, SHARED));
     let page = html(&mut session, OfficeTarget::SheetFirst { sheet: SheetId(0) });
-    assert!(page.contains("<td>100</td>") && !page.contains("<td>300</td>"));
+    assert!(
+        page.contains("<td class=\"n\">100</td>") && !page.contains("<td class=\"n\">300</td>")
+    );
     assert!(page.contains("/office/v1/sheet/0/row/300/col/1.html\">Next populated region"));
     assert!(matches!(
         session.render(
@@ -854,7 +856,7 @@ fn a_page_stops_reading_at_the_first_populated_cell_below_its_window() {
             column: 33,
         },
     );
-    assert!(page.contains("<td>40</td>"));
+    assert!(page.contains("<td class=\"n\">40</td>"));
     // Stored, so delivered bytes are worksheet bytes: a page of a 2.6 MB sheet reads
     // only its own rows.
     let long = worksheet(&format!(
@@ -870,7 +872,9 @@ fn a_page_stops_reading_at_the_first_populated_cell_below_its_window() {
     .unwrap();
     let before = captured.delivered.load(Ordering::Relaxed);
     let page = html(&mut session, OfficeTarget::SheetFirst { sheet: SheetId(0) });
-    assert!(page.contains("<td>128</td>") && !page.contains("<td>129</td>"));
+    assert!(
+        page.contains("<td class=\"n\">128</td>") && !page.contains("<td class=\"n\">129</td>")
+    );
     assert!(page.contains("/office/v1/sheet/0/row/129/col/1.html\">Next populated region"));
     assert!(captured.delivered.load(Ordering::Relaxed) - before < 128 * 1024);
 }
@@ -898,7 +902,7 @@ fn objects_after_a_long_sheet_data_still_show_the_notice() {
         let rels = relationships(&[kind]);
         let mut session = open(package_with(&sheet, SHARED, &[(SHEET_RELS, &rels)]));
         let page = html(&mut session, OfficeTarget::SheetFirst { sheet: SheetId(0) });
-        assert!(page.contains("<td>128</td>"), "{kind}");
+        assert!(page.contains("<td class=\"n\">128</td>"), "{kind}");
         assert_eq!(page.contains("are not shown"), notice, "{kind}");
     }
     // Without relationships nothing names an object.
@@ -909,7 +913,7 @@ fn objects_after_a_long_sheet_data_still_show_the_notice() {
     let links = relationships(&["hyperlink"; 5000]);
     let mut session = open(package_with(&sheet, SHARED, &[(SHEET_RELS, &links)]));
     let page = html(&mut session, OfficeTarget::SheetFirst { sheet: SheetId(0) });
-    assert!(page.contains("<td>128</td>") && !page.contains("are not shown"));
+    assert!(page.contains("<td class=\"n\">128</td>") && !page.contains("are not shown"));
     // Relationships that cannot be read could name anything: the page says so.
     for damaged in ["<Relationships>", "not XML", "<Other xmlns=\"urn:x\"/>"] {
         let mut session = open(package_with(&sheet, SHARED, &[(SHEET_RELS, damaged)]));

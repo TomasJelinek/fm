@@ -5,12 +5,15 @@ mod compatibility_tests;
 mod document;
 mod docx;
 #[cfg(test)]
+mod fidelity_tests;
+#[cfg(test)]
 mod format_tests;
 #[cfg(test)]
 mod guard_tests;
 mod html;
 mod index;
 mod model;
+mod numfmt;
 mod odp;
 mod ods;
 mod odt;
@@ -151,7 +154,8 @@ impl OfficeSession {
             {
                 crate::workbook::SheetPart::Cells(part) => {
                     let shared = workbook.shared_strings.as_deref();
-                    let window = sheet::load(&mut self.package, part, shared, target)?;
+                    let formats = &workbook.formats;
+                    let window = sheet::load(&mut self.package, part, shared, formats, target)?;
                     html::sheet(&workbook.catalog, sheet, &window)?
                 }
                 crate::workbook::SheetPart::Unshown(reason) => {

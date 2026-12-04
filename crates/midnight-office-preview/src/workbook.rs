@@ -2,6 +2,7 @@
 //! and PPTX: package relationships, content types and the main part.
 use crate::{
     OfficeCatalog, OfficeError, OfficeFormat, SheetDescriptor, SheetId,
+    numfmt::NumberFormats,
     package::{Package, relationship_target},
     xml::{Element, Namespace, Token},
 };
@@ -18,6 +19,8 @@ pub(crate) struct Workbook {
     pub catalog: OfficeCatalog,
     pub parts: Vec<SheetPart>,
     pub shared_strings: Option<String>,
+    /// How numeric cells show their stored values.
+    pub formats: NumberFormats,
 }
 pub(crate) struct Relationship {
     pub id: String,
@@ -66,13 +69,19 @@ impl Workbook {
         if shared.next().is_some() {
             return Err(OfficeError::Malformed("multiple shared-string tables"));
         }
+        let styles = relations
+            .iter()
+            .find(|r| kind(&r.kind, "styles"))
+            .and_then(|r| r.target.clone());
+        let mut date1904 = false;
         let mut xml = package.xml(workbook)?;
         let mut sheets = Vec::new();
         let mut parts = Vec::new();
         let mut ids = BTreeSet::new();
         let mut sheet_ids = BTreeSet::new();
-        // Only workbook/sheets/sheet is read. Views, names, calculation settings,
-        // extension lists and other writers' markup are skipped whole.
+        // Only workbook/sheets/sheet and the date system of workbookPr are read.
+        // Views, names, calculation settings, extension lists and other writers'
+        // markup are skipped whole.
         let mut depth = 0usize;
         let mut skipped = 0usize;
         let mut sheets_seen = false;
@@ -96,6 +105,11 @@ impl Workbook {
                         }
                         1 if element.is(Namespace::Sheet, "sheet") => {
                             return Err(OfficeError::Malformed("sheet outside sheets"));
+                        }
+                        1 if element.is(Namespace::Sheet, "workbookPr") => {
+                            date1904 = matches!(element.attr("date1904"), Some("1" | "true"));
+                            skipped = 1;
+                            continue;
                         }
                         2 if element.is(Namespace::Sheet, "sheet") => {
                             if sheets.len() >= 1024 {
@@ -140,6 +154,11 @@ impl Workbook {
                 return Err(OfficeError::Malformed("missing workbook member"));
             }
         }
+        // Without a style sheet every cell is General, as in Excel.
+        let formats = match styles {
+            Some(part) if package.contains(&part) => NumberFormats::load(package, &part, date1904)?,
+            _ => NumberFormats::new(date1904),
+        };
         Ok(Self {
             catalog: OfficeCatalog {
                 format: OfficeFormat::Xlsx,
@@ -149,6 +168,7 @@ impl Workbook {
             },
             parts,
             shared_strings,
+            formats,
         })
     }
 }

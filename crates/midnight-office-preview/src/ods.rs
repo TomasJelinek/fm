@@ -513,6 +513,7 @@ pub(crate) fn window(package: &mut Package, target: OfficeTarget) -> Result<Wind
                                         row: number,
                                         column: *column,
                                         text: budget.admit(text.clone()),
+                                        numeric: false,
                                     });
                                 }
                             }

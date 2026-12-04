@@ -11,7 +11,7 @@ const ELLIPSIS: &str = "…";
 pub(crate) struct Html(String);
 impl Html {
     pub(crate) fn new() -> Self {
-        Self("<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>Office preview</title><link rel=\"icon\" href=\"data:,\"><style>body{font:16px system-ui;margin:1.2rem;color:#20252b;background:#fff}nav{display:flex;flex-wrap:wrap;gap:1rem;margin:1rem 0}table{border-collapse:collapse}th,td{border:1px solid #ccd2da;padding:.3rem;vertical-align:top;white-space:pre-wrap;overflow-wrap:anywhere;max-width:32rem}td{min-width:6rem}th{background:#edf1f5;white-space:nowrap}a{color:#145ba6}</style></head><body><p>Office contents preview — text and stored values; layout and formatting may differ.</p>".to_owned())
+        Self("<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>Office preview</title><link rel=\"icon\" href=\"data:,\"><style>body{font:16px system-ui;margin:1.2rem;color:#20252b;background:#fff}nav{display:flex;flex-wrap:wrap;gap:1rem;margin:1rem 0}table{border-collapse:collapse}th,td{border:1px solid #ccd2da;padding:.3rem;vertical-align:top;white-space:pre-wrap;overflow-wrap:anywhere;max-width:32rem}td{min-width:6rem}td.n{text-align:right}th{background:#edf1f5;white-space:nowrap}a{color:#145ba6}</style></head><body><p>Office contents preview — text and stored values; layout and formatting may differ.</p>".to_owned())
     }
     pub(crate) fn raw(&mut self, text: &str) -> Result<(), OfficeError> {
         if self
@@ -332,13 +332,17 @@ pub(crate) fn sheet(
         html.text(&row.to_string())?;
         html.raw("</th>")?;
         for col in column..=(column + 31).min(16_384) {
-            html.raw("<td>")?;
-            if let Some(cell) = window.cells.get(position)
-                && cell.row == row
-                && cell.column == col
-            {
-                html.text(&cell.text)?;
-                position += 1;
+            match window.cells.get(position) {
+                Some(cell) if cell.row == row && cell.column == col => {
+                    html.raw(if cell.numeric {
+                        "<td class=\"n\">"
+                    } else {
+                        "<td>"
+                    })?;
+                    html.text(&cell.text)?;
+                    position += 1;
+                }
+                _ => html.raw("<td>")?,
             }
             html.raw("</td>")?;
         }

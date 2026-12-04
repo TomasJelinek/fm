@@ -2,6 +2,7 @@ use crate::{
     OfficeError, OfficeTarget,
     html::escaped_character_len,
     model::WORK_LIMIT,
+    numfmt::NumberFormats,
     package::Package,
     workbook::{kind, relationships_path},
     xml::{Namespace, Token},
@@ -33,6 +34,8 @@ pub(crate) struct Cell {
     pub row: u32,
     pub column: u16,
     pub text: String,
+    /// A number, which a sheet aligns to the right.
+    pub numeric: bool,
 }
 pub(crate) struct Window {
     pub row: u32,
@@ -46,6 +49,8 @@ struct Pending {
     row: u32,
     column: u16,
     kind: String,
+    /// The cell format (`s`), an index into the style sheet's `cellXfs`.
+    style: u32,
     value: Text,
     formula: Text,
     inline: Text,
@@ -133,9 +138,9 @@ impl Budget {
 }
 
 /// Cells of one worksheet window. Only worksheet/sheetData/row/c and the cell's
-/// value, formula and inline text are read; views, formatting, print settings and
-/// extension lists are skipped whole. Objects anchored on the sheet and unknown
-/// markup in the cell path are skipped too, and the page says so.
+/// value, formula, inline text and number format are read; views, formatting, print
+/// settings and extension lists are skipped whole. Objects anchored on the sheet and
+/// unknown markup in the cell path are skipped too, and the page says so.
 ///
 /// Cell coordinates only increase, so reading stops at the first cell below the window
 /// once the next region is known (the first populated cell after the anchor outside
@@ -146,6 +151,7 @@ pub(crate) fn load(
     package: &mut Package,
     part: &str,
     shared: Option<&str>,
+    formats: &NumberFormats,
     target: OfficeTarget,
 ) -> Result<Window, OfficeError> {
     let mut anchor = match target {
@@ -241,10 +247,17 @@ pub(crate) fn load(
                             return Err(OfficeError::Malformed("cell value type"));
                         }
                         let selected = anchor.is_none_or(|(r, c)| inside(row, column, r, c));
+                        let style = element
+                            .attr("s")
+                            .map(str::parse::<u32>)
+                            .transpose()
+                            .map_err(|_| OfficeError::Malformed("cell style index"))?
+                            .unwrap_or(0);
                         pending = Some(Pending {
                             row,
                             column,
                             kind: kind.to_owned(),
+                            style,
                             value: Text::default(),
                             formula: Text::default(),
                             inline: Text::default(),
@@ -344,6 +357,7 @@ pub(crate) fn load(
                             *anchor.get_or_insert((cell.row, cell.column));
                         // Coordinates are unique, so at most 128 by 32 cells are inside.
                         if inside(cell.row, cell.column, start_row, start_column) {
+                            let numeric = cell.kind == "n" && !cell.value.text.is_empty();
                             let text = if cell.kind == "s" && !cell.value.text.is_empty() {
                                 if cell.value.truncated {
                                     return Err(OfficeError::Malformed("shared-string ID"));
@@ -368,6 +382,9 @@ pub(crate) fn load(
                                             ));
                                         }
                                     }
+                                } else if numeric && !cell.value.truncated {
+                                    let stored = cell.value.finish();
+                                    formats.display(cell.style, &stored).unwrap_or(stored)
                                 } else {
                                     cell.value.finish()
                                 }
@@ -385,6 +402,7 @@ pub(crate) fn load(
                                 row: cell.row,
                                 column: cell.column,
                                 text: budget.admit(text),
+                                numeric,
                             });
                         } else if (cell.row, cell.column) > (start_row, start_column)
                             && next.is_none()
