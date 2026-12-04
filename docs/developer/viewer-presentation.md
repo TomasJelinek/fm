@@ -491,6 +491,20 @@ A playing video's frames reach the window on time and without a copy after the p
   further ahead of it than the audio clock's last advance (at most 40 ms). A device that
   stops taking samples holds the picture within one period of the sound. The media bar's
   position stays the audio clock's.
+- Sound comes before pictures (`VideoSession::next_request`). The helper answers one
+  pull at a time and sends a pull's PCM after its video frames, so a pull for four
+  frames that took longer to decode than the sound buffered left the device without
+  sound. Sound broke up at 2160p, and at 1080p when other programs kept every
+  processor busy. After the first picture since opening or a seek, which is asked for
+  alone, a playing session asks for frames only with at least 500 ms of sound buffered
+  in the host and on the device (`SOUND_AHEAD`). Below that it asks for PCM alone, which
+  the helper's audio decoder answers in a few milliseconds. The host queue holds up to
+  one second (`MAX_HOST_FRAMES`), so the sound plays on through a slow pull. A pull asks
+  for one frame (the queue holds four): the helper answers only after all of a pull's
+  frames, so on a busy machine the first frames of a four-frame pull came after their
+  time and were skipped, and 1080p60 showed 10–13 frames a second instead of 26–64. A
+  decoder too slow for the video's rate shows late or skipped frames while the sound
+  keeps playing ([record](../verification/2026-12-04-video-sound.md)).
 - The helpers' side, frame memory that is reused, GPU decoding and the Media Foundation
   decoder's worker threads, is described in the
   [video plugin's README](../../plugins/midnight-thumbnail-video/README.md).
@@ -544,15 +558,15 @@ viewer content only) toggles it from the keyboard.
 Where the sound goes: the restricted helper (`midnight-video-playback*`, MMV2) only
 decodes. It sends interleaved stereo i16 PCM at 48 kHz in `Pcm` replies to the window
 worker's `VideoView`, whose `VideoSession` queues it in `Playback` (at most
-`MAX_HOST_FRAMES`). On each tick (when the next frame is due, and at least every 12 ms),
+`MAX_HOST_FRAMES`, one second). On each tick (when the next frame is due, and at least every 12 ms),
 `Playback::pump` submits one block of at most
 `MAX_PCM_BLOCK_FRAMES` from that queue to the native `AudioSink`
 (`midnight-media-output`: WASAPI on Windows, ALSA on Linux), which keeps at most
 `MAX_DEVICE_FRAMES` (200 ms) queued. The level is applied there, in the host, just before
 `AudioSink::write`, not in the helper: the helper has no device and its pipe carries
 decoder requests one at a time, so a control message would wait behind a pull, and a
-level applied at decode time would also reach the up to 250 ms of PCM already decoded and
-queued. No MMV2 message or native backend changed.
+level applied at decode time would also reach the up to one second of PCM already decoded
+and queued. No MMV2 message or native backend changed.
 
 `WindowSession::set_media_volume(percent, muted)` stores the level in the window's
 `midnight_media_host::AudioVolume`, one `AtomicU32` (percent in the low byte, the mute

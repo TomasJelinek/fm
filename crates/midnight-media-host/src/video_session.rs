@@ -1,7 +1,7 @@
 //! Pace a worker-owned video stream against the native audio or monotonic clock.
 use crate::{
-    AudioSink, AudioVolume, MAX_HOST_FRAMES, MAX_PCM_BLOCK_FRAMES, PcmAdmission, Playback,
-    PlaybackEpoch, PlaybackSnapshot, PlaybackState, SeekRequest,
+    AudioSink, AudioVolume, MAX_HOST_FRAMES, MAX_PCM_BLOCK_FRAMES, PCM_RATE, PcmAdmission,
+    Playback, PlaybackEpoch, PlaybackSnapshot, PlaybackState, SeekRequest,
     video_transport::{
         AudioDemand, AudioTrack, PullCredit, PullResult, VideoFrame, VideoIdentity, VideoMetadata,
     },
@@ -18,6 +18,14 @@ use std::{
 };
 
 const VIDEO_QUEUE: usize = 4;
+/// Sound buffered (in the host and on the device) below which a playing session asks the
+/// decoder for PCM alone: 500 ms. The helper sends a pull's PCM after its video frames, so
+/// a pull for frames that take longer to decode than the sound buffered would leave the
+/// device without sound. A PCM-only pull takes the helper's audio decoder a few
+/// milliseconds, so sound is refilled first and frames are asked for with this much ahead.
+const SOUND_AHEAD: usize = PCM_RATE as usize / 2;
+// The host queue alone can hold it, so frames are asked for again once it is full.
+const _: () = assert!(SOUND_AHEAD <= MAX_HOST_FRAMES);
 /// The furthest frames are presented ahead of the audio clock.
 const MAX_LEAD: Duration = Duration::from_millis(40);
 /// Times the default output is opened again after losing it without playing a frame
@@ -259,7 +267,11 @@ impl VideoSession {
     }
 
     /// The transport owner services the one active request, including all source
-    /// reads, before sending the next. Rapid seeks replace the queued intent.
+    /// reads, before sending the next. Rapid seeks replace the queued intent. The first
+    /// picture since opening or a seek is asked for alone; after it, a playing session
+    /// asks for frames only with `SOUND_AHEAD` of sound buffered, and for PCM alone below.
+    /// A pull asks for one frame: the helper answers only after all of a pull's frames, so
+    /// the first frames of a larger pull came late on a busy machine and were skipped.
     pub fn next_request(&mut self) -> Option<DecoderRequest> {
         if self.active.is_some() {
             return None;
@@ -276,11 +288,6 @@ impl VideoSession {
         if !(playing || self.preview && self.queued.is_empty()) {
             return None;
         }
-        let video_frames = if playing {
-            (VIDEO_QUEUE - self.queued.len()) as u8
-        } else {
-            1
-        };
         let audio = if state.audio.is_some() && !self.audio_ended {
             let count = (MAX_HOST_FRAMES - state.host_queued_frames).min(MAX_PCM_BLOCK_FRAMES);
             // Zero PCM credit selects explicit discard at the worker. Wait for
@@ -288,6 +295,15 @@ impl VideoSession {
             AudioDemand::Frames(NonZeroU16::new(count as u16)?)
         } else {
             AudioDemand::Discard
+        };
+        let buffered =
+            state.host_queued_frames + state.audio.map_or(0, |device| device.queued_frames);
+        let video_frames = if self.preview {
+            u8::from(self.queued.is_empty())
+        } else if matches!(audio, AudioDemand::Frames(_)) && buffered < SOUND_AHEAD {
+            0
+        } else {
+            u8::from(self.queued.len() < VIDEO_QUEUE)
         };
         if video_frames == 0 && matches!(audio, AudioDemand::Discard) {
             return None;
