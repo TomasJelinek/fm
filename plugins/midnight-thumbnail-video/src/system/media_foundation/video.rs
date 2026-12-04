@@ -16,7 +16,8 @@ use std::io;
 use windows::{
     Win32::{
         Media::MediaFoundation::{
-            IMFActivate, IMFMediaType, IMFSample, IMFSourceReader, MF_MT_DEFAULT_STRIDE,
+            CODECAPI_AVDecNumWorkerThreads, ICodecAPI, IMFActivate, IMFMediaType, IMFSample,
+            IMFSourceReader, IMFSourceReaderEx, MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_RATE,
             MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE, MF_MT_MINIMUM_DISPLAY_APERTURE, MF_MT_SUBTYPE,
             MF_MT_TRANSFER_FUNCTION, MF_MT_VIDEO_NOMINAL_RANGE, MF_MT_VIDEO_PRIMARIES,
             MF_MT_VIDEO_ROTATION, MF_MT_YUV_MATRIX, MF_PD_DURATION, MF_SOURCE_READER_ALL_STREAMS,
@@ -36,10 +37,10 @@ use windows::{
                 CoTaskMemFree,
                 StructuredStorage::{PROPVARIANT, PropVariantClear},
             },
-            Variant::{VT_I8, VT_UI8},
+            Variant::{VARIANT, VT_I8, VT_UI8},
         },
     },
-    core::GUID,
+    core::{GUID, Interface},
 };
 
 const ALL: u32 = MF_SOURCE_READER_ALL_STREAMS.0 as u32;
@@ -100,6 +101,17 @@ impl VideoReader {
             let current = reader.GetCurrentMediaType(VIDEO).map_err(failure)?;
             displayable(&current)?;
             let format = format(&current, &native, layout, rotation)?;
+            let rate = native.GetUINT64(&MF_MT_FRAME_RATE).unwrap_or(0);
+            let parallelism = std::thread::available_parallelism().map_or(1, usize::from);
+            limit_threads(
+                &reader,
+                worker_threads(
+                    format.width,
+                    format.height,
+                    (rate >> 32, rate & u64::from(u32::MAX)),
+                    parallelism,
+                ),
+            );
             Ok(Self {
                 duration: duration(&reader),
                 reader,
@@ -294,6 +306,58 @@ impl VideoReader {
             height,
             rgba,
         })
+    }
+}
+
+/// Pictures a second one decoder worker thread is given: 1080p at 60 frames a second.
+const PIXELS_PER_THREAD: u64 = 1920 * 1080 * 60;
+/// Decoder worker threads at the least, so a busy core does not stall the picture.
+const MIN_THREADS: u64 = 2;
+/// The frame rate assumed for a stream that states none.
+const DEFAULT_RATE: (u64, u64) = (60, 1);
+
+/// Worker threads for a decoder of `width` x `height` pictures at `rate` (frames per second as
+/// a numerator and denominator): one per 1080p60 of pictures, at least `MIN_THREADS` and at
+/// most `parallelism`.
+fn worker_threads(width: u32, height: u32, rate: (u64, u64), parallelism: usize) -> i32 {
+    let (frames, seconds) = if rate.0 == 0 || rate.1 == 0 {
+        DEFAULT_RATE
+    } else {
+        rate
+    };
+    let pixels = (u64::from(width) * u64::from(height)).saturating_mul(frames) / seconds;
+    let threads = pixels
+        .div_ceil(PIXELS_PER_THREAD)
+        .max(MIN_THREADS)
+        .min(parallelism.max(1) as u64);
+    i32::try_from(threads).unwrap_or(i32::MAX)
+}
+
+/// Give the decoder `threads` worker threads. Left to choose, Media Foundation's software H.264
+/// decoder ran about twelve threads more and cost 1.4 to 2.1 times the processor time per frame
+/// of two (docs/verification/2026-12-04-video-playback-speed.md). A decoder without the
+/// setting keeps its own; the call precedes the first read, before the decoder starts its
+/// threads.
+fn limit_threads(reader: &IMFSourceReader, threads: i32) {
+    // SAFETY: the live reader on its owning thread; the transform and the codec interface are
+    // counted references released at the end of the block, and the variant outlives the call.
+    unsafe {
+        let Ok(reader) = reader.cast::<IMFSourceReaderEx>() else {
+            return;
+        };
+        let mut transform = None;
+        if reader
+            .GetTransformForStream(VIDEO, 0, None, &mut transform)
+            .is_err()
+        {
+            return;
+        }
+        let Some(codec) = transform.and_then(|transform| transform.cast::<ICodecAPI>().ok()) else {
+            return;
+        };
+        if codec.IsSupported(&CODECAPI_AVDecNumWorkerThreads).is_ok() {
+            let _ = codec.SetValue(&CODECAPI_AVDecNumWorkerThreads, &VARIANT::from(threads));
+        }
     }
 }
 
@@ -547,6 +611,19 @@ mod tests {
             assert_eq!(codec(&fourcc(code)), expected, "{code:?}");
         }
         assert_eq!(codec(&MFVideoFormat_MPEG2), Codec::Mpeg2);
+    }
+
+    #[test]
+    fn a_decoder_gets_one_thread_per_1080p60_of_pictures() {
+        assert_eq!(worker_threads(1920, 1080, (60, 1), 20), 2);
+        assert_eq!(worker_threads(1920, 1080, (30_000, 1001), 20), 2);
+        assert_eq!(worker_threads(3840, 2160, (30, 1), 20), 2);
+        assert_eq!(worker_threads(3840, 2160, (60, 1), 20), 4);
+        assert_eq!(worker_threads(7680, 4320, (60, 1), 20), 16);
+        // A stream without a rate counts as 60 frames a second; few processors cap it.
+        assert_eq!(worker_threads(3840, 2160, (0, 0), 20), 4);
+        assert_eq!(worker_threads(7680, 4320, (60, 1), 4), 4);
+        assert_eq!(worker_threads(1920, 1080, (60, 1), 1), 1);
     }
 
     #[test]
