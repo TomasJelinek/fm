@@ -1,7 +1,7 @@
-# Thumbnail executable API 0.1.0
+# Thumbnail executable API 0.1.1
 
 This workspace is separate from the viewer plugin API/SDK and does not extend
-their binary viewer ABI. `midnight-thumbnail-sdk` is at 0.2.0.
+their binary viewer ABI. `midnight-thumbnail-sdk` is at 0.2.1.
 `midnight-thumbnail-sdk` and `midnight-worker-sdk` are the only Midnight
 dependencies an independent decoder needs; neither references application crates.
 
@@ -18,13 +18,17 @@ The worker host first sends `MWS1` limits. Before reading any media request the 
 verifies Windows AppContainer/job restrictions or installs Linux seccomp/rlimits,
 then replies `MWR1`. `MTH1` length-prefixed messages follow. Requests specify a
 source length, maximum dimensions, request identity and frame index 0–5. Helpers
-read/seek through bounded read-only broker messages. The host answers each read with
-exactly the requested length or fails the request; a short source read means the
-source changed. The SDK 0.2.0 broker does not check this itself: it accepts a shorter
-nonempty reply, where the image-viewer SDK fails closed. Responses contain exact-size
-straight-alpha RGBA8 sRGB pixels or a failure; no paths, URLs, HTML or executable
-content are accepted as results. The parent validates identity, size, source
-revision, cancellation and deadlines before accepting a frame.
+read/seek through bounded read-only broker messages. Each read asks for at most
+256 KiB within the captured length, and the SDK fails it unless the reply has
+exactly that length, as the image-viewer SDK does; a short reply means the source
+changed. SDK 0.2.1 adds this check (0.2.0 accepted a shorter nonempty reply); the
+released 0.2.0 package is not replaced. API 0.1.1 keeps every message byte for byte;
+`write_message` writes the prefix and fixed fields at once and then a reply's data or
+a frame's pixels straight from the message, without copying them. API 0.1.1 and
+SDK 0.2.1 declare `license = "GPL-3.0-or-later"`. Responses contain
+exact-size straight-alpha RGBA8 sRGB pixels or a failure; no paths, URLs, HTML or
+executable content are accepted as results. The parent validates identity, size,
+source revision, cancellation and deadlines before accepting a frame.
 
 Frame zero is the ordinary static preview. Frames one through five are additional
 video samples, requested only for visible selected/hovered items. Every accepted

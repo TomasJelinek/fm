@@ -286,3 +286,56 @@ fn sanitized_reasons_keep_words_and_drop_controls_paths_and_excess() {
         }
     }
 }
+
+/// Records each write call; every call is accepted whole, so it counts `write_all` calls.
+#[derive(Default)]
+struct Writes(Vec<Vec<u8>>);
+impl std::io::Write for Writes {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.push(bytes.to_vec());
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_message_is_one_write_and_raw_bytes_a_second_without_a_copy() {
+    let rgba = vec![9; 48];
+    let mut writes = Writes::default();
+    api::write_message(
+        &mut writes,
+        &Message::Rgba {
+            id: 5,
+            frame: Frame {
+                width: 4,
+                height: 3,
+                rgba: rgba.clone(),
+            },
+        },
+    )
+    .unwrap();
+    assert_eq!(writes.0.len(), 2);
+    assert_eq!(&writes.0[0][..4], b"MIV1");
+    assert_eq!(writes.0[0][4..8], (17u32 + 48).to_le_bytes());
+    assert_eq!(writes.0[0].len(), 8 + 17);
+    assert_eq!(writes.0[1], rgba);
+    for message in [
+        Message::Open { source_length: 9 },
+        Message::Viewport {
+            id: 5,
+            viewport: viewport(),
+        },
+        Message::Data(Vec::new()),
+        Message::Failure,
+    ] {
+        let mut writes = Writes::default();
+        api::write_message(&mut writes, &message).unwrap();
+        assert_eq!(writes.0.len(), 1, "{message:?}");
+        let mut bytes = Vec::new();
+        api::write_message(&mut bytes, &message).unwrap();
+        assert_eq!(writes.0[0], bytes);
+        assert_eq!(api::read_message(&mut Cursor::new(bytes)).unwrap(), message);
+    }
+}

@@ -399,15 +399,15 @@ dependencies = [
 
 [[package]]
 name = "midnight-image-viewer-api"
-version = "0.5.0"
+version = "0.5.1"
 source = "registry+https://midnight-explorer.invalid/api-index"
-checksum = "6be13ef53b2767d1647a13d70fae2e3fb3713e3478614e5beb657bd46df8a99c"
+checksum = "6a7ab3c54ad300a1ce637be343452abe3822351676de3a1de62b068ed5da14aa"
 
 [[package]]
 name = "midnight-image-viewer-sdk"
-version = "0.6.0"
+version = "0.6.1"
 source = "registry+https://midnight-explorer.invalid/api-index"
-checksum = "5b8537c7f43f67a7beabdc3b563170612d7cdb96298400125667921ca0df9813"
+checksum = "f0a2c2af69e2780746b1c0bb0c1cf7e695ce2eec4c7d1435c3d36fc5db92f77d"
 dependencies = [
  "midnight-image-viewer-api",
  "midnight-worker-sdk",
@@ -425,9 +425,9 @@ dependencies = [
 
 [[package]]
 name = "midnight-worker-sdk"
-version = "0.2.0"
+version = "0.2.1"
 source = "registry+https://midnight-explorer.invalid/api-index"
-checksum = "e152410939fc51a77d6234821fbed38fbfcb8664b43579cab91affc29a176e61"
+checksum = "1e5a53c516760beb3ba2094d58f89d72411a59f8570a1cb269b638d4b221a9a4"
 dependencies = [
  "libc",
  "windows-sys",

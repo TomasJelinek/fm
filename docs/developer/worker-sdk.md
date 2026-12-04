@@ -1,14 +1,15 @@
 # Restricted worker SDK
 
-`midnight-worker-sdk` 0.2.0 is the public startup contract for independent
-executable providers. `midnight-worker-platform` is the host-owned launcher;
-plugins never depend on it or application internals. The released viewer API/SDK
-0.1.0 packages keep their bytes and checksums.
+`midnight-worker-sdk` 0.2.1 is the public startup contract for independent
+executable providers; its manifest declares `license = "GPL-3.0-or-later"` from 0.2.1.
+`midnight-worker-platform` is the host-owned launcher; plugins never depend on it or
+application internals. The released viewer API/SDK 0.1.0 packages keep their bytes and
+checksums.
 
 ## Startup and containment
 
 The host launches an exact trusted executable with stdin/stdout pipes and
-discarded stderr. Version 0.2.0 supports both startup forms:
+discarded stderr. Versions 0.2.0 and 0.2.1 support both startup forms:
 
 | Host entry point | Wire and resource policy | Required ready acknowledgement |
 | --- | --- | --- |
@@ -21,7 +22,10 @@ version and acknowledges that version only after installing/checking restriction
 The provider-specific protocol then begins. The `MWS1` form keeps its bytes; an
 explicit-policy host cannot accept the `MWR1` acknowledgement in place of `MWR2`.
 `NoAdditionalLimit` adds no aggregate CPU ceiling; it does not raise inherited OS
-limits or disable memory/process isolation, host deadlines or cancellation. See
+limits or disable memory/process isolation, host deadlines or cancellation. On Linux,
+0.2.1 sets each limit no higher than the inherited hard limit, so a helper started
+under a lower hard limit still enters, and it reports a thread that seccomp could not
+synchronize the filter to instead of a bogus OS error. See
 the [startup implementation](../../worker-api/midnight-worker-sdk/src/startup.rs)
 and [policy types](../../worker-api/midnight-worker-sdk/src/policy.rs).
 
@@ -167,7 +171,7 @@ deadline termination. Cross-compilation alone does not show that a platform work
 
 ## Thumbnail protocol and backend
 
-The separate `midnight-thumbnail-api` 0.1.0 and `midnight-thumbnail-sdk` 0.2.0 crates
+The separate `midnight-thumbnail-api` 0.1.1 and `midnight-thumbnail-sdk` 0.2.1 crates
 define `MTH1` framed messages and a broker `Read + Seek` adapter. Helpers receive
 request ID, source byte length, requested dimensions and sample index, never a
 pathname, credentials or URL. Offset/length reads use a backend source lease

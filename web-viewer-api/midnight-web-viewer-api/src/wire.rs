@@ -1,4 +1,4 @@
-use crate::fields::{Decoder, Encoder};
+use crate::fields::{Decoder, Encoder, PREFIX_BYTES};
 use crate::validation::{check, validate_raw};
 use crate::*;
 use std::io::{self, Read, Write};
@@ -68,20 +68,27 @@ pub fn read_message(reader: &mut impl Read) -> io::Result<Message> {
     Ok(message)
 }
 
-/// Validate, write and flush one message. Raw data is borrowed, never copied into control storage.
+/// Validate, write and flush one message. Raw data is borrowed, never copied into control storage:
+/// the prefix and control fields are one write, and raw data a second.
 /// Validation errors write no bytes; I/O errors may leave a partial message and are terminal.
 pub fn write_message(writer: &mut impl Write, message: &Message) -> io::Result<()> {
-    let (direction, tag, control) = encode_control(message)?;
-    writer.write_all(b"MWV1")?;
-    writer.write_all(&PROTOCOL_VERSION.to_le_bytes())?;
-    writer.write_all(&[direction, tag])?;
-    writer.write_all(&(control.len() as u32).to_le_bytes())?;
-    writer.write_all(&(message.raw().len() as u32).to_le_bytes())?;
-    writer.write_all(&control)?;
-    writer.write_all(message.raw())?;
+    let (direction, tag, mut packet) = encode_control(message)?;
+    let control = packet.len() - PREFIX_BYTES;
+    let raw = message.raw();
+    packet[..4].copy_from_slice(b"MWV1");
+    packet[4..6].copy_from_slice(&PROTOCOL_VERSION.to_le_bytes());
+    packet[6] = direction;
+    packet[7] = tag;
+    packet[8..12].copy_from_slice(&(control as u32).to_le_bytes());
+    packet[12..16].copy_from_slice(&(raw.len() as u32).to_le_bytes());
+    writer.write_all(&packet)?;
+    if !raw.is_empty() {
+        writer.write_all(raw)?;
+    }
     writer.flush()
 }
 
+/// The control fields of `message` behind `PREFIX_BYTES` reserved for its prefix.
 pub(crate) fn encode_control(message: &Message) -> io::Result<(u8, u8, Vec<u8>)> {
     validate_raw(message, message.raw().len())?;
     let mut b = Encoder::new(message.header());
@@ -89,6 +96,6 @@ pub(crate) fn encode_control(message: &Message) -> io::Result<(u8, u8, Vec<u8>)>
         Message::Command(command) => (0, crate::encode::command(&mut b, &command.kind)?),
         Message::Event(event) => (1, crate::encode::event(&mut b, &event.kind)?),
     };
-    check(b.0.len() <= MAX_CONTROL_BYTES)?;
+    check(b.control_len() <= MAX_CONTROL_BYTES)?;
     Ok((direction, tag, b.0))
 }

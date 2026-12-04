@@ -1,10 +1,10 @@
 # Restricted image and document viewer API
 
 Image and paginated document viewers are independent executable packages. The public workspace is
-`image-viewer-api/`, containing `midnight-image-viewer-api` version 0.5.0 and
-`midnight-image-viewer-sdk` version 0.6.0. Plugins consume immutable released
+`image-viewer-api/`, containing `midnight-image-viewer-api` version 0.5.1 and
+`midnight-image-viewer-sdk` version 0.6.1. Plugins consume immutable released
 registry packages; they never depend on or patch application crates. The SDK
-uses the shared public `midnight-worker-sdk` (0.2.0) for sandbox startup. The
+uses the shared public `midnight-worker-sdk` (0.2.1) for sandbox startup. The
 separate host crate is `midnight-image-viewer-host`.
 
 API version 0.2.0 preserves every existing MIV1 image message and adds paginated
@@ -16,9 +16,11 @@ photo details (`Exif`, tag 11) for providers of manifest protocol 3 (see
 [Photo details](#photo-details-protocol-3)); every earlier message is unchanged. SDK 0.3.0
 built on `midnight-worker-sdk` 0.2.0; SDK 0.4.0 also sends the reason; SDK 0.5.0 only pins
 API 0.4.0, so its worker accepts the larger images; SDK 0.6.0 pins API 0.5.0 and adds
-`serve_with_exif` and `Image::exif`. Both crates of this version declare
+`serve_with_exif` and `Image::exif`. API 0.5.1 keeps every message byte for byte and
+writes each with one write (two when it carries raw bytes); SDK 0.6.1 pins API 0.5.1
+and `midnight-worker-sdk` 0.2.1. Both crates of this version declare
 `license = "GPL-3.0-or-later"`. Existing 0.1.0 release archives remain immutable; the
-image viewer (0.5.0) and PDF viewer (0.3.0) plugins explicitly pin SDK 0.6.0 and its
+image viewer (0.5.0) and PDF viewer (0.3.0) plugins explicitly pin SDK 0.6.1 and its
 lockfile checksums.
 Both public member manifests declare their version explicitly. They must not
 inherit `version.workspace`: Cargo also adopts the API as a host path dependency,

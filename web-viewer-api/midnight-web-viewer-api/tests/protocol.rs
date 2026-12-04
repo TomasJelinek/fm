@@ -529,3 +529,61 @@ fn cursor_events_round_trip_as_tag_14_with_one_discriminant() {
     assert!(read_message(&mut unknown.as_slice()).is_err());
     assert!(read_message(&mut prefix(1, 14, 25, 1).as_slice()).is_err());
 }
+
+/// Records each write call; every call is accepted whole, so it counts `write_all` calls.
+#[derive(Default)]
+struct Writes(Vec<Vec<u8>>);
+impl std::io::Write for Writes {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.push(bytes.to_vec());
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_message_is_one_write_and_raw_data_a_second_with_unchanged_bytes() {
+    for message in [
+        event(EventKind::Frame(Frame {
+            viewport_revision: 2,
+            acknowledged_input: 5,
+            width: 2,
+            height: 1,
+            rgba: vec![7; 8],
+        })),
+        command(CommandKind::ResourceReply(ResourceReply::Data {
+            request: 1,
+            resource: 44,
+            offset: 0,
+            bytes: vec![3; 5],
+        })),
+        event(EventKind::Closed),
+        event(EventKind::Selection("text".into())),
+    ] {
+        let mut writes = Writes::default();
+        write_message(&mut writes, &message).unwrap();
+        let raw = u32::from_le_bytes(writes.0[0][12..16].try_into().unwrap()) as usize;
+        assert_eq!(writes.0.len(), if raw == 0 { 1 } else { 2 }, "{message:?}");
+        assert_eq!(
+            u32::from_le_bytes(writes.0[0][8..12].try_into().unwrap()) as usize,
+            writes.0[0].len() - 16
+        );
+        let bytes = writes.0.concat();
+        assert_eq!(read_message(&mut Cursor::new(&bytes)).unwrap(), message);
+    }
+}
+
+#[test]
+fn text_fills_the_control_section_exactly_to_its_limit() {
+    // Header (24) and the text's length (4) share the 64 KiB control section with it.
+    let limit = MAX_CONTROL_BYTES - 24 - 4;
+    let fits = event(EventKind::Selection("a".repeat(limit)));
+    let mut bytes = Vec::new();
+    write_message(&mut bytes, &fits).unwrap();
+    assert_eq!(bytes.len(), 16 + MAX_CONTROL_BYTES);
+    assert_eq!(read_message(&mut Cursor::new(&bytes)).unwrap(), fits);
+    let over = event(EventKind::Selection("a".repeat(limit + 1)));
+    assert!(write_message(&mut Vec::new(), &over).is_err());
+}

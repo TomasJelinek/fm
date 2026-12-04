@@ -1,7 +1,7 @@
 # Independent Chromium HTML viewer
 
 This required runtime plugin is its own Rust workspace and lockfile. It consumes only
-the released `midnight-web-viewer-api` 0.4.0 registry package. Removing its
+the released `midnight-web-viewer-api` 0.4.1 registry package. Removing its
 installed viewer directory removes HTML capability without changing the host, but
 normal builds and distribution validation require the complete package.
 Use `bash scripts/build-html-viewer.sh debug` or

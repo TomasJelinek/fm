@@ -1,4 +1,4 @@
-# Restricted raster API 0.4.0 and SDK 0.5.0
+# Restricted raster API 0.5.1 and SDK 0.6.1
 
 This independent public workspace exposes a filename-free, bounded protocol and
 worker runtime. Providers use the released SDK registry package, never private
@@ -26,9 +26,11 @@ else changes. SDK 0.5.0 only depends on API 0.4.0 instead of 0.3.0. The wire for
 unchanged and not negotiated: a host before 0.4.0 refuses a newer worker's metadata
 above 128 MiB as an invalid message (its plain "damaged or incomplete" text), which
 is accepted because the viewer plugins ship with the application.
-The image and PDF viewer plugins pin
-SDK 0.5.0. Provider error texts therefore reach the viewer's status line: keep them
-short and free of paths.
+Provider error texts therefore reach the viewer's status line: keep them short and
+free of paths. API 0.5.0 adds photo details (`Exif`, tag 11) and SDK 0.6.0 serves them.
+API 0.5.1 changes no message byte: `write_message` makes one write per message, and a
+second for its raw bytes, instead of several small ones. SDK 0.6.1 pins API 0.5.1 and
+`midnight-worker-sdk` 0.2.1. The image and PDF viewer plugins pin SDK 0.6.1.
 Released packages are immutable: a change ships as a new version, never as
 different contents for an existing one.
 

@@ -1,7 +1,18 @@
 use crate::{CpuBudget, ResourcePolicy};
 use std::io;
 
+/// Set both limits of `resource` to `value`, or to the inherited hard limit when that is
+/// lower: an unprivileged process cannot raise a hard limit, and the lower one is stricter.
 fn limit(resource: libc::__rlimit_resource_t, value: u64) -> io::Result<()> {
+    let mut inherited = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: writes one exact-sized rlimit owned by this frame.
+    if unsafe { libc::getrlimit(resource, &mut inherited) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let value = clamped(value, inherited.rlim_max);
     let limit = libc::rlimit {
         rlim_cur: value,
         rlim_max: value,
@@ -11,6 +22,11 @@ fn limit(resource: libc::__rlimit_resource_t, value: u64) -> io::Result<()> {
         return Err(io::Error::last_os_error());
     }
     Ok(())
+}
+
+/// The limit to set: `value`, never above the inherited hard limit (RLIM_INFINITY is u64::MAX).
+fn clamped(value: u64, hard: libc::rlim_t) -> u64 {
+    value.min(hard)
 }
 
 pub(super) fn restrict(limits: ResourcePolicy) -> io::Result<()> {
@@ -85,19 +101,54 @@ pub(super) fn restrict(limits: ResourcePolicy) -> io::Result<()> {
         len: filters.len() as u16,
         filter: filters.as_mut_ptr(),
     };
+    // SAFETY: prctl takes plain integer arguments and changes only this process.
+    if unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
     // SAFETY: the BPF program is bounded and lives through the synchronous copy into the kernel.
     // no_new_privs makes the restriction irreversible. TSYNC prevents an unfiltered sibling.
-    unsafe {
-        if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0
-            || libc::syscall(
-                libc::SYS_seccomp,
-                libc::SECCOMP_SET_MODE_FILTER,
-                libc::SECCOMP_FILTER_FLAG_TSYNC,
-                &program as *const libc::sock_fprog,
-            ) != 0
-        {
-            return Err(io::Error::last_os_error());
-        }
+    let result = unsafe {
+        libc::syscall(
+            libc::SYS_seccomp,
+            libc::SECCOMP_SET_MODE_FILTER,
+            libc::SECCOMP_FILTER_FLAG_TSYNC,
+            &program as *const libc::sock_fprog,
+        )
+    };
+    seccomp_result(result)
+}
+
+/// With TSYNC, seccomp returns -1 with errno on failure, and the ID of a thread it could
+/// not synchronize (a positive value, errno unchanged) when another thread already has an
+/// incompatible filter. Either way no filter was installed.
+fn seccomp_result(result: libc::c_long) -> io::Result<()> {
+    match result {
+        0 => Ok(()),
+        thread if thread > 0 => Err(io::Error::other(format!(
+            "seccomp could not synchronize the filter to thread {thread}"
+        ))),
+        _ => Err(io::Error::last_os_error()),
     }
-    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lower_inherited_hard_limit_is_kept() {
+        assert_eq!(clamped(1 << 30, libc::RLIM_INFINITY), 1 << 30);
+        assert_eq!(clamped(1 << 30, 512 << 20), 512 << 20);
+        assert_eq!(clamped(60, 30), 30);
+        assert_eq!(clamped(0, 0), 0);
+    }
+
+    #[test]
+    fn a_thread_that_seccomp_could_not_synchronize_is_named() {
+        assert!(seccomp_result(0).is_ok());
+        let error = seccomp_result(4242).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::Other);
+        assert!(error.to_string().contains("thread 4242"));
+        assert!(seccomp_result(-1).is_err());
+    }
 }

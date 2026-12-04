@@ -25,4 +25,7 @@ and truncated messages fail before content parsing.
 
 Windows verifies the explicit job's memory/process limits and requested CPU
 policy inside a capability-free AppContainer. Linux applies memory and applicable
-CPU limits before restricting syscalls and closing non-broker descriptors.
+CPU limits before restricting syscalls and closing non-broker descriptors. From SDK
+0.2.1 it sets each limit no higher than the inherited hard limit, which an
+unprivileged process cannot raise: a session whose hard limit is lower keeps that
+lower limit instead of failing every worker's startup.

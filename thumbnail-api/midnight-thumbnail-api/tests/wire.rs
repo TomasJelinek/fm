@@ -87,3 +87,54 @@ fn every_truncation_is_rejected() {
         assert!(read_message(&mut Cursor::new(&bytes[..length])).is_err());
     }
 }
+
+/// Records each write call; every call is accepted whole, so it counts `write_all` calls.
+#[derive(Default)]
+struct Writes(Vec<Vec<u8>>);
+impl std::io::Write for Writes {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.push(bytes.to_vec());
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn fixed_fields_are_one_write_and_pixels_or_data_a_second_without_a_copy() {
+    let rgba: Vec<u8> = (0..16).collect();
+    let frame = Message::Frame(Frame {
+        id: 7,
+        width: 2,
+        height: 2,
+        frame: 1,
+        rgba: rgba.clone(),
+    });
+    let mut writes = Writes::default();
+    write_message(&mut writes, &frame).unwrap();
+    assert_eq!(writes.0.len(), 2);
+    assert_eq!(writes.0[0].len(), 8 + 18);
+    assert_eq!(&writes.0[0][..4], b"MTH1");
+    assert_eq!(writes.0[0][4..8], 34u32.to_le_bytes());
+    assert_eq!(writes.0[1], rgba);
+    let mut bytes = Vec::new();
+    write_message(&mut bytes, &frame).unwrap();
+    assert_eq!(bytes, writes.0.concat());
+
+    let mut writes = Writes::default();
+    write_message(&mut writes, &Message::Data(vec![9; 5])).unwrap();
+    assert_eq!(writes.0, [b"MTH1\x06\0\0\0\x03".to_vec(), vec![9; 5]]);
+    for message in [
+        Message::Data(Vec::new()),
+        Message::Failed,
+        Message::Read {
+            offset: 1,
+            length: 2,
+        },
+    ] {
+        let mut writes = Writes::default();
+        write_message(&mut writes, &message).unwrap();
+        assert_eq!(writes.0.len(), 1, "{message:?}");
+    }
+}

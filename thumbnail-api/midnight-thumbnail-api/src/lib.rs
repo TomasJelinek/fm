@@ -86,40 +86,50 @@ fn validate(message: &Message) -> io::Result<()> {
 }
 
 /// Write and flush one bounded message. Invalid dimensions/lengths are rejected before writing.
+/// The prefix and fixed fields are one write; Data bytes and Frame pixels follow as a second
+/// write straight from the message, without a copy.
 pub fn write_message(writer: &mut impl Write, message: &Message) -> io::Result<()> {
     validate(message)?;
-    let mut payload = Vec::new();
+    // Magic, payload length and at most 25 bytes of fixed fields (a Request).
+    let mut header = Vec::with_capacity(33);
+    header.extend_from_slice(b"MTH1");
+    header.extend_from_slice(&[0; 4]);
+    let mut bulk: &[u8] = &[];
     match message {
         Message::Request(request) => {
-            payload.push(1);
-            payload.extend_from_slice(&request.id.to_le_bytes());
-            payload.extend_from_slice(&request.source_length.to_le_bytes());
-            payload.extend_from_slice(&request.width.to_le_bytes());
-            payload.extend_from_slice(&request.height.to_le_bytes());
-            payload.push(request.frame);
+            header.push(1);
+            header.extend_from_slice(&request.id.to_le_bytes());
+            header.extend_from_slice(&request.source_length.to_le_bytes());
+            header.extend_from_slice(&request.width.to_le_bytes());
+            header.extend_from_slice(&request.height.to_le_bytes());
+            header.push(request.frame);
         }
         Message::Read { offset, length } => {
-            payload.push(2);
-            payload.extend_from_slice(&offset.to_le_bytes());
-            payload.extend_from_slice(&length.to_le_bytes());
+            header.push(2);
+            header.extend_from_slice(&offset.to_le_bytes());
+            header.extend_from_slice(&length.to_le_bytes());
         }
         Message::Data(bytes) => {
-            payload.push(3);
-            payload.extend_from_slice(bytes);
+            header.push(3);
+            bulk = bytes;
         }
         Message::Frame(frame) => {
-            payload.push(4);
-            payload.extend_from_slice(&frame.id.to_le_bytes());
-            payload.extend_from_slice(&frame.width.to_le_bytes());
-            payload.extend_from_slice(&frame.height.to_le_bytes());
-            payload.push(frame.frame);
-            payload.extend_from_slice(&frame.rgba);
+            header.push(4);
+            header.extend_from_slice(&frame.id.to_le_bytes());
+            header.extend_from_slice(&frame.width.to_le_bytes());
+            header.extend_from_slice(&frame.height.to_le_bytes());
+            header.push(frame.frame);
+            bulk = &frame.rgba;
         }
-        Message::Failed => payload.push(5),
+        Message::Failed => header.push(5),
     }
-    writer.write_all(b"MTH1")?;
-    writer.write_all(&(payload.len() as u32).to_le_bytes())?;
-    writer.write_all(&payload)?;
+    // Validation bounds the payload to MAX_FRAME_BYTES + 18, far below u32::MAX.
+    let length = (header.len() - 8 + bulk.len()) as u32;
+    header[4..8].copy_from_slice(&length.to_le_bytes());
+    writer.write_all(&header)?;
+    if !bulk.is_empty() {
+        writer.write_all(bulk)?;
+    }
     writer.flush()
 }
 

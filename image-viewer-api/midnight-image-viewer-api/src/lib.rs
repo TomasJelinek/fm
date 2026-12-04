@@ -249,9 +249,18 @@ fn read_length(offset: u64, length: u32) -> io::Result<()> {
     Ok(())
 }
 
-/// Validate, write and flush one message. Large payloads are not copied into another wire buffer.
+/// Validate, write and flush one message. Large payloads are not copied into another wire buffer:
+/// the prefix and fields are one write, followed by a second for raw pixels, data or text.
 pub fn write_message(writer: &mut impl Write, message: &Message) -> io::Result<()> {
-    let mut header = Vec::with_capacity(41);
+    // Magic and length, then at most 41 bytes of fields; page sizes and Exif may need more.
+    let fields = match message {
+        Message::DocumentMetadata(metadata) => 5 + 8 * metadata.pages.len(),
+        Message::Exif(_) => 1 + MAX_EXIF_BYTES,
+        _ => 41,
+    };
+    let mut header = Vec::with_capacity(8 + fields);
+    header.extend_from_slice(b"MIV1");
+    header.extend_from_slice(&[0; 4]);
     let mut bytes: &[u8] = &[];
     match message {
         Message::Open { source_length } => {
@@ -330,10 +339,12 @@ pub fn write_message(writer: &mut impl Write, message: &Message) -> io::Result<(
             exif.encode(&mut header)?;
         }
     }
-    writer.write_all(b"MIV1")?;
-    writer.write_all(&((header.len() + bytes.len()) as u32).to_le_bytes())?;
+    let length = (header.len() - 8 + bytes.len()) as u32;
+    header[4..8].copy_from_slice(&length.to_le_bytes());
     writer.write_all(&header)?;
-    writer.write_all(bytes)?;
+    if !bytes.is_empty() {
+        writer.write_all(bytes)?;
+    }
     writer.flush()
 }
 

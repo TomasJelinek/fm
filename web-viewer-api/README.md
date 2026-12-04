@@ -1,7 +1,7 @@
-# Interactive web viewer API and SDK 0.4.0
+# Interactive web viewer API and SDK 0.4.1
 
 This independent Rust 2024 / Rust 1.99 workspace has no third-party dependencies.
-The SDK depends only on `midnight-web-viewer-api =0.4.0`. Providers consume released
+The SDK depends only on `midnight-web-viewer-api =0.4.1`. Providers consume released
 registry packages; this workspace never depends on the application, Slint, Tokio,
 CEF or a private host crate. Existing semantic and raster protocols are unchanged.
 
@@ -217,6 +217,11 @@ provider send it. Cursors without a counterpart (custom images, drag cursors) ar
 `Default`; `None` hides the cursor. Old hosts never set the value and old providers
 ignore it.
 
+API/SDK 0.4.1 changes no type, tag or byte on the wire: `write_message` writes the
+prefix and control section of a message in one write, and its raw section, when there
+is one, in a second, instead of seven writes per message. Both 0.4.1 manifests
+declare `license = "GPL-3.0-or-later"`.
+
 ## MWV1 version 1 wire
 
 All integers and IEEE-754 f64 values use little endian. The 16-byte fixed prefix is
@@ -281,7 +286,7 @@ build is required. `pwsh web-viewer-api/scripts/package.ps1` on Windows or
 `python web-viewer-api/scripts/package.py` on Linux creates a fresh
 immutable `_build/html-viewer/sdk/release-*/` registry bundle. It prints its Cargo
 config path; pass that path as `cargo --config PATH` when building an independent
-provider that declares `version = "=0.4.0", registry = "midnight"`. The bundle
+provider that declares `version = "=0.4.1", registry = "midnight"`. The bundle
 contains normalized Cargo packages, SHA-256 index entries and artifacts.json.
 Source path dependencies never enter the released manifests. This only packages
 the public API/SDK and is not evidence of native Chromium execution.

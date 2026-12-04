@@ -41,7 +41,7 @@ budget. The host enforces read volume, read
 count, source revision, per-response deadlines and a 1 GiB/60 CPU-second process limit.
 The CPU allowance is cumulative across a session; exhaustion ends that session.
 
-Version 0.5.0 pins SDK 0.6.0 (API 0.5.0) and declares manifest protocol 3: after the
+Version 0.5.0 pins SDK 0.6.1 (API 0.5.1) and declares manifest protocol 3: after the
 image's metadata it sends the photo details of a JPEG, PNG or WebP original (camera,
 lens, exposure, ISO, focal length, capture time and GPS position), read from the EXIF
 block that image-rs extracts, at most 1 MiB, by the plugin's own bounded reader

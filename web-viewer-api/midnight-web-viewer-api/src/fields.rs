@@ -2,15 +2,25 @@ use crate::validation::{check, invalid};
 use crate::*;
 use std::io;
 
+/// Bytes in front of the control fields: magic, version, direction, tag and both lengths.
+pub(crate) const PREFIX_BYTES: usize = 16;
+
+/// Control fields, written after `PREFIX_BYTES` reserved for the message prefix, so a
+/// message without raw bytes is one write.
 pub(crate) struct Encoder(pub Vec<u8>);
 
 impl Encoder {
     pub fn new(header: Header) -> Self {
-        let mut value = Self(Vec::with_capacity(128));
+        let mut value = Self(Vec::with_capacity(PREFIX_BYTES + 128));
+        value.0.resize(PREFIX_BYTES, 0);
         value.u64(header.session);
         value.u64(header.document);
         value.u64(header.sequence);
         value
+    }
+    /// Control bytes so far, without the reserved prefix.
+    pub fn control_len(&self) -> usize {
+        self.0.len() - PREFIX_BYTES
     }
     pub fn u8(&mut self, value: u8) {
         self.0.push(value);
@@ -28,7 +38,7 @@ impl Encoder {
         self.0.extend(value.to_le_bytes());
     }
     pub fn text(&mut self, value: &str) -> io::Result<()> {
-        check(value.len() <= MAX_CONTROL_BYTES.saturating_sub(self.0.len() + 4))?;
+        check(value.len() <= MAX_CONTROL_BYTES.saturating_sub(self.control_len() + 4))?;
         self.u32(value.len() as u32);
         self.0.extend(value.as_bytes());
         Ok(())
