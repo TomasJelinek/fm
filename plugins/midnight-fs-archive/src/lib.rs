@@ -384,6 +384,23 @@ impl Archive {
         let result = self.prepare_member(entry);
         match (result, self.failure.take()) {
             (Err(_), Some(failure)) => Err(failure.into()),
+            // Unlock's quick checks cannot prove a password: a ZipCrypto check byte
+            // passes one wrong password in 256, and a 7z block is decoded only in part.
+            // Encrypted data that fails its checks is the first sign of a wrong one.
+            (Err(error), None)
+                if error.code == ErrorCode::Corrupt
+                    && self
+                        .member(entry)
+                        .is_some_and(|member| member.encryption != Encryption::None) =>
+            {
+                Err(Error::new(
+                    ErrorCode::Corrupt,
+                    format!(
+                        "The encrypted data failed its checks: the password is wrong or the archive is damaged ({})",
+                        error.message
+                    ),
+                ))
+            }
             (result, _) => result,
         }
     }
@@ -417,7 +434,12 @@ impl Archive {
         }
         if let Some(sevenzip) = &mut self.sevenzip_content {
             let password = self.password.as_ref().filter(|_| encrypted);
-            return sevenzip.decode(entry, self.storage.clone(), password);
+            // A member staged once stays in `contents` for the mount, so no block
+            // decode retains it again.
+            let contents = &self.contents;
+            return sevenzip.decode(entry, self.storage.clone(), password, |node| {
+                contents.contains_key(&node)
+            });
         }
         if let Some(index) = tree::find(&self.zip_members, entry).copied() {
             let zip = self
@@ -467,7 +489,8 @@ impl Archive {
     }
 
     /// 7z names are verified by decrypting the header (its CRC-32), 7z blocks by
-    /// decoding the first byte of each of the first `UNLOCK_CHECKS` encrypted blocks,
+    /// decoding the start of each of the first `UNLOCK_CHECKS` encrypted blocks (up
+    /// to 1 MiB of its first member, whose CRC-32 is checked when it is no longer),
     /// ZIP members by the quick verifiers (ZipCrypto check byte, WinZip AES password
     /// verification value) of the first `UNLOCK_CHECKS` encrypted members: all of
     /// them must accept the password.

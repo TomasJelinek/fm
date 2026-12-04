@@ -17,8 +17,11 @@ TAR regular files and directory metadata (GNU/PAX long names provided by tar-rs)
 members open with the archive's password (protocol 4 `Unlock`): ZipCrypto and WinZip
 AES-128/192/256 through the `zip` crate's `aes-crypto`, 7-Zip AES-256 blocks and
 encrypted 7z headers through sevenz-rust2's `aes256`; one password per mount, checked
-against the quick verifiers of the first four encrypted members (ZIP) or blocks (7z),
-or the CRC of an encrypted 7z header, before it is kept. Unsupported codec, PKWARE
+against the quick verifiers of the first four encrypted members (ZIP) or blocks (7z:
+up to 1 MiB of each block's first member, with its CRC when it is no longer, so a
+block stored without compression refuses a wrong password too), or the CRC of an
+encrypted 7z header, before it is kept. Encrypted data that fails its checks later
+reports that the password is wrong or the archive is damaged. Unsupported codec, PKWARE
 strong encryption and multi-volume input is not silently delegated to an external
 utility: such ZIP members, and the members of such 7z blocks, are listed with their
 size and the reason (protocol 4 `Unreadable`) but unreadable while the rest of the
@@ -64,9 +67,10 @@ whole block verifies, reading one of them stages it from memory without another
 block decode; it leaves worker memory once staged, and the host's member cache
 serves repeated reads. Reading the members of a block therefore costs one block
 decode only while the members read after that decode fit the 128 MiB window: a
-larger block decodes again about once per 128 MiB copied in block order, and a read
-outside the window (a thumbnail or a sorted copy out of block order) decodes the
-whole block again. Decoding another block replaces the retained siblings. Corrupt
+larger block decodes again about once per 128 MiB copied in block order or in
+reverse (members already staged take no room in the window), and a read outside the
+window (a thumbnail or a sorted copy out of block order) decodes the whole block
+again. Decoding another block replaces the retained siblings. Corrupt
 payloads can therefore be listed but fail when read, just as with ZIP, and nothing
 unverified is retained. TAR indexes checked u64 ranges without reading its file
 payloads. Selected members stream directly into private host-owned spool files

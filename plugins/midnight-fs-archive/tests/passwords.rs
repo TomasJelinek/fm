@@ -231,6 +231,7 @@ fn tampered_ciphertext_fails_authentication_instead_of_reading_garbage() {
         assert_eq!(unlock(&mut archive, PASSWORD), UnlockStatus::Unlocked);
         let error = read_all(&mut archive, id).unwrap_err();
         assert_eq!(error.code, ErrorCode::Corrupt, "{error}");
+        assert!(error.message.contains("password is wrong"), "{error}");
     }
 }
 
@@ -413,14 +414,22 @@ fn tar_links_special_records_and_unsafe_names_say_why() {
 }
 
 fn sevenzip(entries: &[(&str, Vec<u8>)], encrypt_names: bool) -> Vec<u8> {
+    sevenzip_with(entries, encrypt_names, sevenz_rust2::EncoderMethod::LZMA2)
+}
+
+/// 7-Zip AES over `method`; `COPY` is 7-Zip's Store level.
+fn sevenzip_with(
+    entries: &[(&str, Vec<u8>)],
+    encrypt_names: bool,
+    method: sevenz_rust2::EncoderMethod,
+) -> Vec<u8> {
     use sevenz_rust2::{
-        ArchiveEntry, ArchiveWriter, EncoderConfiguration, EncoderMethod,
-        encoder_options::AesEncoderOptions,
+        ArchiveEntry, ArchiveWriter, EncoderConfiguration, encoder_options::AesEncoderOptions,
     };
     let mut writer = ArchiveWriter::new(Cursor::new(Vec::new())).unwrap();
     writer.set_content_methods(vec![
         AesEncoderOptions::new(PASSWORD.into()).into(),
-        EncoderConfiguration::new(EncoderMethod::LZMA2),
+        EncoderConfiguration::new(method),
     ]);
     writer.set_encrypt_header(encrypt_names);
     // One block per member: the unlock check decodes the first byte of each.
@@ -472,6 +481,55 @@ fn sevenzip_aes_blocks_list_without_and_read_with_the_password() {
     for (node, (_, bytes)) in nodes.iter().zip(&entries) {
         assert_eq!(&read_all(&mut archive, node.id).unwrap(), bytes);
     }
+}
+
+/// 7-Zip's Store level: AES over Copy decodes any key, so only the member's CRC-32
+/// tells a wrong password, and Unlock checks it rather than accepting the password.
+#[test]
+fn sevenzip_store_level_refuses_a_wrong_password_at_unlock() {
+    let entries = [("stored.bin", content(3, 3000))];
+    let source = sevenzip_with(&entries, false, sevenz_rust2::EncoderMethod::COPY);
+    let mut archive = Archive::open(Format::SevenZip, source, Limits::default()).unwrap();
+    let id = listed(&archive, 1)[0].id;
+    for wrong in ["wrong", "Kyrandia-heslo"] {
+        assert_eq!(unlock(&mut archive, wrong), UnlockStatus::WrongPassword);
+    }
+    assert_eq!(
+        read_all(&mut archive, id).unwrap_err().code,
+        ErrorCode::PasswordRequired
+    );
+    assert_eq!(unlock(&mut archive, PASSWORD), UnlockStatus::Unlocked);
+    assert_eq!(read_all(&mut archive, id).unwrap(), entries[0].1);
+}
+
+/// Unlock checks the first four encrypted blocks; data beyond them that fails its CRC
+/// shows when read, and the error names a wrong password as one possible cause.
+#[test]
+fn sevenzip_encrypted_data_that_fails_its_crc_names_the_password() {
+    let entries: Vec<_> = (0..5)
+        .map(|index| (format!("part-{index}.bin"), content(index, 100)))
+        .collect();
+    let entries: Vec<_> = entries
+        .iter()
+        .map(|(name, bytes)| (name.as_str(), bytes.clone()))
+        .collect();
+    let mut source = sevenzip_with(&entries, false, sevenz_rust2::EncoderMethod::COPY);
+    let metadata = sevenz_rust2::Archive::read(
+        &mut Cursor::new(&source),
+        &sevenz_rust2::Password::from(PASSWORD),
+    )
+    .unwrap();
+    // One block per member; the packed streams follow the 32-byte signature header.
+    let fifth = 32 + metadata.pack_pos() + metadata.pack_sizes()[..4].iter().sum::<u64>();
+    source[fifth as usize + 5] ^= 0x20;
+    let mut archive = Archive::open(Format::SevenZip, source, Limits::default()).unwrap();
+    let nodes = listed(&archive, 1);
+    assert_eq!(unlock(&mut archive, PASSWORD), UnlockStatus::Unlocked);
+    let error = read_all(&mut archive, named(&nodes, "part-4.bin").id).unwrap_err();
+    assert_eq!(error.code, ErrorCode::Corrupt, "{error}");
+    assert!(error.message.contains("password is wrong"), "{error}");
+    let first = named(&nodes, "part-0.bin").id;
+    assert_eq!(read_all(&mut archive, first).unwrap(), entries[0].1);
 }
 
 #[test]

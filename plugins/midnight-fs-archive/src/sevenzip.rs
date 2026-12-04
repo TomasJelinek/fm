@@ -24,6 +24,10 @@ const _: () = assert!(MAX_DICTIONARY + RETAINED_SIBLINGS <= WORKER_MEMORY / 8 * 
 const MAX_RAW_HEADER: u64 = WORKER_MEMORY / 8;
 /// Allocation and map overhead charged per retained sibling.
 const RETAINED_ENTRY_COST: u64 = 64;
+/// Bytes of an encrypted block's first member that `Archive::unlock` decodes, so a
+/// member up to this size has its CRC-32 checked. Four checked blocks cost at most
+/// 4 MiB of decoding, a few milliseconds, once per password the user enters.
+const PROBE_BYTES: u64 = 1024 * 1024;
 
 #[cfg(test)]
 #[path = "sevenzip_tests.rs"]
@@ -234,10 +238,14 @@ impl Archive {
             .then_some(Access { encryption, reason })
     }
 
-    /// Verify `password` against the first encrypted blocks: each must decode its first
-    /// byte. A wrong 7-Zip AES key garbles the stream of the next coder, whose header
+    /// Verify `password` against the first encrypted blocks: each must decode the start
+    /// of its first member (`Content::probe`). The key derivation itself checks nothing.
+    /// A wrong 7-Zip AES key garbles the stream of the next coder: a compressor's header
     /// check fails at once (an LZMA range coder's first byte is zero, an LZMA2 chunk
-    /// starts with a known control byte); the key derivation itself checks nothing.
+    /// starts with a known control byte), while a block stored without compression
+    /// (7-Zip's Store level) decodes any key, so only its CRC-32 tells. That is checked
+    /// for a first member of up to `PROBE_BYTES`; a longer one is verified when it is
+    /// read.
     pub(crate) fn unlock_blocks(
         &mut self,
         password: &midnight_filesystem_api::Password,
@@ -447,8 +455,10 @@ impl Content {
         })
     }
 
-    /// Whether `password` decodes the first byte of `block` (`Archive::unlock_blocks`).
-    /// The decode stops there; a failed read of the source is reported as itself.
+    /// Whether `password` decodes the start of `block` (`Archive::unlock_blocks`): up to
+    /// `PROBE_BYTES` of its first member with content, the CRC-32 included when the
+    /// member is no longer. The decode stops there; a failed read of the source is
+    /// reported as itself.
     fn probe(&mut self, block: usize, password: &Password) -> Result<bool, Error> {
         let mut decoded: Result<bool, io::Error> = Ok(true);
         let result = BlockDecoder::new(1, block, &self.metadata, password, &mut self.source)
@@ -456,9 +466,10 @@ impl Content {
                 if file.size == 0 {
                     return Ok(true);
                 }
-                // A member with content that decodes to nothing is garbled, too.
-                let mut byte = [0];
-                decoded = reader.read(&mut byte).map(|count| count == 1);
+                // A member that decodes to less than it declares is garbled, too.
+                let wanted = file.size.min(PROBE_BYTES);
+                decoded = io::copy(&mut reader.take(wanted), &mut io::sink())
+                    .map(|count| count == wanted);
                 Ok(false)
             });
         match (result, decoded) {
@@ -479,11 +490,15 @@ impl Content {
         }
     }
 
+    /// Stage member `entry`, decoding its block unless an earlier decode retained it.
+    /// `delivered` tells the members already staged, which the archive serves itself
+    /// and no decode retains again.
     pub(crate) fn decode(
         &mut self,
         entry: u64,
         storage: Rc<dyn Storage>,
         password: Option<&midnight_filesystem_api::Password>,
+        delivered: impl Fn(u64) -> bool,
     ) -> Result<storage::Content, Error> {
         if self.empty.binary_search(&entry).is_ok() {
             return Stage::new(storage, StagePurpose::Member { entry }, Some(0), 0)?.finish();
@@ -500,7 +515,7 @@ impl Content {
             )?;
             staged.copy(bytes.as_slice())?;
             let content = staged.finish()?;
-            // Published: the host lease cache serves repeated reads.
+            // Staged: `Archive::contents` serves repeated reads.
             self.retained.remove(entry);
             return Ok(content);
         }
@@ -521,7 +536,7 @@ impl Content {
                 ..Retained::default()
             };
         }
-        let keep = self.retention(block, index);
+        let keep = self.retention(block, index, delivered);
         let mut kept = Vec::new();
         let mut actual = 0u64;
         let mut failure = None;
@@ -576,8 +591,15 @@ impl Content {
     /// Readable siblings worth keeping from one decode of `block`: later members
     /// first (sequential copy-out and thumbnails), then earlier ones nearest first,
     /// within the retention budget beside those already kept. A member outside this
-    /// window that is read later costs another decode of the whole block.
-    fn retention(&self, block: usize, requested: usize) -> HashMap<usize, u64> {
+    /// window that is read later costs another decode of the whole block. Members
+    /// already `delivered` take no room, so reading a block backward (or in any order)
+    /// decodes it once per window, not once per member after the first window.
+    fn retention(
+        &self,
+        block: usize,
+        requested: usize,
+        delivered: impl Fn(u64) -> bool,
+    ) -> HashMap<usize, u64> {
         let files = self.block_files[block].clone();
         let mut cost = self.retained.cost;
         let mut keep = HashMap::new();
@@ -585,7 +607,7 @@ impl Content {
             let Some(node) = self.nodes[index] else {
                 continue;
             };
-            if self.retained.members.contains_key(&node) {
+            if self.retained.members.contains_key(&node) || delivered(node) {
                 continue;
             }
             let next = cost
@@ -649,17 +671,12 @@ fn seven_error(error: sevenz_rust2::Error) -> Error {
     {
         return failure.clone().into();
     }
+    // Garbled data under a password; `Archive::prepare` says it may be the password.
     if let E::MaybeBadPassword(io) = &error {
-        if let Some(failure) = Failure::of(io) {
-            return failure.clone().into();
-        }
-        // A password that passed the quick check but is wrong garbles the data.
-        return Error::new(
-            ErrorCode::Corrupt,
-            format!(
-                "The 7z data failed its checks: the password is wrong or the data is damaged ({io})"
-            ),
-        );
+        return match Failure::of(io) {
+            Some(failure) => failure.clone().into(),
+            None => Error::new(ErrorCode::Corrupt, io.to_string()),
+        };
     }
     if matches!(&error, E::PasswordRequired) {
         return Error::new(

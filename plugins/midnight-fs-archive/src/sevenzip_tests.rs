@@ -44,7 +44,10 @@ fn a_failed_decode_of_the_same_block_keeps_its_verified_siblings() {
     // Decoding the block again (for example after the host evicted the lease of
     // `a`, or a cancelled preview) fails here, but must not discard `b` and `c`.
     assert_eq!(
-        content.decode(2, storage, None).unwrap_err().code,
+        content
+            .decode(2, storage, None, |_| false)
+            .unwrap_err()
+            .code,
         ErrorCode::Corrupt
     );
     assert_eq!(archive.read(4, 0, 5).unwrap().0, b"third");
@@ -128,11 +131,19 @@ fn retention_prefers_later_siblings_within_its_window() {
     )
     .unwrap();
     let mut content = archive.sevenzip_content.unwrap();
-    let planned = |content: &Content, requested| {
-        let mut planned: Vec<_> = content.retention(0, requested).into_keys().collect();
+    let planned_after = |content: &Content, requested, delivered: &[usize]| {
+        let delivered: Vec<_> = delivered
+            .iter()
+            .map(|index| content.nodes[*index].unwrap())
+            .collect();
+        let mut planned: Vec<_> = content
+            .retention(0, requested, |node| delivered.contains(&node))
+            .into_keys()
+            .collect();
         planned.sort();
         planned
     };
+    let planned = |content: &Content, requested| planned_after(content, requested, &[]);
     assert_eq!(planned(&content, 2), [0, 1, 3, 4]);
     // Members of a large block: the window holds exactly two siblings, later ones first.
     for file in &mut content.metadata.files {
@@ -141,6 +152,10 @@ fn retention_prefers_later_siblings_within_its_window() {
     assert_eq!(planned(&content, 2), [3, 4]);
     // Copying out from the first member keeps the next two; the fourth decodes again.
     assert_eq!(planned(&content, 0), [1, 2]);
+    // Reading backward: members already delivered take no room, so the window goes to
+    // the earlier members still to come.
+    assert_eq!(planned_after(&content, 2, &[3, 4]), [0, 1]);
+    assert_eq!(planned_after(&content, 4, &[]), [2, 3]);
     // Siblings still retained from an earlier decode count against the window.
     content.retained.cost = RETAINED_SIBLINGS / 2;
     assert_eq!(planned(&content, 0), [1]);
@@ -148,7 +163,7 @@ fn retention_prefers_later_siblings_within_its_window() {
     for file in &mut content.metadata.files {
         file.size = RETAINED_SIBLINGS;
     }
-    assert!(content.retention(0, 2).is_empty());
+    assert!(content.retention(0, 2, |_| false).is_empty());
 }
 
 #[test]

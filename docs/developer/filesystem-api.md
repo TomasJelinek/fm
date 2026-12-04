@@ -679,8 +679,13 @@ checked before any of its bytes is published: the ZipCrypto CRC-32, the AE-1 CRC
 and HMAC-SHA1, the AE-2 HMAC-SHA1 (when the member's encrypted data has been read to its
 end), and the 7z block and member CRCs. Unlock verifies a password with the quick
 verifiers of the first four encrypted members (ZIP: every one must accept it), the
-first byte decoded from each of the first four encrypted 7z blocks, or the CRC of an
-encrypted 7z header. Members with another password than the first ones report
+start of each of the first four encrypted 7z blocks (up to 1 MiB of the block's first
+member, whose CRC-32 is checked when the member is no longer, which a block stored
+without compression needs), or the CRC of an encrypted 7z header. These checks cannot
+prove a password: encrypted data that later fails its checks reports `Corrupt` with
+the message that the password is wrong or the archive is damaged, and like any
+integrity failure ends the session, so the next session asks for the password again.
+Members with another password than the first ones report
 `WrongPassword`; one password per mount is the design. PKWARE strong encryption stays
 unreadable with its reason. The 7z decoder copies the password into its own UTF-16
 buffer, which that crate does not zeroize.
