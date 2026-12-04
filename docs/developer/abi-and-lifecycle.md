@@ -157,7 +157,9 @@ dispatcher; it must not invoke `drain` inline. The current host dispatches on
 notifications: request submission, cancellation, close, consumer drains, service
 replies, completed work and `notify_ready` all wake the dispatcher, and its work
 and service workers block until work arrives. Call `notify_ready` whenever output
-becomes ready; without it a raw-ABI plugin's output waits for a 250 ms fallback.
+becomes ready; without it a raw-ABI plugin's output waits for a fallback poll that
+starts at 250 ms, doubles while the session stays idle up to 4 s, and returns to
+250 ms after any work.
 Only a QUEUE_FULL service reply and NOT_QUIESCENT shutdown are retried every
 10 ms. Native `cancel` is called once per submitted request and not after
 `begin_shutdown`, which cancels every outstanding request itself. A C
@@ -207,9 +209,13 @@ notification; the current host uses the result of `destroy` as its readiness tes
 
 The host additionally keeps its callback context alive until all in-flight
 callbacks return. `Session::close`/Drop signal close without waiting on the UI;
-backend cleanup returns the session quota only when complete. No timeout forcibly
-unloads native code. An uncooperative trusted plugin can keep its session quota
-occupied, and successfully loaded libraries remain pinned until process exit.
+backend cleanup releases the session's dispatch thread, its three workers, its file
+handle and any background permit only when complete. No timeout forcibly unloads
+native code. An uncooperative trusted plugin that keeps answering `NOT_QUIESCENT`
+keeps them occupied; any other refusal of `destroy` (a destructor that panicked, an
+instance the plugin no longer knows) is final, and the host leaves the instance to its
+library and ends the session. Successfully loaded libraries remain pinned until
+process exit.
 
 ## Limits are separate layers
 

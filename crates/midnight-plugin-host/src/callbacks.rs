@@ -283,7 +283,8 @@ unsafe extern "C" fn service(id: u64, request: *const abi::Request) -> abi::Stat
     })
 }
 unsafe extern "C" fn cancelled(id: u64, request: u64) -> u32 {
-    u32::from(context(id).is_none_or(|bridge| bridge.shared.cancelled(request)))
+    // A panic (only a last `Bridge`'s destructor could raise one) reads as cancelled.
+    boundary(|| u32::from(context(id).is_none_or(|bridge| bridge.shared.cancelled(request))))
 }
 unsafe extern "C" fn notify(id: u64) {
     let _ = boundary(|| {

@@ -44,8 +44,9 @@ viewer engine chooses a viewer from them
 is hardcoded.
 
 An open session owns one read-only regular-file handle. Reads are at most 256 KiB,
-use u64 offsets, and compare native handle identity, length and change/write times
-before and after each read. This is **LiveValidated**, not an immutable snapshot.
+use u64 offsets, and compare native handle identity, length and modification time
+before and after each read; a change time that alone moved is accepted
+(`RevisionPolicy::AcceptChangeTimeOnly`). This is **LiveValidated**, not an immutable snapshot.
 The same-size/same-timestamp replacement test also checks stable handle identity.
 `ManifestPin` pins a small trust-relevant file, such as the image viewer's manifest, by
 its exact revision and its complete bytes; a change time that alone moved passes only

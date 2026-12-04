@@ -341,9 +341,7 @@ impl Session {
         let mut state = lock(&self.shared.state);
         self.shared.ready.reset();
         let mut events = Vec::with_capacity(maximum.min(MAX_EVENTS));
-        if maximum != 0
-            && let Some(fatal) = state.fatal.take()
-        {
+        if let Some(fatal) = state.fatal.take() {
             events.push(fatal);
         }
         for _ in events.len()..maximum.min(MAX_EVENTS) {
@@ -440,21 +438,6 @@ impl Shared {
                 .requests
                 .get(&id)
                 .is_none_or(|request| request.cancelled)
-    }
-    /// A request-scoped failure: the session continues.
-    pub fn failure(&self, id: u64, message: String) {
-        self.push(
-            HostEvent {
-                request_id: id,
-                generation: self.generation,
-                kind: EventKind::Failed(messages::Failure {
-                    code: abi::INVALID,
-                    message,
-                }),
-                fatal: false,
-            },
-            8192,
-        );
     }
     pub fn push(&self, mut event: HostEvent, bytes: usize) {
         let terminal = matches!(
@@ -640,7 +623,7 @@ pub(crate) mod tests {
         let session = detached(&shared);
         // More older output than a consumer's 32-event drain, including a request-scoped
         // failure the session survives.
-        shared.failure(41, "Plugin rejected request (3)".into());
+        crate::dispatch::rejected(&shared, 41, abi::QUEUE_FULL);
         for id in 0..39 {
             queue(&shared, 100 + id, EventKind::Completed);
         }

@@ -109,6 +109,9 @@ impl Source for CapturedFile {
     fn changed_since_capture(&self) -> bool {
         CapturedFile::changed_since_capture(self)
     }
+    fn persistable(&self) -> bool {
+        CapturedFile::persistable(self)
+    }
 }
 
 /// The provider answered that it cannot decode the source (MTH1 `Failed`), as opposed to

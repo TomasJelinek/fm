@@ -93,6 +93,17 @@ struct FrozenSource {
     version: Vec<u8>,
     length: u64,
 }
+impl FrozenSource {
+    /// The pinned revision, compared without I/O.
+    fn same_revision(&self) -> io::Result<()> {
+        if self.source.version() != self.version || self.source.length() != self.length {
+            return Err(io::Error::other("Captured preview source revision changed"));
+        }
+        Ok(())
+    }
+}
+/// Forwards every method of the pinned source: a method left to the trait's default would
+/// answer for every capture (a non-persistable one would reach the disk cache).
 impl Source for FrozenSource {
     fn length(&self) -> u64 {
         self.length
@@ -102,20 +113,19 @@ impl Source for FrozenSource {
     }
     fn validate(&self) -> io::Result<()> {
         self.source.validate()?;
-        if self.source.version() != self.version || self.source.length() != self.length {
-            return Err(io::Error::other("Captured preview source revision changed"));
-        }
-        Ok(())
+        self.same_revision()
     }
     fn changed_since_capture(&self) -> bool {
         self.source.changed_since_capture()
             || self.source.version() != self.version
             || self.source.length() != self.length
     }
+    // A read checks the source's handle itself, and the decode validates the source by
+    // path before and after it reads (`decode::decode_limited`): a read only compares
+    // the pinned revision, so that it does not reopen the file twice more.
     fn read_at(&self, offset: u64, length: u32) -> io::Result<Vec<u8>> {
-        self.validate()?;
         let bytes = self.source.read_at(offset, length)?;
-        self.validate()?;
+        self.same_revision()?;
         Ok(bytes)
     }
     fn read_at_cooperative(
@@ -124,13 +134,15 @@ impl Source for FrozenSource {
         length: u32,
         cancelled: &dyn Fn() -> bool,
     ) -> io::Result<Vec<u8>> {
-        self.validate()?;
         let bytes = self.source.read_at_cooperative(offset, length, cancelled)?;
-        self.validate()?;
+        self.same_revision()?;
         Ok(bytes)
     }
     fn confirmed_local_ssd(&self) -> bool {
         self.source.confirmed_local_ssd()
+    }
+    fn persistable(&self) -> bool {
+        self.source.persistable()
     }
 }
 type Renderer = Arc<

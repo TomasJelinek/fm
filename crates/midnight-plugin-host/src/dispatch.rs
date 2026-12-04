@@ -18,8 +18,10 @@ use std::{
 };
 
 /// Every producer notifies the dispatcher. This fallback only lets a raw-ABI plugin
-/// that publishes output without `notify_ready` make progress.
+/// that publishes output without `notify_ready` make progress: the first idle wait,
+/// doubled after each idle one up to `MAX_IDLE_POLL`, and reset by any work.
 const IDLE_POLL: Duration = Duration::from_millis(250);
+const MAX_IDLE_POLL: Duration = Duration::from_secs(4);
 /// A QUEUE_FULL service reply and NOT_QUIESCENT shutdown have no completion signal.
 const RETRY_POLL: Duration = Duration::from_millis(10);
 const COMMAND_BATCH: usize = 8;
@@ -90,6 +92,7 @@ pub(crate) fn run(
     }
     let mut shutting_down = false;
     let mut pending_reply: Option<PendingReply> = None;
+    let mut idle = IDLE_POLL;
     loop {
         shared.dispatcher.reset();
         let closing = shared.closing.load(Ordering::Acquire);
@@ -111,17 +114,32 @@ pub(crate) fn run(
         if shutting_down && bridge.empty() {
             // SDK v1 reports quiescence using NOT_QUIESCENT until destroy can succeed.
             // No forced unload: uncooperative native code keeps its own session thread.
+            // SAFETY: the dispatcher serializes every instance entry, no work or service is
+            // outstanding, and the loaded library stays pinned.
             let status = unsafe { api.destroy.unwrap()(instance) };
             if status == abi::OK {
                 break;
             }
+            // Any other refusal is final: an SDK instance whose destructor panicked is
+            // already gone, and later calls report an unknown handle. The instance is
+            // left to its pinned library; the session's workers and file still end.
+            if status != abi::NOT_QUIESCENT {
+                shared.fatal(OPEN_REQUEST_ID, format!("Plugin destroy failed ({status})"));
+                break;
+            }
         }
-        if !busy {
+        if busy {
+            idle = IDLE_POLL;
+        } else {
             // A notification that arrived after `reset` has already unparked this thread.
             std::thread::park_timeout(if shutting_down || pending_reply.is_some() {
                 RETRY_POLL
             } else {
-                IDLE_POLL
+                // Producers notify; an idle session backs off so that it does not wake
+                // several times a second only for a plugin that publishes silently.
+                let wait = idle;
+                idle = (idle * 2).min(MAX_IDLE_POLL);
+                wait
             });
         }
     }
@@ -218,13 +236,15 @@ fn submit_commands(
                 8192,
             );
         } else {
-            shared.failure(command.id, format!("Plugin rejected request ({status})"));
+            // The plugin's status reaches the viewer, which tells QUEUE_FULL and
+            // UNSUPPORTED from a failure.
+            rejected(shared, command.id, status);
         }
     }
     true
 }
 
-fn rejected(shared: &Shared, id: u64, status: u32) {
+pub(crate) fn rejected(shared: &Shared, id: u64, status: u32) {
     shared.push(
         HostEvent {
             request_id: id,
@@ -350,15 +370,27 @@ fn services(
                     reply.status = abi::SHUTTING_DOWN;
                 } else if read.reader != 1 || read.revision != file.revision() {
                     reply.status = abi::UNKNOWN_HANDLE;
-                } else if let Some(reader) = &mut reader {
-                    match reader.read_at(read.offset, read.length) {
-                        Ok(read_bytes) => {
+                } else if let Some(open) = &mut reader {
+                    // A panicking content source must not end this thread, which would leave
+                    // every admitted service unanswered and the session unable to close.
+                    let read_result =
+                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            open.read_at(read.offset, read.length)
+                        }));
+                    match read_result {
+                        Ok(Ok(read_bytes)) => {
                             bytes = read_bytes;
                             reply.bytes = bytes.len() as u32;
                             reply.eof =
                                 read.offset.saturating_add(bytes.len() as u64) >= file.length();
                         }
-                        Err(_) => reply.status = abi::INVALID,
+                        Ok(Err(_)) => reply.status = abi::INVALID,
+                        Err(payload) => {
+                            std::mem::forget(payload);
+                            // Its state is unknown: later reads find no reader.
+                            reader = None;
+                            reply.status = abi::INVALID;
+                        }
                     }
                 } else {
                     reply.status = abi::UNKNOWN_HANDLE;

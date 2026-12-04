@@ -421,8 +421,9 @@ fn frames_of_a_source_that_must_not_persist_never_reach_the_disk_cache() {
     }
     let root = private_root();
     let provider = fixture_provider(root.path().join("decoder-deliberately-absent"));
+    // Through the pin that every job's capture gets (`Pinned`), as the service runs it.
     let target = Target {
-        capture: Arc::new(|_| Ok(Arc::new(Authorized))),
+        capture: pin_capture(Arc::new(|_| Ok(Arc::new(Authorized)))),
         ..target(77)
     };
     let identity = blake3::hash(&target.identity);
