@@ -1,6 +1,9 @@
 //! OS adapters discover targets; the shared policy owns identities, cache and pages.
 use crate::api::{ActivationTarget, ErrorCode, Failure, NetworkCredentials};
-use std::time::Instant;
+use std::{
+    cell::Cell,
+    time::{Duration, Instant},
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
@@ -28,17 +31,39 @@ pub struct Record {
 /// completed/drained before returning; no adapter may retain this reference.
 pub struct Context<'a> {
     pub cancelled: &'a (dyn Fn() -> bool + Sync),
-    pub deadline: Instant,
+    /// The request's deadline; `renew` may move it later, never earlier.
+    deadline: Cell<Instant>,
 }
 
-impl Context<'_> {
+impl<'a> Context<'a> {
+    pub fn new(cancelled: &'a (dyn Fn() -> bool + Sync), deadline: Instant) -> Self {
+        Self {
+            cancelled,
+            deadline: Cell::new(deadline),
+        }
+    }
+
+    pub fn deadline(&self) -> Instant {
+        self.deadline.get()
+    }
+
+    /// Give the rest of the request `budget` from now, unless its deadline is later: for
+    /// a fallback that starts only after the native call used up the request's budget
+    /// (Windows' 6118 after ten seconds), which the user is still waiting for.
+    pub fn renew(&self, budget: Duration) {
+        let until = Instant::now() + budget;
+        if until > self.deadline.get() {
+            self.deadline.set(until);
+        }
+    }
+
     pub fn check(&self) -> Result<(), Failure> {
         if (self.cancelled)() {
             Err(Failure::new(
                 ErrorCode::Cancelled,
                 "Network request cancelled.",
             ))
-        } else if deadline_elapsed(self.deadline) {
+        } else if deadline_elapsed(self.deadline.get()) {
             Err(Failure::new(
                 ErrorCode::TimedOut,
                 "Network request timed out.",

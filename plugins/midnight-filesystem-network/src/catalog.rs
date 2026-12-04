@@ -239,10 +239,7 @@ impl<A: Adapter> NetworkFilesystem<A> {
     ) -> Result<Reply, Failure> {
         let (mount, node) = self.node(mount, node)?;
         let cancelled = || call.is_cancelled() || mount.closed.load(Ordering::Acquire);
-        let context = Context {
-            cancelled: &cancelled,
-            deadline: Instant::now() + REQUEST_TIMEOUT,
-        };
+        let context = Context::new(&cancelled, Instant::now() + REQUEST_TIMEOUT);
         context.check()?;
         let _permit = DiscoveryPermit::acquire()?;
         let target = &node.location.trail.last().ok_or_else(stale)?.target;

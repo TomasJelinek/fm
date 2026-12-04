@@ -34,6 +34,11 @@ const LISTEN: Duration = Duration::from_millis(2500);
 const METADATA: Duration = Duration::from_millis(2000);
 /// Left of the request's own deadline for the listing to be returned.
 const RESERVE: Duration = Duration::from_millis(500);
+/// The time one discovery takes at most: collecting answers, the metadata requests and
+/// the reserve. A request whose own budget an earlier native call used up is renewed by it.
+pub(crate) const BUDGET: Duration = Duration::from_millis(5000);
+const _: () =
+    assert!(BUDGET.as_millis() >= LISTEN.as_millis() + METADATA.as_millis() + RESERVE.as_millis());
 /// The most answers (computers) one discovery reads.
 const MAX_COMPUTERS: usize = 64;
 /// The largest probe answer or metadata reply that is read.
@@ -56,10 +61,8 @@ pub(crate) struct Answer {
 /// (this computer's name), sorted without regard to case and each listed once.
 pub(crate) fn discover(context: &Context<'_>, local: Option<&str>) -> Result<Vec<String>, Failure> {
     context.check()?;
-    let end = context
-        .deadline
-        .checked_sub(RESERVE)
-        .unwrap_or(context.deadline);
+    let deadline = context.deadline();
+    let end = deadline.checked_sub(RESERVE).unwrap_or(deadline);
     let listen_until = (Instant::now() + LISTEN).min(end);
     let answers = probe(context, listen_until, &interfaces(local))?;
     context.check()?;
@@ -309,7 +312,9 @@ pub(crate) fn http_address(address: &str) -> Option<(SocketAddr, String, String)
     Some((socket, authority.to_owned(), path.to_owned()))
 }
 
-/// POST `body` to `path` on `socket`; the reply's body, within `timeout`.
+/// POST `body` to `path` on `socket`; the reply's body, all of it within `timeout`. Each
+/// read waits only for what is left of the timeout, so a computer that sends its reply a
+/// byte at a time cannot hold the discovery (and its permit) past the deadline.
 fn post(
     socket: SocketAddr,
     host: &str,
@@ -317,13 +322,14 @@ fn post(
     body: &str,
     timeout: Duration,
 ) -> Option<String> {
-    let started = Instant::now();
+    let end = Instant::now() + timeout;
+    // What is left of the timeout, or None once it has passed (a zero timeout is invalid).
+    let left = || {
+        end.checked_duration_since(Instant::now())
+            .filter(|left| !left.is_zero())
+    };
     let mut stream = TcpStream::connect_timeout(&socket, timeout).ok()?;
-    let left = timeout
-        .checked_sub(started.elapsed())?
-        .max(Duration::from_millis(1));
-    stream.set_read_timeout(Some(left)).ok()?;
-    stream.set_write_timeout(Some(left)).ok()?;
+    stream.set_write_timeout(Some(left()?)).ok()?;
     let request = format!(
         "POST {path} HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/soap+xml; charset=utf-8\r\n\
 Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -331,12 +337,18 @@ Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
     );
     stream.write_all(request.as_bytes()).ok()?;
     let mut reply = Vec::new();
-    stream
-        .take(MAX_REPLY as u64 + 1)
-        .read_to_end(&mut reply)
-        .ok()?;
-    if reply.len() > MAX_REPLY {
-        return None;
+    let mut buffer = [0; 8 * 1024];
+    loop {
+        stream.set_read_timeout(Some(left()?)).ok()?;
+        match stream.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(count) if reply.len() + count <= MAX_REPLY => {
+                reply.extend_from_slice(&buffer[..count]);
+            }
+            Ok(_) => return None,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return None,
+        }
     }
     http_body(&reply)
 }

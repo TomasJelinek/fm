@@ -34,10 +34,7 @@ impl Drop for Directory {
     }
 }
 fn context(cancelled: &(dyn Fn() -> bool + Sync)) -> Context<'_> {
-    Context {
-        cancelled,
-        deadline: Instant::now() + Duration::from_secs(5),
-    }
+    Context::new(cancelled, Instant::now() + Duration::from_secs(5))
 }
 
 #[test]

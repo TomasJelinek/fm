@@ -149,6 +149,62 @@ fn http_bodies_are_read_plain_or_chunked_and_only_from_a_200() {
     assert_eq!(http_body(b"no header end"), None);
 }
 
+/// A metadata server on the loopback interface that sends its reply a byte at a time,
+/// `pause` apart (once it has read the request), until the client goes away or `bytes`
+/// are sent.
+fn trickling_server(bytes: usize, pause: Duration) -> (SocketAddr, std::thread::JoinHandle<()>) {
+    let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = [0; 1024];
+        let _ = stream.read(&mut request);
+        let reply = b"HTTP/1.1 200 OK\r\n\r\n"
+            .iter()
+            .chain(std::iter::repeat(&b'x'));
+        for byte in reply.take(bytes) {
+            if stream.write_all(&[*byte]).is_err() {
+                return;
+            }
+            std::thread::sleep(pause);
+        }
+    });
+    (address, server)
+}
+
+#[test]
+fn a_reply_sent_a_byte_at_a_time_ends_at_the_request_deadline() {
+    // Without a deadline for the whole reply, each byte would grant the full timeout again
+    // and this reply would take 100 × 20 ms; with it, the request ends after 150 ms.
+    let (address, server) = trickling_server(100, Duration::from_millis(20));
+    let started = Instant::now();
+    let reply = post(address, "localhost", "/", "", Duration::from_millis(150));
+    let elapsed = started.elapsed();
+    assert_eq!(reply, None, "an incomplete reply names no computer");
+    assert!(elapsed < Duration::from_millis(1000), "{elapsed:?}");
+    drop(server);
+    // A reply that completes within the timeout is read whole, a byte per read.
+    let (address, server) = trickling_server(25, Duration::ZERO);
+    let reply = post(address, "localhost", "/", "", Duration::from_secs(5));
+    assert_eq!(reply.as_deref(), Some("xxxxxx"));
+    server.join().unwrap();
+}
+
+/// Windows reports 6118 only after its provider used up the request's budget; the
+/// discovery that replaces the listing renews it, and renewal never shortens a deadline.
+#[test]
+fn a_used_up_request_is_renewed_for_discovery_and_never_shortened() {
+    let context = Context::new(&|| false, Instant::now() - Duration::from_secs(1));
+    assert_eq!(context.check().unwrap_err().code, ErrorCode::TimedOut);
+    context.renew(BUDGET);
+    context.check().unwrap();
+    assert!(context.deadline() > Instant::now() + BUDGET - Duration::from_secs(1));
+    let later = Instant::now() + Duration::from_secs(60);
+    let context = Context::new(&|| false, later);
+    context.renew(BUDGET);
+    assert_eq!(context.deadline(), later);
+}
+
 #[test]
 fn elements_are_found_by_local_name_whatever_their_prefix() {
     let xml = "<a:X k=\"v\">one</a:X><X>two</X><b:X/><Y>no</Y><a:XY>no</a:XY>";
@@ -162,10 +218,7 @@ fn elements_are_found_by_local_name_whatever_their_prefix() {
 #[ignore = "sends a WS-Discovery probe on the local network"]
 fn live_discovery_lists_the_computers_of_this_network() {
     let cancelled = || false;
-    let context = Context {
-        cancelled: &cancelled,
-        deadline: Instant::now() + Duration::from_secs(10),
-    };
+    let context = Context::new(&cancelled, Instant::now() + Duration::from_secs(10));
     let started = Instant::now();
     let local = std::env::var("COMPUTERNAME").ok();
     println!("probing from {:?}", interfaces(local.as_deref()));

@@ -1,10 +1,7 @@
 use super::*;
 use std::time::{Duration, Instant};
 fn context(cancelled: &(dyn Fn() -> bool + Sync)) -> Context<'_> {
-    Context {
-        cancelled,
-        deadline: Instant::now() + Duration::from_secs(2),
-    }
+    Context::new(cancelled, Instant::now() + Duration::from_secs(2))
 }
 #[test]
 fn accepts_discovery_server_and_share_addresses_without_changing_identity() {
@@ -97,10 +94,7 @@ fn cancellation_and_deadline_are_checked_before_loading_backend() {
         })
     ));
     let not_cancelled = || false;
-    let expired = Context {
-        cancelled: &not_cancelled,
-        deadline: Instant::now() - Duration::from_secs(1),
-    };
+    let expired = Context::new(&not_cancelled, Instant::now() - Duration::from_secs(1));
     assert!(matches!(
         Linux::begin(&Linux::root().target, &expired),
         Err(Failure {
@@ -306,10 +300,7 @@ fn a_long_run_of_other_services_before_an_smb_entry_is_skipped_not_refused() {
         });
     }
     let mut cursor = backend::begin(&fake, &Linux::root().target, &context(&|| false)).unwrap();
-    let expired = Context {
-        cancelled: &|| false,
-        deadline: Instant::now() - Duration::from_secs(1),
-    };
+    let expired = Context::new(&|| false, Instant::now() - Duration::from_secs(1));
     assert_eq!(
         backend::next(&fake, &mut cursor, &expired)
             .unwrap_err()

@@ -44,8 +44,13 @@ fn windows_network(target: &Target) -> bool {
 }
 
 /// The computers that network discovery finds, as servers like a typed `\\name`;
-/// `denied`, the provider's own failure where it was asked.
+/// `denied`, the provider's own failure where it was asked. The provider reports 6118
+/// only after it has blocked for about ten seconds, the request's whole budget, so the
+/// discovery that replaces its listing gets a budget of its own.
 fn discovered(context: &Context<'_>, denied: Option<&Failure>) -> Result<Cursor, Failure> {
+    if denied.is_some() {
+        context.renew(crate::wsd::BUDGET);
+    }
     // This computer is listed too, as Explorer lists it; no probe of its own reaches it.
     let local = std::env::var("COMPUTERNAME").ok();
     let names = crate::wsd::discover(context, local.as_deref())?;

@@ -3,7 +3,7 @@ mod support;
 use midnight_filesystem_network::{adapter::*, api::*};
 use std::sync::{
     Mutex,
-    atomic::{AtomicUsize, Ordering},
+    atomic::{AtomicU64, AtomicUsize, Ordering},
 };
 use std::time::{Duration, Instant};
 static SERIAL: Mutex<()> = Mutex::new(());
@@ -14,6 +14,8 @@ static NEXTS: AtomicUsize = AtomicUsize::new(0);
 static DROPS: AtomicUsize = AtomicUsize::new(0);
 static BEGIN_DEADLINE: Mutex<Option<Instant>> = Mutex::new(None);
 static NEXT_DEADLINES: Mutex<Vec<Instant>> = Mutex::new(Vec::new());
+/// Seconds `begin` renews its request by (0: none), as a fallback after a native wait does.
+static RENEW: AtomicU64 = AtomicU64::new(0);
 struct Fixture;
 struct Cursor {
     index: usize,
@@ -50,7 +52,11 @@ impl Adapter for Fixture {
     }
     fn begin(_: &Target, context: &Context<'_>) -> Result<Cursor, Failure> {
         context.check()?;
-        *BEGIN_DEADLINE.lock().unwrap() = Some(context.deadline);
+        match RENEW.load(Ordering::SeqCst) {
+            0 => {}
+            seconds => context.renew(Duration::from_secs(seconds)),
+        }
+        *BEGIN_DEADLINE.lock().unwrap() = Some(context.deadline());
         BEGINS.fetch_add(1, Ordering::SeqCst);
         if COUNT.load(Ordering::SeqCst) == usize::MAX {
             return Err(Failure::new(ErrorCode::Unavailable, "No fixture backend."));
@@ -63,7 +69,7 @@ impl Adapter for Fixture {
     }
     fn next(cursor: &mut Cursor, context: &Context<'_>) -> Result<Option<Record>, Failure> {
         context.check()?;
-        NEXT_DEADLINES.lock().unwrap().push(context.deadline);
+        NEXT_DEADLINES.lock().unwrap().push(context.deadline());
         NEXTS.fetch_add(1, Ordering::SeqCst);
         if cursor.index == cursor.fail_at {
             return Err(Failure::new(ErrorCode::Offline, "Fixture disconnected."));
@@ -112,6 +118,7 @@ fn reset(count: usize, fail: usize) {
     BEGINS.store(0, Ordering::SeqCst);
     NEXTS.store(0, Ordering::SeqCst);
     DROPS.store(0, Ordering::SeqCst);
+    RENEW.store(0, Ordering::SeqCst);
     *BEGIN_DEADLINE.lock().unwrap() = None;
     NEXT_DEADLINES.lock().unwrap().clear();
 }
@@ -156,6 +163,27 @@ fn first_page_uses_the_begin_deadline_and_next_call_gets_its_own_budget() {
         max_entries: 1,
     }));
     assert!(NEXT_DEADLINES.lock().unwrap()[1] >= before_next + Duration::from_secs(10));
+}
+
+/// A deadline that `begin` renews (Windows' discovery after a provider's 6118) is the
+/// first page's deadline too.
+#[test]
+fn a_deadline_renewed_by_begin_is_the_first_page_deadline() {
+    let _serial = SERIAL.lock().unwrap_or_else(|error| error.into_inner());
+    reset(3, usize::MAX);
+    RENEW.store(60, Ordering::SeqCst);
+    let client = support::Client::new::<Fixture>();
+    let (mount, node) = client.root();
+    let before = Instant::now();
+    let (_, _, _, entries) = page(client.call(Request::ListBegin {
+        mount,
+        directory: node.id,
+        max_entries: 1,
+    }));
+    assert_eq!(entries.len(), 1);
+    let begin = BEGIN_DEADLINE.lock().unwrap().unwrap();
+    assert!(begin >= before + Duration::from_secs(60));
+    assert_eq!(*NEXT_DEADLINES.lock().unwrap(), vec![begin]);
 }
 
 #[test]

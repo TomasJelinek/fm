@@ -5,10 +5,7 @@ use std::time::{Duration, Instant};
 use windows_sys::Win32::NetworkManagement::WNet::*;
 
 fn context() -> Context<'static> {
-    Context {
-        cancelled: &|| false,
-        deadline: Instant::now() + Duration::from_secs(10),
-    }
+    Context::new(&|| false, Instant::now() + Duration::from_secs(10))
 }
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().collect()
@@ -157,20 +154,14 @@ fn root_kind_and_resource_kind_cannot_be_forged_and_activation_checks_cancel_dea
     forged.kind = NodeKind::Share;
     assert!(Windows::validate(&forged).is_err());
     let record = Windows::manual(r"\\server\share").unwrap();
-    let cancelled = Context {
-        cancelled: &|| true,
-        deadline: Instant::now() + Duration::from_secs(10),
-    };
+    let cancelled = Context::new(&|| true, Instant::now() + Duration::from_secs(10));
     assert_eq!(
         Windows::activate(&record.target, &cancelled)
             .unwrap_err()
             .code,
         ErrorCode::Cancelled
     );
-    let expired = Context {
-        cancelled: &|| false,
-        deadline: Instant::now() - Duration::from_secs(1),
-    };
+    let expired = Context::new(&|| false, Instant::now() - Duration::from_secs(1));
     assert_eq!(
         Windows::activate(&record.target, &expired)
             .unwrap_err()

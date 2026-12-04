@@ -140,10 +140,7 @@ impl Api for Fake {
     }
 }
 fn context() -> Context<'static> {
-    Context {
-        cancelled: &|| false,
-        deadline: Instant::now() + Duration::from_secs(10),
-    }
+    Context::new(&|| false, Instant::now() + Duration::from_secs(10))
 }
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().collect()
@@ -285,10 +282,7 @@ fn late_native_failure(open: bool, cancelled: bool) -> (Failure, usize) {
     let worker = std::thread::spawn(move || {
         test_clock::follow(worker_expired);
         let cancelled = || worker_cancel.load(Ordering::SeqCst);
-        let ctx = Context {
-            cancelled: &cancelled,
-            deadline: Instant::now() + Duration::from_secs(10),
-        };
+        let ctx = Context::new(&cancelled, Instant::now() + Duration::from_secs(10));
         begin_with(&Windows::root().target, &ctx, worker_api)
             .and_then(|mut cursor| cursor.next(&ctx))
     });
@@ -397,10 +391,7 @@ fn native_error_categories_preserve_unavailable_offline_denied_authentication_an
 fn cancellation_around_open_closes_only_a_successfully_acquired_handle() {
     let flag = Arc::new(AtomicBool::new(true));
     let cancel = || flag.load(Ordering::SeqCst);
-    let ctx = Context {
-        cancelled: &cancel,
-        deadline: Instant::now() + Duration::from_secs(10),
-    };
+    let ctx = Context::new(&cancel, Instant::now() + Duration::from_secs(10));
     let api = Fake::new(vec![]);
     assert_eq!(
         begin_with(&Windows::root().target, &ctx, api.clone())
@@ -441,10 +432,7 @@ fn blocked_native_call_keeps_cursor_ownership_until_actual_return_then_observes_
     let thread_cancel = cancel.clone();
     let worker = std::thread::spawn(move || {
         let check = || thread_cancel.load(Ordering::SeqCst);
-        let ctx = Context {
-            cancelled: &check,
-            deadline: Instant::now() + Duration::from_secs(10),
-        };
+        let ctx = Context::new(&check, Instant::now() + Duration::from_secs(10));
         let mut cursor = begin_with(&Windows::root().target, &ctx, thread_api).unwrap();
         cursor.next(&ctx)
     });
@@ -494,10 +482,7 @@ fn blocked_return_after_deadline_is_timed_out_and_releases_only_after_actual_ret
     let thread_api = api.clone();
     let worker = std::thread::spawn(move || {
         test_clock::follow(worker_expired);
-        let ctx = Context {
-            cancelled: &|| false,
-            deadline: Instant::now() + Duration::from_secs(10),
-        };
+        let ctx = Context::new(&|| false, Instant::now() + Duration::from_secs(10));
         let mut cursor = begin_with(&Windows::root().target, &ctx, thread_api).unwrap();
         cursor.next(&ctx)
     });

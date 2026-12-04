@@ -27,7 +27,9 @@ The host requests one entry in the first page, then up to 128 per page so a slow
 second device cannot delay the first visible result (`max_entries` in
 `network/listing.rs`). ListBegin and its first page share one ten-second deadline
 (`REQUEST_TIMEOUT` in the plugin's `src/catalog.rs`, applied in `catalog/listing.rs`);
-subsequent pages each receive a new deadline. The two shared
+subsequent pages each receive a new deadline. Only the network discovery that replaces
+a provider's 6118 (below) renews the deadline it inherits (`Context::renew`), since the
+provider's own wait used it up. The two shared
 discovery permits (`network_neighborhood.rs`) include activation and cursor destruction;
 cancellation never releases a permit while native code is still running.
 Every issued mount/node/cursor belongs to its instance and retained parent trail.
@@ -155,12 +157,14 @@ which used up the request's budget. Its node, recognized by the provider name th
 `WNetGetProviderNameW(WNNC_NET_LANMAN)` reports in the system's language, is therefore
 listed without asking it, by WS-Discovery (`src/wsd.rs`, standard library only), as
 Explorer's Network folder finds computers; any other container that reports 6118 before
-listing anything is listed the same way. A `wsdp:Device` probe goes to
+listing anything is listed the same way, its discovery renewing the used-up deadline by
+5 seconds (`BUDGET` in `src/wsd.rs`). A `wsdp:Device` probe goes to
 `239.255.255.250:3702` from every local IPv4 address (a socket bound to each one, which
 selects its interface on Windows, so that a VPN or virtual adapter holding the default
 route does not hide the local network), and answers to it are read for 2.5 seconds. Each
 computer that answers as `pub:Computer` is asked for its metadata (WS-Transfer Get over
-HTTP to the address literal it gave, in parallel, at most 2 seconds), whose `Computer`
+HTTP to the address literal it gave, in parallel, at most 2 seconds for the whole reply,
+however slowly it arrives), whose `Computer`
 element names it; one that does not answer is listed by its address. This computer is
 listed too, by `COMPUTERNAME`, as Explorer lists it. The computers are servers, as a typed
 `\\name` is, so opening one lists its shares through MPR. Answers are untrusted:

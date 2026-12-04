@@ -53,7 +53,7 @@ impl<A: Adapter> NetworkFilesystem<A> {
         maximum: u32,
         call: &CallContext<'_>,
     ) -> Result<Reply, Failure> {
-        let deadline = Instant::now() + REQUEST_TIMEOUT;
+        let mut deadline = Instant::now() + REQUEST_TIMEOUT;
         let (mount, node) = self.node(mount, node)?;
         if !(1..=MAX_BATCH).contains(&maximum) {
             return Err(failure(ErrorCode::Invalid));
@@ -122,16 +122,15 @@ impl<A: Adapter> NetworkFilesystem<A> {
         let busy = Busy(cursor.clone());
         if let Some(permit) = permit {
             let cancelled = || call.is_cancelled() || cursor.stale();
-            let context = Context {
-                cancelled: &cancelled,
-                deadline,
-            };
+            let context = Context::new(&cancelled, deadline);
             let result = context.check().and_then(|()| {
                 A::begin(
                     &cursor.node.location.trail.last().ok_or_else(stale)?.target,
                     &context,
                 )
             });
+            // The first page shares the deadline, as the adapter may have renewed it.
+            deadline = context.deadline();
             match result {
                 Ok(os) => {
                     lock(&cursor.data).source = Source::Live(Live {
@@ -210,10 +209,7 @@ impl<A: Adapter> NetworkFilesystem<A> {
             return Err(stale());
         }
         let cancelled = || call.is_cancelled() || cursor.stale();
-        let context = Context {
-            cancelled: &cancelled,
-            deadline,
-        };
+        let context = Context::new(&cancelled, deadline);
         let mut transaction = NodeTransaction::new(cursor.mount.clone());
         let mut entries = Vec::new();
         let mut bytes = 64usize;

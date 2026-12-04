@@ -122,10 +122,7 @@ fn activate(
     target: &Target,
     submitted: Option<&NetworkCredentials>,
 ) -> Result<bool, ErrorCode> {
-    let context = Context {
-        cancelled: &|| false,
-        deadline: Instant::now() + Duration::from_secs(2),
-    };
+    let context = Context::new(&|| false, Instant::now() + Duration::from_secs(2));
     sign_ins
         .activate::<Fixture>(target, submitted, &context)
         .map(|(_, offered)| offered)
