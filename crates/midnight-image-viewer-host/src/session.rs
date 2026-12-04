@@ -20,14 +20,20 @@ use std::{
 pub trait Source: Send + Sync {
     fn length(&self) -> u64;
     fn version(&self) -> Vec<u8>;
-    /// Validation beside a read, while the session holds that read's I/O admission.
+    /// Validation of the captured identity, as `validate_unadmitted` calls it by default. The
+    /// session does not call it beside a read: `read_at` validates for itself.
     fn validate(&self) -> io::Result<()>;
-    /// Validation where the session holds no I/O admission: when it opens and around each
-    /// render. A source whose validation may read (a file comparison's change-time
-    /// recovery) takes admissions of its own here; inside a read it would wait on itself.
+    /// Validation where the session holds no I/O admission: when it opens, after its Open
+    /// reads, around each render and in `ImageSession::validate`. A source whose validation
+    /// may read (a file comparison's change-time recovery) takes admissions of its own here;
+    /// inside a read it would wait on itself.
     fn validate_unadmitted(&self) -> io::Result<()> {
         self.validate()
     }
+    /// One bounded read, while the session holds its I/O admission. It validates the
+    /// captured identity before and after it reads (`CapturedFile::read_at` checks the path
+    /// and the open file's revision): the session adds no validation of its own beside it,
+    /// only a comparison of the pinned length and version after it.
     fn read_at(&self, offset: u64, length: u32) -> io::Result<Vec<u8>>;
     fn confirmed_local_ssd(&self) -> bool {
         false
@@ -259,10 +265,7 @@ impl ImageSession {
                                     if first_read {
                                         startup.mark("first_read_permit");
                                     }
-                                    source.validate()?;
-                                    let bytes = source.read_at(offset, amount)?;
-                                    source.validate()?;
-                                    bytes
+                                    source.read_at(offset, amount)?
                                 };
                                 if bytes.len() as u64 != end - offset {
                                     return Err(io::Error::other(
@@ -427,7 +430,12 @@ impl ImageSession {
         result
     }
 
-    /// Terminate and reap on the owning backend worker. UI close handlers only signal cancellation.
+    /// Check, on a backend worker, that the source is still the revision this session opened
+    /// (`Source::validate_unadmitted`, then its pinned length and version), with cancellation
+    /// checked before and after; the decoder is sent nothing. A failure, cancellation
+    /// included, ends the session, as does any call on a session that already ended: the
+    /// worker is stopped (`close_checked` or Drop reaps it) and this and every later request
+    /// fail.
     pub fn validate(&mut self, cancel: &AtomicBool) -> io::Result<()> {
         let result = check_cancel(cancel)
             .and_then(|()| self.validate_source())
@@ -481,14 +489,14 @@ impl ImageSession {
         operation: impl FnOnce(
             &mut File,
             &mut BufReader<File>,
-            &dyn Source,
+            &CapturedSource,
             &ProviderIdentity,
             &AtomicBool,
         ) -> io::Result<T>
         + Send,
     ) -> io::Result<T> {
         let (transport, identity, source) = self.owner.parts();
-        let source = source.expect("live captured source").source.as_ref();
+        let source = source.expect("live captured source");
         let result = transport.exchange(cancel, timeout, |input, output, stopped| {
             operation(input, output, source, identity, stopped)
         });
@@ -520,6 +528,21 @@ impl CapturedSource {
         self.length = self.source.length();
         self.version = self.source.version();
         Ok(())
+    }
+
+    fn confirmed_local_ssd(&self) -> bool {
+        self.source.confirmed_local_ssd()
+    }
+
+    /// One Open read: the source validates its identity before and after it reads
+    /// (`Source::read_at`), and its length and version must still be the pinned ones. The
+    /// session validates the source again once the Open's reads end (`validate_source`).
+    fn read_at(&self, offset: u64, length: u32) -> io::Result<Vec<u8>> {
+        let bytes = self.source.read_at(offset, length)?;
+        if self.source.length() != self.length || self.source.version() != self.version {
+            return Err(io::Error::other("Image source version changed"));
+        }
+        Ok(bytes)
     }
 }
 
@@ -706,5 +729,81 @@ mod limit_tests {
         // The decoded RGBA bound is the published API's: 256 MiB since API 0.4.0
         // (owner decision of 26 November 2026).
         assert_eq!(api::MAX_DECODED_BYTES, 256 << 20);
+    }
+}
+
+#[cfg(test)]
+mod read_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, AtomicUsize};
+
+    /// A source that counts its validations and reads, and whose version a read can move.
+    #[derive(Default)]
+    struct Counted {
+        validations: AtomicUsize,
+        reads: AtomicUsize,
+        version: AtomicU64,
+        moves: AtomicBool,
+    }
+
+    impl Source for Counted {
+        fn length(&self) -> u64 {
+            16
+        }
+        fn version(&self) -> Vec<u8> {
+            self.version.load(Ordering::Acquire).to_le_bytes().to_vec()
+        }
+        fn validate(&self) -> io::Result<()> {
+            self.validations.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        }
+        fn read_at(&self, _offset: u64, length: u32) -> io::Result<Vec<u8>> {
+            self.reads.fetch_add(1, Ordering::Relaxed);
+            if self.moves.load(Ordering::Acquire) {
+                self.version.fetch_add(1, Ordering::AcqRel);
+            }
+            Ok(vec![7; length as usize])
+        }
+    }
+
+    /// An Open read leaves validation to the source's own read (which opens a file once,
+    /// where a validation before and after it opened it twice more), and a source that
+    /// changed during the read still fails it.
+    #[test]
+    fn an_open_read_adds_no_validation_yet_sees_a_change_during_it() {
+        let counted = Arc::new(Counted::default());
+        let mut captured = CapturedSource::new(counted.clone());
+        captured.capture().unwrap();
+        let validations = counted.validations.load(Ordering::Relaxed);
+        assert_eq!(captured.read_at(0, 16).unwrap(), [7; 16]);
+        assert_eq!(counted.reads.load(Ordering::Relaxed), 1);
+        assert_eq!(counted.validations.load(Ordering::Relaxed), validations);
+        counted.moves.store(true, Ordering::Release);
+        let error = captured.read_at(0, 16).unwrap_err();
+        assert_eq!(error.to_string(), "Image source version changed");
+    }
+
+    /// A captured file validates its own reads: one that changed since its capture fails
+    /// the next read, with no validation beside it.
+    #[test]
+    fn a_captured_file_that_changed_fails_its_next_read() {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let directory = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../_build/image-startup-tests");
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.canonicalize().unwrap().join(format!(
+            "fm-image-read-{}-{}.bin",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::write(&path, [1; 32]).unwrap();
+        let file = midnight_plugin_host::CapturedFile::capture(&path).unwrap();
+        let mut captured = CapturedSource::new(Arc::new(file));
+        captured.capture().unwrap();
+        assert_eq!(captured.read_at(8, 8).unwrap(), [1; 8]);
+        std::fs::write(&path, [2; 40]).unwrap();
+        let result = captured.read_at(8, 8);
+        std::fs::remove_file(&path).unwrap();
+        assert!(result.is_err(), "{result:?}");
     }
 }
