@@ -133,7 +133,8 @@ impl VideoReader {
     /// last frame before it at the target's time (a seek to the end shows the last frame). Times
     /// stay nondecreasing until the next seek: a frame whose timestamp runs backwards keeps the
     /// previous frame's time.
-    pub(super) fn next(&mut self) -> io::Result<Option<Frame>> {
+    /// `spare` is an allocation for the frame's pixels.
+    pub(super) fn next(&mut self, spare: Vec<u8>) -> io::Result<Option<Frame>> {
         // Decoded frames and reads, not samples: a seek far into a long group of pictures
         // decodes every frame from the key frame before the target within one pull, as in the
         // other families. Media Foundation demuxes on its own, so its bytes are not counted.
@@ -141,14 +142,14 @@ impl VideoReader {
         loop {
             let Some((sample, time)) = self.read(&mut budget)? else {
                 return match self.held.take() {
-                    Some(sample) => self.timed(&sample, self.minimum).map(Some),
+                    Some(sample) => self.timed(&sample, self.minimum, spare).map(Some),
                     None => Ok(None),
                 };
             };
             if time >= self.minimum {
                 self.held = None;
                 self.shown = true;
-                return self.timed(&sample, time).map(Some);
+                return self.timed(&sample, time, spare).map(Some);
             }
             if !self.shown {
                 self.held = Some(sample);
@@ -193,11 +194,11 @@ impl VideoReader {
             match self.read(&mut budget)? {
                 None => break,
                 Some((sample, time)) if time < target => earlier = Some((sample, time)),
-                Some((sample, time)) => return self.frame(&sample, time),
+                Some((sample, time)) => return self.frame(&sample, time, Vec::new()),
             }
         }
         match earlier {
-            Some((sample, time)) => self.frame(&sample, time),
+            Some((sample, time)) => self.frame(&sample, time, Vec::new()),
             None => Err(io::Error::other(
                 "No representative frame within decode budget",
             )),
@@ -243,8 +244,8 @@ impl VideoReader {
     }
 
     /// `sample` as output at `time` (100 ns units), in the nondecreasing playback order.
-    fn timed(&mut self, sample: &IMFSample, time: i64) -> io::Result<Frame> {
-        let mut frame = self.frame(sample, time)?;
+    fn timed(&mut self, sample: &IMFSample, time: i64, spare: Vec<u8>) -> io::Result<Frame> {
+        let mut frame = self.frame(sample, time, spare)?;
         frame.presentation_micros = self.times.next(frame.presentation_micros);
         Ok(frame)
     }
@@ -263,10 +264,11 @@ impl VideoReader {
         Ok(())
     }
 
-    fn frame(&self, sample: &IMFSample, time: i64) -> io::Result<Frame> {
+    /// `sample` converted into `rgba`, whose allocation is reused when it has the frame's length.
+    fn frame(&self, sample: &IMFSample, time: i64, mut rgba: Vec<u8>) -> io::Result<Frame> {
         // SAFETY: the sample is live; its contiguous buffer is locked only for this conversion and
         // the slice is dropped before the unlock.
-        let pixels = unsafe {
+        let (width, height) = unsafe {
             let buffer = sample.ConvertToContiguousBuffer().map_err(failure)?;
             let mut data = std::ptr::null_mut();
             let mut length = 0u32;
@@ -276,10 +278,11 @@ impl VideoReader {
             let converted = if data.is_null() {
                 Err(io::Error::other("Decoded video buffer is empty"))
             } else {
-                convert::convert(
+                convert::convert_into(
                     std::slice::from_raw_parts(data, length as usize),
                     &self.format,
                     self.output,
+                    &mut rgba,
                 )
             };
             let _ = buffer.Unlock();
@@ -287,9 +290,9 @@ impl VideoReader {
         };
         Ok(Frame {
             presentation_micros: time.max(0) / 10,
-            width: pixels.width,
-            height: pixels.height,
-            rgba: pixels.rgba,
+            width,
+            height,
+            rgba,
         })
     }
 }

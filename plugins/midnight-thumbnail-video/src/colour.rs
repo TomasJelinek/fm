@@ -1,7 +1,13 @@
 //! The colour tables and the frame type every decoder family shares.
 use std::sync::OnceLock;
 
-/// One oriented sRGB RGBA frame of a decoder family.
+/// One oriented sRGB RGBA frame of a decoder family. The Media Foundation helpers convert
+/// into an allocation they reuse instead.
+#[cfg(any(
+    feature = "bundled",
+    all(feature = "system", target_os = "linux"),
+    test
+))]
 pub(crate) struct Pixels {
     pub(crate) width: u32,
     pub(crate) height: u32,

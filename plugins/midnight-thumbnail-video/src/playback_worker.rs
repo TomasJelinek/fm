@@ -200,10 +200,10 @@ impl<R: Read, W: Write> Transport for SessionTransport<R, W> {
         }
     }
 
-    fn emit(&mut self, event: Event) -> io::Result<()> {
+    fn emit(&mut self, event: &Event) -> io::Result<()> {
         let mut pipe = borrow_pipe(&self.0)?;
         pipe.check_source()?;
-        pipe.send(Outgoing::Event(&event))
+        pipe.send(Outgoing::Event(event))
     }
 }
 

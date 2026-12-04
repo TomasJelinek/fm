@@ -136,6 +136,7 @@ pub fn open(sources: &dyn Sources, output: OutputBounds, session: Session<'_>) -
         cursor,
         metadata,
         audio,
+        spare: Vec::new(),
     };
     let result = session(&mut playback);
     let _ = playback.remote.call(&mut *playback.cursor, Command::Close);
@@ -144,11 +145,17 @@ pub fn open(sources: &dyn Sources, output: OutputBounds, session: Session<'_>) -
 
 #[derive(Debug)]
 pub(super) enum Command {
-    Open { output: OutputBounds },
-    Next,
+    Open {
+        output: OutputBounds,
+    },
+    /// The next frame, converted into the spare allocation (empty when there is none).
+    Next(Vec<u8>),
     Seek(u64),
     Pcm(u16),
-    Thumbnail { output: OutputBounds, frame: u8 },
+    Thumbnail {
+        output: OutputBounds,
+        frame: u8,
+    },
     Close,
 }
 
@@ -171,6 +178,8 @@ struct Playback<'a> {
     cursor: Box<dyn ReadSeek + 'a>,
     metadata: Metadata,
     audio: AudioTrack,
+    /// A sent frame's pixels, for the next frame to reuse.
+    spare: Vec<u8>,
 }
 
 impl Playback<'_> {
@@ -189,7 +198,8 @@ impl PlaybackDecoder for Playback<'_> {
     }
 
     fn next_frame(&mut self) -> io::Result<Option<Frame>> {
-        match self.call(Command::Next)? {
+        let spare = std::mem::take(&mut self.spare);
+        match self.call(Command::Next(spare))? {
             Answer::Frame(frame) => Ok(frame),
             _ => Err(unexpected()),
         }
@@ -210,6 +220,10 @@ impl PlaybackDecoder for Playback<'_> {
             Answer::Pcm(block) => Ok(block),
             _ => Err(unexpected()),
         }
+    }
+
+    fn recycle(&mut self, rgba: Vec<u8>) {
+        self.spare = rgba;
     }
 }
 
@@ -246,7 +260,7 @@ fn decode(reads: Reads, commands: mpsc::Receiver<Command>, replies: Replies) {
                     .map(Answer::Thumbnail)
             }
             (Ok(_), command) => match (&mut session, command) {
-                (Some((video, _)), Command::Next) => video.next().map(Answer::Frame),
+                (Some((video, _)), Command::Next(spare)) => video.next(spare).map(Answer::Frame),
                 (Some((video, audio)), Command::Seek(position)) => video
                     .seek(position)
                     .and_then(|()| audio.as_mut().map_or(Ok(()), |audio| audio.seek(position)))
