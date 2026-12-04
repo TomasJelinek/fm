@@ -43,8 +43,6 @@ struct StoreState {
     seed: Option<SeedEdit>,
     /// Completed saves.
     saves: usize,
-    /// How long each load takes: a slow disk (`SettingsStore::delay`).
-    delay: Option<Duration>,
 }
 
 /// Settings shared by successive application runs of one scenario (opt-in through
@@ -84,13 +82,6 @@ impl SettingsStore {
         self.lock().saves
     }
 
-    /// Make every later load take `delay` (`None`: immediate again), as a slow disk does:
-    /// the application's settings deadline then shows the defaults first.
-    #[allow(dead_code)] // For O10 (slow settings) once `App::start` arms the deadline (H6).
-    pub fn delay(&self, delay: Option<Duration>) {
-        self.lock().delay = delay;
-    }
-
     /// The settings service an application run installs; `initial` is what its
     /// `Config` describes and seeds an unused store.
     pub fn service(self: &Arc<Self>, initial: UserPreferences) -> Arc<dyn SettingsService> {
@@ -118,11 +109,7 @@ impl SettingsService for StoreService {
     }
 
     fn load_preferences(&self) -> Result<UserPreferences, FsError> {
-        // A backend worker loads settings, so a slow load blocks only that worker.
-        let delay = self.0.lock().delay;
-        if let Some(delay) = delay {
-            std::thread::sleep(delay);
-        }
+        // A slow read is `Config::settings_delay`, which wraps any store.
         Ok(self.0.current())
     }
 
