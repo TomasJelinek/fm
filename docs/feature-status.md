@@ -522,7 +522,9 @@ How to read it:
   [viewers record](developer/acceptance/viewers.md) (Archives, Archive passwords).
   Dated measurement: [archive copy-out](verification/2026-11-22-archive-copy-out.md)
   (Windows only: about 165–200 small members per second in a release build, and Cancel
-  of a copy of 100,001 members ends the job in about half a second).
+  of a copy of 100,001 members ends the job in about half a second). The
+  [plugin review](verification/2026-12-04-review-plugins-and-apis.md) checks 7z passwords of blocks stored without compression and
+  opens GZIP with zero padding after its last member.
 
 ## Network Neighborhood
 
@@ -540,7 +542,8 @@ How to read it:
   [Network Neighborhood](verification/2026-11-09-network-neighborhood.md),
   [Linux discovery](verification/2026-11-13-linux-network-discovery.md),
   [Linux sign-in](verification/2026-11-24-network-sign-in.md),
-  [network Hot Paths](verification/2026-11-11-network-hot-paths.md). No acceptance
+  [network Hot Paths](verification/2026-11-11-network-hot-paths.md),
+  [plugin review](verification/2026-12-04-review-plugins-and-apis.md) (discovery deadlines and answer limits). No acceptance
   scenario covers it.
 
 ## Checksums
@@ -637,7 +640,8 @@ How to read it:
   capacity, storage kind and reported properties, queried in the background.
 - **Documents:** [drive information](drive-information.md).
 - **Verified:** `tools_help_drive_info`; statuses in the
-  [tools record](developer/acceptance/tools.md).
+  [tools record](developer/acceptance/tools.md). Btrfs subvolumes show their mount
+  since the [plugin review](verification/2026-12-04-review-plugins-and-apis.md); their label stays unknown.
 
 ## Plugin interfaces
 
