@@ -167,8 +167,6 @@ by design and documented).
   viewer engine API change.
 - **parley 0.11** (SCROLL-02): its glyph run iterator is quadratic in the colour spans of
   a run (190–240 ms for 9,000 characters in 3,000 spans). Upstream, not changed here.
-- **VR3 pixels** (VIEW-13): decorations moved by up to 0.75 px; acceptance screenshots
-  outside `midnight-viewer-render` were not compared against the change.
 - **Plugin host, not changed:** PH5, one lock of the cookie registry per callback. It is
   uncontended, and the integer cookies keep native pointers out of the callback ABI.
 - **Btrfs labels.** A Btrfs subvolume's device has no udev record, so Volume
@@ -209,6 +207,11 @@ Findings that this record first left open, each fixed with a test that covers it
   only, on macOS 13 and later). Two Darwin-only tests cover them; fmt and strict Clippy
   pass for the host and both Darwin targets, and the portable tests pass (6). The
   Darwin tests have not run on macOS, which no machine here offers.
+- **VR3 pixels** (VIEW-13): compared on Windows in `viewers_selection` with the fill from
+  before VR3 (runs `20261204-130532` before and `20261204-125851` after): 124 of 127
+  screenshots are identical; in the three with struck text each strikethrough over the
+  selection covers one pixel row instead of two
+  ([viewer acceptance](../developer/acceptance/viewers.md#selection-and-copy), S7).
 
 ## Validation
 
@@ -267,5 +270,5 @@ Clippy with `-D warnings` over the application workspace (with the acceptance fe
 formatting and the source-size check were clean.
 
 **Not run:** the video thumbnailer, since no FFmpeg build is installed here; the
-acceptance suite, so no viewer screenshot was compared against VR3 (VIEW-13); full
-validation of either platform.
+acceptance suite, so no viewer screenshot was compared against VR3 at the time (VIEW-13;
+compared afterwards, above); full validation of either platform.
