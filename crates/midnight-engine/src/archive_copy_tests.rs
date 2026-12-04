@@ -251,6 +251,42 @@ async fn preserving_gives_copied_members_their_recorded_modified_time() {
     }
 }
 
+/// One member extracted under a name of its own, as the Copy dialog asks for an
+/// archive file; a folder member never takes one.
+#[tokio::test]
+async fn one_member_is_extracted_under_a_new_name() {
+    for (kind, completes) in [(EntryKind::File, true), (EntryKind::Directory, false)] {
+        let temp = fixture();
+        let request = input(mount(vec![node(2, 1, b"member", kind)]), temp.path());
+        let named = Command::EnqueueTransferAs(Box::new(midnight_core::TransferAsRequest {
+            name: "renamed.txt".into(),
+            transfer: Command::EnqueueArchiveCopy(request),
+        }));
+        let Ok(input) = CopyInput::from_command(named) else {
+            panic!("a named archive copy is a Copy-family command")
+        };
+        let mut h = Harness::native();
+        h.controller.enqueue_input(input).await;
+        let done = h.terminal(1).await;
+        let names: Vec<_> = fs::read_dir(temp.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        if completes {
+            assert_eq!(done.state, CopyOperationState::Completed, "{done:?}");
+            assert_eq!(
+                fs::read(temp.path().join("renamed.txt")).unwrap(),
+                b"payload"
+            );
+            assert_eq!(names, ["renamed.txt"]);
+        } else {
+            assert_eq!(done.state, CopyOperationState::Failed, "{done:?}");
+            assert!(names.is_empty(), "{names:?}");
+        }
+        h.close().await;
+    }
+}
+
 /// Required modified time stays refused for archive members.
 #[tokio::test]
 async fn required_modified_time_is_refused_for_archive_members() {
