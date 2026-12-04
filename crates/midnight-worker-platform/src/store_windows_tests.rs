@@ -23,14 +23,19 @@ fn security(path: &Path) -> String {
         )
     };
     assert_eq!(result, 0);
-    let _descriptor = Descriptor(raw);
+    let descriptor = Descriptor(raw);
+    text(&descriptor, information)
+}
+
+/// The SDDL of `descriptor`'s parts named by `information`.
+fn text(descriptor: &Descriptor, information: u32) -> String {
     let mut text = ptr::null_mut();
     let mut length = 0;
-    // SAFETY: the descriptor just read; Win32 allocates the terminated string it returns.
+    // SAFETY: a live descriptor; Win32 allocates the terminated string it returns.
     assert_ne!(
         unsafe {
             ConvertSecurityDescriptorToStringSecurityDescriptorW(
-                raw,
+                descriptor.0,
                 SDDL_REVISION_1,
                 information,
                 &mut text,
@@ -45,6 +50,30 @@ fn security(path: &Path) -> String {
     String::from_utf16(units)
         .unwrap()
         .trim_end_matches('\0')
+        .to_owned()
+}
+
+/// `sid` as a descriptor's SDDL names it: a well-known account by its alias (the built-in
+/// Administrator, which CI's Windows runners use, is `LA`), any other by its SID.
+fn as_written(sid: &str) -> String {
+    let owner: Vec<u16> = format!("O:{sid}").encode_utf16().chain([0]).collect();
+    let mut raw = ptr::null_mut();
+    // SAFETY: a terminated SDDL and a valid output, freed below.
+    assert_ne!(
+        unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                owner.as_ptr(),
+                SDDL_REVISION_1,
+                &mut raw,
+                ptr::null_mut(),
+            )
+        },
+        0
+    );
+    let descriptor = Descriptor(raw);
+    text(&descriptor, OWNER_SECURITY_INFORMATION)
+        .strip_prefix("O:")
+        .expect("an owner")
         .to_owned()
 }
 
@@ -64,7 +93,8 @@ fn created_folders_are_owned_by_and_granted_to_the_user_by_name() {
     let temporary = temporary_root();
     let path = temporary.path().join("outer").join("cache");
     let root = Root::open(&path).unwrap();
-    let user = User::current().unwrap().sddl().unwrap();
+    assert_eq!(as_written("S-1-5-18"), "SY");
+    let user = as_written(&User::current().unwrap().sddl().unwrap());
     for folder in [temporary.path().join("outer"), path.clone()] {
         let sddl = security(&folder);
         assert!(sddl.starts_with(&format!("O:{user}D:P")), "{sddl}");
