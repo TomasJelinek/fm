@@ -307,6 +307,8 @@ impl Library {
         // SAFETY: live module and static terminated export name; ABI dictates the signature.
         let entry = unsafe { GetProcAddress(self.0, c"midnight_plugin_entry_v1".as_ptr().cast()) };
         entry
+            // SAFETY: the export's real C signature is the ABI's `Entry`; both are function
+            // pointers of one size, and the module stays loaded while `self` lives.
             .map(|function| unsafe {
                 std::mem::transmute::<unsafe extern "system" fn() -> isize, abi::Entry>(function)
             })

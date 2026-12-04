@@ -168,9 +168,11 @@ impl Identity {
         if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
             return Err(io::Error::last_os_error().into());
         }
+        // SAFETY: the token handle just opened, owned by nothing else.
         let token = unsafe { OwnedHandle::from_raw_handle(token) };
         let mut user = vec![0u64; 32];
         let mut needed = 0;
+        // SAFETY: a live token handle and a writable, 8-byte aligned buffer of the given size.
         if unsafe {
             GetTokenInformation(
                 token.as_raw_handle(),
@@ -201,6 +203,7 @@ impl Identity {
         let owned = Local(raw.cast());
         let mut length = 0;
         // SID strings have a bounded native representation, and returned memory is terminated.
+        // SAFETY: each unit read lies at or before the terminator of the string Win32 returned.
         while length < 256 && unsafe { *raw.add(length) } != 0 {
             length += 1;
         }
@@ -277,7 +280,10 @@ fn inspect_descriptor(
         return Ok(Access::Shared);
     }
     let mut access = Access::Private;
-    // SAFETY: the caller's descriptor keeps the ACL valid for this call.
+    // SAFETY (this loop): the caller's descriptor keeps the ACL valid for this call. `GetAce`
+    // hands out pointers into it for indexes below `AceCount` only; every ACE starts with an
+    // `ACE_HEADER`, and an `ACCESS_ALLOWED_ACE` is read only after its type and size were
+    // checked.
     for index in 0..unsafe { (*acl).AceCount } {
         let mut raw = ptr::null_mut();
         if unsafe { GetAce(acl, u32::from(index), &mut raw) } == 0 || raw.is_null() {
@@ -313,6 +319,8 @@ fn inspect_descriptor(
 struct Local(*mut std::ffi::c_void);
 impl Drop for Local {
     fn drop(&mut self) {
+        // SAFETY: memory that Win32 allocated for this owner alone, freed once; a null
+        // pointer is accepted by `LocalFree`.
         unsafe {
             LocalFree(self.0);
         }

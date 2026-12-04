@@ -255,6 +255,9 @@ unsafe extern "C" fn service(id: u64, request: *const abi::Request) -> abi::Stat
         if bridge.shared.closing.load(Ordering::Acquire) {
             return abi::SHUTTING_DOWN;
         }
+        // SAFETY: the plugin keeps the request, its payload included, valid for the
+        // duration of this call (ABI v1); `bytes` checks the length bound and null pointer,
+        // and the payload is decoded into owned values before the call returns.
         let Ok(payload) =
             (unsafe { loaded::bytes(request.payload, wire::MAX_MESSAGE_BYTES as u32) })
         else {

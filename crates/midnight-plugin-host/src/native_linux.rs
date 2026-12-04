@@ -102,6 +102,9 @@ impl Library {
         if pointer.is_null() {
             return Err(Error("Missing midnight_plugin_entry_v1 export".into()));
         }
+        // SAFETY: a non-null code address of the exported entry, whose C signature the ABI
+        // fixes; data and function pointers have the same size and representation on the
+        // supported Linux targets.
         Ok(unsafe { std::mem::transmute::<*mut std::ffi::c_void, abi::Entry>(pointer) })
     }
 }
