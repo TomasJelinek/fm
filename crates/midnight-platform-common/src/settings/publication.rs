@@ -332,4 +332,21 @@ mod tests {
             );
         });
     }
+
+    /// A folder this account may write but not list cannot be opened to flush; the save
+    /// still succeeds, as it did before folders were flushed.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_cannot_be_listed_still_takes_a_save() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = tempfile::tempdir().unwrap();
+        let folder = directory.path().join("unlisted");
+        std::fs::create_dir(&folder).unwrap();
+        let target = folder.join("preferences.json");
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o300)).unwrap();
+        let result = publish_atomic(&target, b"new", create_new, validate);
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+        result.unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"new");
+    }
 }
