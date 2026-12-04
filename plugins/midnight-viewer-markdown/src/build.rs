@@ -2,10 +2,13 @@
 use crate::{
     decode::{self, Decoded},
     fence::{self, Kind, OpenBlock},
+    inline::{self, Html, Style},
     markdown::link_target,
 };
 use midnight_plugin_sdk::api::{document::*, viewer::*};
-use pulldown_cmark::{Alignment, CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{
+    Alignment, BlockQuoteKind, CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd,
+};
 use std::ops::Range;
 
 /// Parser events of one top-level unit before that unit is shown literally.
@@ -14,7 +17,10 @@ const UNIT_EVENTS: usize = 16384;
 /// while their complete top-level boundaries are still recorded.
 const PARSE_EVENTS: usize = 65536;
 /// Nested parser tags (containers and inline styles) within one unit.
-const MAX_NESTING: usize = 16;
+const MAX_NESTING: usize = 64;
+/// The deepest block depth shown; deeper blocks keep their content and
+/// formatting at this indentation. The host accepts up to 32.
+const MAX_DEPTH: usize = 16;
 /// Minimum distance between the checkpoints recorded from one parse.
 const CHECKPOINT_SPACING: u64 = 1024;
 /// Parser events between cancellation polls; each poll may call the host.
@@ -23,7 +29,11 @@ const POLL_EVENTS: usize = 256;
 fn parser(text: &str) -> Parser<'_> {
     Parser::new_ext(
         text,
-        Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS | Options::ENABLE_STRIKETHROUGH,
+        Options::ENABLE_TABLES
+            | Options::ENABLE_TASKLISTS
+            | Options::ENABLE_STRIKETHROUGH
+            | Options::ENABLE_FOOTNOTES
+            | Options::ENABLE_GFM,
     )
 }
 
@@ -44,13 +54,27 @@ pub(crate) struct Parsed {
 
 enum Container {
     Quote,
-    /// `ordinal` is the displayed number and delimiter of an ordered item and
-    /// `marker` its source marker; `first` holds until the item's first block.
+    /// `label` is the displayed number and delimiter of an ordered item (`7.`)
+    /// or a footnote definition's label (`[1]`), and `marker` its source
+    /// marker; `first` holds until the item's first block.
     Item {
-        ordinal: Option<(u64, char)>,
+        label: Option<String>,
         marker: Range<usize>,
         first: bool,
     },
+}
+
+/// Styles opened by inline HTML tags. A paragraph's end closes them, as it
+/// does in a browser.
+#[derive(Default)]
+struct HtmlStyles {
+    strong: u8,
+    emphasis: u8,
+    strike: u8,
+    underline: u8,
+    code: u8,
+    /// The pending link is an `<a href>` link.
+    link: bool,
 }
 
 /// A top-level parser unit: a depth-0 tag with all its events, or a rule.
@@ -223,6 +247,11 @@ struct Builder<'a> {
     emphasis: u8,
     strike: u8,
     images: u8,
+    html: HtmlStyles,
+    /// The pending link is an image's own link to its source.
+    image_link: bool,
+    /// The text length where the current image's alternative text starts.
+    image_start: usize,
     columns: Vec<u8>,
     table_start: usize,
     pending_link: Option<(u32, String)>,
@@ -252,6 +281,9 @@ impl<'a> Builder<'a> {
             emphasis: 0,
             strike: 0,
             images: 0,
+            html: HtmlStyles::default(),
+            image_link: false,
+            image_start: 0,
             columns: Vec::new(),
             table_start: 0,
             pending_link: None,
@@ -273,27 +305,20 @@ impl<'a> Builder<'a> {
                 let rule = self.block(BLOCK_RULE, 0, source);
                 self.page.blocks.push(rule);
             }
-            Event::Text(text) | Event::Html(text) | Event::InlineHtml(text) => {
-                let decoded = self.decoded;
-                let linked = self.pending_link.is_some();
-                let flags = self.flags();
-                let current = self.current()?;
-                let role = if current.kind == BLOCK_CODE {
-                    STYLE_CODE
-                } else if current.kind == BLOCK_HEADING {
-                    STYLE_HEADING
-                } else if linked {
-                    STYLE_LINK
-                } else {
-                    STYLE_PLAIN
-                };
-                append(current, decoded, &text, range, role, flags)?;
-            }
+            Event::InlineHtml(text) => self.inline_html(&text, range)?,
+            Event::Text(text) | Event::Html(text) => self.text(&text, range)?,
             Event::Code(text) => {
                 let decoded = self.decoded;
-                let flags = u8::from(self.strong != 0) | (u8::from(self.strike != 0) << 3);
+                let flags = self.flags() & !2;
                 let current = self.current()?;
                 append(current, decoded, &text, range, STYLE_CODE, flags)?;
+            }
+            Event::FootnoteReference(label) => {
+                let decoded = self.decoded;
+                let flags = self.flags();
+                let current = self.current()?;
+                let text = format!("[{label}]");
+                append(current, decoded, &text, range, STYLE_PLAIN, flags)?;
             }
             Event::TaskListMarker(checked) => {
                 let decoded = self.decoded;
@@ -376,10 +401,26 @@ impl<'a> Builder<'a> {
                     alignment: self.columns[column],
                 });
             }
-            Tag::BlockQuote(_) => {
+            Tag::BlockQuote(kind) => {
                 self.flush();
                 self.child_block()?;
                 self.containers.push(Container::Quote);
+                if let Some(kind) = kind {
+                    self.alert(kind, range)?;
+                }
+            }
+            Tag::FootnoteDefinition(label) => {
+                self.flush();
+                self.child_block()?;
+                let rest = self.decoded.text.get(range.clone())?;
+                let marker = rest.find("]:").map_or(range.start..range.start, |at| {
+                    range.start..range.start + at + 2
+                });
+                self.containers.push(Container::Item {
+                    label: Some(format!("[{label}]")),
+                    marker,
+                    first: true,
+                });
             }
             Tag::List(start) => {
                 self.flush();
@@ -389,16 +430,16 @@ impl<'a> Builder<'a> {
             Tag::Item => {
                 self.flush();
                 let (marker, delimiter) = item_marker(&self.decoded.text, range.start);
-                let ordinal = match self.lists.last_mut() {
+                let label = match self.lists.last_mut() {
                     Some(Some(next)) => {
                         let number = *next;
                         *next = next.saturating_add(1);
-                        Some((number, delimiter))
+                        Some(format!("{number}{delimiter}"))
                     }
                     _ => None,
                 };
                 self.containers.push(Container::Item {
-                    ordinal,
+                    label,
                     marker,
                     first: true,
                 });
@@ -421,7 +462,19 @@ impl<'a> Builder<'a> {
             Tag::Strong => self.strong = self.strong.saturating_add(1),
             Tag::Emphasis => self.emphasis = self.emphasis.saturating_add(1),
             Tag::Strikethrough => self.strike = self.strike.saturating_add(1),
-            Tag::Image { .. } => self.images = self.images.saturating_add(1),
+            Tag::Image { dest_url, .. } => {
+                if self.images == 0 {
+                    // An image shows its alternative text as a link to its source,
+                    // unless it is the content of a link (a badge), whose target wins.
+                    let at = self.current()?.text.text.len();
+                    self.image_start = at;
+                    if self.pending_link.is_none() && link_target(&dest_url) {
+                        self.pending_link = Some((at as u32, dest_url.into_string()));
+                        self.image_link = true;
+                    }
+                }
+                self.images = self.images.saturating_add(1);
+            }
             Tag::Link {
                 link_type,
                 dest_url,
@@ -467,7 +520,7 @@ impl<'a> Builder<'a> {
             TagEnd::Paragraph | TagEnd::Heading(_) | TagEnd::CodeBlock | TagEnd::HtmlBlock => {
                 self.flush();
             }
-            TagEnd::Item | TagEnd::BlockQuote(_) => {
+            TagEnd::Item | TagEnd::BlockQuote(_) | TagEnd::FootnoteDefinition => {
                 self.flush();
                 self.containers.pop();
             }
@@ -478,30 +531,180 @@ impl<'a> Builder<'a> {
             TagEnd::Strong => self.strong = self.strong.saturating_sub(1),
             TagEnd::Emphasis => self.emphasis = self.emphasis.saturating_sub(1),
             TagEnd::Strikethrough => self.strike = self.strike.saturating_sub(1),
-            TagEnd::Image => self.images = self.images.saturating_sub(1),
-            TagEnd::Link => {
-                if let (Some((start, target)), Some(block)) =
-                    (self.pending_link.take(), self.active.as_mut())
-                {
-                    let end = block.text.text.len() as u32;
-                    if start < end {
-                        block.links.push(Link { start, end, target });
-                    }
+            TagEnd::Image => {
+                self.images = self.images.saturating_sub(1);
+                if self.images == 0 {
+                    self.image_end(range)?;
                 }
             }
+            TagEnd::Link => self.end_link(),
             _ => {}
         }
         Some(())
     }
 
     fn depth(&self) -> u8 {
-        u8::try_from(self.containers.len()).unwrap_or(u8::MAX)
+        self.containers.len().min(MAX_DEPTH) as u8
     }
 
+    /// Style flags: bold 1, italic 2, underline 4, and 8 for strikethrough,
+    /// which becomes block metadata rather than a span flag.
     fn flags(&self) -> u8 {
-        u8::from(self.strong != 0)
-            | (u8::from(self.emphasis != 0) << 1)
-            | (u8::from(self.strike != 0) << 3)
+        let html = &self.html;
+        u8::from(self.strong != 0 || html.strong != 0)
+            | (u8::from(self.emphasis != 0 || html.emphasis != 0) << 1)
+            | (u8::from(html.underline != 0) << 2)
+            | (u8::from(self.strike != 0 || html.strike != 0) << 3)
+    }
+
+    /// Inline text, or a line of an HTML block.
+    fn text(&mut self, text: &str, range: Range<usize>) -> Option<()> {
+        let decoded = self.decoded;
+        let linked = self.pending_link.is_some();
+        let code = self.html.code != 0;
+        let flags = self.flags();
+        let current = self.current()?;
+        let role = if current.kind == BLOCK_CODE || code {
+            STYLE_CODE
+        } else if current.kind == BLOCK_HEADING {
+            STYLE_HEADING
+        } else if linked {
+            STYLE_LINK
+        } else {
+            STYLE_PLAIN
+        };
+        append(current, decoded, text, range, role, flags)
+    }
+
+    /// One inline HTML tag: an allowlisted style, break, link or image, hidden
+    /// layout markup, or literal inert text ([`inline::html`]).
+    fn inline_html(&mut self, raw: &str, range: Range<usize>) -> Option<()> {
+        let count = |counter: &mut u8, open: bool| {
+            *counter = if open {
+                counter.saturating_add(1)
+            } else {
+                counter.saturating_sub(1)
+            };
+        };
+        match inline::html(raw) {
+            Html::Break => {
+                let decoded = self.decoded;
+                append(self.current()?, decoded, "\n", range, STYLE_PLAIN, 0)?;
+            }
+            Html::Style(style, open) => {
+                let html = &mut self.html;
+                match style {
+                    Style::Strong => count(&mut html.strong, open),
+                    Style::Emphasis => count(&mut html.emphasis, open),
+                    Style::Strike => count(&mut html.strike, open),
+                    Style::Underline => count(&mut html.underline, open),
+                    Style::Code => count(&mut html.code, open),
+                }
+            }
+            Html::LinkOpen(target) => {
+                if self.images == 0
+                    && self.pending_link.is_none()
+                    && let Some(target) = target
+                {
+                    let at = self.current()?.text.text.len() as u32;
+                    self.pending_link = Some((at, target));
+                    self.html.link = true;
+                }
+            }
+            Html::LinkClose => {
+                if self.html.link {
+                    self.end_link();
+                }
+            }
+            Html::Image { alt, target } => {
+                let decoded = self.decoded;
+                let linked = self.pending_link.is_some();
+                let flags = self.flags();
+                let current = self.current()?;
+                let start = current.text.text.len() as u32;
+                let alt = if alt.trim().is_empty() {
+                    image_name(target.as_deref().unwrap_or_default())
+                } else {
+                    alt
+                };
+                let role = if linked || target.is_some() {
+                    STYLE_LINK
+                } else {
+                    STYLE_PLAIN
+                };
+                append(current, decoded, &alt, range, role, flags)?;
+                let end = current.text.text.len() as u32;
+                if !linked
+                    && let Some(target) = target
+                    && start < end
+                {
+                    current.links.push(Link { start, end, target });
+                }
+            }
+            Html::Hidden => {}
+            Html::Literal => self.text(raw, range)?,
+        }
+        Some(())
+    }
+
+    /// The end of a Markdown, HTML or image link: its text becomes a link.
+    fn end_link(&mut self) {
+        self.image_link = false;
+        self.html.link = false;
+        if let (Some((start, target)), Some(block)) =
+            (self.pending_link.take(), self.active.as_mut())
+        {
+            let end = block.text.text.len() as u32;
+            if start < end {
+                block.links.push(Link { start, end, target });
+            }
+        }
+    }
+
+    /// An image without alternative text shows its file name instead, so that
+    /// it stays visible and, as a link, can be opened.
+    fn image_end(&mut self, range: Range<usize>) -> Option<()> {
+        let decoded = self.decoded;
+        let image_link = self.image_link;
+        let target = self
+            .pending_link
+            .as_ref()
+            .filter(|_| image_link)
+            .map(|(_, target)| target.clone());
+        let linked = self.pending_link.is_some();
+        let flags = self.flags();
+        let start = self.image_start;
+        let current = self.current()?;
+        if current.text.text.len() == start {
+            let name = image_name(target.as_deref().unwrap_or_default());
+            let role = if linked { STYLE_LINK } else { STYLE_PLAIN };
+            // The name is not source text: it maps onto the image's end.
+            append(current, decoded, &name, range.end..range.end, role, flags)?;
+        }
+        if image_link {
+            self.end_link();
+        }
+        Some(())
+    }
+
+    /// A GitHub alert (`> [!NOTE]`) opens with its kind as a bold first line.
+    fn alert(&mut self, kind: BlockQuoteKind, range: Range<usize>) -> Option<()> {
+        let label = match kind {
+            BlockQuoteKind::Note => "Note",
+            BlockQuoteKind::Tip => "Tip",
+            BlockQuoteKind::Important => "Important",
+            BlockQuoteKind::Warning => "Warning",
+            BlockQuoteKind::Caution => "Caution",
+        };
+        let text = self.decoded.text.get(range.clone())?;
+        let marker = text
+            .find("[!")
+            .and_then(|at| Some(range.start + at..range.start + at + text[at..].find(']')? + 1))
+            .unwrap_or(range.start..range.start);
+        let mut block = self.block(BLOCK_QUOTE, 0, self.origin);
+        append(&mut block, self.decoded, label, marker, STYLE_PLAIN, 1)?;
+        self.page.blocks.push(block);
+        Some(())
     }
 
     fn block(&self, kind: u16, level: u8, source: u64) -> Block {
@@ -525,12 +728,14 @@ impl<'a> Builder<'a> {
         let mut number = None;
         let kind = match self.containers.last_mut() {
             Some(Container::Item {
-                ordinal,
+                label,
                 marker,
                 first,
             }) if *first => {
                 *first = false;
-                number = ordinal.map(|ordinal| (ordinal, marker.clone()));
+                number = label
+                    .as_ref()
+                    .map(|label| (format!("{label} "), marker.clone()));
                 if number.is_some() {
                     BLOCK_PARAGRAPH
                 } else {
@@ -541,8 +746,7 @@ impl<'a> Builder<'a> {
             Some(Container::Item { .. }) | None => BLOCK_PARAGRAPH,
         };
         let mut block = self.block(kind, 0, self.origin);
-        if let Some(((value, delimiter), marker)) = number {
-            let text = format!("{value}{delimiter} ");
+        if let Some((text, marker)) = number {
             append(&mut block, self.decoded, &text, marker, STYLE_PLAIN, 0)?;
         }
         Some(block)
@@ -553,18 +757,19 @@ impl<'a> Builder<'a> {
     fn child_block(&mut self) -> Option<()> {
         let mut number = None;
         if let Some(Container::Item {
-            ordinal,
+            label,
             marker,
             first,
         }) = self.containers.last_mut()
             && *first
         {
             *first = false;
-            number = ordinal.map(|ordinal| (ordinal, marker.clone()));
+            number = label
+                .as_ref()
+                .map(|label| (format!("{label} "), marker.clone()));
         }
-        if let Some(((value, delimiter), marker)) = number {
+        if let Some((text, marker)) = number {
             let mut block = self.block(BLOCK_PARAGRAPH, 0, self.origin);
-            let text = format!("{value}{delimiter} ");
             append(&mut block, self.decoded, &text, marker, STYLE_PLAIN, 0)?;
             self.page.blocks.push(block);
         }
@@ -572,11 +777,18 @@ impl<'a> Builder<'a> {
     }
 
     fn flush(&mut self) {
-        if let Some(block) = self
+        // Inline HTML styles and an unclosed `<a href>` end with their block, as
+        // they do in a browser; a Markdown link never crosses a block.
+        if self.html.link {
+            self.end_link();
+        }
+        self.html = HtmlStyles::default();
+        if let Some(mut block) = self
             .active
             .take()
             .filter(|b| !b.text.text.is_empty() || b.table.is_some())
         {
+            inline::link_block(&mut block);
             self.page.blocks.push(block);
         }
     }
@@ -589,6 +801,9 @@ impl<'a> Builder<'a> {
         self.emphasis = 0;
         self.strike = 0;
         self.images = 0;
+        self.html = HtmlStyles::default();
+        self.image_link = false;
+        self.image_start = 0;
         self.columns.clear();
         self.pending_link = None;
     }
@@ -608,6 +823,18 @@ impl<'a> Builder<'a> {
             self.page.blocks.push(block);
         }
         Some(())
+    }
+}
+
+/// The file name an image without alternative text shows: the last path
+/// segment of its source, or "image".
+fn image_name(target: &str) -> String {
+    let path = target.split(['?', '#']).next().unwrap_or_default();
+    let name = path.rsplit(['/', '\\']).next().unwrap_or_default();
+    if name.is_empty() {
+        "image".into()
+    } else {
+        name.into()
     }
 }
 

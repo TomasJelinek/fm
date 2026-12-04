@@ -68,7 +68,8 @@ fn targets(page: &DocumentPage) -> Vec<&str> {
 }
 
 /// The host's link policy decides what a target does; the plugin keeps scripts, HTML and
-/// images inert and passes every link target the protocol can carry.
+/// images inert and passes every link target the protocol can carry. An image is never
+/// loaded: its alternative text links to its source, which an explicit click follows.
 #[test]
 fn hostile_html_scripts_and_images_are_inert_and_every_link_target_reaches_the_host() {
     let page = page(
@@ -78,12 +79,13 @@ fn hostile_html_scripts_and_images_are_inert_and_every_link_target_reaches_the_h
     assert_eq!(
         targets(&page),
         [
+            "https://remote/image.png",
             "javascript:alert",
             "data:text/html,x",
             "https://example.org",
             "file:///secret"
         ],
-        "the image is not a link"
+        "the image links to its source"
     );
     assert!(page.blocks.iter().any(|b| b.text.text.contains("cat")));
 }
@@ -437,7 +439,8 @@ fn excessive_columns_fall_back_to_bounded_readable_text() {
 fn an_over_budget_unit_is_literal_without_downgrading_its_neighbours() {
     let row = std::iter::repeat_n(" v ", 65).collect::<Vec<_>>().join("|");
     let delimiter = std::iter::repeat_n("---", 65).collect::<Vec<_>>().join("|");
-    let nested = format!("{}deep", "> ".repeat(20));
+    // Past 64 nested parser tags a unit is shown literally.
+    let nested = format!("{}deep", "> ".repeat(70));
     let input = format!(
         "# Title\n\n|{row}|\n|{delimiter}|\n|{row}|\n\nMiddle **bold**\n\n{nested}\n\nAfter `code`\n"
     );

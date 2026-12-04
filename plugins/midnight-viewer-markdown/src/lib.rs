@@ -2,6 +2,7 @@ mod build;
 mod checkpoints;
 pub mod decode;
 mod fence;
+mod inline;
 pub mod markdown;
 mod page_cache;
 mod paging;

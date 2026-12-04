@@ -5,29 +5,44 @@ Independent `cdylib` package `midnight.viewer.markdown`, routing `.md`,
 public `document-blocks.v1` models; the host supplies all window, theme,
 selection and font rendering. Explicit Text mode returns raw decoded text.
 
-CommonMark paragraphs, six heading levels, emphasis, strong text, code spans,
-fenced/indented code, quotations, list items, rules, entities, escaped text,
-links and image alternative text are represented semantically. Unordered list
-items carry the host's bullet. Ordered list items display their number and the
-author's delimiter (`7.`, `8)`), counted from the list's start, as paragraph
-text mapped to the source marker, so numbers survive search and copy. Further
-paragraphs of one item are paragraphs at the item's depth without a second
-marker; an item that opens with a code block, heading, table, quote or nested
-list shows its number on a line of its own and an unordered one shows no bullet.
-HTML is literal inert text. Images are alt text only. No HTML renderer, browser,
-JavaScript, network request, image/font/style fetch or automatic link launch
-exists. Link metadata carries every target of 1 to 8192 bytes without control
-characters, in its source range; an email autolink (`<someone@example.com>`) gets a
-`mailto:` target. The host's single link policy decides on an explicit user action
-what a target does, and names what it refuses
+## Supported Markdown
+
+The viewer follows CommonMark 0.31 and GitHub Flavored Markdown (GFM), parsed by
+pulldown-cmark, and shows every construct of both without its markers:
+
+| Construct | How it is shown |
+| --- | --- |
+| Paragraphs, soft and hard line breaks | A source line ending is a space; a hard break (two trailing spaces or `\`) is a new line. |
+| ATX (`#` to `######`) and setext (`===`, `---`) headings | Six heading levels. |
+| Emphasis, strong emphasis, strikethrough (`~` or `~~`) | Italic, bold and struck text, with CommonMark's delimiter rules: an underscore inside a word (`run_started`) never starts emphasis, and the rule of three applies. |
+| Code spans | Code style (monospace), backticks removed; `` `run_started` `` shows `run_started`. |
+| Fenced (backtick or tilde) and indented code | A code block. The info string (`rust title="x"`) is not shown. |
+| Block quotes, nested, with lazy continuation lines | Quotes at their nesting depth. |
+| GitHub alerts (`> [!NOTE]`, `TIP`, `IMPORTANT`, `WARNING`, `CAUTION`) | A quote that opens with its kind in bold. |
+| Bullet and ordered lists, nested, loose or tight | Unordered items carry the host's bullet. Ordered items show their number and the author's delimiter (`7.`, `8)`), counted from the list's start, as text mapped to the source marker, so numbers survive search and copy. Further paragraphs of an item have no second marker; an item that opens with a code block, heading, table, quote or nested list shows its number on a line of its own and an unordered one no bullet. Depth is shown up to 16 levels; deeper blocks keep their formatting at depth 16. |
+| Task list items | Read-only `[x]` / `[ ]` text, readable in any font (no emoji or ballot glyphs). |
+| Tables | Per-cell left, center or right alignment, header metadata, inline styles and source anchors; the host lays out columns and borders. Empty cells and escaped pipes (`\|`) are supported; a short row gets empty cells and an excess cell is dropped, as on GitHub. |
+| Links: inline, reference (full, collapsed, shortcut), angle-bracket autolinks | Link text with link metadata. A link reference definition displays nothing. |
+| GFM extended autolinks: `www.`, `http://`, `https://`, `mailto:` and bare email addresses | Links, with GFM's trailing punctuation, parenthesis and entity rules; `www.` gets `http://`, an address `mailto:`. Code and existing links are not linked again. |
+| Images | The alternative text, as a link to the image's source; an image without text shows its file name. An image inside a link (a badge) is that link's text. No image is loaded. |
+| Footnotes (`[^1]` and `[^1]: …`) | The label in brackets where referenced (`[1]`) and before its definition, which is shown where it is written. |
+| Backslash escapes, entity and numeric character references | The escaped or referenced character. |
+| Thematic breaks | A rule. |
+| HTML blocks | Their literal text in a code block. |
+| Inline HTML | Inert. `<b>`/`<strong>`, `<i>`/`<em>`/`<cite>`/`<dfn>`/`<var>`, `<s>`/`<del>`/`<strike>`, `<u>`/`<ins>` and `<code>`/`<kbd>`/`<samp>`/`<tt>` style their text; `<br>` breaks the line; `<a href>` and `<img src alt>` become links like their Markdown forms; layout tags (`<span>`, `<div>`, `<p>`, `<sup>`, `<sub>`, `<details>`, `<summary>` and similar) and comments are hidden while their text shows; every other tag (`<script>`, `<iframe>`, unknown ones) stays literal text. A style or `<a>` left open ends with its block. |
+
+No HTML renderer, browser, JavaScript, network request, image/font/style fetch or
+automatic link launch exists. Link metadata carries every target of 1 to 8192
+bytes without control characters, in its source range; an email autolink
+(`<someone@example.com>`) gets a `mailto:` target. The host's single link policy
+decides on an explicit user action what a target does, and names what it refuses
 ([viewer links](../../docs/developer/viewer-preferences.md#links)).
-GitHub-style pipe tables, task checkboxes and strikethrough are enabled. Tables
-carry per-cell left/center/right alignment, header metadata, inline styles and
-source anchors; the host supplies column layout and borders. Empty cells and
-escaped pipe characters are supported. Task markers are read-only `[x]` / `[ ]`
-text so they remain readable in user-selected fonts without emoji/ballot glyphs.
-Footnotes, mathematics and diagrams are not enabled. Reference links resolve
-within the bounded parse window.
+
+Reference link and footnote definitions resolve within the bounded parse window
+(a 64 KiB read from a proven boundary): a reference whose only definition lies
+outside it stays literal text, as an undefined one does. Mathematics (`$…$`),
+diagrams, front matter, heading attributes and definition lists are not GFM and
+are shown as ordinary Markdown text.
 
 ## Correctness and limits
 
@@ -108,8 +123,8 @@ Scalar and plain fallback pages retain an 8 KiB text cap. Requested lines bound 
 the source anchor; completing an enclosing paragraph/table may add context.
 Paragraphs, headings, list items, rules and table rows each count as a displayed
 line even when their text has no literal newline.
-A top-level unit with more than 16,384 parser events, nesting deeper than 16,
-more than 64 table columns or a row with extra cells is shown as its literal
+A top-level unit with more than 16,384 parser events, more than 64 nested parser tags,
+or more than 64 table columns is shown as its literal
 source text with exact anchors. Earlier and later units of the same read stay
 semantic, and the unit's end is still recorded as a checkpoint. After 65,536
 events in one read, the remaining units are shown as one literal block while
