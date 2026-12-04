@@ -6,11 +6,14 @@ use std::{
     os::windows::{
         ffi::OsStrExt,
         fs::{MetadataExt, OpenOptionsExt},
-        io::AsRawHandle,
+        io::{AsRawHandle, FromRawHandle, OwnedHandle},
     },
     path::{Component, Path, PathBuf},
     ptr,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 use windows_sys::{
     Wdk::Storage::FileSystem::{
@@ -20,7 +23,11 @@ use windows_sys::{
         Foundation::{LocalFree, RtlNtStatusToDosError},
         Security::{Authorization::*, *},
         Storage::FileSystem::*,
-        System::{IO::IO_STATUS_BLOCK, SystemServices::ACCESS_ALLOWED_ACE_TYPE},
+        System::{
+            IO::IO_STATUS_BLOCK,
+            SystemServices::ACCESS_ALLOWED_ACE_TYPE,
+            Threading::{GetCurrentProcess, OpenProcessToken},
+        },
     },
 };
 
@@ -29,6 +36,8 @@ static TEMPORARIES: AtomicU64 = AtomicU64::new(1);
 pub(crate) struct Root {
     path: PathBuf,
     _pins: Vec<File>,
+    /// Owner of the folders this root and its buckets create.
+    user: Arc<User>,
 }
 pub(super) struct Temporary {
     pub file: File,
@@ -56,19 +65,86 @@ fn no_reparse(file: &File, directory: bool) -> io::Result<()> {
     Ok(())
 }
 
+/// Memory the security API allocated with `LocalAlloc` (a security descriptor, a SID
+/// string), freed once.
 struct Descriptor(*mut std::ffi::c_void);
 impl Drop for Descriptor {
     fn drop(&mut self) {
-        // SAFETY: the descriptor was allocated by the security API for this owner alone and
-        // is freed once; a null pointer is accepted by `LocalFree`.
+        // SAFETY: the security API allocated this for this owner alone and it is freed
+        // once; a null pointer is accepted by `LocalFree`.
         unsafe {
             LocalFree(self.0);
         }
     }
 }
 
-fn private_directory(path: &Path) -> io::Result<()> {
-    let sddl: Vec<u16> = "D:P(A;OICI;FA;;;OW)(A;OICI;FA;;;SY)"
+/// This process's user, kept as the `TOKEN_USER` its token reports. Private folders are
+/// owned by and granted to this user by name rather than through Owner Rights: an elevated
+/// run's default owner may be the Administrators group, and a folder it made for Owner
+/// Rights alone would then refuse the same user's later unelevated runs, as would every
+/// file inside that inherited the grant.
+struct User(Vec<u64>);
+
+impl User {
+    fn current() -> io::Result<Self> {
+        let mut token = ptr::null_mut();
+        // SAFETY: a read-only query of this process's token; the handle is owned below.
+        if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: the token handle just opened, owned by nothing else.
+        let token = unsafe { OwnedHandle::from_raw_handle(token) };
+        // TOKEN_USER is a SID_AND_ATTRIBUTES and a SID of at most 68 bytes.
+        let mut user = vec![0u64; 32];
+        let mut needed = 0;
+        // SAFETY: a live token handle and a writable, 8-byte aligned buffer of this size.
+        if unsafe {
+            GetTokenInformation(
+                token.as_raw_handle(),
+                TokenUser,
+                user.as_mut_ptr().cast(),
+                (user.len() * size_of::<u64>()) as u32,
+                &mut needed,
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(Self(user))
+    }
+
+    fn sid(&self) -> PSID {
+        // SAFETY: GetTokenInformation initialized the aligned TOKEN_USER and the SID it
+        // points to inside the same retained buffer.
+        unsafe { (*self.0.as_ptr().cast::<TOKEN_USER>()).User.Sid }
+    }
+
+    /// The SID in SDDL form ("S-1-5-21-…").
+    fn sddl(&self) -> io::Result<String> {
+        let mut raw = ptr::null_mut();
+        // SAFETY: the retained user SID; Win32 allocates a terminated SID string.
+        if unsafe { ConvertSidToStringSidW(self.sid(), &mut raw) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let _string = Descriptor(raw.cast());
+        let mut length = 0;
+        // SAFETY: every unit read lies at or before the terminator Win32 wrote; a SID string
+        // is far shorter than the bound.
+        while length < 256 && unsafe { *raw.add(length) } != 0 {
+            length += 1;
+        }
+        if length == 256 {
+            return Err(io::Error::other("Oversized user SID string"));
+        }
+        // SAFETY: `length` initialized units precede the terminator found above.
+        String::from_utf16(unsafe { std::slice::from_raw_parts(raw, length) })
+            .map_err(|_| io::Error::other("Invalid user SID string"))
+    }
+}
+
+fn private_directory(path: &Path, user: &User) -> io::Result<()> {
+    let user = user.sddl()?;
+    let sddl: Vec<u16> = format!("O:{user}D:P(A;OICI;FA;;;{user})(A;OICI;FA;;;SY)")
         .encode_utf16()
         .chain([0])
         .collect();
@@ -110,7 +186,7 @@ fn private_directory(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn check_private(file: &File) -> io::Result<()> {
+fn check_private(file: &File, user: &User) -> io::Result<()> {
     let mut acl = ptr::null_mut();
     let mut raw = ptr::null_mut();
     // SAFETY: live pinned directory; returned descriptor owns its ACL until freed below.
@@ -153,9 +229,11 @@ fn check_private(file: &File) -> io::Result<()> {
         }
         let allowed = unsafe { &*ace.cast::<ACCESS_ALLOWED_ACE>() };
         let sid = ptr::addr_of!(allowed.SidStart).cast_mut().cast();
-        // Only owner-rights and SYSTEM inherit access. Existing nonprivate directories are refused.
+        // Only this user, owner rights (folders made before the user was named) and SYSTEM
+        // have access. Existing nonprivate directories are refused.
         if unsafe {
-            IsWellKnownSid(sid, WinCreatorOwnerRightsSid) == 0
+            EqualSid(sid, user.sid()) == 0
+                && IsWellKnownSid(sid, WinCreatorOwnerRightsSid) == 0
                 && IsWellKnownSid(sid, WinLocalSystemSid) == 0
         } {
             return Err(io::Error::new(
@@ -182,6 +260,7 @@ impl Root {
         if !path.is_absolute() {
             return Err(io::Error::other("Cache root must be absolute"));
         }
+        let user = Arc::new(User::current()?);
         let mut current = PathBuf::new();
         let mut pins = Vec::new();
         for component in path.components() {
@@ -207,7 +286,7 @@ impl Root {
             let file = match open() {
                 Ok(file) => file,
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                    match private_directory(&current) {
+                    match private_directory(&current, &user) {
                         Ok(()) => {}
                         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
                         Err(error) => return Err(error),
@@ -224,6 +303,7 @@ impl Root {
         check_private(
             pins.last()
                 .ok_or_else(|| io::Error::other("Cache root is empty"))?,
+            &user,
         )?;
         Ok(Self {
             // The component walk preserves native UTF-16 while normalizing separators.
@@ -231,6 +311,7 @@ impl Root {
             // a verbatim Windows path cannot contain ordinary forward separators.
             path: current,
             _pins: pins,
+            user,
         })
     }
     pub fn read(&self, name: &str) -> io::Result<File> {
@@ -256,7 +337,7 @@ impl Root {
         let directory = match open() {
             Ok(directory) => directory,
             Err(error) if error.kind() == io::ErrorKind::NotFound && create => {
-                match private_directory(&path) {
+                match private_directory(&path, &self.user) {
                     Ok(()) => {}
                     Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
                     Err(error) => return Err(error),
@@ -267,14 +348,18 @@ impl Root {
             Err(error) => return Err(error),
         };
         no_reparse(&directory, true)?;
-        check_private(&directory)?;
+        check_private(&directory, &self.user)?;
         let mut pins = self
             ._pins
             .iter()
             .map(File::try_clone)
             .collect::<io::Result<Vec<_>>>()?;
         pins.push(directory);
-        Ok(Some(Self { path, _pins: pins }))
+        Ok(Some(Self {
+            path,
+            _pins: pins,
+            user: self.user.clone(),
+        }))
     }
     pub fn lock_file(&self) -> io::Result<(File, bool)> {
         let open = |create| {
@@ -413,3 +498,7 @@ fn delete(file: &File) -> io::Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "store_windows_tests.rs"]
+mod tests;

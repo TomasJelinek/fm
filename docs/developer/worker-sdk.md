@@ -206,7 +206,11 @@ backoff. Every accepted sample must persist before presentation, except one of a
 that must not persist (`Source::persistable`, content read through an authorization that
 ends): it is presented without being stored anywhere, and such a source never reads the
 disk cache either. Private atomic cache records include
-opaque identity, revision, decoder version and dimensions. Clear-cache waits
+opaque identity, revision, decoder version and dimensions. On Windows the store creates
+its folders owned by the process's user, with a protected DACL that grants that user and
+SYSTEM by name, so a folder an elevated run creates stays usable by the user's later
+unelevated runs; an existing folder must grant no one else (folders that earlier versions
+made for Owner Rights still open). Clear-cache waits
 for cancelled workers, removes old records and starts a new visible generation
 so late results cannot resurrect cleared entries; the visible tiles are then made again
 from the top of the view. The shared store's generation
