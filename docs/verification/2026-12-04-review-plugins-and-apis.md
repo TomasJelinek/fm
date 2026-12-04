@@ -162,9 +162,6 @@ by design and documented).
   `extern "C"` schedule callback) and SDK-02 (not in web viewer 0.4.1) stay in the
   [backlog](../implementation-backlog.md); PROC-01 is overdue, since worker SDK 0.2.1
   shipped without its decision.
-- **T6, thumbnail host** (MEDIA-05): a native file that is missing or refused is retried
-  twice, because the plugin host's `Error(String)` and the application's capture wrapper
-  drop the error kind. Keeping the kind changes the plugin host and `midnight-explorer`.
 - **Row groups that move** (VR2, SCROLL-02) are still copied and broken into lines at
   their new place: parley keeps shaping and lines in one layout. Sharing them needs a
   viewer engine API change.
@@ -172,19 +169,9 @@ by design and documented).
   a run (190–240 ms for 9,000 characters in 3,000 spans). Upstream, not changed here.
 - **VR3 pixels** (VIEW-13): decorations moved by up to 0.75 px; acceptance screenshots
   outside `midnight-viewer-render` were not compared against the change.
-- **NF2** (VFS-01): a prepared rename whose plugin call fails with anything but a
-  cancellation keeps its mount, as if the failure might have published something. The
-  engine does not route Rename through plugins yet.
-- **Worker platform, not fixed:**
-  - WP2 and WP3 (PLAT-01): the macOS plugin, which the host does not load and which
-    cannot be built here. A link to a folder takes its parent's `statfs`; traversal
-    opens need read permission.
-  - WP4 and WP5 (WORKER-01): browser cgroups and `mwv-*` folders a crash left are never
-    swept, and the Linux broker inherits descriptors without `CLOEXEC` (rustix 1.1.6
-    has no `close_range`).
-  - WP8 (WORKER-02): private folders grant access to Owner Rights and SYSTEM only, so a
-    first elevated run under a policy that makes Administrators the owner would lock
-    later unelevated runs out. It needs an elevated reproduction.
+- **Worker platform, not fixed:** WP2 and WP3 (PLAT-01), in the macOS plugin, which the
+  host does not load and which cannot be built here. A link to a folder takes its
+  parent's `statfs`; traversal opens need read permission.
 - **Plugin host, not changed:** PH5 (one registry mutex per callback, uncontended) and
   PH10 (the trust walk runs twice at load, once per load, in security code).
 - **Btrfs labels.** A Btrfs subvolume's device has no udev record, so Volume
@@ -192,6 +179,26 @@ by design and documented).
 - **Snap licence:** `packaging/linux/snap.yaml` says `GPL-3.0-only` by the owner's
   decision: the binaries are conveyed under GPL v3 (Slint's GPL-3.0-only branch), while
   the project's source is GPL-3.0-or-later ([dependency policy](../dependency-policy.md)).
+
+## Fixed after this record
+
+Findings that this record first left open, each fixed with a test that covers it:
+
+- **T6, thumbnail host** (MEDIA-05, `4c228986`): a native file that is missing or
+  refused was retried twice, because the capture wrapper dropped the error kind. The
+  kind now reaches the thumbnail host, which does not retry it.
+- **NF2** (VFS-01, `a63f19d9`): a prepared rename whose plugin call failed with a plain
+  status kept its mount, as if the failure might have published something. It now
+  closes what it opened; a failure status that carries output is reported as invalid.
+- **WP8** (WORKER-02, `8d3610ce`): private folders granted Owner Rights and SYSTEM only.
+  They are now owned by and granted to the user by name, and SYSTEM; folders that an
+  earlier version made still open. The elevated case itself was not reproduced, since
+  this review runs nothing elevated, and a folder an earlier version made in an
+  elevated run stays as it was.
+- **WP4 and WP5** (WORKER-01, `27d47c01`): the first browser a process starts ends and
+  removes the browser cgroups and temporary folders that crashed processes left, and
+  the Linux broker no longer inherits descriptors without close-on-exec. Verified in
+  WSL: worker platform lib 72 passed, 3 ignored; clippy clean.
 
 ## Validation
 
