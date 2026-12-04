@@ -95,6 +95,13 @@ are ordinary checks:
 
 ## Host runs
 
+Run of 4 December 2026 on main ba99b6ec, after a job completed with warnings stopped
+keeping its window (`journeys_filtered_conflicts` step 5 and `journeys_pointer_only` now
+wait for the Copy window to close by itself): Windows run `20261204-125417`, full scale,
+offline, debug test build, `--only journeys_filtered_conflicts,journeys_pointer_only`,
+with the Windows native filesystem package only. Both passed (0.8 s and 7.2 s). Not run
+on Linux.
+
 Rerun on main be2d2dea, after the Copy dialog's polish (142aa74b) and the Panel filter's
 shared edit line (27189334), smoke scale, debug test builds with `--only
 harness_checks,startup,journeys`: Linux run `20261122-195747` passed all eleven

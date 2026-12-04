@@ -169,9 +169,6 @@ by design and documented).
   a run (190–240 ms for 9,000 characters in 3,000 spans). Upstream, not changed here.
 - **VR3 pixels** (VIEW-13): decorations moved by up to 0.75 px; acceptance screenshots
   outside `midnight-viewer-render` were not compared against the change.
-- **Worker platform, not fixed:** WP2 and WP3 (PLAT-01), in the macOS plugin, which the
-  host does not load and which cannot be built here. A link to a folder takes its
-  parent's `statfs`; traversal opens need read permission.
 - **Plugin host, not changed:** PH5, one lock of the cookie registry per callback. It is
   uncontended, and the integer cookies keep native pointers out of the callback ABI.
 - **Btrfs labels.** A Btrfs subvolume's device has no udev record, so Volume
@@ -205,6 +202,13 @@ Findings that this record first left open, each fixed with a test that covers it
   0.2 ms on Windows at depth 12, a single object's check 15 µs. Windows: plugin host
   lib 147 passed, 8 ignored; real plugin loads 7 passed; native filesystem host 164
   passed. WSL: plugin host lib 91 passed, 6 ignored.
+- **WP2 and WP3, macOS native plugin** (PLAT-01, `8c3a913c`): a link to a folder took
+  its parent's `statfs` for storage kind, capacity and volume information, and the
+  traversal opened the folders above a path read-only. The last component is now
+  followed, and the folders above it are opened with `O_SEARCH` (search permission
+  only, on macOS 13 and later). Two Darwin-only tests cover them; fmt and strict Clippy
+  pass for the host and both Darwin targets, and the portable tests pass (6). The
+  Darwin tests have not run on macOS, which no machine here offers.
 
 ## Validation
 
