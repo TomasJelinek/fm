@@ -216,6 +216,9 @@ pub struct Playback {
     video_tick: Option<Instant>,
     video_tail: bool,
     resume_after_seek: bool,
+    /// Whether playback was playing, or about to, when it faulted: a replaced output
+    /// resumes then.
+    resume_after_fault: bool,
     audio: Option<Audio>,
 }
 
@@ -228,6 +231,7 @@ impl Playback {
             video_tick: None,
             video_tail: false,
             resume_after_seek: false,
+            resume_after_fault: false,
             audio: None,
         }
     }
@@ -340,12 +344,40 @@ impl Playback {
         if self.state != PlaybackState::Seeking || self.epoch != epoch {
             return Ok(false);
         }
-        let resume = std::mem::take(&mut self.resume_after_seek);
         self.state = PlaybackState::Paused;
-        if resume {
+        // The intent stays set while the output starts, so a fault records it.
+        if self.resume_after_seek {
             self.play(now)?;
         }
+        self.resume_after_seek = false;
         Ok(true)
+    }
+
+    /// Continue after the audio output failed, from the last confirmed position: on
+    /// `sink`, or without sound when it is `None`. The failed output is dropped, which
+    /// retires its device buffers. Returns the decoder seek that restarts both streams
+    /// in a new epoch, so no reply of the old one reaches the new output; playback
+    /// resumes after its acknowledgement if it was playing when it faulted. Only a
+    /// faulted playback with audio can be continued, and a `sink` that cannot be reset
+    /// leaves it faulted.
+    pub fn replace_output(&mut self, sink: Option<Box<dyn AudioSink>>) -> io::Result<SeekRequest> {
+        let Some(failed) = self.audio.as_ref() else {
+            return Err(invalid("video-only playback has no output to replace"));
+        };
+        if self.state != PlaybackState::Faulted {
+            return Err(invalid("only a faulted playback replaces its output"));
+        }
+        let epoch = self.next_epoch()?;
+        let replacement = match sink {
+            Some(mut sink) => {
+                sink.reset()?;
+                Some(Audio::new(sink, self.position, failed.volume.clone()))
+            }
+            None => None,
+        };
+        self.audio = replacement;
+        let resume = std::mem::take(&mut self.resume_after_fault);
+        Ok(self.begin_seek(epoch, self.position, resume))
     }
 
     pub fn enqueue_pcm(
@@ -506,6 +538,7 @@ impl Playback {
     }
 
     fn fault(&mut self, error: io::Error) -> io::Error {
+        self.resume_after_fault = self.state == PlaybackState::Playing || self.resume_after_seek;
         self.state = PlaybackState::Faulted;
         self.video_tick = None;
         self.resume_after_seek = false;

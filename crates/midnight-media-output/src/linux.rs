@@ -25,6 +25,8 @@ const STATE_XRUN: c_int = 4;
 const STATE_PAUSED: c_int = 6;
 const STATE_SUSPENDED: c_int = 7;
 const STATE_DISCONNECTED: c_int = 8;
+/// Linux's "no such device" errno, the same on every architecture.
+const ENODEV: c_int = 19;
 const LATENCY_MICROS: c_uint = 100_000;
 
 const SYSTEM_LIBASOUND: &[&str] = &[
@@ -580,11 +582,16 @@ fn checked(operation: &str, status: c_int) -> io::Result<()> {
 }
 
 fn native_error(operation: &str, status: c_int) -> io::Error {
-    let failure = io::Error::from_raw_os_error(status.saturating_neg());
-    io::Error::new(
-        failure.kind(),
-        format!("ALSA could not {operation}. {failure}"),
-    )
+    let errno = status.saturating_neg();
+    let failure = io::Error::from_raw_os_error(errno);
+    // A removed device (a USB headset) fails its calls with ENODEV; like a disconnected
+    // PCM it is device loss, which playback survives by reopening the default output.
+    let kind = if errno == ENODEV {
+        io::ErrorKind::NotConnected
+    } else {
+        failure.kind()
+    };
+    io::Error::new(kind, format!("ALSA could not {operation}. {failure}"))
 }
 
 fn invalid(message: &'static str) -> io::Error {

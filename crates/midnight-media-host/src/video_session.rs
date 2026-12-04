@@ -10,11 +10,20 @@ use std::{
     collections::VecDeque,
     io,
     num::NonZeroU16,
-    sync::{Arc, atomic::AtomicBool},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
 const VIDEO_QUEUE: usize = 4;
+/// Times the default output is opened again after losing it without playing a frame
+/// on the reopened one in between; then the video continues without sound.
+const AUDIO_REOPENS: u8 = 3;
+
+/// Opens the native output for a qualified audio track, on the playback thread.
+pub type OpenAudio = Box<dyn FnMut() -> io::Result<Box<dyn AudioSink>>>;
 
 pub enum DecoderRequest {
     Pull(PullCredit),
@@ -47,6 +56,9 @@ pub struct VideoSession {
     identity: VideoIdentity,
     metadata: VideoMetadata,
     player: Playback,
+    open_audio: OpenAudio,
+    /// Reopens since the last one that played.
+    reopens: u8,
     audio_notice: Option<String>,
     pending_seek: Option<SeekRequest>,
     active: Option<Active>,
@@ -60,12 +72,14 @@ pub struct VideoSession {
 
 impl VideoSession {
     /// Open audio output for a qualified track, played at the level `volume` holds.
+    /// `open_audio` opens it again if the device goes away during playback.
     pub fn new(
         identity: VideoIdentity,
         metadata: VideoMetadata,
         volume: Arc<AudioVolume>,
-        open_audio: impl FnOnce() -> io::Result<Box<dyn AudioSink>>,
+        open_audio: impl FnMut() -> io::Result<Box<dyn AudioSink>> + 'static,
     ) -> Self {
+        let mut open_audio: OpenAudio = Box::new(open_audio);
         let (player, audio_notice) = match metadata.audio {
             AudioTrack::Qualified => {
                 match open_audio()
@@ -88,6 +102,8 @@ impl VideoSession {
             identity,
             metadata,
             player,
+            open_audio,
+            reopens: 0,
             audio_notice,
             pending_seek: None,
             active: None,
@@ -100,11 +116,13 @@ impl VideoSession {
         }
     }
 
-    pub fn audio_notice(&self) -> Option<&str> {
-        self.audio_notice.as_deref()
+    /// Why the video plays without sound, once: when it opened, or since the session
+    /// lost its output.
+    pub fn take_audio_notice(&mut self) -> Option<String> {
+        self.audio_notice.take()
     }
 
-    /// Whether the session opened an audio output, so a volume change can be heard.
+    /// Whether the session has an audio output, so a volume change can be heard.
     pub fn plays_audio(&self) -> bool {
         self.player.snapshot().audio.is_some()
     }
@@ -113,11 +131,23 @@ impl VideoSession {
         if self.finished {
             self.seek(Duration::ZERO)?;
         }
-        self.player.play(now)
+        if let Err(error) = self.player.play(now) {
+            self.recover(error)?;
+            // The replacement is seeking: play once its seek is acknowledged.
+            self.player.play(now)?;
+        }
+        Ok(())
     }
 
     pub fn pause(&mut self, now: Instant) -> io::Result<()> {
-        if let Some(seek) = self.player.pause(now)? {
+        let seek = match self.player.pause(now) {
+            Ok(seek) => seek,
+            Err(error) => {
+                self.recover(error)?;
+                self.player.pause(now)?
+            }
+        };
+        if let Some(seek) = seek {
             self.queue_seek(seek);
         }
         Ok(())
@@ -128,9 +158,46 @@ impl VideoSession {
             .metadata
             .duration
             .map_or(position, |end| position.min(end));
-        let seek = self.player.seek(position)?;
+        let seek = match self.player.seek(position) {
+            Ok(seek) => seek,
+            Err(error) => {
+                self.recover(error)?;
+                self.player.seek(position)?
+            }
+        };
         self.queue_seek(seek);
         Ok(seek.epoch)
+    }
+
+    /// Keep the video going when its audio device goes away (unplugged headphones, a
+    /// removed USB headset): open the default output again and continue from the last
+    /// confirmed position, or continue without sound if none opens or the output was
+    /// lost [`AUDIO_REOPENS`] times without playing in between. Any other failure, and
+    /// any failure of video-only playback, is returned.
+    fn recover(&mut self, error: io::Error) -> io::Result<()> {
+        let playback = self.player.snapshot();
+        if error.kind() != io::ErrorKind::NotConnected
+            || playback.state != PlaybackState::Faulted
+            || playback.audio.is_none()
+        {
+            return Err(error);
+        }
+        let reopened = if self.reopens < AUDIO_REOPENS {
+            self.reopens += 1;
+            (self.open_audio)().and_then(|sink| self.player.replace_output(Some(sink)))
+        } else {
+            Err(error)
+        };
+        let seek = match reopened {
+            Ok(seek) => seek,
+            Err(failure) => {
+                let seek = self.player.replace_output(None)?;
+                self.audio_notice = Some(format!("Audio output unavailable: {failure}"));
+                seek
+            }
+        };
+        self.queue_seek(seek);
+        Ok(())
     }
 
     fn queue_seek(&mut self, seek: SeekRequest) {
@@ -200,7 +267,9 @@ impl VideoSession {
                     return Err(invalid("decoder did not advance its seek epoch"));
                 }
                 self.identity = identity;
-                self.player.acknowledge_seek(seek.epoch, now)?;
+                if let Err(error) = self.player.acknowledge_seek(seek.epoch, now) {
+                    self.recover(error)?;
+                }
             }
             (
                 Some(Active::Pull {
@@ -240,7 +309,21 @@ impl VideoSession {
     }
 
     pub fn tick(&mut self, now: Instant, cancelled: &AtomicBool) -> io::Result<VideoTick> {
+        match self.step(now, cancelled) {
+            // A cancelled session closes its output, which can fail the same way.
+            Err(error) if !cancelled.load(Ordering::Acquire) => {
+                self.recover(error)?;
+                self.step(now, cancelled)
+            }
+            result => result,
+        }
+    }
+
+    fn step(&mut self, now: Instant, cancelled: &AtomicBool) -> io::Result<VideoTick> {
         let mut playback = self.player.pump(now, cancelled)?;
+        if self.reopens != 0 && playback.audio.is_some_and(|clock| clock.played_frames != 0) {
+            self.reopens = 0;
+        }
         let mut frame = None;
         if playback.state != PlaybackState::Seeking && !self.finished {
             if self.preview {

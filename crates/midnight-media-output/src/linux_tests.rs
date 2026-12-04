@@ -515,3 +515,19 @@ fn check_clock(clock: DeviceClock, submitted: u64) {
     assert!(clock.queued_frames <= MAX_DEVICE_FRAMES);
     assert!(clock.queued_frames as u64 <= submitted - clock.played_frames);
 }
+
+#[test]
+fn a_removed_or_disconnected_device_is_reported_as_device_loss() {
+    assert_eq!(
+        native_error("write PCM", -ENODEV).kind(),
+        io::ErrorKind::NotConnected
+    );
+    assert_eq!(
+        state_error("sample playback clock", STATE_DISCONNECTED).kind(),
+        io::ErrorKind::NotConnected
+    );
+    assert_eq!(
+        native_error("write PCM", -32).kind(),
+        io::ErrorKind::BrokenPipe
+    );
+}

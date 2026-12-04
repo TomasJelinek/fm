@@ -325,7 +325,7 @@ impl VideoView {
                     self.duration = metadata.duration;
                     let mut session =
                         VideoSession::new(identity, metadata, self.volume.clone(), self.open_audio);
-                    self.notice = session.audio_notice().map(str::to_owned);
+                    self.notice = session.take_audio_notice();
                     self.audio = session.plays_audio();
                     if self.wants_play {
                         session.play(now).map_err(|error| error.to_string())?;
@@ -357,6 +357,11 @@ impl VideoView {
         let tick = session
             .tick(now, &self.cancelled)
             .map_err(|error| error.to_string())?;
+        // A session that lost its audio device continues, perhaps without sound.
+        if let Some(notice) = session.take_audio_notice() {
+            self.notice = Some(notice);
+        }
+        self.audio = session.plays_audio();
         let awaiting_first_frame =
             matches!(self.presentation.phase, MediaPhase::Opening) && tick.frame.is_none();
         if tick.finished {
@@ -640,7 +645,7 @@ mod tests {
         AudioPause, DeviceClock, Playback,
         video_transport::{AudioTrack, PcmBlock, SeekEpoch},
     };
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
 
     thread_local! {
         /// The samples the test device accepted on this test's thread.
@@ -763,6 +768,94 @@ mod tests {
         volume.set(50, true).unwrap();
         view.poll().unwrap();
         assert_eq!(WRITTEN.with_borrow(|written| written[8..].to_vec()), [0; 8]);
+    }
+
+    #[test]
+    fn a_video_whose_only_output_goes_away_plays_on_silently_and_says_why() {
+        thread_local! {
+            static OPENED: Cell<u32> = const { Cell::new(0) };
+            static REMOVED: Cell<bool> = const { Cell::new(false) };
+        }
+        /// Plays nothing and fails as a removed device does once `REMOVED` is set.
+        struct Removable;
+        impl AudioSink for Removable {
+            fn start(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+            fn pause(&mut self) -> io::Result<AudioPause> {
+                Ok(AudioPause::Retained(self.sample_clock()?))
+            }
+            fn reset(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+            fn write(&mut self, interleaved: &[i16]) -> io::Result<usize> {
+                Ok(interleaved.len() / 2)
+            }
+            fn sample_clock(&mut self) -> io::Result<DeviceClock> {
+                if REMOVED.get() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::NotConnected,
+                        "audio device removed",
+                    ));
+                }
+                Ok(DeviceClock::default())
+            }
+        }
+        /// The computer's only output: once it is gone, none opens.
+        fn only_output() -> io::Result<Box<dyn AudioSink>> {
+            OPENED.set(OPENED.get() + 1);
+            if OPENED.get() > 1 {
+                return Err(io::Error::new(
+                    io::ErrorKind::NotConnected,
+                    "no audio output device",
+                ));
+            }
+            Ok(Box::new(Removable))
+        }
+
+        let (mut view, replies, requests) =
+            VideoView::brokered_for_test(MediaSessionId(3), Arc::default(), only_output);
+        let identity = VideoIdentity {
+            session: SessionGeneration(NonZeroU64::new(3).unwrap()),
+            epoch: SeekEpoch(NonZeroU64::new(1).unwrap()),
+        };
+        let metadata = VideoMetadata {
+            duration: Some(Duration::from_secs(4)),
+            width: 2,
+            height: 1,
+            audio: AudioTrack::Qualified,
+        };
+        replies.send(Reply::Opened(identity, metadata)).unwrap();
+        assert!(view.poll().unwrap().unwrap().snapshot.audio);
+        assert!(matches!(requests.try_recv(), Ok(DecoderRequest::Pull(_))));
+        let frame = VideoFrame {
+            presentation: Duration::ZERO,
+            width: 2,
+            height: 1,
+            rgba: vec![0; 8].into_boxed_slice(),
+        };
+        replies.send(pulled(identity, 0, vec![frame])).unwrap();
+        let play = MediaControl {
+            session: MediaSessionId(3),
+            id: MediaControlId(1),
+            action: MediaAction::SetPlaying(true),
+        };
+        assert!(view.apply_control(play).unwrap());
+        view.poll().unwrap();
+        assert!(matches!(requests.try_recv(), Ok(DecoderRequest::Pull(_))));
+        replies.send(pulled(identity, 4, Vec::new())).unwrap();
+
+        REMOVED.set(true);
+        let update = view.poll().unwrap().unwrap();
+        assert!(!update.snapshot.audio, "the volume controls are disabled");
+        assert_eq!(
+            update.notice.as_deref(),
+            Some("Audio output unavailable: no audio output device")
+        );
+        assert!(matches!(update.snapshot.phase, MediaPhase::Seeking));
+        assert!(update.snapshot.playing);
+        assert!(matches!(requests.try_recv(), Ok(DecoderRequest::Seek(_))));
+        assert_eq!(OPENED.get(), 2);
     }
 
     #[test]

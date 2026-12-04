@@ -445,14 +445,28 @@ A video's output device is chosen once, when the video opens: on Windows the def
 multimedia output (`GetDefaultAudioEndpoint`), on Linux ALSA's `default` device. On
 Windows a later change of the default output leaves the sound on the endpoint the video
 opened with; on Linux, ALSA's `default` is usually a sound server's device (PipeWire's or
-PulseAudio's), which routes the stream itself. When the device goes away, for example
-unplugged headphones or a USB headset, WASAPI reports `AUDCLNT_E_DEVICE_INVALIDATED`
-(a restarted audio service, its resources invalidated) and ALSA a disconnected device;
-the output fails with `NotConnected`, the playback session faults (`Playback::fault`)
-and the viewer ends the video with that error, as for any other device failure. Opening
-the video again plays on the current default output. Following the device, by
-reopening the default output and continuing at the current position or continuing
-without sound, is not implemented.
+PulseAudio's), which routes the stream itself.
+
+When the device goes away, for example unplugged headphones or a USB headset, WASAPI
+reports `AUDCLNT_E_DEVICE_INVALIDATED` (also after a restarted audio service) or a
+missing endpoint, and ALSA a disconnected PCM or `ENODEV`; the output fails with
+`NotConnected` and the playback faults (`Playback::fault`), recording whether it was
+playing. The video session (`VideoSession::recover`) then keeps the video going:
+
+- It opens the default output again, which is by then the remaining device, and
+  `Playback::replace_output` continues from the last position the lost device confirmed
+  playing. A decoder seek in a new epoch restarts sound and pictures there, so no reply
+  of the old epoch reaches the new output, and playback resumes once the seek is
+  acknowledged if it was playing.
+- If no output opens, or the outputs opened were lost three times without playing a
+  frame in between, the video continues without sound from the same position: the
+  status line says "Audio output unavailable" with the reason, and the volume controls
+  are disabled.
+
+The session recovers in its tick, in play, pause and seek, and when a seek's
+acknowledgement starts the output. Only `NotConnected` is device loss: any other device
+failure, a failure of video-only playback and an output that fails while its cancelled
+session closes still end the video with the error.
 
 ### Volume and mute
 

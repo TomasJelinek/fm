@@ -309,11 +309,14 @@ fn final_pcm_with_eof_hands_the_drained_audio_clock_to_the_video_tail() {
             audio: AudioTrack::Qualified,
         },
         Arc::default(),
-        || {
-            Ok(Box::new(DiscardingSink {
-                submitted: 0,
-                pauses: pauses.clone(),
-            }))
+        {
+            let pauses = pauses.clone();
+            move || {
+                Ok(Box::new(DiscardingSink {
+                    submitted: 0,
+                    pauses: pauses.clone(),
+                }))
+            }
         },
     );
     session.play(start).unwrap();
@@ -418,11 +421,14 @@ fn an_empty_seek_preview_discards_final_pcm_and_can_restart_through_a_real_seek(
             audio: AudioTrack::Qualified,
         },
         Arc::default(),
-        || {
-            Ok(Box::new(DiscardingSink {
-                submitted: 0,
-                pauses: pauses.clone(),
-            }))
+        {
+            let pauses = pauses.clone();
+            move || {
+                Ok(Box::new(DiscardingSink {
+                    submitted: 0,
+                    pauses: pauses.clone(),
+                }))
+            }
         },
     );
     session.next_request().unwrap();
@@ -531,7 +537,7 @@ fn only_a_session_with_an_opened_output_plays_audio() {
         identity(2, 1),
         metadata(AudioTrack::Qualified),
         Arc::default(),
-        move || Ok(Box::new(RecordingSink(written))),
+        move || Ok(Box::new(RecordingSink(Rc::clone(&written)))),
     );
     assert!(sound.plays_audio());
     for (audio, opened) in [
@@ -539,10 +545,11 @@ fn only_a_session_with_an_opened_output_plays_audio() {
         (AudioTrack::Unqualified, false),
         (AudioTrack::Qualified, true),
     ] {
-        let session = VideoSession::new(identity(2, 1), metadata(audio), Arc::default(), || {
-            assert!(opened, "only a qualified track opens a device");
-            Err(io::Error::other("no audio device"))
-        });
+        let session =
+            VideoSession::new(identity(2, 1), metadata(audio), Arc::default(), move || {
+                assert!(opened, "only a qualified track opens a device");
+                Err(io::Error::other("no audio device"))
+            });
         assert!(!session.plays_audio());
     }
 }
@@ -560,7 +567,7 @@ fn the_shared_volume_scales_the_session_pcm_while_it_plays() {
         volume.clone(),
         {
             let written = written.clone();
-            move || Ok(Box::new(RecordingSink(written)))
+            move || Ok(Box::new(RecordingSink(written.clone())))
         },
     );
     assert!(matches!(
@@ -587,4 +594,238 @@ fn the_shared_volume_scales_the_session_pcm_while_it_plays() {
     session.play(now).unwrap();
     session.tick(now, &stopped).unwrap();
     assert_eq!(*written.borrow(), [-1000; 8]);
+}
+
+/// Plays every frame it accepts at once until its device is removed: then each call
+/// but `reset` fails as a removed device does. Sinks are numbered in opening order,
+/// and every sink numbered below `removed` is removed.
+struct RemovableSink {
+    id: u32,
+    removed: Rc<Cell<u32>>,
+    played: u64,
+}
+
+impl RemovableSink {
+    fn present(&self) -> io::Result<()> {
+        if self.id < self.removed.get() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotConnected,
+                "audio device removed",
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl AudioSink for RemovableSink {
+    fn start(&mut self) -> io::Result<()> {
+        self.present()
+    }
+    fn pause(&mut self) -> io::Result<AudioPause> {
+        Ok(AudioPause::Retained(self.sample_clock()?))
+    }
+    fn reset(&mut self) -> io::Result<()> {
+        self.played = 0;
+        Ok(())
+    }
+    fn write(&mut self, interleaved: &[i16]) -> io::Result<usize> {
+        self.present()?;
+        self.played += (interleaved.len() / PCM_CHANNELS) as u64;
+        Ok(interleaved.len() / PCM_CHANNELS)
+    }
+    fn sample_clock(&mut self) -> io::Result<DeviceClock> {
+        self.present()?;
+        Ok(DeviceClock {
+            played_frames: self.played,
+            queued_frames: 0,
+        })
+    }
+}
+
+/// A session whose outputs are `RemovableSink`s; the first `outputs` open.
+fn removable(outputs: u32) -> (VideoSession, Rc<Cell<u32>>, Rc<Cell<u32>>) {
+    let opened = Rc::new(Cell::new(0));
+    let removed = Rc::new(Cell::new(0));
+    let session = VideoSession::new(
+        identity(2, 1),
+        metadata(AudioTrack::Qualified),
+        Arc::default(),
+        {
+            let (opened, removed) = (opened.clone(), removed.clone());
+            move || {
+                let id = opened.get();
+                opened.set(id + 1);
+                if id >= outputs {
+                    return Err(io::Error::new(
+                        io::ErrorKind::NotConnected,
+                        "no audio output device",
+                    ));
+                }
+                Ok(Box::new(RemovableSink {
+                    id,
+                    removed: removed.clone(),
+                    played: 0,
+                }))
+            }
+        },
+    );
+    (session, opened, removed)
+}
+
+/// Play the first tenth of a second of sound and confirm it played.
+fn play_a_tenth(session: &mut VideoSession, now: Instant, stopped: &AtomicBool) {
+    session.play(now).unwrap();
+    session.next_request().unwrap();
+    session
+        .accept(
+            DecoderReply::Pulled(PullResult {
+                identity: identity(2, 1),
+                frames: vec![frame_at(0)],
+                pcm: Some(crate::video_transport::PcmBlock {
+                    first_frame: 0,
+                    samples: vec![0; PCM_RATE as usize / 10 * PCM_CHANNELS].into_boxed_slice(),
+                }),
+                end_of_media: false,
+            }),
+            now,
+        )
+        .unwrap();
+    session.tick(now, stopped).unwrap();
+    let tick = session.tick(now, stopped).unwrap();
+    assert_eq!(tick.playback.position, Duration::from_millis(100));
+}
+
+#[test]
+fn a_removed_audio_device_moves_the_sound_to_the_default_output_at_the_played_position() {
+    let now = Instant::now();
+    let stopped = AtomicBool::new(false);
+    let (mut session, opened, removed) = removable(2);
+    play_a_tenth(&mut session, now, &stopped);
+
+    removed.set(1);
+    let tick = session.tick(now, &stopped).unwrap();
+    assert_eq!(tick.playback.state, PlaybackState::Seeking);
+    assert_eq!(opened.get(), 2);
+    assert!(session.plays_audio());
+    assert!(session.take_audio_notice().is_none());
+    assert!(matches!(session.next_request(),
+        Some(DecoderRequest::Seek(position)) if position == Duration::from_millis(100)));
+    session
+        .accept(DecoderReply::Sought(identity(2, 2)), now)
+        .unwrap();
+    let tick = session.tick(now, &stopped).unwrap();
+    assert_eq!(tick.playback.state, PlaybackState::Playing);
+    assert_eq!(tick.playback.position, Duration::from_millis(100));
+}
+
+#[test]
+fn without_another_output_the_video_continues_silently_and_says_why() {
+    let now = Instant::now();
+    let stopped = AtomicBool::new(false);
+    let (mut session, opened, removed) = removable(1);
+    play_a_tenth(&mut session, now, &stopped);
+
+    removed.set(1);
+    session.tick(now, &stopped).unwrap();
+    assert_eq!(opened.get(), 2);
+    assert!(!session.plays_audio());
+    assert_eq!(
+        session.take_audio_notice().as_deref(),
+        Some("Audio output unavailable: no audio output device")
+    );
+    assert!(matches!(session.next_request(),
+        Some(DecoderRequest::Seek(position)) if position == Duration::from_millis(100)));
+    session
+        .accept(DecoderReply::Sought(identity(2, 2)), now)
+        .unwrap();
+    let later = now + Duration::from_millis(50);
+    let tick = session.tick(later, &stopped).unwrap();
+    assert_eq!(tick.playback.state, PlaybackState::Playing);
+    assert_eq!(tick.playback.position, Duration::from_millis(150));
+}
+
+#[test]
+fn outputs_lost_before_they_play_are_reopened_three_times_then_the_sound_is_dropped() {
+    let now = Instant::now();
+    let stopped = AtomicBool::new(false);
+    let (mut session, opened, removed) = removable(u32::MAX);
+    play_a_tenth(&mut session, now, &stopped);
+
+    // Every output, the reopened ones too, is gone before it plays a frame.
+    removed.set(u32::MAX);
+    session.tick(now, &stopped).unwrap();
+    for epoch in 2..=4 {
+        assert!(session.plays_audio());
+        assert!(matches!(
+            session.next_request(),
+            Some(DecoderRequest::Seek(_))
+        ));
+        session
+            .accept(DecoderReply::Sought(identity(2, epoch)), now)
+            .unwrap();
+    }
+    assert_eq!(opened.get(), 4);
+    assert!(!session.plays_audio());
+    assert_eq!(
+        session.take_audio_notice().as_deref(),
+        Some("Audio output unavailable: audio device removed")
+    );
+    assert!(matches!(
+        session.next_request(),
+        Some(DecoderRequest::Seek(_))
+    ));
+    session
+        .accept(DecoderReply::Sought(identity(2, 5)), now)
+        .unwrap();
+    let tick = session.tick(now, &stopped).unwrap();
+    assert_eq!(tick.playback.state, PlaybackState::Playing);
+}
+
+#[test]
+fn a_cancelled_session_whose_device_is_gone_is_not_reopened() {
+    /// Its device goes away once it is open: only the first reset succeeds.
+    struct GoneSink(bool);
+    impl AudioSink for GoneSink {
+        fn start(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+        fn pause(&mut self) -> io::Result<AudioPause> {
+            Ok(AudioPause::Retained(DeviceClock::default()))
+        }
+        fn reset(&mut self) -> io::Result<()> {
+            if std::mem::replace(&mut self.0, true) {
+                return Err(io::Error::new(
+                    io::ErrorKind::NotConnected,
+                    "audio device removed",
+                ));
+            }
+            Ok(())
+        }
+        fn write(&mut self, _: &[i16]) -> io::Result<usize> {
+            Ok(0)
+        }
+        fn sample_clock(&mut self) -> io::Result<DeviceClock> {
+            Ok(DeviceClock::default())
+        }
+    }
+
+    let now = Instant::now();
+    let opened = Rc::new(Cell::new(0));
+    let mut session = VideoSession::new(
+        identity(2, 1),
+        metadata(AudioTrack::Qualified),
+        Arc::default(),
+        {
+            let opened = opened.clone();
+            move || {
+                opened.set(opened.get() + 1);
+                Ok(Box::new(GoneSink(false)))
+            }
+        },
+    );
+    session.play(now).unwrap();
+    // Closing the cancelled session's output fails as device loss does.
+    let error = session.tick(now, &AtomicBool::new(true)).err().unwrap();
+    assert_eq!(error.kind(), io::ErrorKind::NotConnected);
+    assert_eq!(opened.get(), 1);
 }
