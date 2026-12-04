@@ -609,6 +609,10 @@ impl NativeRename for Prepared {
         if let Err(error) = checked(context) {
             return RenameOutcome::Unchanged(error);
         }
+        let _mode = match crate::adapter::quiet_media() {
+            Ok(mode) => mode,
+            Err(error) => return RenameOutcome::Unchanged(error),
+        };
         let name = match destination(name) {
             Ok(name) => name,
             Err(error) => return RenameOutcome::Unchanged(error),

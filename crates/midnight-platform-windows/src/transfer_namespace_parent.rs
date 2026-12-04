@@ -786,17 +786,9 @@ fn nt_path(file: &File) -> io::Result<PathBuf> {
 
 /// Whether a delete is pending on the held entry; None when the query fails.
 fn delete_pending(file: &File) -> Option<bool> {
-    let mut standard = FILE_STANDARD_INFO::default();
-    // SAFETY: live handle and a writable structure of its exact native size.
-    let queried = unsafe {
-        GetFileInformationByHandleEx(
-            file.as_raw_handle(),
-            FileStandardInfo,
-            (&mut standard as *mut FILE_STANDARD_INFO).cast(),
-            size_of::<FILE_STANDARD_INFO>() as u32,
-        )
-    };
-    (queried != 0).then_some(standard.DeletePending)
+    crate::file_standard::standard_info(file)
+        .ok()
+        .map(|standard| standard.delete_pending)
 }
 
 /// Room for one `FileHardLinkInformation` entry with the longest NTFS name (255 units).

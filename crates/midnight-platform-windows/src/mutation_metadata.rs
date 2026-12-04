@@ -50,24 +50,10 @@ pub(super) fn name_available(
     {
         return Err(collision());
     }
-    let mut info = FILE_STANDARD_INFO::default();
-    // SAFETY: fixed-size writable output and live owned handle.
-    if unsafe {
-        GetFileInformationByHandleEx(
-            existing.as_raw_handle(),
-            FileStandardInfo,
-            (&mut info as *mut FILE_STANDARD_INFO).cast(),
-            size_of::<FILE_STANDARD_INFO>() as u32,
-        )
-    } == 0
-    {
-        return Err(failure(
-            "inspect hard links",
-            path,
-            io::Error::last_os_error(),
-        ));
-    }
-    if info.NumberOfLinks <= 1 {
+    let links = crate::file_standard::standard_info(&existing)
+        .map_err(|e| failure("inspect hard links", path, e))?
+        .links;
+    if links <= 1 {
         return Ok(());
     }
     // Same FileId does not identify a directory entry when hard links exist. Inspect exact
@@ -139,25 +125,11 @@ fn snapshot_file(source: &File, path: &Path) -> Result<MetadataSnapshot, FsError
     let ordinary = !crate::reparse::Native::of(source, attrs)
         .map_err(|e| failure("inspect metadata", path, e))?
         .link();
-    let mut standard = FILE_STANDARD_INFO::default();
-    // SAFETY: live owned handle, fixed-size writable output.
-    if unsafe {
-        GetFileInformationByHandleEx(
-            source.as_raw_handle(),
-            FileStandardInfo,
-            (&mut standard as *mut FILE_STANDARD_INFO).cast(),
-            size_of::<FILE_STANDARD_INFO>() as u32,
-        )
-    } == 0
-    {
-        // An unknown link count must not be presented as "no other names": an edit
-        // would silently affect every hard-link alias.
-        return Err(failure(
-            "inspect hard links",
-            path,
-            io::Error::last_os_error(),
-        ));
-    }
+    // An unknown link count must not be presented as "no other names": an edit would
+    // silently affect every hard-link alias.
+    let links = crate::file_standard::standard_info(source)
+        .map_err(|e| failure("inspect hard links", path, e))?
+        .links;
     let mut flags = 0;
     // SAFETY: only the flags output is requested; all optional buffers are null/zero.
     let volume = unsafe {
@@ -196,7 +168,7 @@ fn snapshot_file(source: &File, path: &Path) -> Result<MetadataSnapshot, FsError
         created: meta.created().ok(),
         modified: meta.modified().ok(),
         accessed: meta.accessed().ok(),
-        hard_links: u64::from(standard.NumberOfLinks),
+        hard_links: u64::from(links),
     })
 }
 

@@ -15,6 +15,7 @@ mod desktop;
 mod editor;
 mod file_clipboard;
 mod file_drag_drop;
+mod file_standard;
 mod user_command_environment;
 mod user_command_output;
 pub use user_command_output::{

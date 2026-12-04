@@ -3,7 +3,6 @@ use super::*;
 use midnight_core::{
     DeferredNativeMove, TransferNativeMoveOutcome as Outcome, TransferReplacementPolicy,
 };
-use std::os::windows::io::AsRawHandle;
 use windows_sys::{
     Wdk::Storage::FileSystem::{FILE_NON_DIRECTORY_FILE, FILE_OPEN},
     Win32::Foundation::ERROR_NOT_SAME_DEVICE,
@@ -181,20 +180,10 @@ pub(super) fn exact_alias(
     name: &OsStr,
     cancel: &Cancellation,
 ) -> Result<bool, FsError> {
-    let mut information = FILE_STANDARD_INFO::default();
-    // SAFETY: live source handle and correctly sized writable metadata structure.
-    if unsafe {
-        GetFileInformationByHandleEx(
-            source.as_raw_handle(),
-            FileStandardInfo,
-            (&mut information as *mut FILE_STANDARD_INFO).cast(),
-            size_of::<FILE_STANDARD_INFO>() as u32,
-        )
-    } == 0
-    {
-        return Err(error(directory.path(), io::Error::last_os_error()));
-    }
-    if information.NumberOfLinks <= 1 {
+    let links = crate::file_standard::standard_info(source)
+        .map_err(|e| error(directory.path(), e))?
+        .links;
+    if links <= 1 {
         return Ok(false);
     }
     // A file ID identifies the object, not its individual hard-link names. Only

@@ -439,6 +439,21 @@ movie whose audio has drained finishes its last frames on the monotonic clock. A
 that remains, such as a device that cannot be prepared again, ends playback with
 ALSA's sentence.
 
+### Losing the audio device
+
+A video's output device is chosen once, when the video opens: on Windows the default
+multimedia output (`GetDefaultAudioEndpoint`), on Linux ALSA's `default` device. On
+Windows a later change of the default output leaves the sound on the endpoint the video
+opened with; on Linux, ALSA's `default` is usually a sound server's device (PipeWire's or
+PulseAudio's), which routes the stream itself. When the device goes away, for example
+unplugged headphones or a USB headset, WASAPI reports `AUDCLNT_E_DEVICE_INVALIDATED`
+(a restarted audio service, its resources invalidated) and ALSA a disconnected device;
+the output fails with `NotConnected`, the playback session faults (`Playback::fault`)
+and the viewer ends the video with that error, as for any other device failure. Opening
+the video again plays on the current default output. Following the device, by
+reopening the default output and continuing at the current position or continuing
+without sound, is not implemented.
+
 ### Volume and mute
 
 The media bar ends with a mute toggle (a glyph-only button named "Mute" or "Unmute",

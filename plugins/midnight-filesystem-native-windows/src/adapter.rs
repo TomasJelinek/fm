@@ -47,11 +47,13 @@ impl NativeAdapter for Windows {
         (NameEncoding::WindowsUtf16Le, wide(name))
     }
     fn stat(path: &Path, _context: &CallContext<'_>) -> Result<NativeInfo, Failure> {
+        let _mode = quiet_media()?;
         let metadata =
             fs::symlink_metadata(crate::path::literal(path)?).map_err(Failure::from_io)?;
         Ok(info(metadata.file_type(), Some(&metadata)))
     }
     fn list(path: &Path, _context: &CallContext<'_>) -> Result<ReadDir, Failure> {
+        let _mode = quiet_media()?;
         fs::read_dir(crate::path::literal(path)?).map_err(Failure::from_io)
     }
     fn next(
@@ -61,9 +63,11 @@ impl NativeAdapter for Windows {
         if context.is_cancelled() {
             return Err(Failure::new(ErrorCode::Cancelled, "Listing canceled."));
         }
+        let _mode = quiet_media()?;
         next_entry(directory)
     }
     fn open_reader(path: &Path, _context: &CallContext<'_>) -> Result<Reader, Failure> {
+        let _mode = quiet_media()?;
         Reader::open(path)
     }
     fn prepare_rename(
@@ -71,15 +75,15 @@ impl NativeAdapter for Windows {
         context: &CallContext<'_>,
     ) -> Result<std::sync::Arc<dyn midnight_filesystem_plugin_sdk::native::NativeRename>, Failure>
     {
+        let _mode = quiet_media()?;
         crate::rename::prepare(path, context)
     }
     fn volumes(context: &CallContext<'_>) -> Result<Vec<Volume>, Failure> {
         system::volumes(context)
     }
     fn storage_kind(path: &Path, context: &CallContext<'_>) -> Result<StorageKind, Failure> {
-        // Removable drives are classified too: an empty card reader must not raise a
-        // system media-error dialog, as for volume information.
-        let _mode = crate::volume_details::ErrorMode::new().map_err(Failure::from_io)?;
+        // Removable drives are classified too.
+        let _mode = quiet_media()?;
         Ok(crate::storage_kind::detect(path, &|| {
             context.is_cancelled()
         }))
@@ -96,6 +100,13 @@ impl NativeAdapter for Windows {
     ) -> Result<VolumeInformation, Failure> {
         crate::volume_information::query(path, context)
     }
+}
+/// Suppresses, on this thread until dropped, the system's modal "no disk" dialog: an
+/// empty card reader or optical drive, or a medium removed mid-call, must fail the call
+/// instead of blocking the worker on a dialog. Only the calling thread's error mode
+/// changes (programs the application starts inherit only its process mode).
+pub(crate) fn quiet_media() -> Result<crate::volume_details::ErrorMode, Failure> {
+    crate::volume_details::ErrorMode::new().map_err(Failure::from_io)
 }
 fn next_entry(
     directory: &mut impl Iterator<Item = io::Result<fs::DirEntry>>,

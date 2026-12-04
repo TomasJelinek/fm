@@ -25,20 +25,8 @@ use windows_sys::Win32::{
 /// A read-only file is removed as Delete removes one, and a file with other names (hard
 /// links) loses only the name the Move took, as Delete does: neither loses data.
 pub(super) fn qualify(file: &File, path: &Path) -> Result<(), FsError> {
-    let mut standard = FILE_STANDARD_INFO::default();
-    // SAFETY: live handle and a writable structure with its exact native size.
-    if unsafe {
-        GetFileInformationByHandleEx(
-            file.as_raw_handle(),
-            FileStandardInfo,
-            (&mut standard as *mut FILE_STANDARD_INFO).cast(),
-            size_of::<FILE_STANDARD_INFO>() as u32,
-        )
-    } == 0
-    {
-        return Err(error(path, io::Error::last_os_error()));
-    }
-    if standard.Directory {
+    let standard = crate::file_standard::standard_info(file).map_err(|e| error(path, e))?;
+    if standard.directory {
         return Err(unsupported(
             path,
             "Verified Move removal requires a regular file. Choose Copy to retain the source.",

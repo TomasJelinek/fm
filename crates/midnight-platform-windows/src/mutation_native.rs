@@ -599,20 +599,7 @@ fn set_attributes(file: &File, attributes: u32) -> io::Result<()> {
 
 /// The number of names (hard links) of the entry `file`.
 fn link_count(file: &File) -> io::Result<u32> {
-    let mut information = FILE_STANDARD_INFO::default();
-    // SAFETY: file owns a live handle; the writable structure has its exact native size.
-    if unsafe {
-        GetFileInformationByHandleEx(
-            file.as_raw_handle(),
-            FileStandardInfo,
-            (&mut information as *mut FILE_STANDARD_INFO).cast(),
-            size_of::<FILE_STANDARD_INFO>() as u32,
-        )
-    } == 0
-    {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(information.NumberOfLinks)
+    Ok(crate::file_standard::standard_info(file)?.links)
 }
 
 fn posix_dispose(source: &File, flags: FILE_DISPOSITION_INFO_EX_FLAGS) -> io::Result<()> {

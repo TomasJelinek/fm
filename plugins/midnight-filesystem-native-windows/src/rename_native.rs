@@ -43,6 +43,7 @@ use windows_sys::{
         System::{
             IO::IO_STATUS_BLOCK,
             Threading::{GetCurrentProcess, OpenProcessToken},
+            WindowsProgramming::DRIVE_FIXED,
         },
     },
 };
@@ -114,16 +115,46 @@ fn basic(file: &File) -> io::Result<FILE_BASIC_INFO> {
     Ok(info)
 }
 
-fn standard(file: &File) -> io::Result<FILE_STANDARD_INFO> {
-    let mut info = FILE_STANDARD_INFO::default();
-    // SAFETY: file owns the live handle and the writable output has exactly the
-    // layout and capacity required by FileStandardInfo.
+/// `FILE_STANDARD_INFO` with its two BOOLEAN members as bytes. windows-sys declares them
+/// `bool`, but a filesystem driver or an SMB server may send a byte other than 0 or 1,
+/// which a Rust `bool` must never hold.
+#[repr(C)]
+#[derive(Default)]
+struct Standard {
+    _allocation_size: i64,
+    end_of_file: i64,
+    links: u32,
+    delete_pending: u8,
+    directory: u8,
+}
+
+const _: () = {
+    assert!(size_of::<Standard>() == size_of::<FILE_STANDARD_INFO>());
+    assert!(offset_of!(Standard, end_of_file) == offset_of!(FILE_STANDARD_INFO, EndOfFile));
+    assert!(offset_of!(Standard, links) == offset_of!(FILE_STANDARD_INFO, NumberOfLinks));
+    assert!(offset_of!(Standard, delete_pending) == offset_of!(FILE_STANDARD_INFO, DeletePending));
+    assert!(offset_of!(Standard, directory) == offset_of!(FILE_STANDARD_INFO, Directory));
+};
+
+impl Standard {
+    fn delete_pending(&self) -> bool {
+        self.delete_pending != 0
+    }
+    fn directory(&self) -> bool {
+        self.directory != 0
+    }
+}
+
+fn standard(file: &File) -> io::Result<Standard> {
+    let mut info = Standard::default();
+    // SAFETY: file owns the live handle and the writable output has FILE_STANDARD_INFO's
+    // exact size and layout (asserted above) with byte members any value fits.
     if unsafe {
         GetFileInformationByHandleEx(
             file.as_raw_handle(),
             FileStandardInfo,
-            (&mut info as *mut FILE_STANDARD_INFO).cast(),
-            size_of::<FILE_STANDARD_INFO>() as u32,
+            (&mut info as *mut Standard).cast(),
+            size_of::<Standard>() as u32,
         )
     } == 0
     {
@@ -147,22 +178,22 @@ pub(super) fn snapshot(file: &File) -> Result<Snapshot, Failure> {
     let info = crate::adapter::info(metadata.file_type(), Some(&metadata));
     let standard_after = standard(file).map_err(Failure::from_io)?;
     let after = basic(file).map_err(Failure::from_io)?;
-    let size = u64::try_from(standard_after.EndOfFile)
+    let size = u64::try_from(standard_after.end_of_file)
         .map_err(|_| Failure::new(ErrorCode::Invalid, "Invalid native Rename object length."))?;
     if before.CreationTime != after.CreationTime
         || before.LastWriteTime != after.LastWriteTime
         || before.ChangeTime != after.ChangeTime
         || before.FileAttributes != after.FileAttributes
-        || standard_before.EndOfFile != standard_after.EndOfFile
-        || standard_before.NumberOfLinks != standard_after.NumberOfLinks
-        || standard_before.Directory != standard_after.Directory
-        || standard_before.DeletePending != standard_after.DeletePending
-        || standard_after.DeletePending
+        || standard_before.end_of_file != standard_after.end_of_file
+        || standard_before.links != standard_after.links
+        || standard_before.directory() != standard_after.directory()
+        || standard_before.delete_pending() != standard_after.delete_pending()
+        || standard_after.delete_pending()
         || metadata.file_size() != size
         || metadata.file_attributes() != after.FileAttributes
         || metadata.last_write_time() != after.LastWriteTime as u64
         || metadata.creation_time() != after.CreationTime as u64
-        || standard_after.Directory != (after.FileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0)
+        || standard_after.directory() != (after.FileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0)
     {
         return Err(Failure::new(
             ErrorCode::SourceChanged,
@@ -183,7 +214,7 @@ pub(super) fn snapshot(file: &File) -> Result<Snapshot, Failure> {
         kind: info.kind,
         metadata: info.metadata,
         revision,
-        links: standard_after.NumberOfLinks,
+        links: standard_after.links,
     })
 }
 
@@ -465,7 +496,7 @@ impl RenameBuffer {
 /// Only the caller's exact owned stage handle is eligible. The kernel performs
 /// the nonempty check; this helper never enumerates or removes child entries.
 pub(super) fn remove_empty_directory(directory: &File) -> io::Result<()> {
-    if !standard(directory)?.Directory {
+    if !standard(directory)?.directory() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "Recovery stage is not a directory.",
@@ -696,18 +727,21 @@ pub(super) fn local_fixed_ntfs(file: &File) -> bool {
     let Ok(path) = final_path(file) else {
         return false;
     };
-    let Some(root) = path
-        .ancestors()
-        .find(|ancestor| ancestor.parent().is_none())
-    else {
+    let path: Vec<_> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    // The root of the volume that holds the path: a volume mounted at a folder has a drive
+    // type of its own, which the drive letter's root would not report. A mount-point prefix
+    // cannot exceed the path; the extra space holds its separator and terminator.
+    let mut root = vec![0u16; path.len() + 2];
+    let Ok(capacity) = u32::try_from(root.len()) else {
         return false;
     };
-    let root: Vec<_> = root.as_os_str().encode_wide().chain(Some(0)).collect();
     let mut filesystem = [0u16; 32];
-    // SAFETY: root is a terminated handle-derived path and file retains the
-    // queried handle. The filesystem output is fixed-size writable storage.
+    // SAFETY: path is a terminated handle-derived path (final_path refuses an interior
+    // NUL), root is writable for its stated capacity and terminated by a successful call,
+    // and file retains the queried handle. The filesystem output is fixed-size storage.
     unsafe {
-        GetDriveTypeW(root.as_ptr()) == 3
+        GetVolumePathNameW(path.as_ptr(), root.as_mut_ptr(), capacity) != 0
+            && GetDriveTypeW(root.as_ptr()) == DRIVE_FIXED
             && GetVolumeInformationByHandleW(
                 file.as_raw_handle(),
                 ptr::null_mut(),

@@ -2272,7 +2272,12 @@ unmutes. Like most desktop volume controls, the slider follows loudness rather t
 amplitude: half way is about −18 dB. The level and the mute stay for the
 next video shown in the same window; a new viewer window starts at full volume. For a
 video without sound (no audio track, an audio codec the viewer cannot play or no output
-device, which the status line names) the speaker and slider are disabled.
+device, which the status line names) the speaker and slider are disabled. On Windows
+the sound plays on the output that was the default when the video opened: choosing
+another default output does not move it, and unplugging that device (headphones, a USB
+headset) stops the video with the error; open the video again to hear it on the current
+output. On Linux it goes to ALSA's default device, which a sound server such as
+PipeWire usually routes to the current output.
 
 Each viewer opens exactly over the main window, at its size and position, and
 maximized or full screen when the main window is. Under Wayland, which lets no

@@ -71,6 +71,7 @@ impl NativeReader for Reader {
         if context.is_cancelled() {
             return Err(Failure::new(ErrorCode::Cancelled, "Read canceled."));
         }
+        let _mode = crate::adapter::quiet_media()?;
         let file = self.file.lock().unwrap_or_else(|error| error.into_inner());
         if system::snapshot(&file)? != self.snapshot {
             return Err(changed());
@@ -93,6 +94,7 @@ impl NativeReader for Reader {
         if context.is_cancelled() {
             return Err(Failure::new(ErrorCode::Cancelled, "Read canceled."));
         }
+        let _mode = crate::adapter::quiet_media()?;
         let file = self.file.lock().unwrap_or_else(|error| error.into_inner());
         let mut bytes = Vec::new();
         bytes

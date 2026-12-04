@@ -21,8 +21,12 @@ files only through it, with no built-in fallback when the package is absent or
 incompatible. `scripts/build-native-filesystem.ps1` builds and installs it.
 
 Listing/read/stat/volumes/storage-space, optional raw labels/rich volume
-information and optional prepared same-parent Rename are provided. Listing rows
-come from the enumeration's cached data; a failing enumeration (lost share,
+information and optional prepared same-parent Rename are provided. Each call
+suppresses the system's modal "no disk" dialog on its own thread while it runs
+(`quiet_media` in `src/adapter.rs`): an empty card reader or optical drive, or a
+medium removed mid-call, fails the call instead of blocking it on a dialog. The
+process error mode, which programs the application starts inherit, is unchanged.
+Listing rows come from the enumeration's cached data; a failing enumeration (lost share,
 removed volume) fails the listing instead of skipping rows. Volume information
 names roots as Win32 does (`C:\`, `\\server\share\`); volume GUID roots and roots
 Win32 would normalize keep their verbatim form. Physical storage classification
@@ -49,8 +53,9 @@ also cover stale name replacement and junction refusal without cloud access.
 Prepared Rename pins the selected entry and its parent before a name is chosen.
 No-replace renames the retained handle relative to the retained parent; a
 case-only change of the same entry is allowed. A recoverable replacement of an
-existing regular file is offered only on local fixed NTFS and keeps the displaced
-target in a protected `.midnight-recovery-*` directory beside it, reported as a
-recovery receipt. Results report `durability_confirmed: false`. See
+existing regular file is offered only on local fixed NTFS (the drive type is that
+of the volume holding the folder, also one mounted at a folder) and keeps the
+displaced target in a protected `.midnight-recovery-*` directory beside it,
+reported as a recovery receipt. Results report `durability_confirmed: false`. See
 [protocol](../../filesystem-api/native-plugin-protocol.md) for bounds and explicit
 unsupported namespaces. Watching and other mutations are outside this ABI.
