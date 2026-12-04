@@ -32,7 +32,7 @@ pub use logical::{chord, escape_pressed};
 pub use native::{ShortcutState, native_escape_pressed};
 pub use native_presentation::NativePresentation;
 pub use native_scroll::{
-    CommandStrip, GlideRegion, KineticSink, KineticSurface, NativeScroll,
+    CommandStrip, GlideRegion, KineticSink, KineticSurface, NativeObservers, NativeScroll,
     install as install_native_scroll, notify_scrollbar_wheel, popup_open,
 };
 pub use placement::WindowPlacement;

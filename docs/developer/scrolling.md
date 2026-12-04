@@ -313,7 +313,11 @@ it).
 below) is the only momentum model.
 It is pure policy (no Winit or Slint types) and is owned per window by
 `NativeScroll`, which the main window, viewer, comparator and every dialog already
-install. Feeding it is `kinetic_native.rs`:
+install. Slint keeps one native event filter per window (`on_winit_window_event`
+replaces the one before), so a dialog's native scroll owns it, and anything else that
+watches a dialog's native events (the Find window's placement) observes through
+`DialogHost::observe_native` instead of installing a filter of its own.
+Feeding it is `kinetic_native.rs`:
 
 - Wayland touchpads send phased pixel deltas (`Started`/`Moved`) and `Ended` when
   the fingers lift. X11 (XInput2 smooth scrolling) sends unphased fractional line

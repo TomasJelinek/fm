@@ -823,24 +823,51 @@ fn flickable_at(
     })
 }
 
+/// The other observers of a window's native (Winit) events. Slint keeps one native event
+/// filter per window (`on_winit_window_event` replaces the one before), so [`install`]
+/// owns it and shows every event to these observers first; they never consume one.
+/// An observer must not add another while it observes.
+#[derive(Clone, Default)]
+pub struct NativeObservers(std::rc::Rc<std::cell::RefCell<Vec<NativeObserver>>>);
+type NativeObserver = Box<dyn FnMut(&slint::Window, &WindowEvent)>;
+impl NativeObservers {
+    /// Show every later native event of the window to `observer`.
+    pub fn add(&self, observer: impl FnMut(&slint::Window, &WindowEvent) + 'static) {
+        self.0.borrow_mut().push(Box::new(observer));
+    }
+    fn observe(&self, window: &slint::Window, event: &WindowEvent) {
+        for observer in self.0.borrow_mut().iter_mut() {
+            observer(window, event);
+        }
+    }
+}
+
+/// Install the native scroll as `component`'s native event filter, and return the list
+/// through which anything else observes the window's native events.
 pub fn install<C: ComponentHandle + 'static>(
     component: &C,
     blocked: impl Fn(&slint::Window) -> bool + 'static,
-) {
+) -> NativeObservers {
     let weak = component.as_weak();
     let mut scroll = NativeScroll::new(component).lists_at_once();
-    component.window().on_winit_window_event(move |_, event| {
-        let Some(window) = weak.upgrade() else {
-            return EventResult::Propagate;
-        };
-        if blocked(window.window()) {
-            scroll.reset();
-            return EventResult::Propagate;
-        }
-        if scroll.observe(window.window(), event, None) {
-            EventResult::PreventDefault
-        } else {
-            EventResult::Propagate
-        }
-    });
+    let observers = NativeObservers::default();
+    let others = observers.clone();
+    component
+        .window()
+        .on_winit_window_event(move |native, event| {
+            others.observe(native, event);
+            let Some(window) = weak.upgrade() else {
+                return EventResult::Propagate;
+            };
+            if blocked(window.window()) {
+                scroll.reset();
+                return EventResult::Propagate;
+            }
+            if scroll.observe(window.window(), event, None) {
+                EventResult::PreventDefault
+            } else {
+                EventResult::Propagate
+            }
+        });
+    observers
 }

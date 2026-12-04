@@ -559,7 +559,7 @@ fn create(
     let (window, host) = DialogHost::create_tool(session, DialogOwner::new(main), FindWindow::new)?;
     let host = Rc::new(host);
     crate::tooltip::install_find(&window)?;
-    let placement = geometry::Placement::install(&window, state, send);
+    let placement = geometry::Placement::install(&host, state, send);
     let (history, prefill_pending) = {
         let p = state.borrow();
         (

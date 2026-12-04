@@ -267,6 +267,8 @@ pub(crate) struct DialogHost {
     /// Shown active (decided at creation; see [`Activation`]).
     active: bool,
     owner_window_id: Option<slint::winit_030::winit::window::WindowId>,
+    /// The window's other native event observers (`observe_native`).
+    native: midnight_ui_input::NativeObservers,
 }
 
 struct DialogLife {
@@ -420,7 +422,7 @@ impl DialogHost {
                     .unwrap_or_default()
             });
         }
-        midnight_ui_input::install_native_scroll(&component, dialog_input_blocked);
+        let native = midnight_ui_input::install_native_scroll(&component, dialog_input_blocked);
         let child = DialogOwner::new(&component);
         #[cfg(any(test, feature = "acceptance-seams"))]
         {
@@ -443,8 +445,19 @@ impl DialogHost {
             role,
             active,
             owner_window_id,
+            native,
         };
         Ok((component, host))
+    }
+
+    /// Show this dialog's native (Winit) events to `observer` as well. Slint keeps one
+    /// native event filter per window, which the dialog's native scroll owns: another
+    /// `on_winit_window_event` would replace it and end the dialog's native scrolling.
+    pub(crate) fn observe_native(
+        &self,
+        observer: impl FnMut(&slint::Window, &slint::winit_030::winit::event::WindowEvent) + 'static,
+    ) {
+        self.native.add(observer);
     }
 
     /// This window as the owner of its own dialogs.

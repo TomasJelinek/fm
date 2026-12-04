@@ -4,7 +4,7 @@ use crate::dialog_host::DialogHost;
 use midnight_core::{Command, WindowGeometry, WindowMonitor, WindowRect};
 use slint::{
     ComponentHandle,
-    winit_030::{EventResult, WinitWindowAccessor, winit},
+    winit_030::{WinitWindowAccessor, winit},
 };
 use std::{
     cell::{Cell, RefCell},
@@ -45,8 +45,10 @@ fn restoration(
 }
 
 impl Placement {
+    /// Track the window's moves and resizes through its dialog (`observe_native`): a
+    /// filter of its own would replace the dialog's native scroll.
     pub(super) fn install(
-        window: &FindWindow,
+        host: &DialogHost,
         state: &Rc<RefCell<Presenter>>,
         send: &Rc<dyn Fn(Command) -> bool>,
     ) -> Rc<Self> {
@@ -61,7 +63,7 @@ impl Placement {
         let track = placement.clone();
         let state = Rc::downgrade(state);
         let send = send.clone();
-        window.window().on_winit_window_event(move |window, event| {
+        host.observe_native(move |window, event| {
             if track.ready.get()
                 && matches!(
                     event,
@@ -91,7 +93,6 @@ impl Placement {
                     },
                 );
             }
-            EventResult::Propagate
         });
         placement
     }
