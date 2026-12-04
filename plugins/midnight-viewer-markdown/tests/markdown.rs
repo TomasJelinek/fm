@@ -182,12 +182,13 @@ fn entity_escapes_code_and_malformed_input_have_valid_maps() {
 fn nesting_and_cancellation_are_bounded() {
     let input = format!("{}text", "> ".repeat(100));
     let page = page(&input);
-    assert!(page.blocks.iter().all(|b| b.depth <= 16));
+    // Quotes past the shown depth keep their text at the deepest shown level.
     assert_eq!(page.blocks.len(), 1);
-    assert!(
-        page.blocks[0].text.text.ends_with("> text"),
-        "literal fallback"
+    assert_eq!(
+        (page.blocks[0].kind, page.blocks[0].depth),
+        (BLOCK_QUOTE, 16)
     );
+    assert_eq!(page.blocks[0].text.text, "text");
     let decoded = decode(b"hello", 0, Encoding::Utf8, true, 8192, 10, || false).unwrap();
     assert!(render(&decoded, 1, true, || true).is_none());
 }
@@ -422,7 +423,7 @@ fn render_throughput() {
 }
 
 #[test]
-fn excessive_columns_fall_back_to_bounded_readable_text() {
+fn excessive_columns_show_tab_separated_rows() {
     let row = std::iter::repeat_n(" value ", 65)
         .collect::<Vec<_>>()
         .join("|");
@@ -432,48 +433,41 @@ fn excessive_columns_fall_back_to_bounded_readable_text() {
     let input = format!("|{row}|\n|{delimiter}|\n|{row}|\n");
     let page = page(&input);
     assert!(page.blocks.iter().all(|block| block.table.is_none()));
-    assert!(page.blocks[0].text.text.starts_with("| value |"));
+    assert!(page.blocks[0].text.text.starts_with("value\tvalue\t"));
 }
 
 #[test]
-fn an_over_budget_unit_is_literal_without_downgrading_its_neighbours() {
+fn units_past_the_former_budgets_keep_their_formatting_and_neighbours() {
     let row = std::iter::repeat_n(" v ", 65).collect::<Vec<_>>().join("|");
     let delimiter = std::iter::repeat_n("---", 65).collect::<Vec<_>>().join("|");
-    // Past 64 nested parser tags a unit is shown literally.
+    // More than 64 nested parser tags, once shown as source.
     let nested = format!("{}deep", "> ".repeat(70));
     let input = format!(
         "# Title\n\n|{row}|\n|{delimiter}|\n|{row}|\n\nMiddle **bold**\n\n{nested}\n\nAfter `code`\n"
     );
     let page = page(&input);
-    let kinds: Vec<_> = page.blocks.iter().map(|b| b.kind).collect();
+    let blocks: Vec<_> = page
+        .blocks
+        .iter()
+        .map(|b| (b.kind, b.depth, b.text.text.as_str()))
+        .collect();
+    let cells = vec!["v"; 65].join("\t");
     assert_eq!(
-        kinds,
+        blocks,
         [
-            BLOCK_HEADING,
-            BLOCK_PARAGRAPH,
-            BLOCK_PARAGRAPH,
-            BLOCK_PARAGRAPH,
-            BLOCK_PARAGRAPH
+            (BLOCK_HEADING, 0, "Title"),
+            (BLOCK_PARAGRAPH, 0, cells.as_str()),
+            (BLOCK_PARAGRAPH, 0, cells.as_str()),
+            (BLOCK_PARAGRAPH, 0, "Middle bold"),
+            (BLOCK_QUOTE, 16, "deep"),
+            (BLOCK_PARAGRAPH, 0, "After code"),
         ]
     );
-    assert_eq!(page.blocks[0].text.text, "Title");
-    assert!(
-        page.blocks[1].text.text.starts_with("| v |"),
-        "literal table"
-    );
-    assert!(
-        page.blocks[1].text.text.ends_with("| v |"),
-        "no trailing break"
-    );
-    assert_eq!(page.blocks[2].text.text, "Middle bold");
-    assert!(page.blocks[2].text.spans.iter().any(|s| s.flags & 1 != 0));
-    assert_eq!(page.blocks[3].text.text, nested, "literal nesting");
-    assert_eq!(page.blocks[4].text.text, "After code");
-    // Literal text keeps one exact anchor per source scalar.
-    let literal = &page.blocks[1].text;
-    assert_eq!(literal.anchors.len(), literal.text.chars().count() + 1);
+    assert!(page.blocks[3].text.spans.iter().any(|s| s.flags & 1 != 0));
+    // The wide table's header row is bold; its cells map onto their source.
+    assert!(page.blocks[1].text.spans.iter().all(|s| s.flags & 1 != 0));
     assert_eq!(
-        literal.anchors[0].source_offset,
-        100 + input.find("|").unwrap() as u64
+        page.blocks[1].text.anchors[0].source_offset,
+        100 + input.find(" v ").unwrap() as u64 + 1
     );
 }

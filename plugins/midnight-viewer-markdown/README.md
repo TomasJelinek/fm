@@ -21,7 +21,7 @@ pulldown-cmark, and shows every construct of both without its markers:
 | GitHub alerts (`> [!NOTE]`, `TIP`, `IMPORTANT`, `WARNING`, `CAUTION`) | A quote that opens with its kind in bold. |
 | Bullet and ordered lists, nested, loose or tight | Unordered items carry the host's bullet. Ordered items show their number and the author's delimiter (`7.`, `8)`), counted from the list's start, as text mapped to the source marker, so numbers survive search and copy. Further paragraphs of an item have no second marker; an item that opens with a code block, heading, table, quote or nested list shows its number on a line of its own and an unordered one no bullet. Depth is shown up to 16 levels; deeper blocks keep their formatting at depth 16. |
 | Task list items | Read-only `[x]` / `[ ]` text, readable in any font (no emoji or ballot glyphs). |
-| Tables | Per-cell left, center or right alignment, header metadata, inline styles and source anchors; the host lays out columns and borders. Empty cells and escaped pipes (`\|`) are supported; a short row gets empty cells and an excess cell is dropped, as on GitHub. |
+| Tables | Per-cell left, center or right alignment, header metadata, inline styles and source anchors; the host lays out columns and borders. Empty cells and escaped pipes (`\|`) are supported; a short row gets empty cells and an excess cell is dropped, as on GitHub. A table of more than 64 columns, more than table metadata carries, shows each row as tab-separated text with the header row bold. |
 | Links: inline, reference (full, collapsed, shortcut), angle-bracket autolinks | Link text with link metadata. A link reference definition displays nothing. |
 | GFM extended autolinks: `www.`, `http://`, `https://`, `mailto:` and bare email addresses | Links, with GFM's trailing punctuation, parenthesis and entity rules; `www.` gets `http://`, an address `mailto:`. Code and existing links are not linked again. |
 | Images | The alternative text, as a link to the image's source; an image without text shows its file name. An image inside a link (a badge) is that link's text. No image is loaded. |
@@ -116,10 +116,14 @@ HTML block) and prove the checkpoint after it, so sequential scrolling and
 search continue semantically after long fenced logs, generated tables and HTML
 dumps, and a catch-up crosses them the same way. A table line before that blank
 line that could start another block (a heading, quote, list item, fence, rule or
-HTML, after any indentation) ends the search without a checkpoint. Any other
-single top-level block longer than a 64 KiB
-read (a long list or block quote, an HTML block of types 1-5, or a table
-interrupted that way) ends checkpoint discovery: pages more than 32 KiB past
+HTML, after any indentation) ends the search without a checkpoint. A later
+item of a top-level list proves a boundary at the start of its line, so a list
+longer than a read keeps checkpoints inside it; an ordered item does only when
+its source number is the number it is shown with, so a lazily numbered list
+(`1.` on every item) is never renumbered from a later item. Any other single
+top-level block longer than a 64 KiB read (a long block quote, list item or
+lazily numbered list, an HTML block of types 1-5, or a table interrupted that
+way) ends checkpoint discovery: pages more than 32 KiB past
 the last checkpoint before that block show source text with literal markers
 for the rest of the session. A block directly followed by a line longer than
 the rest of its read, such as a 40 KiB paragraph followed by a 30 KiB
@@ -135,12 +139,13 @@ Scalar and plain fallback pages retain an 8 KiB text cap. Requested lines bound 
 the source anchor; completing an enclosing paragraph/table may add context.
 Paragraphs, headings, list items, rules and table rows each count as a displayed
 line even when their text has no literal newline.
-A top-level unit with more than 16,384 parser events, more than 64 nested parser tags,
-or more than 64 table columns is shown as its literal
-source text with exact anchors. Earlier and later units of the same read stay
-semantic, and the unit's end is still recorded as a checkpoint. After 65,536
-events in one read, the remaining units are shown as one literal block while
-their boundaries are still recorded, so later reads render them semantically.
+No unit has a parser-event or nesting budget of its own: a long list, deeply
+nested quotes and lists, and a wide table keep their formatting, because
+building is linear in the parser's events and the decoded text. A parse builds
+at most 262,144 events, four per byte of a full read, which the densest input
+(a table of empty cells, about two per byte) does not reach; past it the
+remaining units would be shown as one literal block while their boundaries are
+still recorded, so later reads render them semantically.
 Complete tables that fit the bounded parsed context keep every row
 for stable column widths. Tables exceeding the caller/read or exact-anchor/wire budgets use bounded
 wrapped row text without partial table geometry. The same readable fallback applies to
@@ -228,8 +233,10 @@ through a read document, searches that leave viewport context intact, bytes
 read and host cancellation polls per byte searched, over-budget units and long
 fenced logs between ordinary sections, ordered lists, controls from character
 references, stale generations, superseded requests waiting for reads, jumps
-far into a document (catch-up, a found match, a dead end) and every CommonMark
-and GFM construct with spec examples.
+far into a document (catch-up, a found match, a dead end), lists longer than a
+read (bullet, numbered and lazily numbered), units of many parser events, deep
+nesting, wide tables and every CommonMark and GFM construct with spec
+examples.
 Heap-metered test binaries serialize their tests through the meter's lock.
 
 ## Dependencies and license

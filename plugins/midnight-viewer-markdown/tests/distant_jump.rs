@@ -124,10 +124,11 @@ fn a_found_match_far_away_renders_markdown() {
 
 #[test]
 fn a_jump_beyond_the_catch_up_distance_or_a_dead_end_shows_source_text() {
-    // A single list longer than a read proves no boundary inside it.
+    // A single block quote longer than a read proves no boundary inside it (a long
+    // list does: tests/large_units.rs).
     let mut input = String::from("# Log\n\n");
     for index in 0..60000 {
-        input.push_str(&format!("- `run_started` {index}\n"));
+        input.push_str(&format!("> - `run_started` {index}\n"));
     }
     let mut host = open(&input);
     let far = input.len() as u64 - 100;

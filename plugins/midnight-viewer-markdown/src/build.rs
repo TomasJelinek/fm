@@ -11,13 +11,14 @@ use pulldown_cmark::{
 };
 use std::ops::Range;
 
-/// Parser events of one top-level unit before that unit is shown literally.
-const UNIT_EVENTS: usize = 16384;
-/// Parser events built per parse. Later units are shown as one literal block,
-/// while their complete top-level boundaries are still recorded.
-const PARSE_EVENTS: usize = 65536;
-/// Nested parser tags (containers and inline styles) within one unit.
-const MAX_NESTING: usize = 64;
+/// Parser events built per parse: four per byte of the 64 KiB a read decodes
+/// at most. The parser emits about two per byte for the densest input (a GFM
+/// table of empty cells), so a real document never reaches it; if one did,
+/// later units would be shown as one literal block while their complete
+/// top-level boundaries are still recorded. Building is linear in the events
+/// and the decoded text, so no unit has a budget of its own: a long list or
+/// deeply nested quotes keep their formatting.
+const PARSE_EVENTS: usize = 4 * 65536;
 /// The deepest block depth shown; deeper blocks keep their content and
 /// formatting at this indentation. The host accepts up to 32.
 const MAX_DEPTH: usize = 16;
@@ -81,10 +82,12 @@ struct HtmlStyles {
 struct Unit {
     start: usize,
     blocks: usize,
-    events: usize,
     literal: bool,
     /// The kind of a fenced code block, table or HTML block of type 6 or 7.
     kind: Option<Kind>,
+    /// A list, whose later items start proven boundaries of their own, with
+    /// the number its next item is shown with when it is ordered.
+    list: Option<Option<u64>>,
 }
 
 pub(crate) fn render_raw(
@@ -130,10 +133,34 @@ pub(crate) fn render_raw(
             unit = Some(Unit {
                 start: range.start,
                 blocks: builder.page.blocks.len(),
-                events: 0,
                 literal: false,
                 kind,
+                list: match &event {
+                    Event::Start(Tag::List(start)) => Some(*start),
+                    _ => None,
+                },
             });
+        } else if depth == 1
+            && matches!(event, Event::Start(Tag::Item))
+            && let Some(unit) = unit.as_mut()
+            && let Some(next) = unit.list.as_mut()
+        {
+            let number = *next;
+            if let Some(next) = next {
+                *next = next.saturating_add(1);
+            }
+            // A later item of a top-level list on a complete line ends the items
+            // before it, and a parse from its line start reads the same list from
+            // there, tight and loose items alike. A list longer than one read
+            // therefore keeps checkpoints inside it, as separate top-level blocks
+            // would.
+            if let Some(line) = item_boundary(&decoded.text, unit.start, range.start, number) {
+                let offset = decoded.source_at(line)?;
+                if unbuilt.is_none() {
+                    proven = offset;
+                }
+                record(&mut checkpoints, &mut skipped, start, offset);
+            }
         }
         match event {
             Event::Start(_) => depth += 1,
@@ -141,14 +168,11 @@ pub(crate) fn render_raw(
             _ => {}
         }
         let current = unit.as_mut()?;
-        current.events += 1;
         if unbuilt.is_none() && !current.literal {
-            // An over-budget unit is shown literally on its own; completed
-            // units before it and later units keep their semantic blocks.
-            let fits = current.events <= UNIT_EVENTS
-                && depth <= MAX_NESTING
-                && builder.event(event, range.clone())?;
-            if !fits {
+            // A unit the API cannot describe (a table cell past its columns) is
+            // shown literally on its own; completed units before it and later
+            // units keep their semantic blocks.
+            if !builder.event(event, range.clone())? {
                 current.literal = true;
                 builder.discard(current.blocks);
             }
@@ -184,13 +208,7 @@ pub(crate) fn render_raw(
             if unbuilt.is_none() {
                 proven = offset;
             }
-            let last = checkpoints.last().copied().unwrap_or(start);
-            if offset >= last.saturating_add(CHECKPOINT_SPACING) {
-                checkpoints.push(offset);
-                skipped = None;
-            } else if offset > last {
-                skipped = Some(offset);
-            }
+            record(&mut checkpoints, &mut skipped, start, offset);
         }
     }
     checkpoints.extend(skipped);
@@ -215,6 +233,42 @@ pub(crate) fn render_raw(
         proven_end: if eof { u64::MAX } else { proven },
         open_block,
     })
+}
+
+/// Keep a proven boundary at least [`CHECKPOINT_SPACING`] after the previous
+/// checkpoint; a closer one is kept only as the last proven boundary.
+fn record(checkpoints: &mut Vec<u64>, skipped: &mut Option<u64>, start: u64, offset: u64) {
+    let last = checkpoints.last().copied().unwrap_or(start);
+    if offset >= last.saturating_add(CHECKPOINT_SPACING) {
+        checkpoints.push(offset);
+        *skipped = None;
+    } else if offset > last {
+        *skipped = Some(offset);
+    }
+}
+
+/// The line start of a top-level list item at `marker`, when it is a later
+/// item (after the list's `start`), its marker is indented by at most three
+/// spaces and its line is complete, so the parser saw the whole marker. An
+/// ordered item also needs the source number it is shown with (`number`).
+fn item_boundary(text: &str, start: usize, marker: usize, number: Option<u64>) -> Option<usize> {
+    let line = text.get(..marker)?.rfind('\n').map_or(0, |at| at + 1);
+    let indent = text.get(line..marker)?;
+    if let Some(number) = number {
+        // Items are numbered from the list's start, which a parse from this
+        // item takes from its source number: a lazily numbered list (`1.` on
+        // every item) has no boundary inside it.
+        let rest = text.get(marker..)?.trim_start_matches(' ');
+        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+        if rest.get(..digits)?.parse::<u64>().ok()? != number {
+            return None;
+        }
+    }
+    (line > start
+        && indent.len() <= 3
+        && indent.bytes().all(|byte| byte == b' ')
+        && text.get(marker..)?.contains('\n'))
+    .then_some(line)
 }
 
 /// A fence, table or HTML block unit cut by the read edge: every complete line
@@ -254,6 +308,11 @@ struct Builder<'a> {
     image_start: usize,
     columns: Vec<u8>,
     table_start: usize,
+    /// A table with more columns than the API describes: its rows are shown as
+    /// lines of tab-separated cells, the header row in bold.
+    wide: bool,
+    /// The next cell's column in the current table row.
+    cell: usize,
     pending_link: Option<(u32, String)>,
 }
 
@@ -286,6 +345,8 @@ impl<'a> Builder<'a> {
             image_start: 0,
             columns: Vec::new(),
             table_start: 0,
+            wide: false,
+            cell: 0,
             pending_link: None,
         }
     }
@@ -358,10 +419,11 @@ impl<'a> Builder<'a> {
             Tag::Table(alignments) => {
                 self.flush();
                 self.child_block()?;
-                if alignments.len() > MAX_TABLE_COLUMNS {
-                    return Some(false);
-                }
                 self.table_start = self.page.blocks.len();
+                self.wide = alignments.len() > MAX_TABLE_COLUMNS;
+                if self.wide {
+                    return Some(true);
+                }
                 self.columns = alignments
                     .into_iter()
                     .map(|alignment| match alignment {
@@ -375,19 +437,29 @@ impl<'a> Builder<'a> {
                 self.flush();
                 let source = self.decoded.source_at(range.start)?;
                 let mut row = self.block(BLOCK_PARAGRAPH, 0, source);
-                row.table = Some(TableRow {
+                row.table = (!self.wide).then(|| TableRow {
                     cells: Vec::new(),
                     header: tag == Tag::TableHead,
                 });
                 self.active = Some(row);
+                self.cell = 0;
+                if self.wide && tag == Tag::TableHead {
+                    self.strong = self.strong.saturating_add(1);
+                }
             }
             Tag::TableCell => {
                 let decoded = self.decoded;
-                let row = self.active.as_mut()?;
-                let column = row.table.as_ref()?.cells.len();
-                if column >= self.columns.len() {
+                let column = self.cell;
+                self.cell += 1;
+                if !self.wide && column >= self.columns.len() {
                     return Some(false);
                 }
+                let alignment = self
+                    .columns
+                    .get(column)
+                    .copied()
+                    .unwrap_or(TABLE_ALIGN_LEFT);
+                let row = self.active.as_mut()?;
                 if column != 0 {
                     append(row, decoded, "\t", range.start..range.start, STYLE_PLAIN, 0)?;
                 } else if row.text.text.is_empty() {
@@ -395,11 +467,13 @@ impl<'a> Builder<'a> {
                     row.text.anchors[0].source_offset = row.text.source.offset;
                 }
                 let start = row.text.text.len() as u32;
-                row.table.as_mut()?.cells.push(TableCell {
-                    start,
-                    end: start,
-                    alignment: self.columns[column],
-                });
+                if let Some(table) = row.table.as_mut() {
+                    table.cells.push(TableCell {
+                        start,
+                        end: start,
+                        alignment,
+                    });
+                }
             }
             Tag::BlockQuote(kind) => {
                 self.flush();
@@ -503,9 +577,18 @@ impl<'a> Builder<'a> {
         match tag {
             TagEnd::TableCell => {
                 let row = self.active.as_mut()?;
-                row.table.as_mut()?.cells.last_mut()?.end = row.text.text.len() as u32;
+                let end = row.text.text.len() as u32;
+                if let Some(table) = row.table.as_mut() {
+                    table.cells.last_mut()?.end = end;
+                }
             }
-            TagEnd::TableHead | TagEnd::TableRow => self.flush(),
+            TagEnd::TableHead => {
+                if self.wide {
+                    self.strong = self.strong.saturating_sub(1);
+                }
+                self.flush();
+            }
+            TagEnd::TableRow => self.flush(),
             TagEnd::Table => {
                 self.flush();
                 // The parser closes an unfinished table at the raw read
@@ -516,6 +599,7 @@ impl<'a> Builder<'a> {
                     }
                 }
                 self.columns.clear();
+                self.wide = false;
             }
             TagEnd::Paragraph | TagEnd::Heading(_) | TagEnd::CodeBlock | TagEnd::HtmlBlock => {
                 self.flush();
@@ -805,6 +889,8 @@ impl<'a> Builder<'a> {
         self.image_link = false;
         self.image_start = 0;
         self.columns.clear();
+        self.wide = false;
+        self.cell = 0;
         self.pending_link = None;
     }
 
