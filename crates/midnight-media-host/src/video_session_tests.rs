@@ -29,7 +29,7 @@ fn frame_at(seconds: u64) -> VideoFrame {
         presentation: Duration::from_secs(seconds),
         width: 2,
         height: 1,
-        rgba: vec![0xff; 8].into_boxed_slice(),
+        rgba: vec![0xff; 8].into(),
     }
 }
 

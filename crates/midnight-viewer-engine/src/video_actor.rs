@@ -44,11 +44,16 @@ pub(crate) struct VideoUpdate {
 }
 
 /// The helper's straight-alpha frames converted to the window's premultiplied RGBA on the
-/// broker thread, so that the viewer's worker publishes them as they are. Opaque pixels,
-/// four at a time, are left as they are: decoded video is almost always opaque.
+/// broker thread, so that the viewer's worker publishes them as they are. An opaque frame is
+/// left as it is: decoded video is almost always opaque. Any other is premultiplied as a copy,
+/// because the transport keeps the frame's buffer to read a later frame into.
 fn premultiplied(mut pulled: PullResult) -> PullResult {
     for frame in &mut pulled.frames {
-        crate::image_pixels::premultiply(&mut frame.rgba);
+        if !crate::image_pixels::opaque(&frame.rgba) {
+            let mut rgba = frame.rgba.to_vec();
+            crate::image_pixels::premultiply(&mut rgba);
+            frame.rgba = rgba.into();
+        }
     }
     pulled
 }
@@ -688,7 +693,7 @@ mod tests {
             presentation: Duration::ZERO,
             width: rgba.len() as u32 / 4,
             height: 1,
-            rgba: rgba.into_boxed_slice(),
+            rgba: rgba.into(),
         };
         let opaque: Vec<u8> = (0..=255)
             .flat_map(|value| [value, 255 - value, 7, 255])
@@ -747,7 +752,7 @@ mod tests {
             presentation: Duration::ZERO,
             width: 2,
             height: 1,
-            rgba: vec![0; 8].into_boxed_slice(),
+            rgba: vec![0; 8].into(),
         };
         replies.send(pulled(identity, 0, vec![frame])).unwrap();
 
@@ -832,7 +837,7 @@ mod tests {
             presentation: Duration::ZERO,
             width: 2,
             height: 1,
-            rgba: vec![0; 8].into_boxed_slice(),
+            rgba: vec![0; 8].into(),
         };
         replies.send(pulled(identity, 0, vec![frame])).unwrap();
         let play = MediaControl {
