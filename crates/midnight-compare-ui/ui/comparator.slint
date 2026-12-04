@@ -18,10 +18,11 @@ component FontChoice inherits CompactPicker {
     horizontal-stretch: 1;
 }
 
-// The text and Hex views' font size, as the text viewer's Size field.
+// The text and Hex views' font size, as the text viewer's Size field: as wide as its
+// widest value needs at the interface size (ThemedSpinBox), and no wider.
 component FontSizeChoice inherits ThemedSpinBox {
     minimum: 8; maximum: 48;
-    min-width: 70px; max-width: 80px; horizontal-stretch: 0;
+    horizontal-stretch: 0;
     accessible-label: "Text comparison font size";
 }
 

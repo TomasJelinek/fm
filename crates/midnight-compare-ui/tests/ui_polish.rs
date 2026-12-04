@@ -817,3 +817,56 @@ fn app_themed_slider_paints_selected_accent_and_preserves_native_pointer_and_key
     assert_eq!(changes.borrow().last().copied(), Some(0.0));
     window.hide().unwrap();
 }
+
+/// Whether every value editor below `item` shows its whole value: an editor's text
+/// wider than the clipping viewport around it is cut off ("1" of 14).
+fn editors_fit(item: &ItemRc) -> Result<(), String> {
+    use slint::private_unstable_api::re_exports::TextInput;
+    let mut pending = vec![(item.clone(), None::<ItemRc>)];
+    while let Some((item, parent)) = pending.pop() {
+        if item.downcast::<TextInput>().is_some()
+            && let Some(viewport) = &parent
+        {
+            let text = item.geometry().size.width;
+            let room = viewport.geometry().size.width;
+            if text > room - 1.0 + 0.01 {
+                return Err(format!("the value needs {text} px of a {room} px field"));
+            }
+        }
+        let mut child = item.first_child();
+        while let Some(next) = child {
+            child = next.next_sibling();
+            pending.push((next, Some(item.clone())));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn the_font_size_field_shows_its_widest_value_at_every_interface_size() {
+    let native = MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer);
+    slint::platform::set_platform(Box::new(support::TestPlatform(native.clone()))).unwrap();
+    let window = ComparatorWindow::new().unwrap();
+    window.set_identity_state(3);
+    window.set_text_font_size(48);
+    window.show().unwrap();
+    for size in [12.0, 15.0, 20.0, 32.0] {
+        window.set_ui_font_size(size);
+        let _ = draw(
+            &native,
+            &window,
+            1100,
+            740,
+            &format!("font-size-field-{size}"),
+        );
+        let field = find(
+            ItemRc::new_root(WindowInner::from_pub(window.window()).component()),
+            "Text comparison font size",
+        )
+        .expect("the Size field");
+        if let Err(error) = editors_fit(&field) {
+            panic!("at a {size} px interface: {error}");
+        }
+    }
+    window.hide().unwrap();
+}

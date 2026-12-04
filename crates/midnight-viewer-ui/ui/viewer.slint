@@ -474,7 +474,7 @@ export component ViewerWindow inherits Window {
                 if !root.narrow-typography: Text { text: "Size"; color: Theme.text; vertical-alignment: center; horizontal-stretch: 0; }
                 ThemedSpinBox { value <=> root.viewer-font-size; minimum: 8; maximum: 48;
                     font-size: root.effective-ui-size; control-height: root.control-height;
-                    min-width: 85px; max-width: 90px;
+                    horizontal-stretch: 0;
                     accessible-label: "Viewer font size";
                     edited(value) => { root.change-font-size(value); } }
             }

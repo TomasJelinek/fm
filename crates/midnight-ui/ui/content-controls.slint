@@ -198,7 +198,21 @@ export component ThemedSpinBox inherits Rectangle {
     }
     changed value => { root.sync-text(); }
     changed has-focus => { if !root.has-focus { root.commit(); } }
-    min-width: 85px; min-height: max(root.control-height, root.font-size + 12px);
+    // The field fits its widest value as the editor draws it, at any interface size: the
+    // value, the editor's 6px padding on each side and room for the caret, the two step
+    // buttons and the spacing between them.
+    out property <length> value-width: max(widest-maximum.preferred-width,
+        widest-minimum.preferred-width);
+    min-width: max(85px, root.value-width + 16px + 2 * 24px + 2 * 2px);
+    min-height: max(root.control-height, root.font-size + 12px);
+    widest-maximum := Text {
+        text: "" + root.maximum; visible: false; accessible-role: none;
+        font-size: root.font-size; font-family: Theme.effective-font-family;
+    }
+    widest-minimum := Text {
+        text: "" + root.minimum; visible: false; accessible-role: none;
+        font-size: root.font-size; font-family: Theme.effective-font-family;
+    }
     horizontal-stretch: 1; vertical-stretch: 0;
     forward-focus: editor;
     accessible-role: spinbox;
