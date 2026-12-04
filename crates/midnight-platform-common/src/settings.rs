@@ -73,7 +73,7 @@ mod wheel_speed_tests;
 
 /// An aggregate storage bound, never a native path length restriction.
 pub const MAX_PREFERENCES_BYTES: usize = 4 * 1024 * 1024;
-const CURRENT_PREFERENCES_VERSION: u32 = 47;
+const CURRENT_PREFERENCES_VERSION: u32 = 48;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -715,14 +715,24 @@ fn decode_preferences_impl(
         return Err(invalid("missing schema 36 preferences"));
     }
     // Version 47 is written only for the text comparator's size, line endings or syntax
-    // colours, or Markdown's full width; schema 46 fields stay optional in it.
+    // colours; schema 46 fields stay optional in it.
     if stored.version == 47
         && !stored
             .viewer
             .as_ref()
-            .is_some_and(viewers::StoredViewerPreferences::has_schema_47_fields)
+            .is_some_and(viewers::StoredViewerPreferences::has_comparison_text)
     {
         return Err(invalid("missing schema 47 preferences"));
+    }
+    // Version 48 is written only for Markdown's full width; schema 47 fields stay
+    // optional in it.
+    if stored.version == 48
+        && !stored
+            .viewer
+            .as_ref()
+            .is_some_and(viewers::StoredViewerPreferences::has_markdown_full_width)
+    {
+        return Err(invalid("missing schema 48 preferences"));
     }
     // Version 37 is written only for a scrolling glide choice; schema 36 fields stay
     // optional in it.
@@ -1394,13 +1404,15 @@ fn encode_preferences_impl(preferences: UserPreferences) -> io::Result<Vec<u8>> 
     // Schema 46: Compare directories' choices (written only when not the defaults).
     let compare_choices =
         preferences.compare_directories != midnight_core::CompareDirectoriesPreferences::default();
-    // Schema 47: the text comparator's font size, line endings or syntax colours, or
-    // Markdown's full width (viewer fields).
+    // Schema 47: the text comparator's font size, line endings or syntax colours (viewer
+    // fields).
     let comparison_text_choices = preferences.viewer.comparison_font_size.is_some()
         || preferences.viewer.comparison_line_endings
-        || !preferences.viewer.comparison_highlighting
-        || preferences.viewer.markdown_full_width;
-    let theme_fields = theme_choices || compare_choices || comparison_text_choices;
+        || !preferences.viewer.comparison_highlighting;
+    // Schema 48: Markdown's full width (a viewer field).
+    let markdown_width_choice = preferences.viewer.markdown_full_width;
+    let theme_fields =
+        theme_choices || compare_choices || comparison_text_choices || markdown_width_choice;
     // Later schemas keep the required comparator fields introduced in version 33.
     let comparator_fields = comparator_choices
         || thumbnailer_choices
@@ -1417,7 +1429,8 @@ fn encode_preferences_impl(preferences: UserPreferences) -> io::Result<Vec<u8>> 
         || icon_choice
         || theme_choices
         || compare_choices
-        || comparison_text_choices;
+        || comparison_text_choices
+        || markdown_width_choice;
     // Newer schemas still include the required rule/history fields introduced in version 30.
     let rule_choices = disk_choices
         || archive_preview_choices
@@ -1560,7 +1573,9 @@ fn encode_preferences_impl(preferences: UserPreferences) -> io::Result<Vec<u8>> 
         viewer: viewer_choices
             .then(|| viewers::StoredViewerPreferences::try_from(&preferences.viewer))
             .transpose()?,
-        version: if comparison_text_choices {
+        version: if markdown_width_choice {
+            48
+        } else if comparison_text_choices {
             47
         } else if compare_choices {
             46

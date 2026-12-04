@@ -388,7 +388,7 @@ How to read it:
   (every CommonMark and GitHub Flavored Markdown construct, with footnotes and alerts:
   [supported Markdown](../plugins/midnight-viewer-markdown/README.md#supported-markdown);
   GitHub, Compact and Comfortable layouts with a **Full width** switch, saved in
-  settings schema 47; a jump far into a long document or list shows Markdown, not its
+  settings schema 48; a jump far into a long document or list shows Markdown, not its
   source; HTML blocks render as inert text, links and structure),
   source code with syntax highlighting, HTML in embedded Chromium as a small browser
   (Back, Forward, Reload, the page's title and cursor; offline with its JavaScript

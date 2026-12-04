@@ -1,6 +1,6 @@
 //! Bounded viewer choices; schema 22 adds the independent text comparator font,
-//! schema 36 the PDF layout chosen last and schema 47 the text comparator's font size,
-//! line-ending display and syntax colours, and Markdown's full width.
+//! schema 36 the PDF layout chosen last, schema 47 the text comparator's font size,
+//! line-ending display and syntax colours, and schema 48 Markdown's full width.
 use midnight_core::{
     DocumentLayout, MarkdownPreset, ViewerFontPreferences, ViewerPreferences, ViewerZoomPreference,
 };
@@ -44,7 +44,7 @@ pub(super) struct StoredViewerPreferences {
     )]
     comparison_highlighting: Option<bool>,
     markdown_preset: String,
-    /// Schema 47: written only when Markdown uses the whole window width.
+    /// Schema 48: written only when Markdown uses the whole window width.
     #[serde(
         default,
         deserialize_with = "super::present",
@@ -198,22 +198,31 @@ impl StoredViewerPreferences {
         if version < 36 && self.document_layout.is_some() {
             return Err(invalid("Document layout requires preferences version 36."));
         }
-        if version < 47 && self.has_schema_47_fields() {
+        if version < 47 && self.has_comparison_text() {
             return Err(invalid(
-                "The text comparator's size, line endings and syntax colours and Markdown's \
-                 full width require preferences version 47.",
+                "The text comparator's size, line endings and syntax colours require \
+                 preferences version 47.",
+            ));
+        }
+        if version < 48 && self.has_markdown_full_width() {
+            return Err(invalid(
+                "Markdown's full width requires preferences version 48.",
             ));
         }
         Ok(())
     }
 
     /// Schema 47 is written only for the text comparator's size, line endings or syntax
-    /// colours, or Markdown's full width.
-    pub(super) fn has_schema_47_fields(&self) -> bool {
+    /// colours.
+    pub(super) fn has_comparison_text(&self) -> bool {
         self.comparison_font_size.is_some()
             || self.comparison_line_endings.is_some()
             || self.comparison_highlighting.is_some()
-            || self.markdown_full_width.is_some()
+    }
+
+    /// Schema 48 is written only for Markdown's full width.
+    pub(super) fn has_markdown_full_width(&self) -> bool {
+        self.markdown_full_width.is_some()
     }
 
     /// Schema 36 is written only for a document layout choice.

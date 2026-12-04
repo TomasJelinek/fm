@@ -1,4 +1,4 @@
-//! Schema 47: Markdown's full width, written only when on.
+//! Schema 48: Markdown's full width, written only when on.
 use super::{decode_preferences, encode_preferences};
 use midnight_core::{MarkdownPreset, UserPreferences, ViewerPreferences};
 use serde_json::{Value, json};
@@ -23,7 +23,7 @@ fn full_width(preset: MarkdownPreset) -> UserPreferences {
 }
 
 #[test]
-fn full_width_writes_schema_47_and_round_trips_with_every_preset() {
+fn full_width_writes_schema_48_and_round_trips_with_every_preset() {
     for preset in [
         MarkdownPreset::GitHub,
         MarkdownPreset::Compact,
@@ -31,7 +31,7 @@ fn full_width_writes_schema_47_and_round_trips_with_every_preset() {
     ] {
         let preferences = full_width(preset);
         let value = stored(&preferences);
-        assert_eq!(value["version"], 47);
+        assert_eq!(value["version"], 48);
         assert_eq!(value["viewer"]["markdown_full_width"], json!(true));
         assert_eq!(
             value["viewer"]["markdown_preset"],
@@ -52,7 +52,7 @@ fn the_reading_column_is_not_written_and_older_files_read_as_it() {
         },
         ..Default::default()
     });
-    assert!(value["version"].as_u64().unwrap() < 47);
+    assert!(value["version"].as_u64().unwrap() < 48);
     assert!(value["viewer"].get("markdown_full_width").is_none());
     assert!(!decoded(&value).unwrap().viewer.markdown_full_width);
 }
@@ -65,6 +65,25 @@ fn an_off_value_or_an_older_schema_is_refused() {
         assert!(decoded(&value).is_err(), "{invalid} (written only when on)");
     }
     let mut value = stored(&full_width(MarkdownPreset::GitHub));
-    value["version"] = json!(46);
-    assert!(decoded(&value).is_err(), "requires schema 47");
+    value["version"] = json!(47);
+    assert!(decoded(&value).is_err(), "requires schema 48");
+}
+
+#[test]
+fn schema_48_needs_full_width_and_keeps_the_comparison_fields() {
+    // Schema 48 without its field is refused, as every schema written for one
+    // choice is.
+    let mut value = stored(&full_width(MarkdownPreset::GitHub));
+    value["viewer"]
+        .as_object_mut()
+        .unwrap()
+        .remove("markdown_full_width");
+    assert!(decoded(&value).is_err(), "missing schema 48 preferences");
+    // Schema 47 fields stay optional in it and round trip beside it.
+    let mut preferences = full_width(MarkdownPreset::Comfortable);
+    preferences.viewer.comparison_line_endings = true;
+    let value = stored(&preferences);
+    assert_eq!(value["version"], 48);
+    assert_eq!(value["viewer"]["comparison_line_endings"], json!(true));
+    assert_eq!(decoded(&value).unwrap(), preferences);
 }

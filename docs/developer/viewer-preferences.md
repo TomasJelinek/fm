@@ -59,7 +59,7 @@ checkboxes, extension overrides and runtime reload are not exposed by this catal
 | Text comparator font | Consolas if installed; otherwise system monospace | Independent installed fixed-pitch family |
 | Markdown font | Sans-serif, 16 logical pixels | Family and size |
 | Markdown presentation | GitHub | GitHub, Compact or Comfortable |
-| Markdown full width | Off (the preset's reading column) | Boolean, one choice for every preset; written only when on (settings schema 47) |
+| Markdown full width | Off (the preset's reading column) | Boolean, one choice for every preset; written only when on (settings schema 48) |
 | Image and PDF zoom | Fit on each new source | Existing profiles can contain separate image and PDF zoom values. Each file opens fitted to its window. |
 
 Manual scale uses integer basis points: 10,000 means 100%, with 0.01% stored

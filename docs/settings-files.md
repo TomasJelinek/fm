@@ -213,7 +213,7 @@ saves to the current location; it never changes the old file.
   at most 4 MiB. A leading UTF-8 byte order mark, as some text editors add, is
   ignored.
 - `version` is the number of the settings schema. This version reads schema
-  versions 1 to 47. Saves and exports use the lowest version that can hold the
+  versions 1 to 48. Saves and exports use the lowest version that can hold the
   settings, at least 10.
 - The other top-level fields belong to that schema version
   ([Top-level fields](#top-level-fields)). A field that the version does not define
@@ -231,9 +231,9 @@ folder ([update-state.json](developer/updates.md#update-statejson)).
 
 ### Recent schema versions
 
-Historical schemas 34 through 44, 46 and 47 require at least one of the fields each
+Historical schemas 34 through 44 and 46 to 48 require at least one of the fields each
 introduced, because a save uses such a schema only for those fields. Schema 45 requires
-both theme choices, and schemas 46 and 47 keep them. A file without a field that the table names, including every file of an
+both theme choices, and schemas 46 to 48 keep them. A file without a field that the table names, including every file of an
 earlier schema, reads as its default.
 
 | Schema | Field it adds | Value | Written only when | Default |
@@ -254,7 +254,8 @@ earlier schema, reads as its default.
 | 44 | `app_icon` | **Options › Appearance › Application icon** accepts `"origami-trail"`, `"interleave"`, `"charcoal"` or `"porcelain"` | an alternate icon is selected | Harvest Navigator by default. Existing `"harvest-navigator"` and legacy `"moon"` values both load as Harvest Navigator. |
 | 45 | `dark_theme`, `light_theme` (replacing `theme`) | the palettes for dark and light appearance, for example `"blue"`, `"light"` | a custom dark or light palette is chosen; both are then saved | Dark for dark appearance and Light for light appearance |
 | 46 | `compare_directories` | the Compare directories dialog's last choices: `{"size", "time", "tolerance_seconds", "ignore_daylight_saving", "attributes", "content", "subfolders", "folder_attributes", "one_sided_folders", "exact_case", "ignore_files", "ignore_files_masks", "ignore_folders", "ignore_folders_masks"}`, every field required; booleans, the tolerance a number from 0 to 86400, each masks text at most 1024 bytes without control characters (kept while its box is off) | they are not the defaults; Compare saves them when they changed | Size and Date and time on, tolerance 2 s, the rest off, Match exact case off on Windows and on elsewhere, no masks; so every earlier file opens the dialog with these |
-| 47 | `viewer.comparison_font_size`, `viewer.comparison_line_endings`, `viewer.comparison_highlighting`, `viewer.markdown_full_width` | the text comparator's **Size** (a whole number from 8 to 48 logical pixels), its **¶** line-ending display (`true`) and its **{ }** syntax colours (`false`); the Markdown viewer's **Full width** (`true`) | a size was chosen in a comparison window; the line endings are shown; the syntax colours are off; Markdown uses the whole window width | no size (comparisons follow the application's font size, at least 11), endings shown only where a changed pair's endings differ, syntax colours on, Markdown in its preset's reading column |
+| 47 | `viewer.comparison_font_size`, `viewer.comparison_line_endings`, `viewer.comparison_highlighting` | the text comparator's **Size** (a whole number from 8 to 48 logical pixels), its **¶** line-ending display (`true`) and its **{ }** syntax colours (`false`) | a size was chosen in a comparison window; the line endings are shown; the syntax colours are off | no size (comparisons follow the application's font size, at least 11), endings shown only where a changed pair's endings differ, syntax colours on |
+| 48 | `viewer.markdown_full_width` | the Markdown viewer's **Full width** (`true`) | Markdown uses the whole window width | Markdown in its preset's reading column |
 
 The former per-dialog "Preserve exact modified time" choice was never saved, so
 schema 43 migrates nothing else ([transfer options](developer/transfer-options.md)).
@@ -270,7 +271,7 @@ explicit choices keep them, including Pencil Lead and Letterhead.
 
 | Field | JSON type | Since | Presence | Meaning |
 | --- | --- | --- | --- | --- |
-| `version` | number | 1 | required | Settings schema, 1 to 47. |
+| `version` | number | 1 | required | Settings schema, 1 to 48. |
 | `density` | string | 1 | required | Spacing: `"desktop"` or `"touch"`. |
 | `windows_shell` | string | 1 | optional | Windows terminal shell: `"powershell"` (default) or `"cmd"`. |
 | `theme` | string | 1 | required in 1 to 44, absent from 45 | The single palette of earlier schemas; written as `"blue"`. It reads as the default palettes. |
@@ -303,7 +304,7 @@ explicit choices keep them, including Pencil Lead and Letterhead.
 | `copy_checksum_verification` | boolean | 28 | required | `true`: full SHA-256 copy verification (default); `false`: length and three 64 KiB samples. |
 | `panel_filter_history` | array of [filter records](#filter-records) | 30 | required | Up to 100 applied filters, newest first. |
 | `disk_io_concurrency` | `{"mode": "automatic"}` or `{"mode": "manual", "limit": <number>}` | 31 | required from 32 | Disk I/O concurrency. |
-| fields of schemas 33 to 47 | | 33 | see [Recent schema versions](#recent-schema-versions) | |
+| fields of schemas 33 to 48 | | 33 | see [Recent schema versions](#recent-schema-versions) | |
 
 ### Paths
 
