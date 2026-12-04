@@ -197,6 +197,119 @@ fn a_playing_tick_tells_how_far_ahead_the_next_frame_is() {
     assert_eq!(shown.next_frame, None, "no frame is queued");
 }
 
+/// Takes every write; the device has played as many frames as the test sets, at most those
+/// written.
+struct PeriodSink {
+    played: Rc<Cell<u64>>,
+    written: u64,
+}
+
+impl AudioSink for PeriodSink {
+    fn start(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+    fn pause(&mut self) -> io::Result<AudioPause> {
+        Ok(AudioPause::Retained(self.sample_clock()?))
+    }
+    fn reset(&mut self) -> io::Result<()> {
+        self.written = 0;
+        Ok(())
+    }
+    fn write(&mut self, interleaved: &[i16]) -> io::Result<usize> {
+        self.written += (interleaved.len() / PCM_CHANNELS) as u64;
+        Ok(interleaved.len() / PCM_CHANNELS)
+    }
+    fn sample_clock(&mut self) -> io::Result<DeviceClock> {
+        let played = self.played.get().min(self.written);
+        Ok(DeviceClock {
+            played_frames: played,
+            queued_frames: (self.written - played) as usize,
+        })
+    }
+}
+
+#[test]
+fn frames_between_audio_periods_are_presented_on_time_but_never_far_ahead_of_the_sound() {
+    let start = Instant::now();
+    let cancelled = AtomicBool::new(false);
+    let played = Rc::new(Cell::new(0));
+    let mut session = VideoSession::new(
+        identity(2, 1),
+        metadata(AudioTrack::Qualified),
+        Arc::default(),
+        {
+            let played = played.clone();
+            move || {
+                Ok(Box::new(PeriodSink {
+                    played: played.clone(),
+                    written: 0,
+                }))
+            }
+        },
+    );
+    let at = |millis| VideoFrame {
+        presentation: Duration::from_millis(millis),
+        ..frame_at(0)
+    };
+    session.next_request().unwrap();
+    session
+        .accept(
+            DecoderReply::Pulled(PullResult {
+                identity: identity(2, 1),
+                frames: vec![at(0), at(15), at(32), at(70)],
+                pcm: Some(crate::video_transport::PcmBlock {
+                    first_frame: 0,
+                    samples: vec![0; MAX_PCM_BLOCK_FRAMES * PCM_CHANNELS].into_boxed_slice(),
+                }),
+                end_of_media: false,
+            }),
+            start,
+        )
+        .unwrap();
+    assert!(session.tick(start, &cancelled).unwrap().frame.is_some());
+    session.play(start).unwrap();
+    session.tick(start, &cancelled).unwrap();
+    // The device takes 10 ms periods: the clock reads 10 ms from 10 ms to 20 ms.
+    let period = u64::from(PCM_RATE) / 100;
+    played.set(period);
+    let advanced = session
+        .tick(start + Duration::from_millis(10), &cancelled)
+        .unwrap();
+    assert_eq!(advanced.playback.position, Duration::from_millis(10));
+    assert!(advanced.frame.is_none());
+    assert_eq!(advanced.next_frame, Some(Duration::from_millis(5)));
+    let between = session
+        .tick(start + Duration::from_millis(16), &cancelled)
+        .unwrap();
+    assert_eq!(between.playback.position, Duration::from_millis(10));
+    assert_eq!(
+        between.frame.unwrap().presentation,
+        Duration::from_millis(15)
+    );
+    assert_eq!(between.next_frame, Some(Duration::from_millis(16)));
+    // A device that stops taking samples holds the picture one period past the sound.
+    let stalled = session
+        .tick(start + Duration::from_millis(40), &cancelled)
+        .unwrap();
+    assert!(stalled.frame.is_none());
+    assert_eq!(stalled.next_frame, Some(Duration::from_millis(12)));
+    played.set(4 * period);
+    let resumed = session
+        .tick(start + Duration::from_millis(41), &cancelled)
+        .unwrap();
+    assert_eq!(
+        resumed.frame.unwrap().presentation,
+        Duration::from_millis(32)
+    );
+    // Paused, frames wait for the sound again.
+    session.pause(start + Duration::from_millis(42)).unwrap();
+    let paused = session
+        .tick(start + Duration::from_millis(80), &cancelled)
+        .unwrap();
+    assert!(paused.frame.is_none());
+    assert_eq!(paused.next_frame, None);
+}
+
 fn one_second_preview(now: Instant) -> VideoSession {
     let mut session = session();
     session.metadata.duration = Some(Duration::from_secs(1));
