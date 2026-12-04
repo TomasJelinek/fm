@@ -4,6 +4,11 @@ use std::io::Write;
 
 fn compressed(format: Format, bytes: &[u8]) -> Vec<u8> {
     match format {
+        Format::Gzip | Format::TarGzip => {
+            let mut writer = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+            writer.write_all(bytes).unwrap();
+            writer.finish().unwrap()
+        }
         Format::Xz | Format::TarXz => {
             let mut writer =
                 lzma_rust2::XzWriter::new(Vec::new(), lzma_rust2::XzOptions::default()).unwrap();
@@ -24,7 +29,7 @@ fn compressed(format: Format, bytes: &[u8]) -> Vec<u8> {
 }
 #[test]
 fn standalone_streams_multimember_and_truncation() {
-    for format in [Format::Xz, Format::Bzip2, Format::Zstd] {
+    for format in [Format::Gzip, Format::Xz, Format::Bzip2, Format::Zstd] {
         let mut bytes = compressed(format, b"hello");
         bytes.extend(compressed(format, b" world"));
         let mut archive = Archive::open(format, bytes.clone(), Limits::default()).unwrap();
@@ -47,7 +52,12 @@ fn compressed_tar_preserves_unicode_and_payload() {
     tar.append_data(&mut header, "日本語.txt", &b"hello"[..])
         .unwrap();
     let bytes = tar.into_inner().unwrap();
-    for format in [Format::TarXz, Format::TarBzip2, Format::TarZstd] {
+    for format in [
+        Format::TarGzip,
+        Format::TarXz,
+        Format::TarBzip2,
+        Format::TarZstd,
+    ] {
         let mut archive =
             Archive::open(format, compressed(format, &bytes), Limits::default()).unwrap();
         let node = archive.list(1, 0).unwrap().remove(0);
@@ -57,7 +67,7 @@ fn compressed_tar_preserves_unicode_and_payload() {
 }
 #[test]
 fn streams_obey_actual_output_budgets() {
-    for format in [Format::Xz, Format::Bzip2, Format::Zstd] {
+    for format in [Format::Gzip, Format::Xz, Format::Bzip2, Format::Zstd] {
         let limits = Limits {
             max_total: 8,
             ..Limits::default()
@@ -69,6 +79,41 @@ fn streams_obey_actual_output_budgets() {
                 .code,
             ErrorCode::Limit
         );
+    }
+}
+/// Zero bytes after the last gzip member end the stream, as gzip and tar take the padding
+/// of a blocked tape or device write; other bytes there, or padding before any member,
+/// are corrupt.
+#[test]
+fn gzip_zero_padding_ends_the_stream_but_other_trailing_bytes_are_corrupt() {
+    let mut tar = tar::Builder::new(Vec::new());
+    let mut header = tar::Header::new_gnu();
+    header.set_size(5);
+    header.set_mode(0o644);
+    header.set_cksum();
+    tar.append_data(&mut header, "a.txt", &b"hello"[..])
+        .unwrap();
+    // A tape block (10 KiB) or more of zeros after the compressed TAR.
+    let mut padded = compressed(Format::TarGzip, &tar.into_inner().unwrap());
+    padded.resize(padded.len().next_multiple_of(10240) + 10240, 0);
+    let mut archive = Archive::open(Format::TarGzip, padded, Limits::default()).unwrap();
+    let node = archive.list(1, 0).unwrap().remove(0);
+    assert_eq!(archive.read(node.id, 0, 100).unwrap().0, b"hello");
+    let mut members = compressed(Format::Gzip, b"hello");
+    members.extend(compressed(Format::Gzip, b" world"));
+    let padded = [&members[..], &[0; 3]].concat();
+    let mut archive = Archive::open(Format::Gzip, padded.clone(), Limits::default()).unwrap();
+    let node = archive.list(1, 0).unwrap().remove(0);
+    assert_eq!(archive.read(node.id, 0, 100).unwrap().0, b"hello world");
+    for corrupt in [
+        [&members[..], b"x"].concat(),
+        [&padded[..], b"x"].concat(),
+        vec![0; 16],
+    ] {
+        let error = Archive::open(Format::Gzip, corrupt, Limits::default())
+            .err()
+            .unwrap();
+        assert_eq!(error.code, ErrorCode::Corrupt, "{}", error.message);
     }
 }
 #[test]

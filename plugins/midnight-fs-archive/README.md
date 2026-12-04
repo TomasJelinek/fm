@@ -129,8 +129,10 @@ that staged copy, so each worker still sees one archive through bounded source r
 XZ dictionaries and Zstandard windows are bounded to 64 MiB. 7z LZMA/LZMA2
 dictionaries are checked against 256 MiB from the public coder properties before a
 block is decoded; members of a block that needs more are unreadable. BZIP2 uses its
-format's bounded block sizes. Concatenated stream members are supported; Zstandard
-skippable frames are skipped without decoding. Zstandard frame checksums are
+format's bounded block sizes. Concatenated stream members are supported; zero bytes
+after the last GZIP member (a blocked tape or device write's padding) end the stream,
+and any other trailing byte is corrupt. Zstandard skippable frames are skipped
+without decoding. Zstandard frame checksums are
 verified explicitly when present. Checksums never replace the host's SHA-256
 destination readback when copying out.
 

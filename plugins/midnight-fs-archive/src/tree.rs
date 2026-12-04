@@ -157,18 +157,21 @@ impl Archive {
         })
     }
 
-    /// The reason that names compression `method`, keeping each name once.
+    /// The reason that names compression `method`, keeping each name once: a lookup per
+    /// unreadable member or block, not a scan of the names already kept.
     pub(crate) fn compression(&mut self, method: &str) -> Reason {
-        let index = match self.methods.iter().position(|known| known == method) {
-            Some(index) => index,
-            None => {
-                self.methods.push(method.to_owned());
-                self.methods.len() - 1
-            }
+        if let Some(index) = self.method_index.get(method) {
+            return Reason::Compression(*index);
+        }
+        // Formats name only a handful of methods: more names than the index type holds
+        // would be a hostile archive's, and its members are then beyond bounds. Such a
+        // name is not kept.
+        let Ok(index) = u16::try_from(self.methods.len()) else {
+            return Reason::Limit;
         };
-        // Formats name only a handful of methods: a method number beyond the index
-        // type would be a hostile archive's, and its members are then beyond bounds.
-        u16::try_from(index).map_or(Reason::Limit, Reason::Compression)
+        self.methods.push(method.to_owned());
+        self.method_index.insert(method.to_owned(), index);
+        Reason::Compression(index)
     }
 
     /// Release what only indexing needed and the spare capacity of the index.

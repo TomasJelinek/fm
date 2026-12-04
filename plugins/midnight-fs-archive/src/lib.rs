@@ -172,8 +172,10 @@ pub struct Archive {
     total: u64,
     /// The first failed read of the source during the current open or member read.
     failure: window::Failures,
-    /// Names of the compression methods that unreadable members name.
+    /// Names of the compression methods that unreadable members name, and the index of
+    /// each in it (`Archive::compression`).
     methods: Vec<String>,
+    method_index: HashMap<String, u16>,
     /// The password that `unlock` verified, kept for the mount's lifetime and
     /// zeroized when replaced or dropped.
     password: Option<Password>,
@@ -214,6 +216,7 @@ impl Archive {
             limits,
             total: 0,
             methods: Vec::new(),
+            method_index: HashMap::new(),
             password: None,
             locked_names: None,
             damaged: None,

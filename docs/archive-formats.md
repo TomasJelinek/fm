@@ -243,8 +243,9 @@ The worker decodes these compression methods:
   PowerPC, IA-64, SPARC and RISC-V) and Delta, in solid and non-solid archives, also
   with AES-256 encryption.
 - GZIP (including several concatenated members), XZ, Bzip2 and Zstandard, as single
-  streams and around a TAR. Zstandard skippable frames are skipped, and frame
-  checksums are verified when present.
+  streams and around a TAR. Zero bytes after the last GZIP member, the padding that a
+  tape or blocked device write adds, are passed over, as gzip and tar do. Zstandard
+  skippable frames are skipped, and frame checksums are verified when present.
 
 A member stored with another method, for example ZIP Deflate64, BZIP2 or Implode, or
 7z PPMd, is listed with its size but cannot be read, and its status line names the

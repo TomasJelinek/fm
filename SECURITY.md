@@ -2154,7 +2154,9 @@ buffers that are wiped when dropped and print `<redacted>` in `Debug`; the API c
 wipes the frames that carry a password after writing and reading them, and the
 answer (`Event::ArchiveUnlocked`) carries none of it. Known limits: the dialog's text
 field is owned by the UI toolkit, which frees but does not wipe it when the dialog
-closes; the 7z decoder keeps its own UTF-16 copy for the mount without wiping it;
+closes; the 7z decoder gets its own UTF-16 copy for each unlock check and block decode
+and frees it without wiping it, and keeps the last AES key it derived (with a SHA-256
+fingerprint of the salt and password) in a process-wide cache until the worker exits;
 operating-system pipe buffers are outside the process. A wrong password is refused by
 the worker's verifiers without unlocking anything; local password attempts are not
 rate-limited.

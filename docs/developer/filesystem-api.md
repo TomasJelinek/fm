@@ -687,5 +687,7 @@ the message that the password is wrong or the archive is damaged, and like any
 integrity failure ends the session, so the next session asks for the password again.
 Members with another password than the first ones report
 `WrongPassword`; one password per mount is the design. PKWARE strong encryption stays
-unreadable with its reason. The 7z decoder copies the password into its own UTF-16
-buffer, which that crate does not zeroize.
+unreadable with its reason. For each unlock check and block decode, the 7z decoder gets
+the password as its own UTF-16 buffer, which that crate frees without zeroizing, and it
+keeps the last AES key it derived, with a SHA-256 fingerprint of the salt and password,
+in a process-wide cache until the worker exits.

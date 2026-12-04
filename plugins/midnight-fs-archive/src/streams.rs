@@ -6,11 +6,16 @@ pub(crate) fn decode(format: Format, source: Reader, stage: &mut Stage) -> Resul
     stage.copy(reader(format, source)?)?;
     Ok(())
 }
-/// The decompressed bytes of `source`: every gzip and bzip2 member, the xz stream, or
-/// every Zstandard content frame (with skippable frames passed over).
+/// The decompressed bytes of `source`: every gzip and bzip2 member (with zero padding
+/// after the last gzip member passed over), the xz stream, or every Zstandard content
+/// frame (with skippable frames passed over).
 pub(crate) fn reader(format: Format, source: Reader) -> Result<Box<dyn Read>, Error> {
     Ok(match format {
-        Format::Gzip | Format::TarGzip => Box::new(flate2::read::MultiGzDecoder::new(source)),
+        Format::Gzip | Format::TarGzip => Box::new(Gzip {
+            source: Some(source),
+            member: None,
+            members: 0,
+        }),
         Format::Xz | Format::TarXz => Box::new(lzma_rust2::XzReader::new_mem_limit(
             source,
             true,
@@ -29,6 +34,55 @@ pub(crate) fn reader(format: Format, source: Reader) -> Result<Box<dyn Read>, Er
             ));
         }
     })
+}
+/// Gzip members in order, each with its CRC-32 and length checked at its end. Zero bytes
+/// after the last member end the stream, as gzip and tar take the padding of a blocked
+/// tape or device write; any other byte there, or a stream without a member, is corrupt.
+struct Gzip {
+    source: Option<Reader>,
+    member: Option<flate2::bufread::GzDecoder<Reader>>,
+    members: u64,
+}
+impl Read for Gzip {
+    fn read(&mut self, output: &mut [u8]) -> io::Result<usize> {
+        loop {
+            if let Some(decoder) = &mut self.member {
+                let count = decoder.read(output)?;
+                if count > 0 || output.is_empty() {
+                    return Ok(count);
+                }
+                // The buffered decoder consumes no byte past its member's trailer.
+                let decoder = self.member.take().ok_or_else(|| corrupt("gzip member"))?;
+                self.source = Some(decoder.into_inner());
+                self.members = self.members.saturating_add(1);
+                continue;
+            }
+            let Some(source) = self.source.as_mut() else {
+                return Ok(0);
+            };
+            let next = source.fill_buf()?;
+            if next.first().is_none_or(|byte| *byte == 0) {
+                if self.members == 0 {
+                    return Err(corrupt("No gzip member"));
+                }
+                // Padding: every remaining byte must be zero.
+                loop {
+                    let padding = source.fill_buf()?;
+                    if padding.is_empty() {
+                        self.source = None;
+                        return Ok(0);
+                    }
+                    if padding.iter().any(|byte| *byte != 0) {
+                        return Err(corrupt("Data after the last gzip member"));
+                    }
+                    let length = padding.len();
+                    source.consume(length);
+                }
+            }
+            let source = self.source.take().ok_or_else(|| corrupt("gzip source"))?;
+            self.member = Some(flate2::bufread::GzDecoder::new(source));
+        }
+    }
 }
 type ZstdFrame = ruzstd::decoding::StreamingDecoder<Reader, ruzstd::decoding::FrameDecoder>;
 /// Zstandard frames in order. A content frame's checksum, when present, is verified

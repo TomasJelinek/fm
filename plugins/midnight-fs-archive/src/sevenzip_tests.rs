@@ -276,3 +276,26 @@ fn a_failed_index_after_unlock_leaves_the_archive_reporting_its_damage() {
         assert_eq!(error.message, "damaged header");
     }
 }
+
+#[test]
+fn method_names_are_kept_once_and_never_past_the_index_type() {
+    let mut archive = Archive::empty(
+        Rc::new(storage::MemoryStorage::default()),
+        Limits::default(),
+        empty_source().failures(),
+    );
+    assert_eq!(archive.compression("PPMd"), Reason::Compression(0));
+    assert_eq!(archive.compression("Brotli"), Reason::Compression(1));
+    assert_eq!(archive.compression("PPMd"), Reason::Compression(0));
+    for number in 2..=u16::MAX {
+        assert_eq!(
+            archive.compression(&format!("method {number}")),
+            Reason::Compression(number)
+        );
+    }
+    // A name beyond what the index holds makes its members beyond bounds, and is not
+    // kept; names already kept still resolve.
+    assert_eq!(archive.compression("one more"), Reason::Limit);
+    assert_eq!(archive.methods.len(), usize::from(u16::MAX) + 1);
+    assert_eq!(archive.compression("Brotli"), Reason::Compression(1));
+}
