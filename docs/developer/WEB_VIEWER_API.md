@@ -23,7 +23,9 @@ only to captured content. Native source labels, archive paths and temporary
 filenames do not grant authority. The optional `ContentResources` capability
 captures relative assets against pinned directories or an archive mount. Relative
 URLs resolve lexically like a browser: `../img/logo.png` from `css/site.css` names
-`img/logo.png`, while any path that would leave the captured scope root is denied.
+`img/logo.png`. A path may climb above the document's folder only as far as the
+scope reaches (`Resources::ancestor_levels`, at most 16 folders, as described
+below), and any path beyond that is denied.
 Native descendants reject links and revalidate held ancestors/source revisions.
 Archive descendants use mount/node identities and raw names. Generated documents
 have no implicit scope.

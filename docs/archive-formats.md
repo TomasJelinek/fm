@@ -38,11 +38,13 @@ archive never stays in worker memory; source reads are bounded to 256 KiB, and
 indexes fetch only the ranges they parse. Verified siblings of the last decoded
 solid 7z block do stay there, up to 128 MiB with later members first: members read
 within that window need no further block decode, while a larger block or a read
-outside the window decodes the whole block again. Each mount keeps
-recently read members for repeated reads (at most 16 members within 512 MiB of
-spool storage). Worker startup and indexing remain part of opening time. Streaming
-keeps the resource limits, the source revision checks and the sandbox. Copy-out still
-independently verifies destination bytes with SHA-256; archive CRC checks do not
+outside the window decodes the whole block again. Each mount keeps recently read
+members for repeated reads: at most 16 members, and beyond 512 MiB of their staged
+content (in memory or in spool files) the least recently read leave first, except
+members still in active use (one of the four most recently read, also read within
+the mount's last 64 member reads). Worker startup and indexing remain part of
+opening time. Streaming keeps the resource limits, the source revision checks and
+the sandbox. Copy-out still independently verifies destination bytes with SHA-256; archive CRC checks do not
 replace that verification. The dated
 [streaming record](verification/2026-11-09-archive-streaming.md) has the
 measurements.
