@@ -404,8 +404,9 @@ How to read it:
   Any number of viewer windows may be open at once (no count refuses one).
 - **Full screen:** every viewer view (image, PDF, video, text, source, Markdown, hex,
   HTML) fills the screen with the button at the end of the footer or of the video's
-  controls, or Alt+Enter (`viewer.fullscreen`), keeps it across views and files, and
-  leaves it the same way or with Escape, which never closes a viewer in full screen.
+  controls, or Alt+Enter (`viewer.fullscreen`), or a double click on an image, a PDF
+  page or a video, keeps it across views and files, and leaves it the same way or with
+  Escape, which never closes a viewer in full screen.
   Escape also stops a whole-file copy before it leaves full screen or closes. Tested on
   Slint's software platform and in the shortcut map only; not yet seen on a real screen
   on any platform (VIEW-13).

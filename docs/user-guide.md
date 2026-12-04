@@ -2320,9 +2320,11 @@ it again; the button shows four corners pointing out while a press enters full s
 and pointing in while it leaves it, and its tooltip and accessible name say which
 (**Full screen** or **Exit full screen**). Alt+Enter also works while one of the
 viewer's buttons has the focus, such as Play after a click, and can be changed in
-Options › Keyboard (`viewer.fullscreen`). In full screen the controls stay below the
-content, and the viewer stays in full screen when it shows another mode or the next
-file, for example with Space. Escape never closes a viewer in full screen: it first
+Options › Keyboard (`viewer.fullscreen`). A double click on an image, a PDF page or a
+video enters full screen too, and the next double click leaves it; in text, source,
+Markdown, hex and HTML a double click does not switch full screen. In full screen the
+controls stay below the content, and the viewer stays in full screen when it shows
+another mode or the next file, for example with Space. Escape never closes a viewer in full screen: it first
 closes the typed zoom field and an open Exif panel and stops a whole-file copy, then
 leaves full screen, and the next Escape closes the viewer. That holds as well for a
 viewer that opened in full screen because the main window was in full screen. Leaving

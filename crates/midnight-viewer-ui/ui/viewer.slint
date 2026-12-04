@@ -113,7 +113,8 @@ export component ViewerWindow inherits Window {
     callback open-photo-map();
     private property <bool> media-visible: root.media-controls.session != "";
     // Full screen (`fullscreen.rs`), in every mode: the last button of the footer or of the
-    // video's controls. The window's own `full-screen` says whether it is.
+    // video's controls, and a double click on an image, a PDF page or a video. The window's
+    // own `full-screen` says whether it is.
     callback toggle-fullscreen();
     in property <image> surface;
     in property <bool> tiled;
@@ -594,6 +595,12 @@ export component ViewerWindow inherits Window {
                                 self.previous-y = self.mouse-y;
                                 if !root.image-mode { root.select-point(self.mouse-x / 1px, self.mouse-y / 1px, event.modifiers.shift); }
                             }
+                        }
+                        // A double click on an image, a PDF page or a video enters full
+                        // screen and the next leaves it. In text a press places the
+                        // selection, and HTML gets its pointer through `web_input.rs`.
+                        double-clicked => {
+                            if root.media-visible || (root.image-mode && !root.web-mode) { root.toggle-fullscreen(); }
                         }
                         moved => { if self.pressed && !root.web-mode && !root.media-visible {
                             if root.image-mode {

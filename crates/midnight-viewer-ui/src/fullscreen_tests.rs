@@ -1,17 +1,21 @@
 //! Full screen (`fullscreen.rs`): the button in every mode, Alt+Enter through the
-//! configured shortcuts, Escape's order (a whole-file Copy, then full screen, then the
-//! window), full screen kept across modes, and that it sends no input and saves nothing.
+//! configured shortcuts, a double click on an image, a PDF page or a video, Escape's order
+//! (a whole-file Copy, then full screen, then the window), full screen kept across modes,
+//! and that it sends no input and saves nothing.
 use super::*;
 use crate::image_presentation_tests::{self, bitmap, present};
 use i_slint_core::{
     accessibility::AccessibleStringProperty, input::KeyEvent, item_tree::ItemRc,
-    window::WindowInner,
+    lengths::LogicalPoint, window::WindowInner,
 };
 use midnight_core::{
     MediaControlId, MediaPhase, MediaSessionId, MediaSnapshot, ShortcutContext, ShortcutMap,
     ViewerInput, ViewerOutput, ViewerPreferenceChange,
 };
-use slint::{ComponentHandle, platform::Key};
+use slint::{
+    ComponentHandle,
+    platform::{Key, PointerEventButton, WindowEvent},
+};
 use std::{cell::RefCell, time::Duration};
 
 /// An opened viewer that shows a synthetic image, with its timer stopped, the
@@ -72,30 +76,52 @@ fn is_full_screen(open: &OpenWindow) -> bool {
     open.window.window().is_fullscreen()
 }
 
-fn labelled(item: ItemRc, label: &str) -> bool {
+fn labelled(item: ItemRc, label: &str) -> Option<ItemRc> {
     if item
         .accessible_string_property(AccessibleStringProperty::Label)
         .is_some_and(|value| value == label)
     {
-        return true;
+        return Some(item);
     }
     let mut child = item.first_child();
     while let Some(item) = child {
         child = item.next_sibling();
-        if labelled(item, label) {
-            return true;
+        if let Some(found) = labelled(item, label) {
+            return Some(found);
         }
     }
-    false
+    None
 }
 
-/// Whether the window, as drawn now, has a control with this accessible label.
-fn shows(open: &OpenWindow, label: &str) -> bool {
+/// The window's item with this accessible label, as drawn now.
+fn find(open: &OpenWindow, label: &str) -> Option<ItemRc> {
     bitmap();
     labelled(
         ItemRc::new_root(WindowInner::from_pub(open.window.window()).component()),
         label,
     )
+}
+
+/// Whether the window, as drawn now, has a control with this accessible label.
+fn shows(open: &OpenWindow, label: &str) -> bool {
+    find(open, label).is_some()
+}
+
+/// A double click in the middle of the content area, where an image, a PDF page or a video
+/// is drawn. The clock first moves past the click interval, so that it is a new double click
+/// and not the third and fourth click of the last one.
+fn double_click(open: &OpenWindow) {
+    let canvas = find(open, "File content").expect("the content area");
+    let size = canvas.geometry().size;
+    let middle = canvas.map_to_window(LogicalPoint::new(size.width / 2.0, size.height / 2.0));
+    let position = slint::LogicalPosition::new(middle.x, middle.y);
+    let button = PointerEventButton::Left;
+    image_presentation_tests::advance_time(Duration::from_secs(1));
+    for _ in 0..2 {
+        let window = open.window.window();
+        window.dispatch_event(WindowEvent::PointerPressed { position, button });
+        window.dispatch_event(WindowEvent::PointerReleased { position, button });
+    }
 }
 
 fn playing(session: MediaSessionId) -> MediaSnapshot {
@@ -137,6 +163,60 @@ fn alt_enter_toggles_full_screen_also_while_a_control_has_the_focus() {
     // Plain Enter is not the toggle.
     open.window.invoke_input_key(key(Key::Return, false), false);
     assert!(!is_full_screen(&open));
+}
+
+#[test]
+fn a_double_click_on_an_image_or_a_pdf_page_enters_full_screen_and_the_next_leaves_it() {
+    let (_runtime, _manager, open, sent) = image();
+    double_click(&open);
+    assert!(is_full_screen(&open));
+    double_click(&open);
+    assert!(!is_full_screen(&open) && !open.closed.get());
+    // A PDF page: the image mode with a page number.
+    open.window.set_document_page(1);
+    open.window.set_document_pages(3);
+    open.window.set_document_layout(0);
+    double_click(&open);
+    assert!(is_full_screen(&open));
+    double_click(&open);
+    assert!(!is_full_screen(&open));
+    // Also out of a full screen the window was opened with.
+    open.window.window().set_fullscreen(true);
+    double_click(&open);
+    assert!(!is_full_screen(&open));
+    // The clicks neither pan nor zoom the image, and send the viewer nothing.
+    assert!(sent.borrow().is_empty(), "{:?}", sent.borrow());
+}
+
+#[test]
+fn a_double_click_on_a_playing_video_switches_full_screen_and_the_video_plays_on() {
+    let (_runtime, _manager, open, sent) = image();
+    crate::apply_mode(&open, crate::VIEWER_MODE_VIDEO, false, false);
+    let session = MediaSessionId(1);
+    assert!(open.media_controls.begin(session));
+    assert!(open.media_controls.apply(playing(session)));
+    double_click(&open);
+    assert!(is_full_screen(&open));
+    double_click(&open);
+    assert!(!is_full_screen(&open));
+    assert!(open.window.get_media_controls().playing);
+    assert!(sent.borrow().is_empty(), "{:?}", sent.borrow());
+}
+
+#[test]
+fn a_double_click_in_text_or_html_keeps_the_window_as_it_is() {
+    // In text, binary (hex), source and Markdown a press places the selection, and HTML
+    // gets its pointer through `web_input.rs`.
+    let (_runtime, _manager, open, _sent) = image();
+    for mode in [1, 3, 2, 4, crate::VIEWER_MODE_HTML] {
+        crate::apply_mode(&open, mode, false, false);
+        double_click(&open);
+        assert!(!is_full_screen(&open), "mode {mode}");
+        assert!(alt_enter(&open, false));
+        double_click(&open);
+        assert!(is_full_screen(&open), "mode {mode} stays in full screen");
+        assert!(alt_enter(&open, false));
+    }
 }
 
 #[test]

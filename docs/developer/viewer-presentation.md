@@ -618,6 +618,15 @@ are; text reflows to the new width as on any resize.
   media bar keeps every control inside the 320 px minimum window, a compact window
   (narrower than 500 px) shows Play/Pause as its glyph alone, named and with a tooltip
   as before, and spaces the bar's controls 4 px apart instead of 6 px.
+- **Double click:** the content's `TouchArea` (`viewer.slint`) calls the same
+  `toggle-fullscreen` on Slint's `double-clicked` while it shows an image, a document
+  page or a video, so one double click enters full screen and the next leaves it. Slint
+  counts a click as the next of a series within the platform's click interval and 10
+  logical pixels of the last press, and raises `double-clicked` on the release of every
+  second click, so a fourth quick click toggles again and a third does not. The
+  presses of a double click start no pan, since an image pans only on a move with the
+  button down. In text, source, Markdown and hex a press places the text selection, and
+  HTML gets its pointer through `web_input.rs`, so a double click there does not toggle.
 - **Key:** `viewer.fullscreen`, default Alt+Enter, has the `ViewerAny` scope like
   `viewer.wrap`: it also resolves while a viewer control has the focus
   (`ViewerSearch`), where Alt+Enter would otherwise reach the focused button, whose
@@ -662,7 +671,9 @@ platform (the footer button's names before and after, Alt+Enter through the defa
 `ShortcutMap` with the content or a control focused, Escape's order including a
 whole-file Copy, a viewer opened in full screen leaving it on Escape, the button and
 Alt+Enter in a PDF page and in text, hex, source, Markdown and HTML with full screen
-kept across them, a playing video kept playing, no worker input and no preference
+kept across them, a double click in the content area entering and leaving full screen
+for an image, a PDF page and a playing video and changing nothing in text, hex, source,
+Markdown and HTML, a playing video kept playing, no worker input and no preference
 change); `crates/midnight-viewer-ui/tests/ui_polish.rs` (the button inside the smallest
 window and apart from its neighbours in the image, PDF, text, hex, source, Markdown and
 HTML footers, and every media control inside a 320 by 200 window,

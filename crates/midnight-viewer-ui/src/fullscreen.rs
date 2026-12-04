@@ -1,6 +1,7 @@
 //! Full screen for every viewer mode: the toggle (the last button of the footer or of the
-//! video's controls, and `viewer.fullscreen`, Alt+Enter) and Escape's order, which leaves
-//! full screen before it closes the viewer.
+//! video's controls, `viewer.fullscreen`, Alt+Enter, and a double click on an image, a PDF
+//! page or a video) and Escape's order, which leaves full screen before it closes the
+//! viewer.
 //!
 //! The window stays in full screen when it shows another mode or the next file, and in a
 //! window opened in full screen because the main window was. Slint's
