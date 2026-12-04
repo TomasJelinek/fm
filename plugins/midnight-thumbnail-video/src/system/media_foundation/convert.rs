@@ -2,7 +2,8 @@
 //! its whole box of source samples (a box filter), so a large frame shrinks without aliasing;
 //! the frame is never enlarged. The YCbCr matrix, range and the BT.709-to-sRGB transfer follow
 //! the bundled profile, so both decoders show a file alike.
-pub(super) use crate::colour::Pixels;
+#[cfg(test)]
+use crate::colour::Pixels;
 use crate::colour::{IDENTITY, transfer_709};
 use crate::media::output_length;
 use std::io;
@@ -77,9 +78,9 @@ impl Format {
         }
     }
 
-    /// Reject geometry that does not fit the buffer before any sample is read.
-    fn check(&self, length: usize) -> io::Result<()> {
-        let fits = self.width > 0
+    /// The geometry is valid and fits a buffer of `length` bytes.
+    pub(super) fn fits(&self, length: usize) -> bool {
+        self.width > 0
             && self.height > 0
             && u64::from(self.width) * u64::from(self.height) <= 32 * 1024 * 1024
             && matches!(self.rotation, 0 | 90 | 180 | 270)
@@ -88,8 +89,12 @@ impl Format {
                 .checked_add(self.height)
                 .is_some_and(|bottom| bottom <= self.rows)
             && self.row_bytes().is_some_and(|row| row <= self.stride)
-            && self.required().is_some_and(|required| required <= length);
-        if !fits {
+            && self.required().is_some_and(|required| required <= length)
+    }
+
+    /// Reject geometry that does not fit the buffer before any sample is read.
+    fn check(&self, length: usize) -> io::Result<()> {
+        if !self.fits(length) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "Decoded video frame does not match its format",
@@ -120,13 +125,33 @@ pub(super) fn fitted(
     Ok((scaled_w, scaled_h))
 }
 
-/// Convert, shrink and orient one frame. `buffer` is the locked decoder output.
+/// [`convert_into`] a new allocation.
+#[cfg(test)]
+fn convert(buffer: &[u8], format: &Format, bound: (u32, u32)) -> io::Result<Pixels> {
+    let mut rgba = Vec::new();
+    let (width, height) = convert_into(buffer, format, bound, &mut rgba)?;
+    Ok(Pixels {
+        width,
+        height,
+        rgba,
+    })
+}
+
+/// Convert, shrink and orient one frame into `rgba` and return its size. `buffer` is the
+/// locked decoder output. An `rgba` that already has the frame's length is overwritten without
+/// being cleared or allocated again, so playback reuses one allocation from frame to frame.
 ///
-/// Each output row sums its box of source rows into per-column totals (luma, and the chroma
-/// covering each luma column), then each output pixel sums its columns and converts the mean
-/// in fixed point. The layout is matched once per row, not per sample, and the means use
-/// reciprocals instead of divisions, so a 1080p frame converts in a few milliseconds.
-pub(super) fn convert(buffer: &[u8], format: &Format, bound: (u32, u32)) -> io::Result<Pixels> {
+/// A frame shown at its own size converts each sample pair with table lookups. A frame that
+/// shrinks sums each output row's box of source rows into per-column totals (luma, and Cb/Cr
+/// per sample pair), then each output pixel sums its columns and converts the mean in fixed
+/// point; the means use reciprocals instead of divisions. Either way the layout is matched
+/// once per frame, not per sample, and upright rows are written straight into `rgba`.
+pub(super) fn convert_into(
+    buffer: &[u8],
+    format: &Format,
+    bound: (u32, u32),
+    rgba: &mut Vec<u8>,
+) -> io::Result<(u32, u32)> {
     format.check(buffer.len())?;
     let (scaled_w, scaled_h) = fitted(format.width, format.height, format.rotation, bound)?;
     let (output_w, output_h) = if format.rotation == 90 || format.rotation == 270 {
@@ -134,78 +159,366 @@ pub(super) fn convert(buffer: &[u8], format: &Format, bound: (u32, u32)) -> io::
     } else {
         (scaled_w, scaled_h)
     };
-    let mut rgba = vec![0; output_length(output_w, output_h)?];
+    let length = output_length(output_w, output_h)?;
+    if rgba.len() != length {
+        rgba.clear();
+        rgba.resize(length, 0);
+    }
+    let mut canvas = Canvas {
+        rgba: rgba.as_mut_slice(),
+        rotation: format.rotation,
+        width: scaled_w as usize,
+        height: scaled_h as usize,
+        row: Vec::new(),
+    };
     let planes = Planes::new(buffer, format);
     let colour = Fixed::new(format.matrix, format.full_range);
-    let single = Single::new(&colour);
-    let table = if format.transfer_709 {
+    let transfer = Transfer::new(if format.transfer_709 {
         transfer_709()
     } else {
         &IDENTITY
-    };
-    let (width, height) = (format.width as usize, format.height as usize);
-    let (scaled_w, scaled_h) = (scaled_w as usize, scaled_h as usize);
-    // The source columns of output column `x`: `columns[x]..columns[x + 1]`, at least one.
-    let columns: Vec<(usize, usize)> = (0..scaled_w)
-        .map(|x| {
-            let x0 = x * width / scaled_w;
-            (x0, ((x + 1) * width / scaled_w).max(x0 + 1))
-        })
-        .collect();
-    let widest = columns.iter().map(|(x0, x1)| x1 - x0).max().unwrap_or(1);
-    let mut rows = Rows::new(width);
-    let mut row = vec![0u8; scaled_w * 4];
-    let mut reciprocals = vec![0u64; widest + 1];
-    for out_y in 0..scaled_h {
-        let y0 = out_y * height / scaled_h;
-        let y1 = ((out_y + 1) * height / scaled_h).max(y0 + 1);
-        rows.clear();
-        for y in y0..y1 {
-            rows.add(&planes, format.left as usize, format.top as usize + y);
+    });
+    let shrink = scaled_w != format.width || scaled_h != format.height;
+    let geometry = Geometry::new(format);
+    let (b, stride, chroma, second) = (planes.buffer, planes.stride, planes.chroma, planes.second);
+    let half = stride / 2;
+    match planes.layout {
+        Layout::Nv12 => geometry.run(shrink, &colour, &transfer, &mut canvas, |y| Nv12 {
+            luma: &b[y * stride..][..stride],
+            chroma: &b[chroma + (y / 2) * stride..][..stride],
+        }),
+        Layout::P010 => geometry.run(shrink, &colour, &transfer, &mut canvas, |y| P010 {
+            luma: &b[y * stride..][..stride],
+            chroma: &b[chroma + (y / 2) * stride..][..stride],
+        }),
+        Layout::I420 | Layout::Yv12 => {
+            let (blue, red) = if planes.layout == Layout::I420 {
+                (chroma, second)
+            } else {
+                (second, chroma)
+            };
+            geometry.run(shrink, &colour, &transfer, &mut canvas, |y| Planar {
+                luma: &b[y * stride..][..stride],
+                blue: &b[blue + (y / 2) * half..][..half],
+                red: &b[red + (y / 2) * half..][..half],
+            })
         }
-        let box_rows = (y1 - y0) as u64;
-        if box_rows == 1 && scaled_w == width {
-            // Shown at its own size: each box is one sample, its total the sample itself.
-            let samples = rows.luma.iter().zip(&rows.blue).zip(&rows.red);
-            for (pixel, ((&luma, &blue), &red)) in
-                row.as_chunks_mut::<4>().0.iter_mut().zip(samples)
-            {
-                let [r, g, b] = single.rgb(luma, blue, red);
-                *pixel = [
-                    table[usize::from(r)],
-                    table[usize::from(g)],
-                    table[usize::from(b)],
-                    255,
-                ];
-            }
-            place(&mut rgba, &row, format.rotation, out_y, scaled_w, scaled_h);
-            continue;
-        }
-        for (count, reciprocal) in reciprocals.iter_mut().enumerate().skip(1) {
-            *reciprocal = mean_reciprocal(box_rows * count as u64);
-        }
-        for (pixel, &(x0, x1)) in row.as_chunks_mut::<4>().0.iter_mut().zip(&columns) {
-            let (luma, blue, red) = rows.sum(x0, x1);
-            let reciprocal = reciprocals[x1 - x0];
-            let [r, g, b] = colour.rgb(
-                mean(luma, reciprocal),
-                mean(blue, reciprocal),
-                mean(red, reciprocal),
-            );
-            *pixel = [
-                table[usize::from(r)],
-                table[usize::from(g)],
-                table[usize::from(b)],
-                255,
-            ];
-        }
-        place(&mut rgba, &row, format.rotation, out_y, scaled_w, scaled_h);
+        Layout::Yuy2 => geometry.run(shrink, &colour, &transfer, &mut canvas, |y| Yuy2 {
+            packed: &b[y * stride..][..stride],
+        }),
     }
-    Ok(Pixels {
-        width: output_w,
-        height: output_h,
-        rgba,
-    })
+    Ok((output_w, output_h))
+}
+
+/// The samples of one buffer row: luma by buffer column, Cb and Cr by sample pair (column / 2).
+/// Every index the converter uses lies inside the row: `Format::check` proved the visible
+/// columns, rounded up to a whole pair, within the stride.
+trait Samples {
+    fn luma(&self, x: usize) -> u8;
+    fn chroma(&self, pair: usize) -> (u8, u8);
+
+    /// Add luma of columns `left..left + totals.len()` to `totals`.
+    fn add_luma(&self, left: usize, totals: &mut [u32]) {
+        for (index, total) in totals.iter_mut().enumerate() {
+            *total += u32::from(self.luma(left + index));
+        }
+    }
+
+    /// Add Cb and Cr of pairs `first..first + blue.len()` to the totals.
+    fn add_chroma(&self, first: usize, blue: &mut [u32], red: &mut [u32]) {
+        for (index, (blue, red)) in blue.iter_mut().zip(red.iter_mut()).enumerate() {
+            let (cb, cr) = self.chroma(first + index);
+            *blue += u32::from(cb);
+            *red += u32::from(cr);
+        }
+    }
+}
+
+/// 8-bit luma, then interleaved Cb/Cr.
+struct Nv12<'a> {
+    luma: &'a [u8],
+    chroma: &'a [u8],
+}
+
+impl Samples for Nv12<'_> {
+    #[inline]
+    fn luma(&self, x: usize) -> u8 {
+        self.luma[x]
+    }
+
+    #[inline]
+    fn chroma(&self, pair: usize) -> (u8, u8) {
+        (self.chroma[pair * 2], self.chroma[pair * 2 + 1])
+    }
+
+    fn add_luma(&self, left: usize, totals: &mut [u32]) {
+        let row = &self.luma[left..left + totals.len()];
+        for (total, &sample) in totals.iter_mut().zip(row) {
+            *total += u32::from(sample);
+        }
+    }
+
+    fn add_chroma(&self, first: usize, blue: &mut [u32], red: &mut [u32]) {
+        let pairs = &self.chroma[first * 2..(first + blue.len()) * 2];
+        for ((blue, red), pair) in blue
+            .iter_mut()
+            .zip(red.iter_mut())
+            .zip(pairs.as_chunks::<2>().0)
+        {
+            let [cb, cr]: [u8; 2] = *pair;
+            *blue += u32::from(cb);
+            *red += u32::from(cr);
+        }
+    }
+}
+
+/// 16-bit little-endian samples laid out like NV12; the high byte keeps the top eight bits.
+struct P010<'a> {
+    luma: &'a [u8],
+    chroma: &'a [u8],
+}
+
+impl Samples for P010<'_> {
+    #[inline]
+    fn luma(&self, x: usize) -> u8 {
+        self.luma[x * 2 + 1]
+    }
+
+    #[inline]
+    fn chroma(&self, pair: usize) -> (u8, u8) {
+        (self.chroma[pair * 4 + 1], self.chroma[pair * 4 + 3])
+    }
+}
+
+/// 8-bit luma with separate half-width Cb and Cr planes (I420, or YV12 with Cr first).
+struct Planar<'a> {
+    luma: &'a [u8],
+    blue: &'a [u8],
+    red: &'a [u8],
+}
+
+impl Samples for Planar<'_> {
+    #[inline]
+    fn luma(&self, x: usize) -> u8 {
+        self.luma[x]
+    }
+
+    #[inline]
+    fn chroma(&self, pair: usize) -> (u8, u8) {
+        (self.blue[pair], self.red[pair])
+    }
+
+    fn add_luma(&self, left: usize, totals: &mut [u32]) {
+        let row = &self.luma[left..left + totals.len()];
+        for (total, &sample) in totals.iter_mut().zip(row) {
+            *total += u32::from(sample);
+        }
+    }
+
+    fn add_chroma(&self, first: usize, blue: &mut [u32], red: &mut [u32]) {
+        let count = blue.len();
+        let samples = self.blue[first..first + count]
+            .iter()
+            .zip(&self.red[first..first + count]);
+        for ((blue, red), (&cb, &cr)) in blue.iter_mut().zip(red.iter_mut()).zip(samples) {
+            *blue += u32::from(cb);
+            *red += u32::from(cr);
+        }
+    }
+}
+
+/// Packed 4:2:2: Y0 Cb Y1 Cr.
+struct Yuy2<'a> {
+    packed: &'a [u8],
+}
+
+impl Samples for Yuy2<'_> {
+    #[inline]
+    fn luma(&self, x: usize) -> u8 {
+        self.packed[x * 2]
+    }
+
+    #[inline]
+    fn chroma(&self, pair: usize) -> (u8, u8) {
+        (self.packed[pair * 4 + 1], self.packed[pair * 4 + 3])
+    }
+}
+
+/// The visible picture: its first column and row in the buffer and its size.
+struct Geometry {
+    left: usize,
+    top: usize,
+    width: usize,
+    height: usize,
+}
+
+impl Geometry {
+    fn new(format: &Format) -> Self {
+        Self {
+            left: format.left as usize,
+            top: format.top as usize,
+            width: format.width as usize,
+            height: format.height as usize,
+        }
+    }
+
+    fn run<S: Samples>(
+        &self,
+        shrink: bool,
+        colour: &Fixed,
+        transfer: &Transfer,
+        canvas: &mut Canvas<'_>,
+        row: impl Fn(usize) -> S,
+    ) {
+        if shrink {
+            self.shrink(colour, transfer, canvas, row);
+        } else {
+            self.native(&Native::new(colour), transfer, canvas, row);
+        }
+    }
+
+    /// Shown at its own size: each output pixel is one sample, and each pair of columns shares
+    /// its chroma terms.
+    fn native<S: Samples>(
+        &self,
+        tables: &Native,
+        transfer: &Transfer,
+        canvas: &mut Canvas<'_>,
+        row: impl Fn(usize) -> S,
+    ) {
+        let (left, width) = (self.left, self.width);
+        for out_y in 0..self.height {
+            let samples = row(self.top + out_y);
+            canvas.row(out_y, |pixels| {
+                let pixel =
+                    |x: usize, terms: [i32; 3]| tables.pixel(samples.luma(x), terms, transfer);
+                let mut column = 0;
+                let mut x = left;
+                if x % 2 == 1 {
+                    pixels[0] = pixel(x, tables.terms(samples.chroma(x / 2)));
+                    (column, x) = (1, x + 1);
+                }
+                for pair in pixels[column..].as_chunks_mut::<2>().0 {
+                    let terms = tables.terms(samples.chroma(x / 2));
+                    pair[0] = pixel(x, terms);
+                    pair[1] = pixel(x + 1, terms);
+                    x += 2;
+                }
+                if (width - column) % 2 == 1 {
+                    let x = left + width - 1;
+                    pixels[width - 1] = pixel(x, tables.terms(samples.chroma(x / 2)));
+                }
+            });
+        }
+    }
+
+    /// Shrunk: each output pixel averages its whole box of source samples. Each output row sums
+    /// its box of source rows per column (luma) and per sample pair (Cb and Cr), then runs the
+    /// totals into prefix sums over the visible columns, so the total of any box is the
+    /// difference of two prefix sums, however wide the box.
+    fn shrink<S: Samples>(
+        &self,
+        colour: &Fixed,
+        transfer: &Transfer,
+        canvas: &mut Canvas<'_>,
+        row: impl Fn(usize) -> S,
+    ) {
+        let (left, width, height) = (self.left, self.width, self.height);
+        let (scaled_w, scaled_h) = (canvas.width, canvas.height);
+        // Chroma totals per sample pair, from the pair of the first visible column to the pair
+        // of the last (an odd last column reads its pair's chroma). Visible column `c` reads
+        // pair `(c + left % 2) / 2`.
+        let first_pair = left / 2;
+        let pairs = (left + width - 1) / 2 - first_pair + 1;
+        let odd = left % 2;
+        // The visible columns of each output column: `x0..x1`, at least one.
+        let columns: Vec<(usize, usize)> = (0..scaled_w)
+            .map(|x| {
+                let x0 = x * width / scaled_w;
+                (x0, ((x + 1) * width / scaled_w).max(x0 + 1))
+            })
+            .collect();
+        let widest = columns.iter().map(|(x0, x1)| x1 - x0).max().unwrap_or(1);
+        let mut luma = vec![0u32; width];
+        let (mut blue, mut red) = (vec![0u32; pairs], vec![0u32; pairs]);
+        // Luma, Cb and Cr totals of visible columns `0..index`, chroma counted once per column.
+        let mut prefix = vec![[0u64; 3]; width + 1];
+        let mut reciprocals = vec![0u64; widest + 1];
+        let mut reciprocal_rows = 0;
+        for out_y in 0..scaled_h {
+            let y0 = out_y * height / scaled_h;
+            let y1 = ((out_y + 1) * height / scaled_h).max(y0 + 1);
+            luma.fill(0);
+            blue.fill(0);
+            red.fill(0);
+            for y in y0..y1 {
+                let samples = row(self.top + y);
+                samples.add_luma(left, &mut luma);
+                samples.add_chroma(first_pair, &mut blue, &mut red);
+            }
+            let mut total = [0u64; 3];
+            for (column, (&sample, sum)) in luma.iter().zip(&mut prefix[1..]).enumerate() {
+                let pair = (column + odd) / 2;
+                total[0] += u64::from(sample);
+                total[1] += u64::from(blue[pair]);
+                total[2] += u64::from(red[pair]);
+                *sum = total;
+            }
+            let box_rows = y1 - y0;
+            if box_rows != reciprocal_rows {
+                for (count, reciprocal) in reciprocals.iter_mut().enumerate().skip(1) {
+                    *reciprocal = mean_reciprocal((box_rows * count) as u64);
+                }
+                reciprocal_rows = box_rows;
+            }
+            canvas.row(out_y, |pixels| {
+                for (pixel, &(x0, x1)) in pixels.iter_mut().zip(&columns) {
+                    let (end, start) = (prefix[x1], prefix[x0]);
+                    let reciprocal = reciprocals[x1 - x0];
+                    let [r, g, b] = colour.rgb(
+                        mean(end[0] - start[0], reciprocal),
+                        mean(end[1] - start[1], reciprocal),
+                        mean(end[2] - start[2], reciprocal),
+                    );
+                    *pixel = transfer.pixel(r, g, b);
+                }
+            });
+        }
+    }
+}
+
+/// The output frame and its orientation. Upright rows are filled in place; turned rows go
+/// through one row buffer.
+struct Canvas<'a> {
+    rgba: &'a mut [u8],
+    rotation: u32,
+    /// The picture before turning.
+    width: usize,
+    height: usize,
+    row: Vec<[u8; 4]>,
+}
+
+impl Canvas<'_> {
+    fn row(&mut self, out_y: usize, fill: impl FnOnce(&mut [[u8; 4]])) {
+        let width = self.width;
+        if self.rotation == 0 {
+            let row = &mut self.rgba[out_y * width * 4..(out_y + 1) * width * 4];
+            fill(row.as_chunks_mut().0);
+            return;
+        }
+        self.row.resize(width, [0; 4]);
+        fill(&mut self.row);
+        for (out_x, pixel) in self.row.iter().enumerate() {
+            // (column, row, output width) of the turned frame.
+            let (target_x, target_y, stride) = match self.rotation {
+                90 => (self.height - out_y - 1, out_x, self.height),
+                180 => (width - out_x - 1, self.height - out_y - 1, width),
+                _ => (out_y, width - out_x - 1, self.height),
+            };
+            let target = (target_y * stride + target_x) * 4;
+            self.rgba[target..target + 4].copy_from_slice(pixel);
+        }
+    }
 }
 
 /// Fixed-point bits of the reciprocal that turns a box's sum into its mean.
@@ -220,119 +533,6 @@ fn mean_reciprocal(count: u64) -> u64 {
 #[inline]
 fn mean(sum: u64, reciprocal: u64) -> i32 {
     ((sum * reciprocal + (1 << (MEAN_BITS - 1))) >> MEAN_BITS) as i32
-}
-
-/// Write converted output row `out_y` of a `width` x `height` picture into the frame turned
-/// clockwise by `rotation`.
-fn place(rgba: &mut [u8], row: &[u8], rotation: u32, out_y: usize, width: usize, height: usize) {
-    if rotation == 0 {
-        rgba[out_y * width * 4..(out_y + 1) * width * 4].copy_from_slice(row);
-        return;
-    }
-    for (out_x, pixel) in row.as_chunks::<4>().0.iter().enumerate() {
-        // (column, row, output width) of the turned frame.
-        let (target_x, target_y, stride) = match rotation {
-            90 => (height - out_y - 1, out_x, height),
-            180 => (width - out_x - 1, height - out_y - 1, width),
-            _ => (out_y, width - out_x - 1, height),
-        };
-        let target = (target_y * stride + target_x) * 4;
-        rgba[target..target + 4].copy_from_slice(pixel);
-    }
-}
-
-/// Per-column totals of the source rows in one output row's box: luma, and the Cb and Cr
-/// samples that cover each luma column.
-struct Rows {
-    luma: Vec<u32>,
-    blue: Vec<u32>,
-    red: Vec<u32>,
-}
-
-impl Rows {
-    fn new(width: usize) -> Self {
-        Self {
-            luma: vec![0; width],
-            blue: vec![0; width],
-            red: vec![0; width],
-        }
-    }
-
-    fn clear(&mut self) {
-        for totals in [&mut self.luma, &mut self.blue, &mut self.red] {
-            totals.fill(0);
-        }
-    }
-
-    /// Add buffer row `y` of the visible columns, which start at buffer column `left`. The
-    /// layout is matched once per row; `Format::check` has proved every index in bounds.
-    fn add(&mut self, planes: &Planes, left: usize, y: usize) {
-        let (b, stride) = (planes.buffer, planes.stride);
-        let totals = self
-            .luma
-            .iter_mut()
-            .zip(self.blue.iter_mut())
-            .zip(self.red.iter_mut());
-        match planes.layout {
-            Layout::Nv12 => {
-                let luma = &b[y * stride..];
-                let chroma = &b[planes.chroma + (y / 2) * stride..];
-                for (column, ((l, cb), cr)) in totals.enumerate() {
-                    let x = left + column;
-                    let pair = (x / 2) * 2;
-                    *l += u32::from(luma[x]);
-                    *cb += u32::from(chroma[pair]);
-                    *cr += u32::from(chroma[pair + 1]);
-                }
-            }
-            Layout::P010 => {
-                // The high byte of each little-endian 16-bit sample keeps its top eight bits.
-                let luma = &b[y * stride..];
-                let chroma = &b[planes.chroma + (y / 2) * stride..];
-                for (column, ((l, cb), cr)) in totals.enumerate() {
-                    let x = left + column;
-                    let pair = (x / 2) * 4;
-                    *l += u32::from(luma[x * 2 + 1]);
-                    *cb += u32::from(chroma[pair + 1]);
-                    *cr += u32::from(chroma[pair + 3]);
-                }
-            }
-            Layout::I420 | Layout::Yv12 => {
-                let luma = &b[y * stride..];
-                let offset = (y / 2) * (stride / 2);
-                let first = &b[planes.chroma + offset..];
-                let second = &b[planes.second + offset..];
-                let (blue, red) = if planes.layout == Layout::I420 {
-                    (first, second)
-                } else {
-                    (second, first)
-                };
-                for (column, ((l, cb), cr)) in totals.enumerate() {
-                    let x = left + column;
-                    *l += u32::from(luma[x]);
-                    *cb += u32::from(blue[x / 2]);
-                    *cr += u32::from(red[x / 2]);
-                }
-            }
-            Layout::Yuy2 => {
-                let packed = &b[y * stride..];
-                for (column, ((l, cb), cr)) in totals.enumerate() {
-                    let x = left + column;
-                    let pair = (x / 2) * 4;
-                    *l += u32::from(packed[pair + (x % 2) * 2]);
-                    *cb += u32::from(packed[pair + 1]);
-                    *cr += u32::from(packed[pair + 3]);
-                }
-            }
-        }
-    }
-
-    /// The totals of visible columns `x0..x1`.
-    #[inline]
-    fn sum(&self, x0: usize, x1: usize) -> (u64, u64, u64) {
-        let total = |values: &[u32]| values[x0..x1].iter().map(|&value| u64::from(value)).sum();
-        (total(&self.luma), total(&self.blue), total(&self.red))
-    }
 }
 
 /// The planes of a checked buffer.
@@ -363,6 +563,9 @@ impl<'a> Planes<'a> {
 const COEFFICIENT_BITS: u32 = 12;
 /// The shift from a coefficient times a mean in 1/256 steps to an 8-bit component.
 const FIXED_SHIFT: u32 = COEFFICIENT_BITS + 8;
+/// Added to every fixed-point component so that it stays positive: after the shift, a
+/// component `v` (-1,024 to 1,023) is the index `v + 1,024` of `Transfer::table`.
+const BIAS: i32 = 1 << (FIXED_SHIFT + 10);
 
 /// The YCbCr-to-RGB conversion in fixed point: coefficients scaled by 2^12, applied to means
 /// in 1/256 of a sample step.
@@ -398,24 +601,31 @@ impl Fixed {
         }
     }
 
-    /// RGB of means in 1/256 steps. The largest sum of terms, about 65,280 x 1.16 + 32,768 x
-    /// 2.12 times 2^12, stays below 2^31.
+    /// The luma term of a mean in 1/256 steps, rounded and biased (`BIAS`).
     #[inline]
-    fn rgb(&self, luma: i32, cb: i32, cr: i32) -> [u8; 3] {
-        let y = (luma - self.luma_offset) * self.luma_scale + (1 << (FIXED_SHIFT - 1));
+    fn luma(&self, luma: i32) -> i32 {
+        (luma - self.luma_offset) * self.luma_scale + (1 << (FIXED_SHIFT - 1)) + BIAS
+    }
+
+    /// The biased fixed-point RGB of means in 1/256 steps. The largest sum of terms, about
+    /// 65,280 x 1.16 + 32,768 x 2.12 times 2^12, plus the bias of 2^30, stays below 2^31; the
+    /// smallest stays above zero.
+    #[inline]
+    fn rgb(&self, luma: i32, cb: i32, cr: i32) -> [i32; 3] {
+        let y = self.luma(luma);
         let (cb, cr) = (cb - (128 << 8), cr - (128 << 8));
-        let clamp = |value: i32| (value >> FIXED_SHIFT).clamp(0, 255) as u8;
         [
-            clamp(y + self.red_cr * cr),
-            clamp(y - self.green_cb * cb - self.green_cr * cr),
-            clamp(y + self.blue_cb * cb),
+            y + self.red_cr * cr,
+            y - self.green_cb * cb - self.green_cr * cr,
+            y + self.blue_cb * cb,
         ]
     }
 }
 
-/// `Fixed::rgb` of single samples as table lookups: each term for each 8-bit value. A sample
-/// is its own mean (`value << 8`), so both give the same pixel.
-struct Single {
+/// `Fixed` for single samples as table lookups: the luma term of each 8-bit value, and each
+/// chroma term of each 8-bit value. A sample is its own mean (`value << 8`), so both give
+/// the same pixel.
+struct Native {
     luma: [i32; 256],
     red_cr: [i32; 256],
     green_cb: [i32; 256],
@@ -423,16 +633,13 @@ struct Single {
     blue_cb: [i32; 256],
 }
 
-impl Single {
+impl Native {
     fn new(colour: &Fixed) -> Self {
         let term = |coefficient: i32| -> [i32; 256] {
             std::array::from_fn(|value| coefficient * (((value as i32) << 8) - (128 << 8)))
         };
         Self {
-            luma: std::array::from_fn(|value| {
-                (((value as i32) << 8) - colour.luma_offset) * colour.luma_scale
-                    + (1 << (FIXED_SHIFT - 1))
-            }),
+            luma: std::array::from_fn(|value| colour.luma((value as i32) << 8)),
             red_cr: term(colour.red_cr),
             green_cb: term(colour.green_cb),
             green_cr: term(colour.green_cr),
@@ -440,20 +647,51 @@ impl Single {
         }
     }
 
-    /// RGB of one sample of each plane; the totals of a one-sample box are below 256.
+    /// The chroma terms of one sample pair, which both its columns share.
     #[inline]
-    fn rgb(&self, luma: u32, cb: u32, cr: u32) -> [u8; 3] {
-        let (luma, cb, cr) = (
-            (luma & 0xff) as usize,
-            (cb & 0xff) as usize,
-            (cr & 0xff) as usize,
-        );
-        let y = self.luma[luma];
-        let clamp = |value: i32| (value >> FIXED_SHIFT).clamp(0, 255) as u8;
+    fn terms(&self, (cb, cr): (u8, u8)) -> [i32; 3] {
+        let (cb, cr) = (usize::from(cb), usize::from(cr));
         [
-            clamp(y + self.red_cr[cr]),
-            clamp(y - self.green_cb[cb] - self.green_cr[cr]),
-            clamp(y + self.blue_cb[cb]),
+            self.red_cr[cr],
+            -self.green_cb[cb] - self.green_cr[cr],
+            self.blue_cb[cb],
+        ]
+    }
+
+    #[inline]
+    fn pixel(&self, luma: u8, [red, green, blue]: [i32; 3], transfer: &Transfer) -> [u8; 4] {
+        let y = self.luma[usize::from(luma)];
+        transfer.pixel(y + red, y + green, y + blue)
+    }
+}
+
+/// Clamping to 8 bits and the transfer in one lookup: the transfer table's value for each
+/// biased fixed-point component, after the shift.
+struct Transfer {
+    table: [u8; 2048],
+}
+
+impl Transfer {
+    fn new(transfer: &[u8; 256]) -> Self {
+        Self {
+            table: std::array::from_fn(|index| {
+                transfer[(index as i32 - 1024).clamp(0, 255) as usize]
+            }),
+        }
+    }
+
+    #[inline]
+    fn component(&self, value: i32) -> u8 {
+        self.table[(value >> FIXED_SHIFT) as usize & 2047]
+    }
+
+    #[inline]
+    fn pixel(&self, red: i32, green: i32, blue: i32) -> [u8; 4] {
+        [
+            self.component(red),
+            self.component(green),
+            self.component(blue),
+            255,
         ]
     }
 }

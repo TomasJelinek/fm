@@ -250,7 +250,7 @@ impl Worker {
                 raster_rebase: None,
                 width: frame.width,
                 height: frame.height,
-                pixels: frame.rgba.into(),
+                pixels: frame.rgba,
                 tiles: None,
                 accessible_text: Arc::from("Video"),
                 position: 0.0,

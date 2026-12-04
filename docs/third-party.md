@@ -208,7 +208,10 @@ bindings are ffmpeg-next 9.0.0 and ffmpeg-sys-next 9.0.1 (WTFPL); bindgen 0.73.2
 (BSD-3-Clause) and libclang generate them at build time.
 
 The platform helpers (`system` feature) bundle no decoder. On Windows they use Media
-Foundation through windows and windows-core 0.62.2 (MIT OR Apache-2.0). On Linux they
+Foundation, and Direct3D 11 for GPU decoding in playback (the `Win32_Graphics_Direct3D`,
+`Win32_Graphics_Direct3D11`, `Win32_Graphics_Dxgi` and `Win32_Graphics_Dxgi_Common`
+features), through windows and windows-core 0.62.2 (MIT OR Apache-2.0); no crate is
+added. On Linux they
 load the distribution's FFmpeg or GStreamer at run time with libc 0.2.191 and add no
 other crate. The [dependency policy](dependency-policy.md#current-decisions) records
 both decisions. `scripts/thumbnail-notices.py` writes the video package's notices for the

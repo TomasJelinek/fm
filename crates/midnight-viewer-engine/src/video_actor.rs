@@ -13,6 +13,7 @@ use midnight_media_host::{
         VideoMetadata, VideoTransport,
     },
 };
+use midnight_media_output::PreciseTimers;
 use midnight_plugin_host::CapturedFile;
 use std::{
     io,
@@ -29,7 +30,11 @@ use std::{
 const STARTUP: Duration = Duration::from_secs(12);
 const READ: Duration = Duration::from_secs(8);
 const RETIRE: Duration = Duration::from_secs(4);
+/// The longest wait while playing: the audio device is refilled and progress published at
+/// least this often, even between frames.
 const TICK: Duration = Duration::from_millis(12);
+/// The shortest wait while playing, so that a frame already due cannot make the worker spin.
+const MIN_WAIT: Duration = Duration::from_millis(1);
 enum Reply {
     Opened(VideoIdentity, VideoMetadata),
     Finished(DecoderReply),
@@ -44,11 +49,16 @@ pub(crate) struct VideoUpdate {
 }
 
 /// The helper's straight-alpha frames converted to the window's premultiplied RGBA on the
-/// broker thread, so that the viewer's worker publishes them as they are. Opaque pixels,
-/// four at a time, are left as they are: decoded video is almost always opaque.
+/// broker thread, so that the viewer's worker publishes them as they are. An opaque frame is
+/// left as it is: decoded video is almost always opaque. Any other is premultiplied as a copy,
+/// because the transport keeps the frame's buffer to read a later frame into.
 fn premultiplied(mut pulled: PullResult) -> PullResult {
     for frame in &mut pulled.frames {
-        crate::image_pixels::premultiply(&mut frame.rgba);
+        if !crate::image_pixels::opaque(&frame.rgba) {
+            let mut rgba = frame.rgba.to_vec();
+            crate::image_pixels::premultiply(&mut rgba);
+            frame.rgba = rgba.into();
+        }
     }
     pulled
 }
@@ -140,6 +150,10 @@ pub(crate) struct VideoView {
     presentation: MediaSnapshot,
     notice: Option<String>,
     retirement_error: Option<io::Error>,
+    /// When the next queued frame is due, while playing.
+    next_frame_at: Option<Instant>,
+    /// Held while playing, so that waits until a frame is due end on time.
+    timers: Option<PreciseTimers>,
 }
 
 impl VideoView {
@@ -163,6 +177,8 @@ impl VideoView {
             presentation: opening(session),
             notice: None,
             retirement_error: None,
+            next_frame_at: None,
+            timers: None,
         }
     }
 
@@ -193,6 +209,8 @@ impl VideoView {
             presentation: opening(session),
             notice: None,
             retirement_error: None,
+            next_frame_at: None,
+            timers: None,
         };
         (view, results, requests)
     }
@@ -268,6 +286,8 @@ impl VideoView {
             presentation: opening(MediaSessionId(generation)),
             notice: None,
             retirement_error: None,
+            next_frame_at: None,
+            timers: None,
         })
     }
 
@@ -357,6 +377,7 @@ impl VideoView {
         let tick = session
             .tick(now, &self.cancelled)
             .map_err(|error| error.to_string())?;
+        self.next_frame_at = tick.next_frame.map(|lead| now + lead);
         // A session that lost its audio device continues, perhaps without sound.
         if let Some(notice) = session.take_audio_notice() {
             self.notice = Some(notice);
@@ -393,6 +414,10 @@ impl VideoView {
                 return Err("Video playback has stopped".into());
             }
         };
+        let playing = matches!(snapshot.phase, MediaPhase::Playing | MediaPhase::Buffering);
+        if playing != self.timers.is_some() {
+            self.timers = playing.then(PreciseTimers::acquire);
+        }
         self.controls.settle(tick.playback, &mut snapshot);
         if tick.frame.is_none() && snapshot == self.presentation && self.notice.is_none() {
             return Ok(None);
@@ -443,16 +468,24 @@ impl VideoView {
         Ok(true)
     }
 
+    /// While playing, wake when the next frame is due, or after `TICK` without one queued.
     pub(crate) fn delay(&self) -> Option<Duration> {
         matches!(
             self.presentation.phase,
             MediaPhase::Playing | MediaPhase::Buffering
         )
-        .then_some(TICK)
+        .then(|| {
+            self.next_frame_at.map_or(TICK, |due| {
+                due.saturating_duration_since(Instant::now())
+                    .clamp(MIN_WAIT, TICK)
+            })
+        })
     }
 
     pub(crate) fn cancel(&mut self) {
         self.cancelled.store(true, Ordering::Release);
+        self.timers = None;
+        self.next_frame_at = None;
         self.command.take();
         // A broker still waiting for the canvas size stops waiting.
         self.size.take();
@@ -688,7 +721,7 @@ mod tests {
             presentation: Duration::ZERO,
             width: rgba.len() as u32 / 4,
             height: 1,
-            rgba: rgba.into_boxed_slice(),
+            rgba: rgba.into(),
         };
         let opaque: Vec<u8> = (0..=255)
             .flat_map(|value| [value, 255 - value, 7, 255])
@@ -747,7 +780,7 @@ mod tests {
             presentation: Duration::ZERO,
             width: 2,
             height: 1,
-            rgba: vec![0; 8].into_boxed_slice(),
+            rgba: vec![0; 8].into(),
         };
         replies.send(pulled(identity, 0, vec![frame])).unwrap();
 
@@ -832,7 +865,7 @@ mod tests {
             presentation: Duration::ZERO,
             width: 2,
             height: 1,
-            rgba: vec![0; 8].into_boxed_slice(),
+            rgba: vec![0; 8].into(),
         };
         replies.send(pulled(identity, 0, vec![frame])).unwrap();
         let play = MediaControl {

@@ -103,21 +103,40 @@ or the extension.
   follow a reference or use the network. Each read is a positioned broker request,
   served by the helper's pipe thread while Media Foundation decodes on its own thread
   (`system/media_foundation/remote.rs`).
-- Decoding: software only. The source readers get no Direct3D manager, hardware
-  transforms stay off and DXVA is disabled, so no GPU driver code loads into the
-  helper. One reader decodes the first video stream, a second one the first audio
-  stream, so PCM demand stays independent of the video. A video pull is bounded like the
+- Decoding: thumbnails in software only (no Direct3D device or manager, no hardware
+  transforms, DXVA disabled, so no content reaches a GPU driver). Playback decodes
+  through DXVA when the default adapter offers a Direct3D 11 video device
+  (`system/media_foundation/gpu.rs`): Media Foundation's own decoder gets the device's
+  DXGI manager, hardware transforms stay off, and each decoded picture is read back and
+  converted where its copy is mapped. Without such a device, or when opening with it
+  fails, playback decodes in software. The display driver loads only if it passes the
+  Microsoft-signed policy (WHQL-signed drivers do). GPU and software decoding gave the
+  same pictures byte for byte (`compare_gpu_with_software`). One reader decodes the first
+  video stream, a second one the first audio stream, so PCM demand stays independent of
+  the video. A video pull is bounded like the
   other families' (`src/decode_budget.rs`): it may drop 65,536 frames before a seek target
   and make 1,048,576 sample reads, so a seek far into a long group of pictures decodes from
   its key frame. Media Foundation demuxes on its own threads, so bytes are not counted.
+  The decoder gets one worker thread per 1080p60 of pictures (from the stream's size and
+  frame rate, 60 frames a second when it states none), at least two and at most the
+  logical processors (`CODECAPI_AVDecNumWorkerThreads`). Left to choose for itself, the
+  decoder ran about twelve threads more and cost 1.4 to 2.1 times the processor time per
+  frame of two threads
+  ([measurements](../../docs/verification/2026-12-04-video-playback-speed.md)).
 - Pictures: the decoder's NV12, P010, YUY2, I420 or YV12 output is converted here with
   its stated BT.601 or BT.709 matrix and range, each output pixel averaging its whole
   box of source samples, then turned upright from the track's rotation; BT.709 and
   BT.601 transfers are re-encoded as sRGB as in the bundled profile, and HDR or
-  BT.2020 video is refused like there. The conversion runs row by row in fixed point,
-  with table lookups for a frame shown at its own size: about 6.6 ms for a 1080p frame in
-  a release build, about a fifth of a core at 30 frames a second
-  ([measurements](../../docs/verification/2026-12-03-video-playback-cpu.md)). Every
+  BT.2020 video is refused like there. The conversion runs row by row in fixed point. A
+  frame shown at its own size takes each pair of pixels' chroma terms from per-value
+  tables and writes upright rows in place; a shrunk frame totals each box from prefix
+  sums of its rows, so a wider box costs no more. Playback converts into the allocation
+  of a frame already sent, which the playback loop hands back
+  (`PlaybackDecoder::recycle`), so a playing video allocates no frame memory. In a release
+  build a synthetic 1080p frame took about 2.3 ms at its own size (7% of a core at 30
+  frames a second) and 4.4 ms shrunk to 720p; frames straight from the decoder took 2.7 to
+  5 ms at their own size
+  ([measurements](../../docs/verification/2026-12-04-video-playback-speed.md)). Every
   family shares the last step that turns the picture upright and applies the transfer
   (`src/orient.rs`). The development profile optimizes the helpers too, since an
   unoptimized conversion cannot keep up with playback.

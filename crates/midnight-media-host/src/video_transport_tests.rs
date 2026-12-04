@@ -372,6 +372,40 @@ fn a_codec_on_any_other_failure_or_the_old_failure_length_is_refused() {
 }
 
 #[test]
+fn a_frame_buffer_is_reused_only_once_no_frame_holds_it() {
+    let mut buffers = FrameBuffers::default();
+    let first = buffers.take(8).unwrap();
+    assert_eq!(*first, [0; 8]);
+    buffers.keep(&first);
+    // A frame still holds the first buffer: the next frame gets a new one.
+    let second = buffers.take(8).unwrap();
+    assert!(!Arc::ptr_eq(&first, &second));
+    buffers.keep(&second);
+    let address = Arc::as_ptr(&first);
+    drop(first);
+    let reused = buffers.take(8).unwrap();
+    assert_eq!(Arc::as_ptr(&reused), address);
+    // A new picture size lets the earlier buffers go.
+    let resized = buffers.take(4).unwrap();
+    buffers.keep(&resized);
+    drop((second, reused));
+    assert_eq!(buffers.0.len(), 1);
+    // At most FRAME_BUFFERS are kept, the newest.
+    let held: Vec<_> = (0..FRAME_BUFFERS + 2)
+        .map(|_| {
+            let buffer = buffers.take(4).unwrap();
+            buffers.keep(&buffer);
+            buffer
+        })
+        .collect();
+    assert_eq!(buffers.0.len(), FRAME_BUFFERS);
+    assert!(Arc::ptr_eq(
+        &buffers.0[FRAME_BUFFERS - 1],
+        &held[FRAME_BUFFERS + 1]
+    ));
+}
+
+#[test]
 fn grow_lengthens_with_zeros_in_blocks_and_shortens_a_reused_buffer() {
     for length in [0, 1, ZEROS.len() - 1, ZEROS.len(), 3 * ZEROS.len() + 17] {
         let mut bytes = Vec::new();

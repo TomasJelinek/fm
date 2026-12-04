@@ -99,7 +99,7 @@ impl std::error::Error for Failure {
 /// the decoder advances and bounds its own framing and buffering.
 pub trait Transport {
     fn receive(&mut self) -> io::Result<Option<Request>>;
-    fn emit(&mut self, event: Event) -> io::Result<()>;
+    fn emit(&mut self, event: &Event) -> io::Result<()>;
 }
 
 /// The decoder contract shared by the bundled FFmpeg profile and the platform decoders
@@ -126,6 +126,9 @@ pub trait PlaybackDecoder {
     /// a forward jump longer than any real gap, without the tail (`media::resumption`). `None`
     /// once the audio and that tail have ended.
     fn pcm(&mut self, credit: u16) -> io::Result<Option<Block>>;
+    /// The pixels of a frame `next_frame` returned, once they are sent: a decoder may convert a
+    /// later frame into this allocation instead of allocating a new one.
+    fn recycle(&mut self, _rgba: Vec<u8>) {}
 }
 
 pub fn run(
@@ -169,7 +172,7 @@ pub fn run(
                         })?;
                         if let Some(block) = block {
                             transport
-                                .emit(Event::Pcm {
+                                .emit(&Event::Pcm {
                                     request: id,
                                     generation,
                                     block,
@@ -210,7 +213,7 @@ pub fn run(
             }
         };
         transport
-            .emit(Event::Completed {
+            .emit(&Event::Completed {
                 request: id,
                 generation,
                 completion,
@@ -236,13 +239,15 @@ fn pull_video(
         else {
             return Ok(true);
         };
-        transport
-            .emit(Event::Video {
-                request,
-                generation,
-                frame,
-            })
-            .map_err(Failure::Transport)?;
+        let event = Event::Video {
+            request,
+            generation,
+            frame,
+        };
+        transport.emit(&event).map_err(Failure::Transport)?;
+        if let Event::Video { frame, .. } = event {
+            decoder.recycle(frame.rgba);
+        }
     }
     Ok(false)
 }
@@ -330,7 +335,7 @@ mod tests {
             Ok(self.input.pop_front())
         }
 
-        fn emit(&mut self, event: Event) -> io::Result<()> {
+        fn emit(&mut self, event: &Event) -> io::Result<()> {
             self.emit_attempts += 1;
             if self.fail_emit {
                 return Err(io::ErrorKind::BrokenPipe.into());
@@ -346,7 +351,7 @@ mod tests {
                     request,
                     generation,
                     completion,
-                } => Output::Completion(request.get(), generation.get(), completion),
+                } => Output::Completion(request.get(), generation.get(), *completion),
             });
             Ok(())
         }

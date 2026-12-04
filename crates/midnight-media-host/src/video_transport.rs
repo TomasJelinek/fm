@@ -5,9 +5,13 @@ use crate::{
     system_decoders::MissingDecoder,
 };
 use std::{
+    collections::VecDeque,
     io,
     num::{NonZeroU16, NonZeroU64},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -22,6 +26,9 @@ const MAX_VIDEO_EDGE: u32 = 4_096;
 const MAX_VIDEO_PIXELS: u64 = 4 * 1024 * 1024;
 const MAX_NATURAL_PIXELS: u64 = 32 * 1024 * 1024;
 pub const MAX_VIDEO_PULL_FRAMES: u8 = 4;
+/// Frame buffers a transport keeps for later frames: the frames queued for presentation
+/// (`video_session`'s queue of 4), the one being published and those the window still shows.
+const FRAME_BUFFERS: usize = 8;
 
 const OPEN: u8 = 0x01;
 const PULL: u8 = 0x02;
@@ -148,7 +155,9 @@ pub struct VideoFrame {
     pub presentation: Duration,
     pub width: u32,
     pub height: u32,
-    pub rgba: Box<[u8]>,
+    /// Shared with the transport, which reads a later frame into it once every other holder
+    /// has let it go; change it through `Arc::make_mut`.
+    pub rgba: Arc<[u8]>,
 }
 
 #[derive(Debug)]
@@ -174,6 +183,7 @@ pub struct VideoTransport<P: RestrictedVideoPipe, S: VideoSource> {
     bounds: OutputBounds,
     last_request: u64,
     next_pcm_frame: u64,
+    frames: FrameBuffers,
 }
 
 impl<P: RestrictedVideoPipe, S: VideoSource> VideoTransport<P, S> {
@@ -236,6 +246,7 @@ impl<P: RestrictedVideoPipe, S: VideoSource> VideoTransport<P, S> {
             },
             identity: VideoIdentity { session, epoch },
             bounds,
+            frames: FrameBuffers::default(),
             last_request: 0,
             next_pcm_frame: 0,
         })
@@ -343,7 +354,11 @@ impl<P: RestrictedVideoPipe, S: VideoSource> VideoTransport<P, S> {
                     && header.payload == VIDEO_FIELDS + *length
             })
             .ok_or_else(|| protocol("Invalid MMV2 video dimensions, timestamp or payload"))?;
-        let rgba = self.channel.read_body(length, control)?;
+        let mut rgba = self.frames.take(length)?;
+        let bytes = Arc::get_mut(&mut rgba)
+            .ok_or_else(|| io::Error::other("A video frame buffer is still in use"))?;
+        self.channel.read_exact(bytes, control)?;
+        self.frames.keep(&rgba);
         Ok(VideoFrame {
             presentation: Duration::from_micros(presentation as u64),
             width,
@@ -647,6 +662,39 @@ impl<P: RestrictedVideoPipe, S: VideoSource> Channel<P, S> {
 impl<P: RestrictedVideoPipe, S: VideoSource> Drop for Channel<P, S> {
     fn drop(&mut self) {
         self.retire();
+    }
+}
+
+/// Buffers of frames the transport has read, oldest first. A later frame is read into one
+/// that no frame holds any more, instead of a new allocation of zeros, 8 MiB per frame at
+/// 1080p (docs/verification/2026-12-04-video-playback-speed.md).
+#[derive(Default)]
+struct FrameBuffers(VecDeque<Arc<[u8]>>);
+
+impl FrameBuffers {
+    /// A buffer of `length` bytes that only the caller holds: a kept one that every frame let
+    /// go, or a new one of zeros.
+    fn take(&mut self, length: usize) -> io::Result<Arc<[u8]>> {
+        let free = self
+            .0
+            .iter_mut()
+            .position(|buffer| buffer.len() == length && Arc::get_mut(buffer).is_some());
+        if let Some(buffer) = free.and_then(|index| self.0.remove(index)) {
+            return Ok(buffer);
+        }
+        let mut bytes = Vec::new();
+        grow(&mut bytes, length)?;
+        Ok(Arc::from(bytes))
+    }
+
+    /// Keep `buffer` for a later frame. Buffers of another size go (the picture changed size),
+    /// and so does the oldest beyond `FRAME_BUFFERS`; a frame that holds one keeps it alive.
+    fn keep(&mut self, buffer: &Arc<[u8]>) {
+        self.0.retain(|kept| kept.len() == buffer.len());
+        if self.0.len() == FRAME_BUFFERS {
+            self.0.pop_front();
+        }
+        self.0.push_back(buffer.clone());
     }
 }
 

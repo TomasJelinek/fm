@@ -1,11 +1,14 @@
 //! Media Foundation decoding for the Windows platform helpers. Media Foundation reads only a
-//! byte stream over the host-brokered capture (no URL, path or network source), decodes in
-//! software (no DXVA, no hardware transforms, so no GPU driver code loads) and runs in the same
-//! AppContainer and job as the bundled helpers. Before any content is read, the helper accepts
-//! only Microsoft-signed images, so a codec pack's decoder cannot load into it; Microsoft's own
-//! Store codec extensions (HEVC, AV1, VP9, MPEG-2) are Microsoft-signed and still load.
+//! byte stream over the host-brokered capture (no URL, path or network source) and runs in the
+//! same AppContainer and job as the bundled helpers. Thumbnails decode in software (no Direct3D
+//! device, no DXVA, no hardware transforms); playback decodes on the GPU through DXVA
+//! when the machine has a Direct3D 11 device for it (`gpu`), else in software. Before any
+//! content is read, the helper accepts only Microsoft-signed images, so a codec pack's decoder
+//! cannot load into it; Microsoft's own Store codec extensions (HEVC, AV1, VP9, MPEG-2) are
+//! Microsoft-signed and still load.
 mod audio;
 mod convert;
+mod gpu;
 mod remote;
 mod stream;
 mod video;
@@ -22,9 +25,9 @@ use std::{io, sync::mpsc};
 use windows::{
     Win32::{
         Media::MediaFoundation::{
-            IMFAttributes, IMFSourceReader, MF_SOURCE_READER_DISABLE_DXVA, MF_VERSION,
-            MFCreateAttributes, MFCreateSourceReaderFromByteStream, MFSTARTUP_LITE, MFShutdown,
-            MFStartup,
+            IMFAttributes, IMFSourceReader, MF_SOURCE_READER_D3D_MANAGER,
+            MF_SOURCE_READER_DISABLE_DXVA, MF_VERSION, MFCreateAttributes,
+            MFCreateSourceReaderFromByteStream, MFSTARTUP_LITE, MFShutdown, MFStartup,
         },
         System::{
             Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize},
@@ -136,6 +139,7 @@ pub fn open(sources: &dyn Sources, output: OutputBounds, session: Session<'_>) -
         cursor,
         metadata,
         audio,
+        spare: Vec::new(),
     };
     let result = session(&mut playback);
     let _ = playback.remote.call(&mut *playback.cursor, Command::Close);
@@ -144,11 +148,17 @@ pub fn open(sources: &dyn Sources, output: OutputBounds, session: Session<'_>) -
 
 #[derive(Debug)]
 pub(super) enum Command {
-    Open { output: OutputBounds },
-    Next,
+    Open {
+        output: OutputBounds,
+    },
+    /// The next frame, converted into the spare allocation (empty when there is none).
+    Next(Vec<u8>),
     Seek(u64),
     Pcm(u16),
-    Thumbnail { output: OutputBounds, frame: u8 },
+    Thumbnail {
+        output: OutputBounds,
+        frame: u8,
+    },
     Close,
 }
 
@@ -171,6 +181,8 @@ struct Playback<'a> {
     cursor: Box<dyn ReadSeek + 'a>,
     metadata: Metadata,
     audio: AudioTrack,
+    /// A sent frame's pixels, for the next frame to reuse.
+    spare: Vec<u8>,
 }
 
 impl Playback<'_> {
@@ -189,7 +201,8 @@ impl PlaybackDecoder for Playback<'_> {
     }
 
     fn next_frame(&mut self) -> io::Result<Option<Frame>> {
-        match self.call(Command::Next)? {
+        let spare = std::mem::take(&mut self.spare);
+        match self.call(Command::Next(spare))? {
             Answer::Frame(frame) => Ok(frame),
             _ => Err(unexpected()),
         }
@@ -210,6 +223,10 @@ impl PlaybackDecoder for Playback<'_> {
             Answer::Pcm(block) => Ok(block),
             _ => Err(unexpected()),
         }
+    }
+
+    fn recycle(&mut self, rgba: Vec<u8>) {
+        self.spare = rgba;
     }
 }
 
@@ -241,12 +258,12 @@ fn decode(reads: Reads, commands: mpsc::Receiver<Command>, replies: Replies) {
                 answer
             }),
             (Ok(_), Command::Thumbnail { output, frame }) => {
-                video::VideoReader::open(&reads, output)
+                video::VideoReader::open(&reads, output, None)
                     .and_then(|mut reader| reader.thumbnail(frame))
                     .map(Answer::Thumbnail)
             }
             (Ok(_), command) => match (&mut session, command) {
-                (Some((video, _)), Command::Next) => video.next().map(Answer::Frame),
+                (Some((video, _)), Command::Next(spare)) => video.next(spare).map(Answer::Frame),
                 (Some((video, audio)), Command::Seek(position)) => video
                     .seek(position)
                     .and_then(|()| audio.as_mut().map_or(Ok(()), |audio| audio.seek(position)))
@@ -271,7 +288,9 @@ fn open_session(
     reads: &Reads,
     output: OutputBounds,
 ) -> io::Result<(video::VideoReader, Option<audio::AudioReader>)> {
-    let video = video::VideoReader::open(reads, output)?;
+    // The reader keeps its own reference to the device.
+    let gpu = gpu::Gpu::open().ok();
+    let video = video::VideoReader::open(reads, output, gpu.as_ref())?;
     // Audio decodes through its own reader, so PCM demand stays independent of the video.
     let audio = audio::AudioReader::open(reads, video.metadata().duration_micros)?;
     Ok((video, audio))
@@ -306,16 +325,21 @@ impl Drop for Platform {
     }
 }
 
-/// A source reader over its own byte stream. Software decoding only: no Direct3D manager and
-/// no hardware transforms are given, and DXVA is disabled.
-fn source_reader(reads: &Reads) -> io::Result<IMFSourceReader> {
+/// A source reader over its own byte stream. With `gpu`, Media Foundation's decoder may decode
+/// through DXVA on that device; without it, DXVA is disabled and decoding is software only.
+/// Hardware transforms (vendor decoders) are never enabled.
+fn source_reader(reads: &Reads, gpu: Option<&gpu::Gpu>) -> io::Result<IMFSourceReader> {
     let stream = stream::Stream::create(reads.clone());
     let mut attributes: Option<IMFAttributes> = None;
     // SAFETY: valid output pointer; the attributes are used only on this thread.
     unsafe { MFCreateAttributes(&mut attributes, 1) }.map_err(failure)?;
     let attributes = attributes.ok_or_else(unexpected)?;
-    // SAFETY: a live attribute store and a static key.
-    unsafe { attributes.SetUINT32(&MF_SOURCE_READER_DISABLE_DXVA, 1) }.map_err(failure)?;
+    // SAFETY: a live attribute store, static keys and a live manager the store references.
+    match gpu {
+        Some(gpu) => unsafe { attributes.SetUnknown(&MF_SOURCE_READER_D3D_MANAGER, gpu.manager()) },
+        None => unsafe { attributes.SetUINT32(&MF_SOURCE_READER_DISABLE_DXVA, 1) },
+    }
+    .map_err(failure)?;
     // SAFETY: live stream and attributes; the reader keeps its own references.
     unsafe { MFCreateSourceReaderFromByteStream(&stream, &attributes) }.map_err(|error| {
         if unrecognized(error.code()) {

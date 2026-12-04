@@ -397,7 +397,8 @@ const SIGNED_ONLY_CHILD: &str = "MIDNIGHT_MF_SIGNED_ONLY_CHILD";
 
 /// The helpers accept only Microsoft-signed images before decoding. Decoding must still work,
 /// Microsoft's Store codec extensions included, and everything Media Foundation loads must come
-/// from Windows or a Store package.
+/// from Windows or a Store package. Thumbnails add no module of a GPU driver; playback may load
+/// the display driver from Windows' driver store, for decoding on the GPU.
 #[test]
 fn media_foundation_decodes_with_only_signed_images_and_loads_only_windows_code() {
     if std::env::var_os(SIGNED_ONLY_CHILD).is_none() {
@@ -442,6 +443,17 @@ fn media_foundation_decodes_with_only_signed_images_and_loads_only_windows_code(
     }
     let thumbnail = thumbnail(bytes, 0, 64, 64).unwrap();
     assert!(shows(pixel(&thumbnail.rgba, 64, 16, 18), FIRST));
+    // Only what the thumbnails added: a process may map parts of a display driver before it
+    // decodes anything.
+    let drivers: Vec<_> = modules::loaded()
+        .difference(&before)
+        .filter(|module| module.to_lowercase().contains("\\driverstore\\"))
+        .cloned()
+        .collect();
+    assert!(
+        drivers.is_empty(),
+        "a thumbnail loaded a driver: {drivers:?}"
+    );
     media_foundation::open(
         &Memory(bytes),
         OutputBounds {

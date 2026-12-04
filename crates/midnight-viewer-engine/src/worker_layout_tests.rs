@@ -336,7 +336,7 @@ fn video_controls_and_frames_share_capture_generation() {
                     width: 1,
                     height: 1,
                     // Premultiplied by the decoder broker (`video_actor::premultiplied`).
-                    rgba: Box::new([128, 0, 64, 128]),
+                    rgba: [128, 0, 64, 128].into(),
                 }),
                 snapshot,
                 notice: None,

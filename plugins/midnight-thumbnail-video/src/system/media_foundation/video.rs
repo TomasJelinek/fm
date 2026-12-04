@@ -1,8 +1,10 @@
-//! The video stream: one source reader that selects only the first video stream, decodes it in
-//! software to a YCbCr layout this helper converts itself, and drops frames before a seek target.
+//! The video stream: one source reader that selects only the first video stream, decodes it
+//! (in software, or through DXVA for playback when a GPU device is given) to a YCbCr layout this
+//! helper converts itself, and drops frames before a seek target.
 use super::{
     convert::{self, Format, Layout, Matrix},
     failure,
+    gpu::{self, Gpu},
     remote::Reads,
     source_reader,
 };
@@ -16,30 +18,32 @@ use std::io;
 use windows::{
     Win32::{
         Media::MediaFoundation::{
-            IMFActivate, IMFMediaType, IMFSample, IMFSourceReader, MF_MT_DEFAULT_STRIDE,
-            MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE, MF_MT_MINIMUM_DISPLAY_APERTURE, MF_MT_SUBTYPE,
-            MF_MT_TRANSFER_FUNCTION, MF_MT_VIDEO_NOMINAL_RANGE, MF_MT_VIDEO_PRIMARIES,
-            MF_MT_VIDEO_ROTATION, MF_MT_YUV_MATRIX, MF_PD_DURATION, MF_SOURCE_READER_ALL_STREAMS,
+            CODECAPI_AVDecNumWorkerThreads, ICodecAPI, IMF2DBuffer2, IMFActivate, IMFDXGIBuffer,
+            IMFMediaBuffer, IMFMediaType, IMFSample, IMFSourceReader, IMFSourceReaderEx,
+            MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE,
+            MF_MT_MINIMUM_DISPLAY_APERTURE, MF_MT_SUBTYPE, MF_MT_TRANSFER_FUNCTION,
+            MF_MT_VIDEO_NOMINAL_RANGE, MF_MT_VIDEO_PRIMARIES, MF_MT_VIDEO_ROTATION,
+            MF_MT_YUV_MATRIX, MF_PD_DURATION, MF_SOURCE_READER_ALL_STREAMS,
             MF_SOURCE_READER_FIRST_VIDEO_STREAM, MF_SOURCE_READER_MEDIASOURCE,
             MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED, MF_SOURCE_READERF_ENDOFSTREAM,
-            MF_SOURCE_READERF_ERROR, MFCreateMediaType, MFGetStrideForBitmapInfoHeader,
-            MFMediaType_Video, MFNominalRange_0_255, MFT_CATEGORY_VIDEO_DECODER,
-            MFT_ENUM_FLAG_ASYNCMFT, MFT_ENUM_FLAG_LOCALMFT, MFT_ENUM_FLAG_SORTANDFILTER,
-            MFT_ENUM_FLAG_SYNCMFT, MFT_REGISTER_TYPE_INFO, MFTEnumEx, MFVideoArea,
-            MFVideoFormat_I420, MFVideoFormat_MPEG2, MFVideoFormat_NV12, MFVideoFormat_P010,
-            MFVideoFormat_YUY2, MFVideoFormat_YV12, MFVideoPrimaries_BT2020, MFVideoTransFunc_2084,
-            MFVideoTransFunc_HLG, MFVideoTransFunc_sRGB, MFVideoTransferMatrix_BT601,
-            MFVideoTransferMatrix_BT709,
+            MF_SOURCE_READERF_ERROR, MF2DBuffer_LockFlags_Read, MFCreateMediaType,
+            MFGetStrideForBitmapInfoHeader, MFMediaType_Video, MFNominalRange_0_255,
+            MFT_CATEGORY_VIDEO_DECODER, MFT_ENUM_FLAG_ASYNCMFT, MFT_ENUM_FLAG_LOCALMFT,
+            MFT_ENUM_FLAG_SORTANDFILTER, MFT_ENUM_FLAG_SYNCMFT, MFT_REGISTER_TYPE_INFO, MFTEnumEx,
+            MFVideoArea, MFVideoFormat_I420, MFVideoFormat_MPEG2, MFVideoFormat_NV12,
+            MFVideoFormat_P010, MFVideoFormat_YUY2, MFVideoFormat_YV12, MFVideoPrimaries_BT2020,
+            MFVideoTransFunc_2084, MFVideoTransFunc_HLG, MFVideoTransFunc_sRGB,
+            MFVideoTransferMatrix_BT601, MFVideoTransferMatrix_BT709,
         },
         System::{
             Com::{
                 CoTaskMemFree,
                 StructuredStorage::{PROPVARIANT, PropVariantClear},
             },
-            Variant::{VT_I8, VT_UI8},
+            Variant::{VARIANT, VT_I8, VT_UI8},
         },
     },
-    core::GUID,
+    core::{GUID, Interface},
 };
 
 const ALL: u32 = MF_SOURCE_READER_ALL_STREAMS.0 as u32;
@@ -78,9 +82,18 @@ pub(super) struct VideoReader {
 }
 
 impl VideoReader {
-    pub(super) fn open(reads: &Reads, output: OutputBounds) -> io::Result<Self> {
+    /// A reader that decodes through DXVA on `gpu` when it can, else in software: any failure
+    /// to open with the device is retried without it.
+    pub(super) fn open(reads: &Reads, output: OutputBounds, gpu: Option<&Gpu>) -> io::Result<Self> {
+        if let Some(opened) = gpu.and_then(|gpu| Self::open_with(reads, output, Some(gpu)).ok()) {
+            return Ok(opened);
+        }
+        Self::open_with(reads, output, None)
+    }
+
+    fn open_with(reads: &Reads, output: OutputBounds, gpu: Option<&Gpu>) -> io::Result<Self> {
         output_length(output.width, output.height)?;
-        let reader = source_reader(reads)?;
+        let reader = source_reader(reads, gpu)?;
         // SAFETY: every call below uses the live reader on its owning thread.
         unsafe {
             reader.SetStreamSelection(ALL, false).map_err(failure)?;
@@ -100,6 +113,17 @@ impl VideoReader {
             let current = reader.GetCurrentMediaType(VIDEO).map_err(failure)?;
             displayable(&current)?;
             let format = format(&current, &native, layout, rotation)?;
+            let rate = native.GetUINT64(&MF_MT_FRAME_RATE).unwrap_or(0);
+            let parallelism = std::thread::available_parallelism().map_or(1, usize::from);
+            limit_threads(
+                &reader,
+                worker_threads(
+                    format.width,
+                    format.height,
+                    (rate >> 32, rate & u64::from(u32::MAX)),
+                    parallelism,
+                ),
+            );
             Ok(Self {
                 duration: duration(&reader),
                 reader,
@@ -133,7 +157,8 @@ impl VideoReader {
     /// last frame before it at the target's time (a seek to the end shows the last frame). Times
     /// stay nondecreasing until the next seek: a frame whose timestamp runs backwards keeps the
     /// previous frame's time.
-    pub(super) fn next(&mut self) -> io::Result<Option<Frame>> {
+    /// `spare` is an allocation for the frame's pixels.
+    pub(super) fn next(&mut self, spare: Vec<u8>) -> io::Result<Option<Frame>> {
         // Decoded frames and reads, not samples: a seek far into a long group of pictures
         // decodes every frame from the key frame before the target within one pull, as in the
         // other families. Media Foundation demuxes on its own, so its bytes are not counted.
@@ -141,14 +166,14 @@ impl VideoReader {
         loop {
             let Some((sample, time)) = self.read(&mut budget)? else {
                 return match self.held.take() {
-                    Some(sample) => self.timed(&sample, self.minimum).map(Some),
+                    Some(sample) => self.timed(&sample, self.minimum, spare).map(Some),
                     None => Ok(None),
                 };
             };
             if time >= self.minimum {
                 self.held = None;
                 self.shown = true;
-                return self.timed(&sample, time).map(Some);
+                return self.timed(&sample, time, spare).map(Some);
             }
             if !self.shown {
                 self.held = Some(sample);
@@ -193,11 +218,11 @@ impl VideoReader {
             match self.read(&mut budget)? {
                 None => break,
                 Some((sample, time)) if time < target => earlier = Some((sample, time)),
-                Some((sample, time)) => return self.frame(&sample, time),
+                Some((sample, time)) => return self.frame(&sample, time, Vec::new()),
             }
         }
         match earlier {
-            Some((sample, time)) => self.frame(&sample, time),
+            Some((sample, time)) => self.frame(&sample, time, Vec::new()),
             None => Err(io::Error::other(
                 "No representative frame within decode budget",
             )),
@@ -243,8 +268,8 @@ impl VideoReader {
     }
 
     /// `sample` as output at `time` (100 ns units), in the nondecreasing playback order.
-    fn timed(&mut self, sample: &IMFSample, time: i64) -> io::Result<Frame> {
-        let mut frame = self.frame(sample, time)?;
+    fn timed(&mut self, sample: &IMFSample, time: i64, spare: Vec<u8>) -> io::Result<Frame> {
+        let mut frame = self.frame(sample, time, spare)?;
         frame.presentation_micros = self.times.next(frame.presentation_micros);
         Ok(frame)
     }
@@ -263,11 +288,93 @@ impl VideoReader {
         Ok(())
     }
 
-    fn frame(&self, sample: &IMFSample, time: i64) -> io::Result<Frame> {
+    /// `sample` converted into `rgba`, whose allocation is reused when it has the frame's length.
+    fn frame(&self, sample: &IMFSample, time: i64, mut rgba: Vec<u8>) -> io::Result<Frame> {
         // SAFETY: the sample is live; its contiguous buffer is locked only for this conversion and
         // the slice is dropped before the unlock.
-        let pixels = unsafe {
+        let (width, height) = unsafe {
             let buffer = sample.ConvertToContiguousBuffer().map_err(failure)?;
+            if let Some(converted) = self.convert_surface(&buffer, &mut rgba) {
+                converted?
+            } else {
+                self.convert_locked(&buffer, &mut rgba)?
+            }
+        };
+        Ok(Frame {
+            presentation_micros: time.max(0) / 10,
+            width,
+            height,
+            rgba,
+        })
+    }
+
+    /// A picture decoded on the GPU, converted where its read-back copy is mapped: at the
+    /// mapping's pitch, with the chroma plane after as many rows as the texture is high. Locking
+    /// it as one contiguous buffer would copy it once more. `None` when `buffer` is no GPU surface
+    /// of a two-plane layout, or its mapping does not hold the frame.
+    ///
+    /// # Safety
+    /// `buffer` is live and used only on this thread.
+    unsafe fn convert_surface(
+        &self,
+        buffer: &IMFMediaBuffer,
+        rgba: &mut Vec<u8>,
+    ) -> Option<io::Result<(u32, u32)>> {
+        if !matches!(self.format.layout, Layout::Nv12 | Layout::P010) {
+            return None;
+        }
+        // SAFETY: the caller's live buffer, on this thread.
+        let rows = unsafe { gpu::texture_rows(&buffer.cast::<IMFDXGIBuffer>().ok()?) }?;
+        let surface = buffer.cast::<IMF2DBuffer2>().ok()?;
+        let (mut first, mut pitch, mut start, mut length) =
+            (std::ptr::null_mut(), 0i32, std::ptr::null_mut(), 0u32);
+        // SAFETY: valid output pointers; the mapping stays valid until `Unlock2D`, and the slice
+        // made from it is dropped before that.
+        unsafe {
+            surface
+                .Lock2DSize(
+                    MF2DBuffer_LockFlags_Read,
+                    &raw mut first,
+                    &raw mut pitch,
+                    &raw mut start,
+                    &raw mut length,
+                )
+                .ok()?;
+            let converted = u32::try_from(pitch)
+                .ok()
+                .filter(|&pitch| pitch > 0 && first == start && !start.is_null())
+                .and_then(|pitch| {
+                    let format = Format {
+                        rows,
+                        stride: pitch,
+                        ..self.format
+                    };
+                    format.fits(length as usize).then(|| {
+                        convert::convert_into(
+                            std::slice::from_raw_parts(start, length as usize),
+                            &format,
+                            self.output,
+                            rgba,
+                        )
+                    })
+                });
+            let _ = surface.Unlock2D();
+            converted
+        }
+    }
+
+    /// `buffer` locked as one contiguous buffer and converted.
+    ///
+    /// # Safety
+    /// `buffer` is live and used only on this thread.
+    unsafe fn convert_locked(
+        &self,
+        buffer: &IMFMediaBuffer,
+        rgba: &mut Vec<u8>,
+    ) -> io::Result<(u32, u32)> {
+        // SAFETY: the buffer is locked only for this conversion and the slice is dropped before
+        // the unlock.
+        unsafe {
             let mut data = std::ptr::null_mut();
             let mut length = 0u32;
             buffer
@@ -276,21 +383,68 @@ impl VideoReader {
             let converted = if data.is_null() {
                 Err(io::Error::other("Decoded video buffer is empty"))
             } else {
-                convert::convert(
+                convert::convert_into(
                     std::slice::from_raw_parts(data, length as usize),
                     &self.format,
                     self.output,
+                    rgba,
                 )
             };
             let _ = buffer.Unlock();
-            converted?
+            converted
+        }
+    }
+}
+
+/// Pictures a second one decoder worker thread is given: 1080p at 60 frames a second.
+const PIXELS_PER_THREAD: u64 = 1920 * 1080 * 60;
+/// Decoder worker threads at the least, so a busy core does not stall the picture.
+const MIN_THREADS: u64 = 2;
+/// The frame rate assumed for a stream that states none.
+const DEFAULT_RATE: (u64, u64) = (60, 1);
+
+/// Worker threads for a decoder of `width` x `height` pictures at `rate` (frames per second as
+/// a numerator and denominator): one per 1080p60 of pictures, at least `MIN_THREADS` and at
+/// most `parallelism`.
+fn worker_threads(width: u32, height: u32, rate: (u64, u64), parallelism: usize) -> i32 {
+    let (frames, seconds) = if rate.0 == 0 || rate.1 == 0 {
+        DEFAULT_RATE
+    } else {
+        rate
+    };
+    let pixels = (u64::from(width) * u64::from(height)).saturating_mul(frames) / seconds;
+    let threads = pixels
+        .div_ceil(PIXELS_PER_THREAD)
+        .max(MIN_THREADS)
+        .min(parallelism.max(1) as u64);
+    i32::try_from(threads).unwrap_or(i32::MAX)
+}
+
+/// Give the decoder `threads` worker threads. Left to choose, Media Foundation's software H.264
+/// decoder ran about twelve threads more and cost 1.4 to 2.1 times the processor time per frame
+/// of two (docs/verification/2026-12-04-video-playback-speed.md). A decoder without the
+/// setting keeps its own; the call precedes the first read, before the decoder starts its
+/// threads.
+fn limit_threads(reader: &IMFSourceReader, threads: i32) {
+    // SAFETY: the live reader on its owning thread; the transform and the codec interface are
+    // counted references released at the end of the block, and the variant outlives the call.
+    unsafe {
+        let Ok(reader) = reader.cast::<IMFSourceReaderEx>() else {
+            return;
         };
-        Ok(Frame {
-            presentation_micros: time.max(0) / 10,
-            width: pixels.width,
-            height: pixels.height,
-            rgba: pixels.rgba,
-        })
+        let mut transform = None;
+        if reader
+            .GetTransformForStream(VIDEO, 0, None, &mut transform)
+            .is_err()
+        {
+            return;
+        }
+        let Some(codec) = transform.and_then(|transform| transform.cast::<ICodecAPI>().ok()) else {
+            return;
+        };
+        if codec.IsSupported(&CODECAPI_AVDecNumWorkerThreads).is_ok() {
+            let _ = codec.SetValue(&CODECAPI_AVDecNumWorkerThreads, &VARIANT::from(threads));
+        }
     }
 }
 
@@ -516,6 +670,10 @@ pub(super) fn seek(reader: &IMFSourceReader, target: i64) -> io::Result<()> {
 }
 
 #[cfg(test)]
+#[path = "video_probe_tests.rs"]
+mod probe_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -544,6 +702,19 @@ mod tests {
             assert_eq!(codec(&fourcc(code)), expected, "{code:?}");
         }
         assert_eq!(codec(&MFVideoFormat_MPEG2), Codec::Mpeg2);
+    }
+
+    #[test]
+    fn a_decoder_gets_one_thread_per_1080p60_of_pictures() {
+        assert_eq!(worker_threads(1920, 1080, (60, 1), 20), 2);
+        assert_eq!(worker_threads(1920, 1080, (30_000, 1001), 20), 2);
+        assert_eq!(worker_threads(3840, 2160, (30, 1), 20), 2);
+        assert_eq!(worker_threads(3840, 2160, (60, 1), 20), 4);
+        assert_eq!(worker_threads(7680, 4320, (60, 1), 20), 16);
+        // A stream without a rate counts as 60 frames a second; few processors cap it.
+        assert_eq!(worker_threads(3840, 2160, (0, 0), 20), 4);
+        assert_eq!(worker_threads(7680, 4320, (60, 1), 4), 4);
+        assert_eq!(worker_threads(1920, 1080, (60, 1), 1), 1);
     }
 
     #[test]

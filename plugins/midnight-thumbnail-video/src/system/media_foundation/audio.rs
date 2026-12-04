@@ -32,7 +32,7 @@ impl AudioReader {
     /// `None` when the media has no audio stream. A stream Media Foundation cannot convert to
     /// PCM is kept as an unqualified track, so the viewer can show its notice.
     pub(super) fn open(reads: &Reads, duration_micros: Option<u64>) -> io::Result<Option<Self>> {
-        let reader = source_reader(reads)?;
+        let reader = source_reader(reads, None)?;
         // SAFETY: a new media type owned here and the live reader on its owning thread.
         unsafe {
             reader.SetStreamSelection(ALL, false).map_err(failure)?;

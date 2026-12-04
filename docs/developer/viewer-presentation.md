@@ -428,8 +428,9 @@ decoder for a video (MMV2 failure cause 5, with the codec's number and the decod
 tried), the viewer starts the platform helper on the same capture: on Windows the
 Media Foundation helper, which decodes H.264, HEVC, AV1, MPEG-2/4, VC-1/WMV and Motion
 JPEG with AAC, MP3 or Windows Media Audio, the usual content of `.mp4` and `.wmv`
-files; on Linux the helper that loads the distribution's FFmpeg, else GStreamer, which
-also read `.wmv` and `.asf` (ASF) files. On Windows, a file named `.mp4`, `.m4v`,
+files, on the GPU through DXVA when the machine has a Direct3D 11 video device and in
+software otherwise; on Linux the helper that loads the distribution's FFmpeg, else
+GStreamer, which also read `.wmv` and `.asf` (ASF) files. On Windows, a file named `.mp4`, `.m4v`,
 `.mov`, `.3gp`, `.asf`, `.wmv` or `.avi` (by its suffix; the host does not parse the
 video) starts with the Media Foundation helper instead, and the bundled helper follows
 when that one cannot open it for any reason but cancellation. The first helper starts
@@ -464,6 +465,35 @@ as played at once. The end of the audio is such an underrun too, so a
 movie whose audio has drained finishes its last frames on the monotonic clock. A failure
 that remains, such as a device that cannot be prepared again, ends playback with
 ALSA's sentence.
+
+### Frame pacing and delivery
+
+A playing video's frames reach the window on time and without a copy after the pipe
+([measurements](../verification/2026-12-04-video-playback-speed.md)):
+
+- The host reads each frame into one of up to eight pooled buffers of the frame's size
+  (`VideoTransport`) and reuses a buffer only once nothing else holds it. That shared
+  buffer becomes the published frame's pixels. The broker premultiplies only a frame
+  with a pixel that is not opaque, and then as a copy.
+- The window's worker sleeps until the next queued frame is due
+  (`VideoTick::next_frame`): at least 1 ms, so a frame already due cannot make it spin,
+  and at most 12 ms, so the audio device is refilled between frames.
+- While a video plays or buffers, the worker holds `PreciseTimers`
+  (`midnight-media-output`). On Windows that is 1 ms timer resolution for the process
+  (`timeBeginPeriod`). Without it every wait rounds up to the
+  15.6 ms timer period, and a 60 fps video showed some frames late and skipped others.
+  Linux waits are already precise.
+- The audio clock advances only when the device takes a period of samples (10 ms for
+  shared WASAPI output), so frames due between two advances would wait for the next one:
+  a 60 fps video's frames came 7 to 29 ms apart instead of every 16.7 ms. Frames are
+  therefore presented on their own clock (`PresentationClock` in `video_session.rs`). It
+  runs on monotonic time from its previous reading, never behind the audio clock and never
+  further ahead of it than the audio clock's last advance (at most 40 ms). A device that
+  stops taking samples holds the picture within one period of the sound. The media bar's
+  position stays the audio clock's.
+- The helpers' side, frame memory that is reused, GPU decoding and the Media Foundation
+  decoder's worker threads, is described in the
+  [video plugin's README](../../plugins/midnight-thumbnail-video/README.md).
 
 ### Losing the audio device
 
@@ -514,7 +544,8 @@ viewer content only) toggles it from the keyboard.
 Where the sound goes: the restricted helper (`midnight-video-playback*`, MMV2) only
 decodes. It sends interleaved stereo i16 PCM at 48 kHz in `Pcm` replies to the window
 worker's `VideoView`, whose `VideoSession` queues it in `Playback` (at most
-`MAX_HOST_FRAMES`). Each 12 ms tick, `Playback::pump` submits one block of at most
+`MAX_HOST_FRAMES`). On each tick (when the next frame is due, and at least every 12 ms),
+`Playback::pump` submits one block of at most
 `MAX_PCM_BLOCK_FRAMES` from that queue to the native `AudioSink`
 (`midnight-media-output`: WASAPI on Windows, ALSA on Linux), which keeps at most
 `MAX_DEVICE_FRAMES` (200 ms) queued. The level is applied there, in the host, just before

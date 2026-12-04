@@ -231,7 +231,7 @@ fn measure_worker_hot_paths() {
                 presentation: Duration::ZERO,
                 width: 1920,
                 height: 1080,
-                rgba: vec![255u8; 1920 * 1080 * 4].into_boxed_slice(),
+                rgba: vec![255u8; 1920 * 1080 * 4].into(),
             }),
             snapshot: crate::video_actor::opening(MediaSessionId(generation)),
             notice: None,

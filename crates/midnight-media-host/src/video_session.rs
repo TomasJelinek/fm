@@ -18,6 +18,8 @@ use std::{
 };
 
 const VIDEO_QUEUE: usize = 4;
+/// The furthest frames are presented ahead of the audio clock.
+const MAX_LEAD: Duration = Duration::from_millis(40);
 /// Times the default output is opened again after losing it without playing a frame
 /// on the reopened one in between; then the video continues without sound.
 const AUDIO_REOPENS: u8 = 3;
@@ -40,8 +42,53 @@ pub struct VideoTick {
     pub epoch: PlaybackEpoch,
     pub playback: PlaybackSnapshot,
     pub frame: Option<VideoFrame>,
+    /// While playing, how far the next queued frame lies ahead of the clock: the worker can
+    /// sleep until it is due instead of polling.
+    pub next_frame: Option<Duration>,
     pub buffering: bool,
     pub finished: bool,
+}
+
+/// The clock frames are presented by. The audio clock advances only when the device takes a
+/// period of samples (10 ms for shared Windows output), so a frame due between two advances
+/// would wait up to a period for the next one, and frames of a 60 fps video would come
+/// unevenly. While playing, this clock runs on monotonic time from its previous reading, never
+/// behind the audio clock and never further ahead of it than the audio clock's last advance
+/// (at most `MAX_LEAD`): a stalled device holds the picture within one period of the sound.
+#[derive(Default)]
+struct PresentationClock {
+    /// The previous reading and when it was taken.
+    reading: Option<(Duration, Instant)>,
+    /// The audio clock as last seen, and how far its last advance moved it.
+    audio: Duration,
+    advance: Duration,
+}
+
+impl PresentationClock {
+    fn read(&mut self, playback: &PlaybackSnapshot, now: Instant) -> Duration {
+        let position = playback.position;
+        if playback.state != PlaybackState::Playing {
+            *self = Self::default();
+            return position;
+        }
+        let Some((reading, at)) = self.reading else {
+            *self = Self {
+                reading: Some((position, now)),
+                audio: position,
+                advance: Duration::ZERO,
+            };
+            return position;
+        };
+        if position != self.audio {
+            self.advance = position.saturating_sub(self.audio).min(MAX_LEAD);
+            self.audio = position;
+        }
+        let presented = reading
+            .saturating_add(now.saturating_duration_since(at))
+            .clamp(position, position.saturating_add(self.advance));
+        self.reading = Some((presented, now));
+        presented
+    }
 }
 
 enum Active {
@@ -63,6 +110,7 @@ pub struct VideoSession {
     pending_seek: Option<SeekRequest>,
     active: Option<Active>,
     queued: VecDeque<VideoFrame>,
+    clock: PresentationClock,
     preview: bool,
     ever_presented_frame: bool,
     eof: bool,
@@ -108,6 +156,7 @@ impl VideoSession {
             pending_seek: None,
             active: None,
             queued: VecDeque::with_capacity(VIDEO_QUEUE),
+            clock: PresentationClock::default(),
             preview: true,
             ever_presented_frame: false,
             eof: false,
@@ -324,6 +373,7 @@ impl VideoSession {
         if self.reopens != 0 && playback.audio.is_some_and(|clock| clock.played_frames != 0) {
             self.reopens = 0;
         }
+        let presented = self.clock.read(&playback, now);
         let mut frame = None;
         if playback.state != PlaybackState::Seeking && !self.finished {
             if self.preview {
@@ -333,7 +383,7 @@ impl VideoSession {
             while self
                 .queued
                 .front()
-                .is_some_and(|front| front.presentation <= playback.position)
+                .is_some_and(|front| front.presentation <= presented)
             {
                 frame = self.queued.pop_front();
             }
@@ -371,11 +421,17 @@ impl VideoSession {
                 }
             }
         }
+        let next_frame = self
+            .queued
+            .front()
+            .filter(|_| playback.state == PlaybackState::Playing && !self.finished)
+            .map(|front| front.presentation.saturating_sub(presented));
         Ok(VideoTick {
             identity: self.identity,
             epoch: playback.epoch,
             playback,
             frame,
+            next_frame,
             buffering: !self.finished && self.preview && playback.state == PlaybackState::Playing,
             finished: self.finished,
         })
