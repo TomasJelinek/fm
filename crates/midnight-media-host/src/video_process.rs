@@ -1,7 +1,7 @@
 //! Ready-gated playback process adapter and bounded captured reads.
 
 use crate::{
-    video_installation::{LaunchPins, VideoInstallation, VideoWorker},
+    video_installation::{LaunchPins, VideoInstallation, VideoWorker, and_cleanup},
     video_transport::{RestrictedVideoPipe, VideoIo, VideoSource},
 };
 use midnight_plugin_host::CapturedFile;
@@ -23,6 +23,14 @@ use std::{
 
 /// How long a launch that found its helper gone waits for the helper's exit status.
 const EXIT_REPORT: Duration = Duration::from_secs(2);
+/// How often the supervisor looks at the session's cancellation while a pipe call is armed.
+/// The flag sends no wakeup, and a call blocked on a helper that stopped answering ends
+/// only when the supervisor kills the helper.
+const ARMED_POLL: Duration = Duration::from_millis(10);
+/// While no call is armed, arming one and requesting retirement wake the supervisor; it
+/// looks at the cancellation only at intervals that double from the first to the last, so
+/// that the helper of a cancelled session whose owner keeps its idle pipe still ends.
+const IDLE_POLL: [Duration; 2] = [Duration::from_millis(100), Duration::from_millis(1_600)];
 
 /// The playback helper closed its pipe or ended, so it cannot serve the session. Its exit
 /// status, once the host has confirmed the helper's termination, says why (a crash, a
@@ -138,8 +146,7 @@ impl VideoProcess {
         });
         let pins = installation.capture()?;
         if let Err(error) = control.check() {
-            pins.release()?;
-            return Err(error);
+            return Err(pins.release_after(error));
         }
         let Worker {
             input,
@@ -148,8 +155,8 @@ impl VideoProcess {
         } = match midnight_worker_platform::spawn_with_policy(&helper, policy) {
             Ok(worker) => worker,
             Err(error) => {
-                pins.release()?;
-                return Err(launch_failure(error, |status| diagnose(&libraries, status)));
+                let error = launch_failure(error, |status| diagnose(&libraries, status));
+                return Err(pins.release_after(error));
             }
         };
         let pins = Arc::new(Mutex::new(Some(pins)));
@@ -186,11 +193,14 @@ impl VideoProcess {
                 // it) ended before it was ready. Retire it and report why it ended.
                 let receipt = pipe.retirement();
                 drop(pipe);
-                let _ = receipt.wait(Instant::now() + EXIT_REPORT);
-                Err(match receipt.exit_status() {
+                // The caller holds no receipt for this helper: a retirement that is not
+                // confirmed must be reported here, after why the helper ended.
+                let retired = receipt.wait(Instant::now() + EXIT_REPORT);
+                let error = match receipt.exit_status() {
                     Some(status) => io::Error::new(error.kind(), diagnose(&libraries, status)),
                     None => error,
-                })
+                };
+                Err(and_cleanup(error, retired))
             }
             Err(error) => Err(error),
         }
@@ -307,10 +317,42 @@ impl VideoRetirement {
 #[derive(Default)]
 struct Progress {
     deadline: Option<Instant>,
+    /// The supervisor sleeps at most [`ARMED_POLL`], so it sees a newly armed call without
+    /// a wakeup: calls in quick succession do not wake it once each.
+    watching: bool,
+    /// The supervisor's next idle wait; zero before the first one after a call.
+    idle_wait: Duration,
     retiring: bool,
     retirement: Option<io::Result<()>>,
     /// How the helper ended, once its termination is confirmed.
     exit: Option<ExitStatus>,
+    /// Wakeups sent to the supervisor for armed calls.
+    #[cfg(test)]
+    call_wakeups: u32,
+    /// Waits the supervisor has started.
+    #[cfg(test)]
+    waits: u32,
+}
+
+impl Progress {
+    /// How long the supervisor sleeps next: up to the armed call's deadline, at most
+    /// [`ARMED_POLL`], or the next idle interval. It watches while it sleeps that briefly,
+    /// also once the call has ended: it wakes within that interval anyway.
+    fn next_wait(&mut self, now: Instant) -> Duration {
+        let interval = match self.deadline {
+            Some(deadline) => {
+                self.idle_wait = Duration::ZERO;
+                deadline.saturating_duration_since(now).min(ARMED_POLL)
+            }
+            None => {
+                let interval = self.idle_wait.clamp(IDLE_POLL[0], IDLE_POLL[1]);
+                self.idle_wait = (interval * 2).min(IDLE_POLL[1]);
+                interval
+            }
+        };
+        self.watching = interval <= ARMED_POLL;
+        interval
+    }
 }
 
 struct Supervisor {
@@ -350,7 +392,13 @@ impl Supervisor {
             return Err(io::Error::other("Overlapping calls to the media pipe"));
         }
         progress.deadline = Some(control.deadline);
-        self.changed.notify_all();
+        if !progress.watching {
+            #[cfg(test)]
+            {
+                progress.call_wakeups += 1;
+            }
+            self.changed.notify_all();
+        }
         Ok(Armed(self.clone()))
     }
 
@@ -367,6 +415,9 @@ impl Supervisor {
         self.changed.notify_all();
     }
 
+    /// Return once the helper is to be retired: on request, on the session's cancellation
+    /// or at an armed call's deadline. The state is read and the wait entered under one
+    /// lock, so a call armed or a retirement requested in between is not missed.
     fn wait_for_retirement(&self) {
         let mut progress = self.progress();
         loop {
@@ -376,15 +427,14 @@ impl Supervisor {
                 || progress.deadline.is_some_and(|deadline| now >= deadline)
             {
                 progress.retiring = true;
+                progress.watching = false;
                 return;
             }
-            let interval = progress
-                .deadline
-                .map_or(Duration::from_millis(100), |deadline| {
-                    deadline
-                        .saturating_duration_since(now)
-                        .min(Duration::from_millis(10))
-                });
+            let interval = progress.next_wait(now);
+            #[cfg(test)]
+            {
+                progress.waits += 1;
+            }
             (progress, _) = self
                 .changed
                 .wait_timeout(progress, interval)
@@ -393,12 +443,13 @@ impl Supervisor {
     }
 }
 
+/// An armed pipe call. Ending it wakes nobody: the supervisor watching it wakes within
+/// [`ARMED_POLL`] anyway and then sleeps as idle.
 struct Armed(Arc<Supervisor>);
 
 impl Drop for Armed {
     fn drop(&mut self) {
         self.0.progress().deadline = None;
-        self.0.changed.notify_all();
     }
 }
 
@@ -614,6 +665,85 @@ mod tests {
             supervisor.wait_for_retirement();
             assert!(supervisor.progress().retiring);
         }
+    }
+
+    /// An idle supervisor sleeps longer and longer; a call is watched at once, and its end
+    /// sends it back to the shortest idle sleep.
+    #[test]
+    fn the_supervisor_backs_off_while_idle_and_watches_an_armed_call() {
+        let mut progress = Progress::default();
+        let now = Instant::now();
+        let idle: Vec<_> = (0..6).map(|_| progress.next_wait(now)).collect();
+        let millis = |value: u64| Duration::from_millis(value);
+        assert_eq!(
+            idle,
+            [100, 200, 400, 800, 1_600, 1_600].map(millis),
+            "doubling to the last idle interval"
+        );
+        assert!(!progress.watching);
+        progress.deadline = Some(now + Duration::from_secs(60));
+        assert_eq!(progress.next_wait(now), ARMED_POLL);
+        assert!(progress.watching);
+        progress.deadline = Some(now + millis(3));
+        assert_eq!(
+            progress.next_wait(now),
+            millis(3),
+            "never past the deadline"
+        );
+        progress.deadline = None;
+        assert_eq!(progress.next_wait(now), IDLE_POLL[0]);
+        assert!(!progress.watching);
+    }
+
+    /// Calls in quick succession, as a playing video makes them, wake the supervisor only
+    /// when it is not already watching; ending a call wakes nobody.
+    #[test]
+    fn only_a_call_armed_while_the_supervisor_idles_wakes_it() {
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let supervisor = Arc::new(Supervisor::new(cancelled.clone()));
+        let control = VideoIo {
+            deadline: Instant::now() + Duration::from_secs(60),
+            cancelled: &cancelled,
+        };
+        drop(supervisor.arm(control).unwrap());
+        assert_eq!(supervisor.progress().call_wakeups, 1);
+        supervisor.progress().watching = true;
+        for _ in 0..3 {
+            drop(supervisor.arm(control).unwrap());
+        }
+        assert_eq!(supervisor.progress().call_wakeups, 1);
+    }
+
+    /// However long the supervisor sleeps while idle, the start of a call wakes it, so a
+    /// cancelled call is noticed within the armed interval.
+    #[test]
+    fn a_call_armed_during_the_longest_idle_sleep_is_watched_at_once() {
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let supervisor = Arc::new(Supervisor::new(cancelled.clone()));
+        supervisor.progress().idle_wait = IDLE_POLL[1];
+        let (done_tx, done) = std::sync::mpsc::channel();
+        let watcher = supervisor.clone();
+        let thread = thread::spawn(move || {
+            watcher.wait_for_retirement();
+            done_tx.send(()).unwrap();
+        });
+        let limit = Instant::now() + Duration::from_secs(5);
+        while supervisor.progress().waits == 0 {
+            assert!(Instant::now() < limit, "the supervisor did not sleep");
+            thread::yield_now();
+        }
+        let call = supervisor
+            .arm(VideoIo {
+                deadline: Instant::now() + Duration::from_secs(60),
+                cancelled: &cancelled,
+            })
+            .unwrap();
+        cancelled.store(true, Ordering::Release);
+        done.recv_timeout(IDLE_POLL[1] / 2)
+            .expect("the cancellation is seen before the idle sleep would have ended");
+        drop(call);
+        thread.join().unwrap();
+        assert!(supervisor.progress().retiring);
     }
 
     /// The Windows loader's status for a library it could not open, or ld.so's.

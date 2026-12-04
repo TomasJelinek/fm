@@ -217,15 +217,11 @@ impl VideoInstallation {
         for file in program_names().chain(platform) {
             match TrustedExecutablePin::capture(&self.package, &self.package.join(file)) {
                 Ok(pin) => owner.pins.push(pin),
-                Err(error) => {
-                    owner.release()?;
-                    return Err(io::Error::other(error));
-                }
+                Err(error) => return Err(owner.release_after(io::Error::other(error))),
             }
         }
         if let Err(error) = owner.revalidate() {
-            owner.release()?;
-            return Err(error);
+            return Err(owner.release_after(error));
         }
         Ok(owner)
     }
@@ -264,6 +260,23 @@ impl LaunchPins {
             }
         }
         failure.map_or(Ok(()), |error| Err(io::Error::other(error)))
+    }
+
+    /// Release the pins of a launch that failed with `error`, and return that error: it
+    /// says why the video does not play. A release that is unconfirmed is still reported
+    /// ([`TrustedExecutablePin::release_on_worker`]), after it.
+    pub(super) fn release_after(self, error: io::Error) -> io::Error {
+        and_cleanup(error, self.release())
+    }
+}
+
+/// `error`, followed by its `cleanup` when that failed or is unconfirmed: the cleanup is
+/// reported, but it never replaces why the launch failed. The error keeps its kind, which
+/// decides whether another helper is tried ([`fallback_worker`]).
+pub(super) fn and_cleanup(error: io::Error, cleanup: io::Result<()>) -> io::Error {
+    match cleanup {
+        Ok(()) => error,
+        Err(cleanup) => io::Error::new(error.kind(), format!("{error}. {cleanup}")),
     }
 }
 
@@ -395,6 +408,33 @@ mod tests {
                 io::ErrorKind::InvalidData
             );
         }
+    }
+
+    /// A launch that failed reports why, also when releasing its pins fails too: the
+    /// release no longer replaces the launch's error.
+    #[test]
+    fn a_failed_pin_release_follows_the_launch_error_and_never_replaces_it() {
+        use crate::system_decoders::{MissingDecoder, TRIED_BUNDLED};
+        let launch = || {
+            io::Error::from(MissingDecoder {
+                codec: 1,
+                tried: TRIED_BUNDLED,
+            })
+        };
+        let kept = and_cleanup(launch(), Ok(()));
+        assert!(MissingDecoder::find(&kept).is_some(), "the same error");
+        let unconfirmed = io::Error::other("Executable pin teardown is unconfirmed");
+        let both = and_cleanup(launch(), Err(unconfirmed));
+        assert_eq!(both.kind(), io::ErrorKind::Unsupported);
+        assert_eq!(
+            both.to_string(),
+            format!("{}. Executable pin teardown is unconfirmed", launch())
+        );
+        let cancelled = and_cleanup(
+            io::ErrorKind::Interrupted.into(),
+            Err(io::Error::other("teardown")),
+        );
+        assert_eq!(cancelled.kind(), io::ErrorKind::Interrupted);
     }
 
     #[test]
