@@ -1,5 +1,10 @@
 #![forbid(unsafe_code)]
-//! Portable, blocking local directory and capacity services shared by native adapters.
+//! Portable, blocking services and policy that the native platform adapters (Windows and
+//! Linux) share: local directory listing and capacity, the settings codec and atomic file
+//! publication, panel filters and filter expressions, filename colors, Find's content
+//! patterns, editor and comparator rules, metadata changes, verified file copies and
+//! their I/O admission, command icon snapshots and icon scaling, and license notices.
+//! The adapters own every native path, handle and security decision.
 pub mod comparator_rules;
 pub mod content_pattern;
 pub mod editor_rules;

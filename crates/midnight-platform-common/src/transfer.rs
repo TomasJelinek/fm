@@ -58,6 +58,12 @@ impl VerifiedFileCopy {
     ) -> Result<Self, FsError> {
         Self::new_with_verification(source, stage, TransferVerification::default())
     }
+    /// The copy's read and readback buffer: as large as the file, from one byte up to one
+    /// 256 KiB block, so that copying many small files allocates no full block each.
+    fn buffer_len(size: u64) -> usize {
+        const BLOCK: u64 = 256 * 1024;
+        size.clamp(1, BLOCK) as usize
+    }
     pub fn new_with_verification(
         source: Box<dyn TransferSource>,
         mut stage: Box<dyn StagedTransferFile>,
@@ -80,13 +86,14 @@ impl VerifiedFileCopy {
                 }
             });
         }
+        let buffer = vec![0; Self::buffer_len(source.entry().item.metadata.size.unwrap_or(0))];
         let edges = (verification == TransferVerification::SizeAndSamples)
             .then(|| Edges::new(source.entry().item.metadata.size.unwrap_or(0)));
         Ok(Self {
             source,
             stage,
             phase: CopyPhase::Copying,
-            buffer: vec![0; 256 * 1024],
+            buffer,
             source_hash: Sha256::new(),
             edges,
             target_hash: Sha256::new(),

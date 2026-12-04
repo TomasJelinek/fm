@@ -11,9 +11,9 @@ use std::{
 
 #[path = "icon_snapshot_collection.rs"]
 mod collection;
-pub use collection::{COLLECTION_GRACE, collect, referenced_names};
+pub use collection::{collect, referenced_names};
 
-pub const ICON_EDGE: u32 = 128;
+const ICON_EDGE: u32 = 128;
 const MAX_PNG_BYTES: usize = 128 * 128 * 4 + 4096;
 const MAX_SNAPSHOTS: usize = 1024;
 
@@ -57,28 +57,10 @@ pub struct Snapshot {
 pub fn encode(pixels: &SnapshotPixels, cancel: &Cancellation) -> io::Result<Snapshot> {
     active(cancel)?;
     validate_pixels(pixels.width, pixels.height, pixels.rgba.len())?;
-    let source = image::RgbaImage::from_raw(pixels.width, pixels.height, pixels.rgba.clone())
+    // Scaled in premultiplied alpha, as every icon is: the hidden color of transparent
+    // pixels leaves no dark or colored fringe around the artwork.
+    let canvas = crate::icon_scale::fit(&pixels.rgba, pixels.width, pixels.height, ICON_EDGE)
         .ok_or_else(|| invalid("Invalid command artwork buffer."))?;
-    let longest = pixels.width.max(pixels.height);
-    let width = ((pixels.width * ICON_EDGE + longest / 2) / longest).max(1);
-    let height = ((pixels.height * ICON_EDGE + longest / 2) / longest).max(1);
-    let fitted = if (width, height) == (pixels.width, pixels.height) {
-        source
-    } else {
-        image::imageops::resize(
-            &source,
-            width,
-            height,
-            image::imageops::FilterType::Triangle,
-        )
-    };
-    let mut canvas = image::RgbaImage::new(ICON_EDGE, ICON_EDGE);
-    image::imageops::overlay(
-        &mut canvas,
-        &fitted,
-        i64::from((ICON_EDGE - width) / 2),
-        i64::from((ICON_EDGE - height) / 2),
-    );
     let mut bytes = Vec::new();
     image::codecs::png::PngEncoder::new(&mut bytes)
         .write_image(
@@ -272,18 +254,34 @@ mod tests {
             Err(error) => Err(error),
         }
     }
+    fn decoded(snapshot: &Snapshot) -> image::RgbaImage {
+        image::load_from_memory_with_format(&snapshot.bytes, image::ImageFormat::Png)
+            .unwrap()
+            .into_rgba8()
+    }
     #[test]
     fn exact_pixels_survive_png_and_identical_snapshots_share_one_managed_file() {
         let cancel = Cancellation::default();
+        // Artwork whose longer side is the snapshot's is centered pixel for pixel.
+        let strip: Vec<u8> = (0..128u8).flat_map(|x| [x, 255 - x, 7, x | 1]).collect();
+        let exact =
+            decoded(&encode(&SnapshotPixels::new(128, 1, strip).unwrap(), &cancel).unwrap());
+        assert_eq!(exact.dimensions(), (128, 128));
+        for x in 0..128u8 {
+            assert_eq!(exact.get_pixel(u32::from(x), 63).0, [x, 255 - x, 7, x | 1]);
+        }
+        assert_eq!(exact.get_pixel(64, 62).0, [0, 0, 0, 0]);
+        assert_eq!(exact.get_pixel(64, 64).0, [0, 0, 0, 0]);
+        // Enlarged artwork keeps its colors and its letterbox stays transparent.
         let snapshot = encode(&pixels(), &cancel).unwrap();
-        let decoded = image::load_from_memory_with_format(&snapshot.bytes, image::ImageFormat::Png)
-            .unwrap()
-            .into_rgba8();
-        assert_eq!(decoded.dimensions(), (128, 128));
-        assert_eq!(decoded.get_pixel(0, 64).0, [255, 0, 0, 255]);
-        assert_eq!(decoded.get_pixel(127, 64).0, [0, 0, 255, 128]);
-        assert_eq!(decoded.get_pixel(64, 0).0, [0, 0, 0, 0]);
-        assert_eq!(decoded.get_pixel(64, 127).0, [0, 0, 0, 0]);
+        let enlarged = decoded(&snapshot);
+        assert_eq!(enlarged.dimensions(), (128, 128));
+        assert_eq!(enlarged.get_pixel(0, 64).0, [255, 0, 0, 255]);
+        let [red, green, blue, alpha] = enlarged.get_pixel(127, 64).0;
+        assert_eq!([red, green, blue], [0, 0, 255]);
+        assert!((96..=160).contains(&alpha), "{alpha}");
+        assert_eq!(enlarged.get_pixel(64, 0).0, [0, 0, 0, 0]);
+        assert_eq!(enlarged.get_pixel(64, 127).0, [0, 0, 0, 0]);
         let folder = tempfile::tempdir().unwrap();
         let first = publish(folder.path(), &snapshot, &cancel, create, open).unwrap();
         let second = publish(
@@ -300,6 +298,36 @@ mod tests {
         fs::write(&first, b"changed").unwrap();
         assert!(publish(folder.path(), &snapshot, &cancel, create, open).is_err());
         assert_eq!(fs::read(first).unwrap(), b"changed");
+    }
+    #[test]
+    fn scaled_artwork_has_no_dark_or_colored_fringe() {
+        // Opaque white beside transparent pixels whose hidden color is black or green:
+        // straight-alpha filtering would darken or tint every pixel along the seam.
+        for hidden in [[0, 0, 0, 0], [0, 255, 0, 0]] {
+            let source: Vec<u8> = (0..16 * 16)
+                .flat_map(|index| {
+                    if index % 16 < 8 {
+                        [255, 255, 255, 255]
+                    } else {
+                        hidden
+                    }
+                })
+                .collect();
+            let pixels = SnapshotPixels::new(16, 16, source).unwrap();
+            let image = decoded(&encode(&pixels, &Cancellation::default()).unwrap());
+            let mut seam = 0;
+            for pixel in image.pixels() {
+                if pixel[3] == 0 {
+                    continue;
+                }
+                assert!(
+                    pixel.0[..3].iter().all(|&channel| channel >= 250),
+                    "{pixel:?}"
+                );
+                seam += usize::from(pixel[3] < 255);
+            }
+            assert!(seam > 0, "the seam is antialiased");
+        }
     }
     #[test]
     fn cancelled_or_invalid_artwork_never_publishes() {

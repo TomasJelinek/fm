@@ -19,7 +19,7 @@ use std::{
 
 /// Unnamed snapshots younger than this stay. It bounds how long another instance can
 /// hold a snapshot that the settings file does not name yet; it is not a quota.
-pub const COLLECTION_GRACE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+const COLLECTION_GRACE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 /// Reusing a snapshot older than this refreshes its time under the lock.
 const REUSE_WITHOUT_REFRESH: Duration = Duration::from_secs(24 * 60 * 60);
 

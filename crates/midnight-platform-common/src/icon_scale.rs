@@ -7,8 +7,8 @@
 
 /// Straight-alpha RGBA8 `rgba` of `width` by `height` pixels as an `edge` by `edge`
 /// bitmap: scaled so that its longer side is `edge` and centered on the shorter one.
-/// Artwork that already has that size is returned unchanged. `None` for an empty or
-/// inconsistent source.
+/// Artwork that already has that size is returned unchanged, and artwork whose longer
+/// side already is `edge` is only centered. `None` for an empty or inconsistent source.
 pub fn fit(rgba: &[u8], width: u32, height: u32, edge: u32) -> Option<Vec<u8>> {
     let pixels = (width as usize)
         .checked_mul(height as usize)?
@@ -30,7 +30,11 @@ pub fn fit(rgba: &[u8], width: u32, height: u32, edge: u32) -> Option<Vec<u8>> {
     };
     let (fitted_width, fitted_height) = (scaled(width), scaled(height));
     let source = image::RgbaImage::from_raw(width, height, rgba.to_vec())?;
-    let fitted = resize(&source, fitted_width, fitted_height);
+    let fitted = if (fitted_width, fitted_height) == (width, height) {
+        source
+    } else {
+        resize(&source, fitted_width, fitted_height)
+    };
     if (fitted_width, fitted_height) == (edge, edge) {
         return Some(fitted.into_raw());
     }
@@ -135,6 +139,20 @@ mod tests {
             }
             assert!(partial > 0, "the seam is antialiased at edge {edge}");
         }
+    }
+
+    #[test]
+    fn a_source_whose_longer_side_fits_is_centered_without_resampling() {
+        // A transparent pixel keeps its hidden color: nothing was filtered.
+        let source = [[1, 2, 3, 4], [5, 6, 7, 0], [9, 10, 11, 255]].concat();
+        let fitted = fit(&source, 3, 1, 3).unwrap();
+        assert_eq!(&fitted[12..24], &source[..]);
+        assert!(
+            fitted[..12]
+                .iter()
+                .chain(&fitted[24..])
+                .all(|&byte| byte == 0)
+        );
     }
 
     #[test]

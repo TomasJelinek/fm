@@ -9,7 +9,7 @@ use midnight_core::{ImportedPreferences, UserPreferences};
 use std::io;
 
 /// The newest settings schema this build reads and writes.
-pub const SETTINGS_FILE_VERSION: u32 = CURRENT_PREFERENCES_VERSION;
+const SETTINGS_FILE_VERSION: u32 = CURRENT_PREFERENCES_VERSION;
 
 const UTF8_BOM: &[u8] = b"\xEF\xBB\xBF";
 

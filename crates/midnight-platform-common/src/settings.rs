@@ -6,10 +6,8 @@ use midnight_core::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    fs::{self, File},
-    io::{self, Read, Write},
-    path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
+    fs::File,
+    io::{self, Read},
 };
 
 mod archive_associations;
@@ -17,11 +15,12 @@ mod archive_extensions;
 mod checksums;
 mod editor_rules;
 mod exchange;
-pub use exchange::{SETTINGS_FILE_VERSION, decode_settings_file, encode_settings_file};
+pub use exchange::{decode_settings_file, encode_settings_file};
 mod file_comparators;
 mod file_list;
 mod find;
 mod foreign;
+mod strict_map;
 mod thumbnailer_associations;
 mod updates;
 mod user_commands;
@@ -37,6 +36,8 @@ mod window_geometry;
 use window_geometry::StoredWindowGeometry;
 mod native_path;
 use native_path::NativePath;
+mod publication;
+pub use publication::publish_atomic;
 #[cfg(test)]
 mod app_icon_tests;
 #[cfg(test)]
@@ -456,9 +457,17 @@ struct StoredShortcut {
 struct StoredPaneTabs {
     paths: Vec<NativePath>,
     active: usize,
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "strict_map::unique",
+        skip_serializing_if = "std::collections::BTreeMap::is_empty"
+    )]
     archives: std::collections::BTreeMap<usize, StoredArchiveAddress>,
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "strict_map::unique",
+        skip_serializing_if = "std::collections::BTreeMap::is_empty"
+    )]
     networks: std::collections::BTreeMap<usize, StoredNetworkAddress>,
 }
 
@@ -1807,89 +1816,10 @@ fn read_sized_preferences_impl(
     decode_preferences_impl(&bytes, compile_comparators).map(|decoded| decoded.preferences)
 }
 
-static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
-
-struct TemporaryFile {
-    path: PathBuf,
-    file: Option<File>,
-    published: bool,
-}
-impl Drop for TemporaryFile {
-    fn drop(&mut self) {
-        drop(self.file.take());
-        if !self.published {
-            let _ = fs::remove_file(&self.path);
-        }
-    }
-}
-
-/// `create_exclusive` must atomically create a fresh file or return AlreadyExists.
-pub fn publish_atomic(
-    path: &Path,
-    data: &[u8],
-    mut create_exclusive: impl FnMut(&Path) -> io::Result<File>,
-    mut validate_destination: impl FnMut(&Path) -> io::Result<()>,
-) -> io::Result<()> {
-    if data.len() > MAX_PREFERENCES_BYTES {
-        return Err(invalid("preferences exceed 4 MiB"));
-    }
-    let parent = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "preferences need a parent directory",
-            )
-        })?;
-    validate_destination(path)?;
-    let mut temporary = None;
-    for _ in 0..16 {
-        let sequence = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
-        let candidate = parent.join(format!(
-            ".midnight-preferences-{}-{sequence}.tmp",
-            std::process::id()
-        ));
-        match create_exclusive(&candidate) {
-            Ok(file) => {
-                temporary = Some(TemporaryFile {
-                    path: candidate,
-                    file: Some(file),
-                    published: false,
-                });
-                break;
-            }
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(error),
-        }
-    }
-    let mut temporary = temporary.ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::AlreadyExists,
-            "preferences temporary-name collision limit reached",
-        )
-    })?;
-    let file = temporary
-        .file
-        .as_mut()
-        .expect("new temporary owns an open file");
-    file.write_all(data)?;
-    file.flush()?;
-    file.sync_all()?;
-    drop(temporary.file.take());
-    validate_destination(path)?;
-    // Same-directory rename atomically replaces an existing regular destination;
-    // no existing file is opened with truncation or deleted before publication.
-    fs::rename(&temporary.path, path)?;
-    temporary.published = true;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use midnight_core::{PreferenceTheme, UiDensity};
-    use std::fs::{self, OpenOptions};
 
     #[test]
     fn preferences_json_uses_multiline_indented_utf8() {
@@ -2244,93 +2174,6 @@ mod tests {
             )
             .is_err()
         );
-    }
-
-    fn create_new(path: &Path) -> io::Result<File> {
-        OpenOptions::new().write(true).create_new(true).open(path)
-    }
-    fn validate(path: &Path) -> io::Result<()> {
-        match fs::symlink_metadata(path) {
-            Ok(metadata) if metadata.file_type().is_file() => Ok(()),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(error),
-            _ => Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "not a regular destination",
-            )),
-        }
-    }
-
-    #[test]
-    fn atomic_replace_preserves_exclusive_name_collision_and_leaves_no_own_temp() {
-        let directory = tempfile::tempdir().unwrap();
-        let target = directory.path().join("preferences.json");
-        fs::write(&target, b"old").unwrap();
-        let mut collision = None;
-        publish_atomic(
-            &target,
-            b"new",
-            |path| {
-                if collision.is_none() {
-                    fs::write(path, b"owned by someone else")?;
-                    collision = Some(path.to_path_buf());
-                }
-                create_new(path)
-            },
-            validate,
-        )
-        .unwrap();
-        assert_eq!(fs::read(&target).unwrap(), b"new");
-        assert_eq!(
-            fs::read(collision.unwrap()).unwrap(),
-            b"owned by someone else"
-        );
-        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 2);
-    }
-
-    #[test]
-    fn atomic_failure_before_publish_retains_old_file_and_removes_only_own_temp() {
-        let directory = tempfile::tempdir().unwrap();
-        let target = directory.path().join("preferences.json");
-        fs::write(&target, b"old").unwrap();
-        let mut checks = 0;
-        let result = publish_atomic(&target, b"new", create_new, |path| {
-            checks += 1;
-            if checks == 2 {
-                Err(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    "injected publish denial",
-                ))
-            } else {
-                validate(path)
-            }
-        });
-        assert!(result.is_err());
-        assert_eq!(checks, 2);
-        assert_eq!(fs::read(&target).unwrap(), b"old");
-        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
-    }
-
-    #[test]
-    fn atomic_collision_retries_are_bounded_without_truncating_existing_files() {
-        let directory = tempfile::tempdir().unwrap();
-        let target = directory.path().join("preferences.json");
-        fs::write(&target, b"old").unwrap();
-        let mut attempts = 0;
-        let result = publish_atomic(
-            &target,
-            b"new",
-            |path| {
-                attempts += 1;
-                fs::write(path, b"collision")?;
-                create_new(path)
-            },
-            validate,
-        );
-        assert!(result.is_err());
-        assert_eq!(attempts, 16);
-        assert_eq!(fs::read(&target).unwrap(), b"old");
-        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 17);
     }
 
     struct CountingReader<R> {

@@ -15,7 +15,7 @@ use std::{
 
 /// Notice text one detail holds at most. The UI lays it out as one text block;
 /// Apache plus MIT texts take about 12 KiB.
-pub const MAX_NOTICE_TEXT: usize = 128 * 1024;
+const MAX_NOTICE_TEXT: usize = 128 * 1024;
 /// Bytes read from one notice file at most.
 const MAX_FILE_BYTES: u64 = 64 * 1024;
 /// Notice files one detail reads at most.

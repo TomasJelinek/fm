@@ -121,6 +121,7 @@ A file is refused, with the reason shown above the footer, when:
 - it contains a field this version does not know, or any invalid value, for
   example an unknown theme, an out-of-range font size, a duplicate Hot Path, an
   invalid filter or a key binding that conflicts with another;
+- it gives a field, or a key of one object such as a tab's archive addresses, twice;
 - it is larger than 4 MiB, or is not an ordinary file.
 
 A refused file changes nothing, including unfinished page edits. An import never
@@ -218,6 +219,11 @@ saves to the current location; it never changes the old file.
   ([Top-level fields](#top-level-fields)). A field that the version does not define
   is an error, not ignored. The reader also checks that fields belong to the
   declared schema.
+- A save writes the whole document to a new temporary file in the same folder
+  (`.midnight-preferences-<process ID>-<number>.tmp`), flushes it to disk and renames
+  it over the file; on Linux it then flushes the folder too. A crash therefore leaves
+  the old or the new settings, never a mix. A later save deletes a temporary file
+  that an interrupted save left behind once it is a day old.
 
 The update check's own state (the last check, GitHub's retry time and a skipped
 version) is not a setting: it is kept in `update-state.json` in the private update
@@ -264,7 +270,7 @@ explicit choices keep them, including Pencil Lead and Letterhead.
 
 | Field | JSON type | Since | Presence | Meaning |
 | --- | --- | --- | --- | --- |
-| `version` | number | 1 | required | Settings schema, 1 to 46. |
+| `version` | number | 1 | required | Settings schema, 1 to 47. |
 | `density` | string | 1 | required | Spacing: `"desktop"` or `"touch"`. |
 | `windows_shell` | string | 1 | optional | Windows terminal shell: `"powershell"` (default) or `"cmd"`. |
 | `theme` | string | 1 | required in 1 to 44, absent from 45 | The single palette of earlier schemas; written as `"blue"`. It reads as the default palettes. |
@@ -297,7 +303,7 @@ explicit choices keep them, including Pencil Lead and Letterhead.
 | `copy_checksum_verification` | boolean | 28 | required | `true`: full SHA-256 copy verification (default); `false`: length and three 64 KiB samples. |
 | `panel_filter_history` | array of [filter records](#filter-records) | 30 | required | Up to 100 applied filters, newest first. |
 | `disk_io_concurrency` | `{"mode": "automatic"}` or `{"mode": "manual", "limit": <number>}` | 31 | required from 32 | Disk I/O concurrency. |
-| fields of schemas 33 to 46 | | 33 | see [Recent schema versions](#recent-schema-versions) | |
+| fields of schemas 33 to 47 | | 33 | see [Recent schema versions](#recent-schema-versions) | |
 
 ### Paths
 

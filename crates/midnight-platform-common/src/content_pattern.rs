@@ -36,10 +36,6 @@ impl LinePattern {
         Ok(Self { regex })
     }
 
-    pub fn is_match(&self, line: &str) -> bool {
-        self.regex.is_match(line)
-    }
-
     /// The first match that starts at or after `start`, as a byte range of `text`. The text
     /// before `start` is context only: `^` does not match at `start` and `\b` sees the
     /// character before it, as within the whole line.
@@ -54,14 +50,15 @@ mod tests {
 
     #[test]
     fn case_whole_words_and_errors() {
+        let matches = |pattern: &LinePattern, line: &str| pattern.find_at(line, 0).is_some();
         let pattern = LinePattern::new(r"qu?ick\d+", false, false).unwrap();
-        assert!(pattern.is_match("a QUICK42 fox"));
-        assert!(!pattern.is_match("a quick fox"));
+        assert!(matches(&pattern, "a QUICK42 fox"));
+        assert!(!matches(&pattern, "a quick fox"));
         let exact = LinePattern::new("Quick", true, false).unwrap();
-        assert!(!exact.is_match("quick"));
+        assert!(!matches(&exact, "quick"));
         let words = LinePattern::new("quick|lazy", false, true).unwrap();
-        assert!(words.is_match("the lazy dog"));
-        assert!(!words.is_match("quickly lazyness"));
+        assert!(matches(&words, "the lazy dog"));
+        assert!(!matches(&words, "quickly lazyness"));
         let error = LinePattern::new("a)|(b", false, true).err().unwrap();
         assert!(
             error.contains("unopened group") || error.contains("regex parse error"),

@@ -312,6 +312,36 @@ pub(super) fn copy_with_outcome(outcome: TransferPublication) -> VerifiedFileCop
 }
 
 #[test]
+fn a_small_file_is_copied_through_a_buffer_of_its_own_size() {
+    for (size, buffer) in [
+        (0, 1),
+        (5, 5),
+        (256 * 1024, 256 * 1024),
+        (600_000, 256 * 1024),
+    ] {
+        let (mut job, _) = copy(vec![42; size], false);
+        assert_eq!(job.buffer.len(), buffer, "{size} bytes");
+        let cancel = Cancellation::default();
+        while job.phase() != CopyPhase::ReadyToPublish {
+            job.step(&cancel).unwrap();
+        }
+        assert_eq!(job.verified_bytes(), size as u64);
+    }
+    // A source longer than its listed size still fails, one read later.
+    let (mut job, _) = copy(vec![42; 5], false);
+    job.source = Box::new(Source {
+        entry: job.source.entry().clone(),
+        data: Cursor::new(vec![42; 6]),
+        changed: Arc::default(),
+    });
+    let cancel = Cancellation::default();
+    let error = (0..8)
+        .find_map(|_| job.step(&cancel).err())
+        .expect("the longer source fails");
+    assert!(error.message.contains("source grew"), "{error:?}");
+}
+
+#[test]
 fn verified_copy_requires_independent_readback_and_handles_short_writes() {
     let (mut job, _) = copy(vec![42; 600_000], false);
     let cancel = Cancellation::default();

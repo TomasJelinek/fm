@@ -74,3 +74,21 @@ fn malformed_and_out_of_range_archive_addresses_are_rejected() {
     downgraded["version"] = serde_json::json!(10);
     assert!(decode_preferences(&serde_json::to_vec(&downgraded).unwrap()).is_err());
 }
+
+#[test]
+fn a_tab_index_given_twice_is_refused_rather_than_replacing_the_first() {
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&encode_preferences(preferences()).unwrap()).unwrap();
+    let address = json["tabs"][0]["archives"]["0"].to_string();
+    json["tabs"][0]["archives"] = serde_json::json!({ "0": "address" });
+    let text = json.to_string();
+    let with = |entries: String| text.replace(r#""0":"address""#, &entries);
+    let error =
+        decode_preferences(with(format!(r#""0":{address},"0":{address}"#)).as_bytes()).unwrap_err();
+    assert!(error.to_string().contains("repeated"), "{error}");
+    // Given once, the same document reads.
+    assert_eq!(
+        decode_preferences(with(format!(r#""0":{address}"#)).as_bytes()).unwrap(),
+        preferences()
+    );
+}
