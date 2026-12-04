@@ -186,16 +186,26 @@ admits one unknown, HDD or network source or a bounded batch of confirmed SSD
 reads, releasing permits before decoding, hashing and waiting.
 
 Videos use one static sample normally. Hover or selection admits five more;
-hover has priority while every visible selected video progresses in rotation.
+hover has priority while every visible selected video progresses in rotation. The
+rotation starts at the top of the view whenever the visible items change, as after a
+scroll, and keeps its place when only their hover, selection or size changes.
 Offscreen jobs cancel. A failure that may pass, including an interruption the view
 did not request (for example a stopped archive mount), is retried after 2 and then 8
-seconds (`RETRY_DELAYS` in `midnight-thumbnail-host`'s `scheduler.rs`); a failure that
-will not pass, or whose retries are spent, is not tried again while the item stays in
-view. Only cancellations the view requested are abandoned without backoff. Every accepted
-sample must persist before presentation. Private atomic cache records include
+seconds (`RETRY_DELAYS` in `midnight-thumbnail-host`'s `scheduler.rs`); a success of
+the item restores both retries. A failure that will not pass (a source the decoder
+rejects, a helper that cannot start, a job that panicked, or a source whose provider
+reports it missing, refused or invalid), or whose retries are spent, is not tried again
+while the item stays in view. A native file's failures reach the service without their
+kind (the plugin host's error is a message), so a missing or refused native file is
+retried like a busy one. Only cancellations the view requested are abandoned without
+backoff. Every accepted sample must persist before presentation, except one of a source
+that must not persist (`Source::persistable`, content read through an authorization that
+ends): it is presented without being stored anywhere, and such a source never reads the
+disk cache either. Private atomic cache records include
 opaque identity, revision, decoder version and dimensions. Clear-cache waits
 for cancelled workers, removes old records and starts a new visible generation
-so late results cannot resurrect cleared entries. The shared store's generation
+so late results cannot resurrect cleared entries; the visible tiles are then made again
+from the top of the view. The shared store's generation
 record is advanced under an exclusive cross-process transaction before each
 mutation; a torn or missing record (for example after a crash between its two
 writes) is rewritten with a fresh random generation by the next mutation, so cache
@@ -247,7 +257,8 @@ includes matching LGPL source, licenses and build configuration. Users remain
 able to replace those shared libraries under their license terms.
 
 The bundled video profile is VP8, VP9, Theora, FFV1 and raw video in Matroska/WebM,
-AVI and Ogg. The verified recipe disables GPL, nonfree, networking, protocols,
+AVI, Ogg and MOV/MP4, with Opus audio for playback (thumbnails decode no audio). The
+verified recipe disables GPL, nonfree, networking, protocols,
 external autodetection and unrelated components. Other codecs depend on the
 platform helpers and on what the user's system installed (see the
 [video worker guide](../../plugins/midnight-thumbnail-video/README.md)); support for

@@ -192,11 +192,14 @@ and `service.rs`, and `midnight-explorer/src/native_content.rs`.
   and its cached frame a hit; a new write time, length or identity still invalidates
   them. A failure that may pass (the file changed after its capture, which also
   replaces the tile's pinned capture, a busy file, a decoder that timed out or
-  crashed, a cache write that failed) is retried after 2 s and once more after 8 s; a
-  failure that cannot pass (content no decoder accepts, a thumbnailer that cannot
-  start, a missing, refused or invalid source) and a tile whose retries are spent are
+  crashed, a cache write that failed) is retried after 2 s and once more after 8 s, and
+  a success of the tile restores both retries; a failure that cannot pass (content no
+  decoder accepts, a thumbnailer that cannot start, a job that panicked, a source its
+  provider reports missing, refused or invalid) and a tile whose retries are spent are
   not tried again while the tile stays in view. Such a tile shows its file's type
-  icon. A new view generation or the tile's return to view tries it again. This
+  icon. The plugin host reports a native file's failures without their kind, so a
+  missing or refused native file is retried like a busy one. A new view generation or
+  the tile's return to view tries it again. This
   replaces the earlier fixed 30 s backoff, which retried every failure forever with
   the same pinned capture.
 
@@ -231,8 +234,9 @@ normal texture presentation until measurements justify additional decode work.
 
 The implementation targets FFmpeg 9.0.2 and ffmpeg-next 9.0.0 after checking current
 upstream release/security information on 6 November 2026. The minimal LGPL shared
-build enables VP8, VP9, Theora, FFV1 and raw video, with Matroska/WebM, AVI and Ogg
-demuxers. It disables GPL, nonfree, version3, network, protocols, audio, hardware
+build enables VP8, VP9, Theora, FFV1 and raw video, with Matroska/WebM, AVI, Ogg and
+MOV/MP4 demuxers, and the Opus decoder for the video viewer's sound (thumbnails decode
+no audio). It disables GPL, nonfree, version3, network, protocols, hardware
 decoders and unnecessary libraries. This is an explicit initial format set, not a
 claim that every video codec has fee-free distribution terms. Build options and
 matching source/notices accompany distributed shared libraries.
