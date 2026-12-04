@@ -172,12 +172,15 @@ fn parse_manifest(text: &str, directory: &Path) -> Result<Package, Failure> {
         || manifest.target != host_target()
         || manifest.id.is_empty()
         || manifest.id.len() > 128
+        || manifest.id == "."
+        || manifest.id == ".."
         || !manifest
             .id
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || b".-_".contains(&byte))
         || manifest.version.is_empty()
         || manifest.version.len() > 64
+        || manifest.version.chars().any(char::is_control)
         || manifest.name.as_ref().is_some_and(|name| {
             name.trim().is_empty() || name.len() > 128 || name.chars().any(char::is_control)
         })
@@ -623,6 +626,17 @@ mod tests {
                     Path::new("package")
                 )
                 .is_err()
+            );
+        }
+        for (from, to) in [
+            ("id = 'native.test'", "id = '.'"),
+            ("id = 'native.test'", "id = '..'"),
+            ("version = '0.1.0'", "version = \"0.1.0\\u0007\""),
+        ] {
+            assert!(text.contains(from));
+            assert!(
+                parse_manifest(&text.replace(from, to), Path::new("package")).is_err(),
+                "{to}"
             );
         }
         assert!(parse_manifest(&format!("{text}extra = 1\n"), Path::new("package")).is_err());

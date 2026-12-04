@@ -968,9 +968,9 @@ impl Mount {
                     }
                     other => {
                         if self.protocol.supports_staging() {
-                            let mut staging =
+                            let mut guard =
                                 self.staging.lock().unwrap_or_else(|e| e.into_inner());
-                            let staging = staging.as_mut().ok_or_else(ended)?;
+                            let staging = guard.as_mut().ok_or_else(ended)?;
                             if let Some(reply) = staging.nested(&operation, &other).map_err(fail)? {
                                 if let (Some(observer), Message::StageAck { next_offset, .. }) =
                                     (observer.as_ref(), &reply)
@@ -992,6 +992,10 @@ impl Mount {
                                     }
                                     _ => {}
                                 }
+                                // The reply owns its bytes. A worker that stops reading
+                                // blocks this write, so it must not hold the staging lock
+                                // that the supervisor takes to end the mount.
+                                drop(guard);
                                 api::write_message_with_protocol(
                                     &mut channel.input,
                                     self.protocol,

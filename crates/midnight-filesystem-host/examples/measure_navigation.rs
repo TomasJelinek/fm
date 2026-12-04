@@ -4,7 +4,7 @@
 //! pane's rows, sort and index), a walk down the last folder of each level and back up
 //! (each folder listed again, as the pane does), a size sort of the deepest folder and of
 //! the root, and a listing of every folder (what an archive folder-size scan requests).
-//! `MEASURE_RUNS` sets the runs (default 5); medians are reported. `MEASURE_HOLD_MS`
+//! `MEASURE_RUNS` sets the runs (default 5, at least 1); medians are reported. `MEASURE_HOLD_MS`
 //! keeps each last mount open that long after its walk, so the worker's memory can be
 //! read from outside.
 use midnight_core::{
@@ -49,7 +49,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let runs: usize = std::env::var("MEASURE_RUNS")
         .ok()
         .and_then(|runs| runs.parse().ok())
-        .unwrap_or(5);
+        .unwrap_or(5)
+        // A median needs at least one sample.
+        .max(1);
     let hold = std::env::var("MEASURE_HOLD_MS")
         .ok()
         .and_then(|hold| hold.parse().ok())

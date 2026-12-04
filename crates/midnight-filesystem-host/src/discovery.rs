@@ -174,6 +174,34 @@ impl Catalog {
             .map(|p| (p, format))
     }
 }
+/// Whether a worker manifest's fields rule out loading it. Its id and version are
+/// shown and logged, so neither may hold control characters, and an id is never a
+/// relative path component.
+fn incompatible(m: &Manifest) -> bool {
+    m.schema_version != 1
+        || !matches!(m.protocol, 1..=4)
+        || m.kind != "filesystem-worker"
+        || m.target != midnight_plugin_host::host_target()
+        || m.version.is_empty()
+        || m.version.len() > 128
+        || m.version.chars().any(char::is_control)
+        || m.name.as_ref().is_some_and(|name| {
+            name.trim().is_empty() || name.len() > 128 || name.chars().any(char::is_control)
+        })
+        || m.id.is_empty()
+        || m.id.len() > 128
+        || m.id == "."
+        || m.id == ".."
+        || !m
+            .id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b))
+        || m.entry_executable.is_empty()
+        || m.entry_executable.contains(['/', '\\', ':'])
+        || m.entry_executable == "."
+        || m.entry_executable == ".."
+        || m.formats.len() > 16
+}
 fn package(path: &Path) -> io::Result<Option<Package>> {
     let check = |path: &Path| validate_plugin_path(path).map_err(io::Error::other);
     check(path)?;
@@ -194,27 +222,7 @@ fn package(path: &Path) -> io::Result<Option<Package>> {
         return Ok(None);
     }
     let m: Manifest = toml::from_str(&text).map_err(io::Error::other)?;
-    if m.schema_version != 1
-        || !matches!(m.protocol, 1..=4)
-        || m.kind != "filesystem-worker"
-        || m.target != midnight_plugin_host::host_target()
-        || m.version.is_empty()
-        || m.version.len() > 128
-        || m.name.as_ref().is_some_and(|name| {
-            name.trim().is_empty() || name.len() > 128 || name.chars().any(char::is_control)
-        })
-        || m.id.is_empty()
-        || m.id.len() > 128
-        || !m
-            .id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b))
-        || m.entry_executable.is_empty()
-        || m.entry_executable.contains(['/', '\\', ':'])
-        || m.entry_executable == "."
-        || m.entry_executable == ".."
-        || m.formats.len() > 16
-    {
+    if incompatible(&m) {
         return Err(io::Error::other("Incompatible filesystem manifest"));
     }
     let formats = m
@@ -345,6 +353,28 @@ mod tests {
         assert!(
             toml::from_str::<Manifest>(&format!("{legacy}name='Archive filesystem'\n")).is_ok()
         );
+    }
+
+    #[test]
+    fn manifest_ids_are_never_path_components_and_versions_hold_no_control_characters() {
+        let manifest = |id: &str, version: &str| {
+            toml::from_str::<Manifest>(&format!(
+                "schema_version=1\nid='{id}'\nkind='filesystem-worker'\nversion=\"{version}\"\nentry_executable='archive'\ntarget='{}'\nprotocol=2\nformats=['zip']\n",
+                midnight_plugin_host::host_target()
+            ))
+            .unwrap()
+        };
+        assert!(!incompatible(&manifest("archive.test", "0.1.0")));
+        assert!(!incompatible(&manifest("..archive", "0.1.0")));
+        for id in [".", ".."] {
+            assert!(incompatible(&manifest(id, "0.1.0")), "{id}");
+        }
+        for version in ["0.1.0\\u0007", "0.1\\n0", "\\u001b[31m"] {
+            assert!(
+                incompatible(&manifest("archive.test", version)),
+                "{version}"
+            );
+        }
     }
 
     #[test]
