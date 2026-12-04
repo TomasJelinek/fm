@@ -4,18 +4,18 @@ version = 4
 
 [[package]]
 name = "midnight-plugin-api"
-version = "0.2.0"
+version = "0.2.1"
 source = "registry+https://midnight-explorer.invalid/api-index"
-checksum = "2cf88dfe768501bcc4579d27284fe1eeb437a58ad0a786dae2cdaab27208c252"
+checksum = "7b870ebf29b0f710a60b03f12edbb02a922951999c1e1620860eda629d36b444"
 dependencies = [
  "minicbor",
 ]
 
 [[package]]
 name = "midnight-plugin-sdk"
-version = "0.2.1"
+version = "0.2.2"
 source = "registry+https://midnight-explorer.invalid/api-index"
-checksum = "6a8bc05c2b75783ec5f304393e60fc730b45ccf4399ca41012365be75e873dc3"
+checksum = "dacddabdd712600b6a1eedeecc17eb9df0ef29d2c33581f880e99bbb2e748b9e"
 dependencies = [
  "midnight-plugin-api",
 ]

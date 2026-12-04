@@ -8,11 +8,21 @@ another plugin, or a source-tree patch. The SDK's ownership/runtime adapters are
 implemented and tested, including an independently exported DLL/SO conformance
 fixture on Windows and Linux. The application loader, LiveValidated content
 broker, viewer window and independent Basic, Source and Markdown viewers are
-implemented and integrated. ABI 1.0, API 0.2.0 and SDK 0.2.1 remain a versioned
+implemented and integrated. ABI 1.0, API 0.2.1 and SDK 0.2.2 remain a versioned
 draft, not a long-term compatibility promise. SDK 0.2.1 differs from 0.2.0 only in
 removing the per-library instance count limit (16) and library-wide job total (4096);
-each instance keeps its own bounds. The SDK manifest declares its version, so the
-unchanged API 0.2.0 keeps its released bytes. This ABI's `KIND_FILESYSTEM` constant
+each instance keeps its own bounds. API 0.2.1 changes no layout or message: a header
+of another ABI major or kind is now `INCOMPATIBLE` before its size is checked (it was
+`INVALID` when that size was too small). SDK 0.2.2 pins API 0.2.1 and adds the default
+no-op `Viewer::shutdown`, called once from `begin_shutdown`; it matches a read reply to
+its pending read before retaining the reply's buffer, and a reply for that read that
+fails its checks or cannot be retained consumes the read and fails its request
+instead of leaving it pending; a drained event can no
+longer be lost to a panic while waiting outputs resume; and a queued output's payload,
+validated when it was encoded, is not validated again. Both manifests declare their
+versions and, from API 0.2.1 and SDK 0.2.2, `license = "GPL-3.0-or-later"`; earlier
+releases keep their bytes under `tools/package/releases`. This ABI's
+`KIND_FILESYSTEM` constant
 stays reserved and unused: filesystem providers are implemented through separate
 public contracts, the native filesystem ABI 1.5 (`midnight_filesystem_entry_v1`, see
 [the protocol](../filesystem-api/native-plugin-protocol.md)) and the restricted

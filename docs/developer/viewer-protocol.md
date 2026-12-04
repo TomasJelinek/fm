@@ -2,7 +2,8 @@
 
 The baseline schemas describe public plugin API 0.1.0; API/SDK 0.2.0 adds the
 optional Source preparation extension. SDK 0.2.1 changes no message or schema; it only
-removes the SDK's per-library instance count limit. The C ABI remains 1.0. Source definitions are
+removes the SDK's per-library instance count limit. API 0.2.1 and SDK 0.2.2 change no
+message or schema either. The C ABI remains 1.0. Source definitions are
 [messages.rs](../../api/midnight-plugin-api/src/messages.rs),
 [viewer.rs](../../api/midnight-plugin-api/src/viewer.rs) and
 [document.rs](../../api/midnight-plugin-api/src/document.rs). See
@@ -122,8 +123,9 @@ that does not negotiate support for a new output model.
 ## Optional Source preparation (0.2 source contract)
 
 Source preparation is part of the viewer API/SDK 0.2. The 0.1 packages stay as
-released, byte for byte, and so does SDK 0.2.0; the Basic, Markdown and Source plugins
-and the conformance fixture pin SDK `=0.2.1` (with API 0.2.0). The C and Rust layouts of ABI 1.0 (sizes, alignments and offsets)
+released, byte for byte, and so do API 0.2.0 and SDKs 0.2.0 and 0.2.1; the Basic,
+Markdown and Source plugins and the conformance fixture pin SDK `=0.2.2` (with API
+0.2.1). The C and Rust layouts of ABI 1.0 (sizes, alignments and offsets)
 agree.
 
 Prepare uses the request/session/generation identity, zero flags and

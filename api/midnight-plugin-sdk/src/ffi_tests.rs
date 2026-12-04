@@ -138,6 +138,67 @@ fn invalid_host_and_request_metadata_fail_before_plugin_work() {
     assert_eq!(destroy(instance), abi::OK);
 }
 
+static SHUTDOWNS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Keeps its request's context until the host shuts the instance down.
+struct HoldingViewer(std::sync::Mutex<Option<Context>>);
+
+impl Viewer for HoldingViewer {
+    const ID: &'static str = "test.holding";
+    const VERSION: &'static str = "0.1.0";
+    fn create(_: &[u8]) -> Result<Self, abi::Status> {
+        Ok(Self(std::sync::Mutex::new(None)))
+    }
+    fn handle(&self, _: Request, context: Context) {
+        *self.0.lock().unwrap() = Some(context);
+    }
+    fn shutdown(&self) {
+        SHUTDOWNS.fetch_add(1, Ordering::Relaxed);
+        self.0.lock().unwrap().take();
+    }
+}
+
+#[test]
+fn begin_shutdown_lets_the_viewer_drop_retained_contexts_once() {
+    let (host, state, _) = fixture();
+    state.accept_work.store(true, Ordering::Relaxed);
+    let mut instance = 0;
+    assert_eq!(
+        unsafe { create::<HoldingViewer>(&host.api(), empty(), &mut instance) },
+        abi::OK
+    );
+    let request = abi::Request {
+        id: 21,
+        session: 1,
+        generation: 1,
+        kind: abi::REQUEST_CLOSE,
+        flags: 0,
+        payload: empty(),
+        content: abi::Buffer {
+            bytes: empty(),
+            id: 0,
+        },
+    };
+    assert_eq!(unsafe { submit(instance, &request) }, abi::OK);
+    assert!(state.run_one());
+    assert_eq!(begin_shutdown(instance), abi::OK);
+    assert_eq!(SHUTDOWNS.load(Ordering::Relaxed), 1);
+    let mut event = std::mem::MaybeUninit::<abi::Event>::uninit();
+    let mut count = 0;
+    assert_eq!(
+        unsafe { drain(instance, 1, event.as_mut_ptr(), &mut count) },
+        abi::OK
+    );
+    assert_eq!(count, 1);
+    let event = unsafe { event.assume_init() };
+    assert_eq!(event.kind, abi::EVENT_CANCELLED);
+    assert_eq!(release_buffer(instance, event.payload.id), abi::OK);
+    assert_eq!(begin_shutdown(instance), abi::OK);
+    assert_eq!(SHUTDOWNS.load(Ordering::Relaxed), 1, "the hook runs once");
+    // Without the hook the retained context would keep the instance from quiescing.
+    assert_eq!(destroy(instance), abi::OK);
+}
+
 struct PreparationViewer;
 
 impl Viewer for PreparationViewer {

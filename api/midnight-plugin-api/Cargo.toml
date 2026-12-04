@@ -1,7 +1,10 @@
 [package]
 name = "midnight-plugin-api"
 description = "Public binary and message contracts for Midnight Explorer plugins"
-version.workspace = true
+# Released separately from the workspace version; earlier releases are preserved under
+# tools/package/releases.
+version = "0.2.1"
+license = "GPL-3.0-or-later"
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true

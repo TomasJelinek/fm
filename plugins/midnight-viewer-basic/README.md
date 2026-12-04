@@ -1,8 +1,8 @@
 # Basic viewer
 
 Independent `midnight.viewer.basic` 0.1.0 plugin. It depends only on versioned
-`midnight-plugin-sdk` 0.2.1 from the `midnight` registry, which supplies the public
-API 0.2.0. SDK 0.2.1 has no per-library instance count limit, so any number of
+`midnight-plugin-sdk` 0.2.2 from the `midnight` registry, which supplies the public
+API 0.2.1. Since 0.2.1 the SDK has no per-library instance count limit, so any number of
 documents can use this viewer at once. Its Cargo workspace and lockfile are separate from the application.
 
 ## Build, test and install

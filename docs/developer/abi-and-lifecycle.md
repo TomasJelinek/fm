@@ -1,11 +1,12 @@
 # ABI and lifecycle contract
 
 This page describes native ABI 1.0 (`ABI_MAJOR` 1, `ABI_MINOR` 0) and the public
-API 0.2.0 with SDK 0.2.1 (`api/`). API/SDK 0.2.0 is 0.1.0 plus the optional
+API 0.2.1 with SDK 0.2.2 (`api/`). API/SDK 0.2.0 is 0.1.0 plus the optional
 source-preparation request; SDK 0.2.1 only removes the SDK's per-library instance count
-limit and library-wide job total. The basic, source and Markdown viewers and the
-conformance fixture pin SDK 0.2.1; plugins built against SDK 0.1.0 or 0.2.0 load
-unchanged. Read the
+limit and library-wide job total; API 0.2.1 and SDK 0.2.2 change no layout or message
+(see the [API README](../../api/README.md)). The basic, source and Markdown viewers and
+the conformance fixture pin SDK 0.2.2; plugins built against SDK 0.1.0, 0.2.0 or 0.2.1
+load unchanged. Read the
 [architecture and trust model](README.md) before implementing a native consumer.
 The [generated C header](../../api/midnight-plugin-api/include/midnight_plugin_v1.h)
 is the cross-language layout reference. Rust names below come from
@@ -100,7 +101,10 @@ The current application closes a viewer by calling `begin_shutdown` and then
 draining/destroying the instance, without submitting a logical `REQUEST_CLOSE`
 first. Therefore make ordinary Rust destruction release all plugin state as well.
 Do not retain self-owned contexts indefinitely waiting for a close message: that
-can prevent quiescence and therefore prevent destruction.
+can prevent quiescence and therefore prevent destruction. From SDK 0.2.2 the SDK
+calls `Viewer::shutdown` once from `begin_shutdown`, after cancelling the instance's
+requests and outside its locks; a viewer that keeps contexts drops them there (the
+default does nothing).
 
 Request IDs, service IDs, session IDs and generations are opaque `u64` values.
 Service transaction IDs are a separate namespace from user request IDs, not
@@ -244,7 +248,7 @@ Host decoded-output accounting charges vector/string capacities, not just compac
 CBOR size. These budgets coexist; do not add them into a claimed universal memory
 ceiling. The host no longer limits the number of sessions: it follows the number of
 documents the user opens, and the per-session bounds above apply to each. Every
-session creates its own plugin instance, and SDK 0.2.1 creates any number of instances
+session creates its own plugin instance, and SDK 0.2.1 and later create any number of instances
 in one loaded library, each with the per-instance bounds above; a plugin built on SDK
 0.1.0 or 0.2.0 still returns `QUEUE_FULL` from `create` for a 17th live instance of
 that library.

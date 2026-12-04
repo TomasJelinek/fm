@@ -4,7 +4,7 @@ use crate::{
     jobs::{Group, JobError},
     outbox::{Origin, Outbox, Output, QueueError, Ticket},
 };
-use midnight_plugin_api::{abi, codec, codec::Model, messages};
+use midnight_plugin_api::{abi, codec, messages};
 use std::{
     collections::{HashMap, VecDeque},
     sync::{
@@ -139,13 +139,16 @@ impl Runtime {
 
     pub(crate) fn drain(&self) -> Result<Option<abi::Event>, abi::Status> {
         let event = lock(&self.0.state).outbox.drain_one().map_err(status)?;
-        self.0.pump();
+        // The event has left the queue and must reach the host: a panic while resuming
+        // waiting outputs cannot discard it. Those outputs resume on a later drain.
+        let _ = contain(|| self.0.pump());
         Ok(event)
     }
 
     pub(crate) fn release(&self, id: u64) -> Result<(), abi::Status> {
         lock(&self.0.state).outbox.release(id).map_err(status)?;
-        self.0.pump();
+        // The buffer is released; the host must not release it again after a panic here.
+        let _ = contain(|| self.0.pump());
         Ok(())
     }
 
@@ -172,42 +175,78 @@ impl Runtime {
             && self.0.host.leases() == 0
     }
 
+    /// Deliver the host's reply to a pending read: its payload, the length of its content
+    /// buffer and `retain`, which retains that buffer. The read is looked up, and the reply
+    /// decoded and checked against it, before `retain` runs. A reply that names another
+    /// session or generation is not this read's: it is INVALID and the read stays pending.
+    /// A reply for the read consumes it, as the host does not deliver it again: one that is
+    /// invalid, or whose buffer cannot be retained, fails its request instead of leaving
+    /// the read pending, and a valid late reply of a finished request is consumed without
+    /// retaining its buffer. Only QUEUE_FULL from `retain` keeps the read, for the host to
+    /// deliver the reply again. OK means the read was consumed; a continuation that the
+    /// host then refuses to schedule fails the request as usual.
     pub(crate) fn reply(
         &self,
         origin: Origin,
-        reply: messages::ReadReply,
-        content: Content,
+        payload: &[u8],
+        length: u32,
+        retain: impl FnOnce() -> Result<Content, abi::Status>,
     ) -> abi::Status {
-        if reply.validate().is_err() || reply.bytes as usize != content.as_ref().len() {
-            return abi::INVALID;
-        }
-        let read = {
+        let reply = codec::decode::<messages::ReadReply>(payload);
+        let (checked, late) = {
             let mut state = lock(&self.0.state);
             let Some(read) = state.reads.get(&origin.id) else {
                 return abi::UNKNOWN_HANDLE;
             };
             let expected = read.context.0.ticket.origin();
-            if expected.session != origin.session
-                || expected.generation != origin.generation
-                || reply.revision != read.request.revision
-                || reply.offset != read.request.offset
-                || reply.bytes > read.request.length
-            {
+            if expected.session != origin.session || expected.generation != origin.generation {
                 return abi::INVALID;
             }
-            state.reads.remove(&origin.id).expect("validated read")
+            let checked = reply.ok().filter(|reply| {
+                reply.revision == read.request.revision
+                    && reply.offset == read.request.offset
+                    && reply.bytes <= read.request.length
+                    && reply.bytes == length
+            });
+            // Dropped after the lock: a read owns its context and continuation.
+            let late = (checked.is_some() && read.context.finished())
+                .then(|| state.reads.remove(&origin.id));
+            (checked, late)
         };
-        if read.context.finished() {
+        if late.is_some() {
             return abi::OK;
         }
-        let continuation = read.continuation;
-        self.0.schedule(
-            &read.context,
-            Box::new(move |context| {
-                continuation(context, reply, content);
-            }),
-            false,
-        )
+        let Some(reply) = checked else {
+            return self.abandon(origin.id, abi::INVALID, "Invalid read reply");
+        };
+        let content = match retain() {
+            Ok(content) => content,
+            Err(abi::QUEUE_FULL) => return abi::QUEUE_FULL,
+            Err(code) => return self.abandon(origin.id, code, "Read reply was not retained"),
+        };
+        let Some(read) = lock(&self.0.state).reads.remove(&origin.id) else {
+            return abi::UNKNOWN_HANDLE;
+        };
+        if !read.context.finished() {
+            let continuation = read.continuation;
+            self.0.schedule(
+                &read.context,
+                Box::new(move |context| {
+                    continuation(context, reply, content);
+                }),
+                false,
+            );
+        }
+        abi::OK
+    }
+
+    /// Consume a pending read whose reply failed, and fail its request.
+    fn abandon(&self, id: u64, code: abi::Status, message: &str) -> abi::Status {
+        let read = lock(&self.0.state).reads.remove(&id);
+        if let Some(read) = read {
+            let _ = read.context.fail(code, message);
+        }
+        code
     }
 }
 
@@ -240,7 +279,7 @@ impl Core {
         };
         let result = self
             .host
-            .schedule(&registered, context.0.ticket.origin().id, abi::WORK_CPU);
+            .schedule(&registered, context.0.ticket.origin().id);
         if result == abi::OK {
             registered.accept();
         } else {

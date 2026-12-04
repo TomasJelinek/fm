@@ -1,12 +1,15 @@
-//! The only raw-pointer adapter. The caller must supply live ABI-owned memory;
-//! validation checks shape, bounds and lifetime protocol, not arbitrary addresses.
+//! The plugin's exported entry points: raw pointers from the host are read and written
+//! only here (`host.rs` calls the host's own callback table). The caller must supply live
+//! ABI-owned memory; validation checks shape, bounds and lifetime protocol, not arbitrary
+//! addresses.
 use crate::{
     guard::contain,
     host::Host,
     outbox::Origin,
     plugin::{self, Request, Viewer},
 };
-use midnight_plugin_api::{abi, codec, messages, wire};
+use midnight_plugin_api::{abi, wire};
+use std::sync::atomic::Ordering;
 
 fn boundary(work: impl FnOnce() -> Result<(), abi::Status>) -> abi::Status {
     match contain(work) {
@@ -128,12 +131,14 @@ unsafe extern "C" fn submit(id: u64, request: *const abi::Request) -> abi::Statu
         };
         plugin::with_instance(id, |instance| {
             let result = if request.kind == abi::REQUEST_SERVICE_REPLY {
-                let reply: messages::ReadReply =
-                    codec::decode(payload).map_err(|_| abi::INVALID)?;
-                // SAFETY: host supplies its immutable allocation and owns the initial
-                // reference through submit. SDK retains before returning or scheduling.
-                let content = unsafe { instance.host.retain(request.content) }?;
-                instance.runtime.reply(origin, reply, content)
+                let content = request.content;
+                instance
+                    .runtime
+                    .reply(origin, payload, content.bytes.len, || {
+                        // SAFETY: host supplies its immutable allocation and owns the initial
+                        // reference through submit. SDK retains before returning or scheduling.
+                        unsafe { instance.host.retain(content) }
+                    })
             } else {
                 request.content.validate(0)?;
                 if request.content.id != 0 {
@@ -198,10 +203,16 @@ extern "C" fn release_buffer(id: u64, buffer: u64) -> abi::Status {
 
 extern "C" fn begin_shutdown(id: u64) -> abi::Status {
     boundary(|| {
-        plugin::with_instance(id, |instance| {
+        let first = plugin::with_instance(id, |instance| {
             instance.runtime.shutdown();
-            Ok(())
-        })
+            let first = !instance.shutting_down.swap(true, Ordering::AcqRel);
+            Ok(first.then(|| instance.handler.clone()))
+        })?;
+        // Outside the instance gate, so a slow hook cannot hold up the host's drains.
+        if let Some(handler) = first {
+            handler.shutdown();
+        }
+        Ok(())
     })
 }
 

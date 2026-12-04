@@ -121,12 +121,13 @@ impl Host {
         lock(&self.0.usage).count
     }
 
-    pub(crate) fn schedule(&self, job: &Registration, id: u64, class: u32) -> abi::Status {
-        if id == 0 || !matches!(class, abi::WORK_CPU | abi::WORK_IO) {
+    /// SDK continuations are CPU work; the SDK never schedules the raw ABI's I/O class.
+    pub(crate) fn schedule(&self, job: &Registration, id: u64) -> abi::Status {
+        if id == 0 {
             return abi::INVALID;
         }
         let api = &self.0.api;
-        let work = job.work(id, class);
+        let work = job.work(id, abi::WORK_CPU);
         // SAFETY: work references a registered owned job and is borrowed only for
         // this call. On OK the caller must accept registration before dropping it.
         unsafe { api.schedule_work.unwrap()(api.context, &work) }

@@ -56,7 +56,11 @@ extern "C" fn retain(context: u64, id: u64) -> abi::Status {
     abi::OK
 }
 extern "C" fn release(context: u64, id: u64) -> abi::Status {
-    assert_eq!(id, 7);
+    // A panic cannot unwind out of an extern "C" fn (it aborts the test run): refuse an
+    // unexpected ID instead, which the release counts that tests assert then show.
+    if id != 7 {
+        return abi::UNKNOWN_HANDLE;
+    }
     state(context).releases.fetch_add(1, Ordering::Relaxed);
     abi::OK
 }

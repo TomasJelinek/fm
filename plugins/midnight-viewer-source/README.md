@@ -258,7 +258,7 @@ Styles are retained rather than clearing all colouring to fit a larger page.
 
 ## Bounds and protocol
 
-This independent package uses only the released public API 0.2.0 and SDK 0.2.1, which
+This independent package uses only the released public API 0.2.1 and SDK 0.2.2, which
 has no per-library instance count limit. Open returns
 Opened; the host then requests its first viewport. All reads use owned SDK
 continuations. Short reads continue until the requested bounded slice or EOF.

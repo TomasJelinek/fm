@@ -3,9 +3,10 @@
 This package supplies ownership and asynchronous dispatch for independent native
 viewer plugins. It depends only on the public API. It contains no file decoder,
 syntax catalogue, Markdown parser, application crate, Tokio runtime or Slint UI.
-The ABI is still under integration testing; this is not a released compatibility
+ABI 1.0 and this SDK remain a versioned draft, not a long-term compatibility
 promise. A standalone exported DLL/SO fixture exercises this contract on Windows
-and Linux. Integration with the actual application loader is the next gate.
+and Linux, and the application's plugin loader, content broker and viewer window
+host the viewers built on it.
 
 A plugin is an independent Cargo workspace in the shared repository's `plugins/`
 directory. Its tests, dependencies and lockfile belong to that plugin. It must
@@ -32,11 +33,17 @@ request using `Request::decode<T>()` and the public API models.
   output from changing a finished request.
 - `Content` clones share one immutable native lease. The last clone releases it
   exactly once. Do not copy a raw ABI pointer into plugin-owned asynchronous state.
+- `Viewer::shutdown` (SDK 0.2.2; the default does nothing) runs once when the host
+  begins shutting the instance down, after the SDK has cancelled its requests. Drop
+  retained contexts and caches there: the host destroys an instance only when no
+  context is left, and it sends no close request first. It runs outside SDK locks on
+  the host's calling thread, so return promptly.
 
 Plugin code may keep continuations and bounded parsing state, but must not block a
 worker while waiting for a host service, start private worker pools, or retain
-finished contexts indefinitely. Close requests must release session caches and
-plugin-held contexts. All callbacks and large cleanup run on backend workers.
+finished contexts indefinitely. Close requests and `Viewer::shutdown` must release
+session caches and plugin-held contexts. All callbacks and large cleanup run on
+backend workers.
 
 ## Host contract
 
@@ -57,6 +64,17 @@ service ID, original session/generation, revision and offset in its reply. A rea
 can be short without EOF. Accepted services require a reply even after cancellation
 or shutdown. The SDK keeps physical service ownership until that reply arrives;
 cancellation does not promise immediate interruption of an OS/network read.
+
+From SDK 0.2.2 the SDK matches a reply to its pending read before it retains the
+reply's buffer: a reply to an unknown service ID returns `UNKNOWN_HANDLE`, and one
+that names another session or generation returns `INVALID`; neither retains anything
+or changes the read. A reply for the read consumes it, as the host delivers it only
+once: one that does not decode or whose revision, offset or byte count is wrong
+returns `INVALID`, a buffer that cannot be retained returns that status, and either
+fails the request. A late reply of a cancelled request is consumed without retaining
+its buffer. Only `QUEUE_FULL` from retaining the buffer keeps the read pending for the
+host to deliver the reply again. `OK` means the read was consumed; a continuation the
+host then refuses to schedule fails the request like any refused continuation.
 
 Shutdown rejects new requests and emits cancellation terminals. Drain every event
 and release each nonzero payload/content ID independently. Destruction returns

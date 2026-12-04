@@ -133,13 +133,15 @@ impl Outbox {
         if self.ordinary >= MAX_ORDINARY {
             return Err((QueueError::Full, output));
         }
+        // Payloads come only from the typed codec (the fields of `Output` are crate
+        // private), which validated them as it encoded them; walking them again here would
+        // do so under the state lock.
         if !(abi::EVENT_OPENED..=abi::EVENT_SOURCE_PREPARED).contains(&output.kind)
             || output.payload.len() > wire::MAX_MESSAGE_BYTES
             || output
                 .content
                 .as_ref()
                 .is_some_and(|bytes| bytes.len() > viewer::MAX_PAGE_BYTES)
-            || wire::validate(&output.payload).is_err()
         {
             return Err((QueueError::Invalid, output));
         }

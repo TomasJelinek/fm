@@ -119,7 +119,9 @@ struct Legacy {
     index_sha: &'static str,
 }
 
-/// One already-released version: its packages and their original provenance receipt.
+/// One already-released version: its packages and their original provenance receipt. A
+/// release can also preserve an unchanged earlier package that it shipped with (SDK 0.2.1
+/// shipped on API 0.2.0), so at least one package carries the release's own version.
 struct Release {
     version: &'static str,
     packages: &'static [Legacy],
@@ -145,7 +147,8 @@ const RELEASE_0_1_0: [Legacy; 2] = [
     },
 ];
 
-/// SDK 0.2.0 only: API 0.2.0 is still the current API source version, packaged unchanged.
+/// SDK 0.2.0 only: API 0.2.0 stayed the current API source until API 0.2.1 and is
+/// preserved with the 0.2.1 release.
 const RELEASE_0_2_0: [Legacy; 1] = [Legacy {
     name: "midnight-plugin-sdk",
     version: "0.2.0",
@@ -155,7 +158,27 @@ const RELEASE_0_2_0: [Legacy; 1] = [Legacy {
     index_sha: "f83587e6b6f20fe2861942209a5c1d5ed647f3d353be384be3450eb46f770fca",
 }];
 
-const RELEASES: [Release; 2] = [
+/// SDK 0.2.1 and the unchanged API 0.2.0 it shipped with.
+const RELEASE_0_2_1: [Legacy; 2] = [
+    Legacy {
+        name: "midnight-plugin-api",
+        version: "0.2.0",
+        archive: include_bytes!("../releases/0.2.1/midnight-plugin-api-0.2.0.crate"),
+        index: include_bytes!("../releases/0.2.1/midnight-plugin-api.index.json"),
+        archive_sha: "2cf88dfe768501bcc4579d27284fe1eeb437a58ad0a786dae2cdaab27208c252",
+        index_sha: "6d7c0260988f88777e6ce8af4bac507e9608c3d7c352407c149a3c414a6d9a39",
+    },
+    Legacy {
+        name: "midnight-plugin-sdk",
+        version: "0.2.1",
+        archive: include_bytes!("../releases/0.2.1/midnight-plugin-sdk-0.2.1.crate"),
+        index: include_bytes!("../releases/0.2.1/midnight-plugin-sdk.index.json"),
+        archive_sha: "6a8bc05c2b75783ec5f304393e60fc730b45ccf4399ca41012365be75e873dc3",
+        index_sha: "bb116f477de0754fd5b4bf48aee56f1c1857c61d2061943a215bf155a30f6977",
+    },
+];
+
+const RELEASES: [Release; 3] = [
     Release {
         version: "0.1.0",
         packages: &RELEASE_0_1_0,
@@ -166,21 +189,32 @@ const RELEASES: [Release; 2] = [
         packages: &RELEASE_0_2_0,
         artifacts: include_bytes!("../releases/0.2.0/artifacts.json"),
     },
+    Release {
+        version: "0.2.1",
+        packages: &RELEASE_0_2_1,
+        artifacts: include_bytes!("../releases/0.2.1/artifacts.json"),
+    },
 ];
 
-/// Seed the exact already-released packages (API/SDK 0.1.0 and SDK 0.2.0) before packaging
-/// the current source versions. These bytes are checked-in inputs; no historical checkout,
-/// registry service or repacking occurs.
+/// Seed the exact already-released packages (API/SDK 0.1.0, API/SDK 0.2.0 and SDK 0.2.1)
+/// before packaging the current source versions. These bytes are checked-in inputs; no
+/// historical checkout, registry service or repacking occurs.
 pub fn seed_legacy_releases(output: &Path) -> Result<Vec<Value>> {
     let header = include_bytes!("../releases/0.1.0/midnight_plugin_v1.h");
     if digest(header) != "def35c854f09ed1304ecb0ebe7c170e1135ff56bf60cac6e61641a0844625a01" {
         return Err("historical API header checksum mismatch".into());
     }
     for release in &RELEASES {
+        if !release
+            .packages
+            .iter()
+            .any(|package| package.version == release.version)
+        {
+            return Err("historical release has no package of its version".into());
+        }
         for package in release.packages {
             let record: Value = serde_json::from_slice(package.index)?;
-            if package.version != release.version
-                || digest(package.archive) != package.archive_sha
+            if digest(package.archive) != package.archive_sha
                 || digest(package.index) != package.index_sha
                 || record["name"].as_str() != Some(package.name)
                 || record["vers"].as_str() != Some(package.version)

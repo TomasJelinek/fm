@@ -41,31 +41,45 @@ fn publish(registry: &std::path::Path, value: &Value, bytes: &[u8]) -> bool {
 fn fresh_bundle_contains_every_version_and_exact_historical_bytes() {
     let output = Output::new();
     let legacy = seed_legacy_releases(&output.0).unwrap();
-    assert_eq!(legacy.len(), 3);
+    assert_eq!(legacy.len(), 5);
     assert!(
         legacy
             .iter()
             .all(|record| record["preserved"] == json!(true))
     );
-    let sdk_0_2_0 = include_bytes!("../releases/0.2.0/midnight-plugin-sdk-0.2.0.crate");
-    assert_eq!(
-        fs::read(output.registry().join("midnight-plugin-sdk-0.2.0.crate")).unwrap(),
-        sdk_0_2_0
-    );
+    for (archive, preserved) in [
+        (
+            "midnight-plugin-sdk-0.2.0.crate",
+            include_bytes!("../releases/0.2.0/midnight-plugin-sdk-0.2.0.crate").as_slice(),
+        ),
+        (
+            "midnight-plugin-api-0.2.0.crate",
+            include_bytes!("../releases/0.2.1/midnight-plugin-api-0.2.0.crate").as_slice(),
+        ),
+        (
+            "midnight-plugin-sdk-0.2.1.crate",
+            include_bytes!("../releases/0.2.1/midnight-plugin-sdk-0.2.1.crate").as_slice(),
+        ),
+    ] {
+        assert_eq!(
+            fs::read(output.registry().join(archive)).unwrap(),
+            preserved
+        );
+    }
     for (name, archive, index, current, versions) in [
         (
             "midnight-plugin-api",
             include_bytes!("../releases/0.1.0/midnight-plugin-api-0.1.0.crate").as_slice(),
             include_bytes!("../releases/0.1.0/midnight-plugin-api.index.json").as_slice(),
-            "0.2.0",
-            ["0.1.0", "0.2.0"].as_slice(),
+            "0.2.1",
+            ["0.1.0", "0.2.0", "0.2.1"].as_slice(),
         ),
         (
             "midnight-plugin-sdk",
             include_bytes!("../releases/0.1.0/midnight-plugin-sdk-0.1.0.crate").as_slice(),
             include_bytes!("../releases/0.1.0/midnight-plugin-sdk.index.json").as_slice(),
-            "0.2.1",
-            ["0.1.0", "0.2.0", "0.2.1"].as_slice(),
+            "0.2.2",
+            ["0.1.0", "0.2.0", "0.2.1", "0.2.2"].as_slice(),
         ),
     ] {
         let new_bytes = format!("{name} current release");
@@ -97,19 +111,37 @@ fn fresh_bundle_contains_every_version_and_exact_historical_bytes() {
 }
 
 #[test]
-fn a_changed_sdk_0_2_0_cannot_replace_the_preserved_release() {
+fn a_changed_0_2_release_cannot_replace_the_preserved_one() {
     let output = Output::new();
     seed_legacy_releases(&output.0).unwrap();
     let changed = b"rebuilt from newer sources";
-    assert!(!publish(
-        &output.registry(),
-        &record("midnight-plugin-sdk", "0.2.0", changed),
-        changed
-    ));
-    assert_eq!(
-        fs::read(output.registry().join("midnight-plugin-sdk-0.2.0.crate")).unwrap(),
-        include_bytes!("../releases/0.2.0/midnight-plugin-sdk-0.2.0.crate")
-    );
+    for (name, version, preserved) in [
+        (
+            "midnight-plugin-sdk",
+            "0.2.0",
+            include_bytes!("../releases/0.2.0/midnight-plugin-sdk-0.2.0.crate").as_slice(),
+        ),
+        (
+            "midnight-plugin-api",
+            "0.2.0",
+            include_bytes!("../releases/0.2.1/midnight-plugin-api-0.2.0.crate").as_slice(),
+        ),
+        (
+            "midnight-plugin-sdk",
+            "0.2.1",
+            include_bytes!("../releases/0.2.1/midnight-plugin-sdk-0.2.1.crate").as_slice(),
+        ),
+    ] {
+        assert!(!publish(
+            &output.registry(),
+            &record(name, version, changed),
+            changed
+        ));
+        assert_eq!(
+            fs::read(output.registry().join(format!("{name}-{version}.crate"))).unwrap(),
+            preserved
+        );
+    }
 }
 
 #[test]

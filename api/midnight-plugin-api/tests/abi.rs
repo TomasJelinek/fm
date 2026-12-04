@@ -46,6 +46,37 @@ fn short_descriptors_and_unavailable_required_host_versions_are_rejected() {
 }
 
 #[test]
+fn another_major_or_kind_is_incompatible_whatever_its_size() {
+    let required = size_of::<PluginApi>() as u32;
+    for foreign in [
+        Header {
+            abi_major: 2,
+            struct_size: 24,
+            ..header()
+        },
+        Header {
+            kind: KIND_FILESYSTEM,
+            struct_size: 24,
+            ..header()
+        },
+    ] {
+        assert_eq!(
+            foreign.validate(foreign.struct_size, required, KIND_VIEWER),
+            Err(INCOMPATIBLE)
+        );
+    }
+    let short = Header {
+        struct_size: 24,
+        ..header()
+    };
+    assert_eq!(
+        short.validate(short.struct_size, required, KIND_VIEWER),
+        Err(INVALID)
+    );
+    assert_eq!(header().validate(8, required, KIND_VIEWER), Err(INVALID));
+}
+
+#[test]
 fn optional_future_descriptor_tails_do_not_require_reading_them() {
     let required = size_of::<PluginApi>() as u32;
     let future = Header {

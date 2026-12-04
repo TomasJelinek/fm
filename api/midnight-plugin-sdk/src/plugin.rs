@@ -16,6 +16,12 @@ pub trait Viewer: Send + Sync + Sized + 'static {
     /// Construct bounded state only. Defer file work to accepted requests.
     fn create(configuration: &[u8]) -> Result<Self, abi::Status>;
     fn handle(&self, request: Request, context: Context);
+    /// Called once when the host begins shutting this instance down, after the SDK has
+    /// cancelled its outstanding requests and before it is destroyed. Drop every retained
+    /// `Context` and cache here: the instance can be destroyed only once no context is
+    /// left, and the host sends no `REQUEST_CLOSE` first. It runs on the host's calling
+    /// thread outside SDK locks; return promptly. The default does nothing.
+    fn shutdown(&self) {}
 }
 
 struct PayloadQuota {
@@ -87,10 +93,14 @@ impl Request {
 
 pub(crate) trait Handler: Send + Sync {
     fn handle(&self, request: Request, context: Context);
+    fn shutdown(&self);
 }
 impl<T: Viewer> Handler for T {
     fn handle(&self, request: Request, context: Context) {
         Viewer::handle(self, request, context);
+    }
+    fn shutdown(&self) {
+        Viewer::shutdown(self);
     }
 }
 
@@ -100,6 +110,8 @@ pub(crate) struct Instance {
     pub(crate) handler: Arc<dyn Handler>,
     pub(crate) input_bytes: Arc<AtomicUsize>,
     pub(crate) gate: Mutex<()>,
+    /// Set by the first `begin_shutdown`, so `Viewer::shutdown` runs once.
+    pub(crate) shutting_down: AtomicBool,
     pub(crate) destroyed: AtomicBool,
 }
 
@@ -138,6 +150,7 @@ pub(crate) fn create<T: Viewer>(host: Host, configuration: &[u8]) -> Result<u64,
         handler,
         input_bytes: Arc::new(AtomicUsize::new(0)),
         gate: Mutex::new(()),
+        shutting_down: AtomicBool::new(false),
         destroyed: AtomicBool::new(false),
     });
     lock(registry()).instances.insert(id, instance);

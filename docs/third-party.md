@@ -7,7 +7,10 @@ dependency inventory is produced. The rules are in the
 only. Midnight Explorer itself is licensed under the GNU General Public License, version
 3 or later ([LICENSE](../LICENSE)), and so are its plugins and public API/SDK
 workspaces; the API/SDK crates' manifests gain their `license` field with their next
-versions ([policy](dependency-policy.md#current-decisions)). Every component listed
+versions ([policy](dependency-policy.md#current-decisions)): the image viewer API 0.5.0
+and SDK 0.6.0, the worker SDK 0.2.1, the thumbnail API 0.1.1 and SDK 0.2.1, the web
+viewer API and SDK 0.4.1, the archive filesystem API 0.5.1, and the plugin API 0.2.1 and
+SDK 0.2.2 declare it. Every component listed
 here is distributed under its own license.
 
 ## Inventories

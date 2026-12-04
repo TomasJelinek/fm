@@ -62,18 +62,19 @@ pub struct Header {
 
 impl Header {
     /// `capacity` is caller-owned readable memory; optional future tails are ignored.
+    /// Another major or kind is INCOMPATIBLE before any size is checked, since its
+    /// structures need not have this major's sizes.
     pub fn validate(&self, capacity: u32, required: u32, kind: u32) -> Result<(), Status> {
-        if required < size_of::<Header>() as u32
-            || capacity < required
-            || self.struct_size < required
-        {
+        if required < size_of::<Header>() as u32 || capacity < size_of::<Header>() as u32 {
             return Err(INVALID);
         }
-        if self.abi_major != ABI_MAJOR
-            || self.minimum_host_minor > ABI_MINOR
-            || self.kind != kind
-            || self.reserved != 0
-        {
+        if self.abi_major != ABI_MAJOR || self.kind != kind {
+            return Err(INCOMPATIBLE);
+        }
+        if capacity < required || self.struct_size < required {
+            return Err(INVALID);
+        }
+        if self.minimum_host_minor > ABI_MINOR || self.reserved != 0 {
             return Err(INCOMPATIBLE);
         }
         Ok(())

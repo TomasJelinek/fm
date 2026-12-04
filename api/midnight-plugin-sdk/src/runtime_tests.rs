@@ -10,6 +10,19 @@ fn origin(id: u64) -> Origin {
     }
 }
 
+fn encoded(reply: &messages::ReadReply) -> Vec<u8> {
+    codec::encode(reply).unwrap()
+}
+
+/// Deliver a reply as the host does, with `length` content bytes; `retains` counts the
+/// buffers retained (the fixture's content is empty).
+fn reply(runtime: &Runtime, id: u64, payload: &[u8], length: u32, retains: &AtomicUsize) -> u32 {
+    runtime.reply(Origin { id, ..origin(1) }, payload, length, || {
+        retains.fetch_add(1, Ordering::Relaxed);
+        Ok(Content::default())
+    })
+}
+
 fn terminal(runtime: &Runtime, kind: u32) {
     let event = runtime.drain().unwrap().unwrap();
     assert_eq!(event.kind, kind);
@@ -135,7 +148,7 @@ fn asynchronous_read_releases_worker_and_resumes_only_after_validated_reply() {
         status: 0,
     };
     assert_eq!(
-        runtime.reply(Origin { id, ..origin(1) }, reply, Content::default()),
+        self::reply(&runtime, id, &encoded(&reply), 0, &AtomicUsize::new(0)),
         abi::OK
     );
     assert!(runtime.drain().unwrap().is_none());
@@ -280,28 +293,130 @@ fn cancelled_pending_read_consumes_late_reply_without_running_continuation() {
     terminal(&runtime, abi::EVENT_CANCELLED);
     assert!(!runtime.quiescent());
     let (id, _) = lock(&state.services).pop().unwrap();
-    let mut reply = messages::ReadReply {
-        revision: 99,
+    let late = messages::ReadReply {
+        revision: 2,
         offset: 0,
         bytes: 0,
         eof: true,
         status: 0,
     };
+    // Consumed without retaining its buffer, which the request no longer needs.
     assert_eq!(
-        runtime.reply(
-            Origin { id, ..origin(1) },
-            reply.clone(),
-            Content::default()
-        ),
-        abi::INVALID
-    );
-    assert!(!runtime.quiescent());
-    reply.revision = 2;
-    assert_eq!(
-        runtime.reply(Origin { id, ..origin(1) }, reply, Content::default()),
+        runtime.reply(Origin { id, ..origin(1) }, &encoded(&late), 0, || {
+            panic!("a late reply was retained")
+        }),
         abi::OK
     );
     assert!(!state.run_one());
+    assert!(runtime.quiescent());
+}
+
+/// Submit one request whose work starts a 4-byte read at offset 0 of revision 2 and
+/// return the read's service ID. Its continuation may run only if `expected` is set.
+fn pending_read(runtime: &Runtime, state: &crate::host::tests::State, expected: bool) -> u64 {
+    assert_eq!(
+        runtime.submit(
+            origin(1),
+            Box::new(move |ctx| {
+                ctx.read(
+                    messages::ReadAt {
+                        reader: 1,
+                        revision: 2,
+                        offset: 0,
+                        length: 4,
+                    },
+                    Box::new(move |ctx, reply, _| {
+                        assert!(expected, "continuation of a refused reply ran");
+                        assert_eq!(reply.bytes, 4);
+                        ctx.complete().unwrap();
+                    }),
+                )
+                .unwrap();
+            })
+        ),
+        abi::OK
+    );
+    assert!(state.run_one());
+    lock(&state.services).pop().unwrap().0
+}
+
+#[test]
+fn a_reply_is_checked_before_its_buffer_is_retained_and_an_invalid_one_fails_its_request() {
+    let (host, state, _) = fixture();
+    let runtime = Runtime::new(host, Arc::new(AtomicU64::new(1)));
+    state.accept_work.store(true, Ordering::Relaxed);
+    state.accept_service.store(true, Ordering::Relaxed);
+    let retains = AtomicUsize::new(0);
+    let valid = messages::ReadReply {
+        revision: 2,
+        offset: 0,
+        bytes: 4,
+        eof: true,
+        status: 0,
+    };
+    let invalid = [
+        vec![0xff],
+        encoded(&messages::ReadReply {
+            revision: 99,
+            ..valid.clone()
+        }),
+        encoded(&messages::ReadReply {
+            bytes: 3,
+            ..valid.clone()
+        }),
+    ];
+    for invalid in invalid {
+        let id = pending_read(&runtime, &state, false);
+        // An unknown service ID, and a reply naming another generation, are refused before
+        // anything is retained; neither is this read's, so it stays pending.
+        assert_eq!(
+            reply(&runtime, id + 1000, &encoded(&valid), 4, &retains),
+            abi::UNKNOWN_HANDLE
+        );
+        let other = Origin {
+            id,
+            generation: 4,
+            ..origin(1)
+        };
+        assert_eq!(
+            runtime.reply(other, &encoded(&valid), 4, || panic!("retained")),
+            abi::INVALID
+        );
+        assert!(runtime.drain().unwrap().is_none());
+        // A known ID whose reply does not decode or does not match consumes the read: the
+        // host does not deliver it again, so the request fails instead of waiting forever.
+        assert_eq!(reply(&runtime, id, &invalid, 4, &retains), abi::INVALID);
+        assert_eq!(retains.load(Ordering::Relaxed), 0);
+        terminal(&runtime, abi::EVENT_FAILED);
+        assert_eq!(
+            reply(&runtime, id, &encoded(&valid), 4, &retains),
+            abi::UNKNOWN_HANDLE
+        );
+        assert!(!state.run_one());
+    }
+    // A buffer the host cannot retain fails the request too; QUEUE_FULL keeps the read for
+    // the host's next delivery of the same reply.
+    let id = pending_read(&runtime, &state, false);
+    assert_eq!(
+        runtime.reply(Origin { id, ..origin(1) }, &encoded(&valid), 4, || {
+            Err(abi::UNKNOWN_HANDLE)
+        }),
+        abi::UNKNOWN_HANDLE
+    );
+    terminal(&runtime, abi::EVENT_FAILED);
+    let id = pending_read(&runtime, &state, true);
+    assert_eq!(
+        runtime.reply(Origin { id, ..origin(1) }, &encoded(&valid), 4, || {
+            Err(abi::QUEUE_FULL)
+        }),
+        abi::QUEUE_FULL
+    );
+    assert!(runtime.drain().unwrap().is_none());
+    assert_eq!(reply(&runtime, id, &encoded(&valid), 4, &retains), abi::OK);
+    assert_eq!(retains.load(Ordering::Relaxed), 1);
+    assert!(state.run_one());
+    terminal(&runtime, abi::EVENT_COMPLETED);
+    runtime.shutdown();
     assert!(runtime.quiescent());
 }
 
