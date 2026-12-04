@@ -940,13 +940,15 @@ fn a_failure_that_cannot_pass_is_not_retried_while_its_tile_is_shown() {
     let (output, ready) = mpsc::sync_channel(4);
     let mut backend = Backend::start(output, cache(&root), render);
     backend.view(1, vec![target(1)]);
-    backend.wait_processed(1);
-    thread::sleep(crate::scheduler::RETRY_DELAYS[0] + Duration::from_millis(500));
+    // The backend sleeps with no job and no failure backoff that would wake it: only a
+    // request can start work again.
+    let idle = backend.shared.settled(|idle| idle.processed >= 1);
     assert_eq!(
-        renders.load(Ordering::Acquire),
-        1,
+        (idle.retry_at, idle.active.as_slice()),
+        (None, &[][..]),
         "never retried in this view"
     );
+    assert_eq!(renders.load(Ordering::Acquire), 1);
     backend.view(2, vec![target(1)]);
     backend.wait_processed(2);
     assert_eq!(renders.load(Ordering::Acquire), 2);
@@ -1004,4 +1006,81 @@ fn a_source_failing_its_check_in_the_cache_is_not_a_cache_failure() {
     );
     assert!(crate::cache::is_source_failure(&error), "{error}");
     assert_eq!(error.to_string(), "Captured native content changed.");
+}
+
+/// After a cache clear the visible tiles are made again from the top of the view, in
+/// view order, as they were first made.
+#[test]
+fn a_cleared_cache_makes_the_tiles_again_in_view_order() {
+    let root = private_root();
+    let (started_tx, started) = mpsc::channel();
+    let (release_tx, release) = mpsc::channel::<()>();
+    let release = Mutex::new(release);
+    let render: Renderer = Arc::new(move |_, _, work, _, _| {
+        started_tx.send(work.token).unwrap();
+        // Each release lets exactly one job finish, so each start follows one completion.
+        release
+            .lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap();
+        rendered(work)
+    });
+    let order = [8, 3, 5, 1, 7, 2];
+    // Room for every frame: a full delivery queue would hold new work back.
+    let (output, _ready) = mpsc::sync_channel(32);
+    let mut backend = Backend::start(output, cache(&root), render);
+    let starts = |count: usize| {
+        let mut tokens = vec![
+            started.recv_timeout(Duration::from_secs(5)).unwrap(),
+            started.recv_timeout(Duration::from_secs(5)).unwrap(),
+        ];
+        // Two workers start at once; then each completion starts the next tile.
+        tokens[..2].sort_unstable();
+        for _ in 2..count {
+            release_tx.send(()).unwrap();
+            tokens.push(started.recv_timeout(Duration::from_secs(5)).unwrap());
+        }
+        for _ in 0..2 {
+            release_tx.send(()).unwrap();
+        }
+        tokens
+    };
+    let expected = {
+        let mut expected = order.to_vec();
+        expected[..2].sort_unstable();
+        expected
+    };
+    backend.view(1, order.map(target).to_vec());
+    assert_eq!(starts(order.len()), expected);
+    backend.wait_processed(order.len() as u64);
+    backend.shared.signal(|mailbox| mailbox.clear_cache = true);
+    assert_eq!(
+        starts(order.len()),
+        expected,
+        "the same order after the clear"
+    );
+    backend.wait_processed(2 * order.len() as u64);
+    backend.stop();
+}
+
+/// A job that panics frees its slot and completes as a failure that will not pass: the
+/// other tiles are made, the item is not tried again in this view, and the service still
+/// stops.
+#[test]
+fn a_panicking_job_completes_and_its_item_rests() {
+    let root = private_root();
+    let render: Renderer = Arc::new(|_, _, work, _, _| {
+        assert_ne!(work.token, 1, "a defect in one job");
+        rendered(work)
+    });
+    let (output, ready) = mpsc::sync_channel(4);
+    let mut backend = Backend::start(output, cache(&root), render);
+    backend.view(1, vec![target(1), target(2)]);
+    let idle = backend.shared.settled(|idle| idle.processed >= 2);
+    assert_eq!((idle.retry_at, idle.active.as_slice()), (None, &[][..]));
+    assert_eq!(ready.try_recv().unwrap().token, 2);
+    assert!(ready.try_recv().is_err());
+    assert!(!may_pass(&io::Error::other(JobPanicked)));
+    backend.stop();
 }

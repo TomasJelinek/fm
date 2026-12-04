@@ -10,6 +10,7 @@ use midnight_thumbnail_api::{Frame, Request};
 use std::{
     collections::{HashMap, VecDeque},
     io,
+    panic::{self, AssertUnwindSafe},
     path::PathBuf,
     sync::{
         Arc, Condvar, Mutex, MutexGuard,
@@ -166,15 +167,28 @@ fn cache_failure(error: io::Error) -> io::Error {
     }
     io::Error::other(CacheFailure(error))
 }
+/// A job that panicked: a defect, which trying the item again would repeat.
+#[derive(Debug)]
+struct JobPanicked;
+impl std::fmt::Display for JobPanicked {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("The thumbnail job stopped unexpectedly")
+    }
+}
+impl std::error::Error for JobPanicked {}
 /// Whether a failed job may succeed when it is tried again, with the same capture or,
 /// when its file changed after the capture, a new one. Not when no decoder accepts the
-/// content, a thumbnailer cannot start, or the source or its frame is invalid, missing
-/// or refused (`NotFound`, `PermissionDenied` and the like).
+/// content, a thumbnailer cannot start, the job panicked, or the source or its frame is
+/// invalid, missing or refused (`NotFound`, `PermissionDenied` and the like) by kind.
+/// Only sources that keep the kind are refused here: an archive member's read does, but a
+/// native capture reports every failure as `Other`, because the plugin host's error is a
+/// message (`midnight_plugin_host::Error`); a missing or refused native file is therefore
+/// retried like a busy one, within [`crate::scheduler::RETRY_DELAYS`].
 fn may_pass(error: &io::Error) -> bool {
     !decode::rejected(error)
-        && !error
-            .get_ref()
-            .is_some_and(|inner| inner.is::<decode::HelperCannotStart>())
+        && !error.get_ref().is_some_and(|inner| {
+            inner.is::<decode::HelperCannotStart>() || inner.is::<JobPanicked>()
+        })
         && !matches!(
             error.kind(),
             io::ErrorKind::NotFound
@@ -229,6 +243,36 @@ struct Mailbox {
     /// Completions the backend has fully processed; lets tests order requests after them.
     #[cfg(test)]
     processed: u64,
+    /// What the backend waits with, set as it goes to sleep: tests read that it has
+    /// settled instead of waiting for something not to happen.
+    #[cfg(test)]
+    idle: Option<Idle>,
+}
+#[cfg(test)]
+#[derive(Clone, Debug)]
+struct Idle {
+    /// The producer signals it had seen: every request made before is taken.
+    seen: u64,
+    processed: u64,
+    /// The failure backoff that would wake it; `None` waits for a producer.
+    retry_at: Option<Instant>,
+    /// The tokens of its running jobs.
+    active: Vec<u64>,
+}
+#[cfg(test)]
+impl Shared {
+    /// The backend's state once it has gone to sleep in a state that `settled` accepts.
+    /// Fails after five seconds.
+    fn settled(&self, settled: impl Fn(&Idle) -> bool) -> Idle {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(idle) = self.lock().idle.clone().filter(|idle| settled(idle)) {
+                return idle;
+            }
+            assert!(Instant::now() < deadline, "the backend did not settle");
+            thread::yield_now();
+        }
+    }
 }
 struct Shared {
     mailbox: Mutex<Mailbox>,
@@ -248,6 +292,8 @@ impl Shared {
                 signals: 0,
                 #[cfg(test)]
                 processed: 0,
+                #[cfg(test)]
+                idle: None,
             }),
             changed: Condvar::new(),
         })
@@ -721,20 +767,8 @@ fn run(
                     mailbox.notice = Some(format!("Could not clear preview cache: {error}"));
                 });
             }
-            scheduler = Scheduler::default();
-            scheduler.set_view(
-                generation,
-                targets
-                    .values()
-                    .map(|(target, provider)| Item {
-                        token: target.token,
-                        edge: target.edge,
-                        video: provider.manifest.video,
-                        selected: target.selected,
-                        hovered: target.hovered,
-                    })
-                    .collect(),
-            );
+            // The view's items keep their order: tiles are made again from its top.
+            scheduler.restart();
             clearing = false;
             cache_error_reported = false;
         }
@@ -753,7 +787,13 @@ fn run(
                 let render = render.clone();
                 let completed = shared.clone();
                 let worker = thread::spawn(move || {
-                    let result = render(&target, &provider, work, &cache, &job_cancel);
+                    // A job that panics still completes, as a failure that will not pass:
+                    // otherwise its slot stayed taken, and a cache clear or a stop waited
+                    // for it for ever. The shared locks it may hold tolerate poisoning.
+                    let result = panic::catch_unwind(AssertUnwindSafe(|| {
+                        render(&target, &provider, work, &cache, &job_cancel)
+                    }))
+                    .unwrap_or_else(|_| Err(io::Error::other(JobPanicked)));
                     let _ = sender.send(Completion { work, result });
                     completed.signal(|_| {});
                 });
@@ -762,7 +802,18 @@ fn run(
         }
         // Sleep until a request, a completion or a freed delivery slot arrives; only a
         // failure backoff that can actually start new work sets a deadline.
-        shared.wait(seen, can_start.then(|| scheduler.next_retry_at()).flatten());
+        let retry_at = can_start.then(|| scheduler.next_retry_at()).flatten();
+        #[cfg(test)]
+        {
+            let mut mailbox = shared.lock();
+            mailbox.idle = Some(Idle {
+                seen,
+                processed: mailbox.processed,
+                retry_at,
+                active: active.keys().copied().collect(),
+            });
+        }
+        shared.wait(seen, retry_at);
     }
 }
 fn render(

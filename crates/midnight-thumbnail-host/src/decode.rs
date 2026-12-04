@@ -293,24 +293,7 @@ fn decode_limited(
             })();
             let _ = sender.send(result);
         });
-        let result = loop {
-            if cancelled() {
-                break Err(cancellation_error());
-            }
-            if start.elapsed() >= timeout {
-                break Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "Thumbnail decoder timed out",
-                ));
-            }
-            match receiver.recv_timeout(Duration::from_millis(10)) {
-                Ok(result) => break result,
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
-                Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    break Err(io::Error::other("Thumbnail broker stopped"));
-                }
-            }
-        };
+        let result = await_broker(&receiver, cancelled, start, timeout);
         broker_stop.store(true, Ordering::Release);
         let _ = process.kill();
         let exited = process.wait_status();
@@ -324,6 +307,37 @@ fn decode_limited(
         return Err(io::Error::other("Source version changed during decode"));
     }
     Ok(result)
+}
+
+/// The broker's result, unless the request is cancelled first or `timeout` after `start`
+/// passes without one. A result that is there when the time is up is taken: the deadline
+/// ends only the wait.
+fn await_broker<T>(
+    receiver: &mpsc::Receiver<io::Result<T>>,
+    cancelled: &(dyn Fn() -> bool + Sync),
+    start: Instant,
+    timeout: Duration,
+) -> io::Result<T> {
+    loop {
+        if cancelled() {
+            return Err(cancellation_error());
+        }
+        let remaining = timeout.saturating_sub(start.elapsed());
+        // The wait is short so that cancellation, which sends nothing, is noticed.
+        match receiver.recv_timeout(remaining.min(Duration::from_millis(10))) {
+            Ok(result) => return result,
+            Err(mpsc::RecvTimeoutError::Timeout) if remaining.is_zero() => {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "Thumbnail decoder timed out",
+                ));
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(io::Error::other("Thumbnail broker stopped"));
+            }
+        }
+    }
 }
 
 fn cancellation_error() -> io::Error {
@@ -420,6 +434,26 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::Interrupted);
+    }
+
+    #[test]
+    fn a_result_there_at_the_deadline_is_taken_and_none_times_out() {
+        let (sender, receiver) = mpsc::sync_channel(1);
+        sender.send(Ok(7)).unwrap();
+        let start = Instant::now();
+        assert_eq!(
+            await_broker(&receiver, &|| false, start, Duration::ZERO).unwrap(),
+            7
+        );
+        let error = await_broker(&receiver, &|| false, start, Duration::ZERO).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        sender.send(Ok(8)).unwrap();
+        let error = await_broker(&receiver, &|| true, start, Duration::ZERO).unwrap_err();
+        assert_eq!(
+            error.kind(),
+            io::ErrorKind::Interrupted,
+            "cancellation first"
+        );
     }
 
     fn closed_stream() -> io::Result<()> {

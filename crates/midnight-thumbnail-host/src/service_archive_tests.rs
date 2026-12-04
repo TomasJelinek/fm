@@ -1,7 +1,7 @@
 use super::*;
 use crate::{archive_source::ArchiveThumbnailSource, providers::Manifest};
 use midnight_core::{ArchiveMount, ArchiveNode, Cancellation, EntryKind, FsError, VirtualEntryId};
-use std::{path::Path, sync::Condvar, time::Instant};
+use std::{path::Path, sync::Condvar};
 
 #[derive(Debug, Default)]
 struct Gate {
@@ -181,14 +181,14 @@ fn cancelled_shared_archive_reads_retain_both_real_worker_slots_until_they_drain
             targets: vec![target(mount.clone(), 3)],
         });
     });
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while input.lock().next.is_some() && Instant::now() < deadline {
-        thread::sleep(Duration::from_millis(1));
-    }
-    assert!(matches!(
-        started.recv_timeout(Duration::from_millis(100)),
-        Err(mpsc::RecvTimeoutError::Timeout)
-    ));
+    let requested = input.lock().signals;
+    // Once the backend sleeps after taking that view, it has started all it will: the
+    // two cancelled reads still hold both slots, so work 3 waits.
+    let idle = input.settled(|idle| idle.seen >= requested);
+    let mut active = idle.active;
+    active.sort_unstable();
+    assert_eq!(active, [1, 2]);
+    assert!(started.try_recv().is_err());
     assert!(ready.try_recv().is_err());
     gate.release();
     // Each slot frees when its own cancelled read drains, so work 3 may start in the

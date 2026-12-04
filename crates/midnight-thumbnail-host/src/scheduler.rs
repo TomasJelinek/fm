@@ -9,7 +9,8 @@ use std::{
 /// write that failed). After the last one, and at once after a failure that will not
 /// pass (content no decoder accepts, a thumbnailer that cannot start), the item is not
 /// tried again while it stays in view: its tile keeps the file's icon. A new view
-/// generation, or the item leaving the view, forgets this.
+/// generation, or the item leaving the view, forgets this, and so does a success of the
+/// item: a later failure, of another cycle frame say, starts again at the first delay.
 #[cfg(not(test))]
 pub const RETRY_DELAYS: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(8)];
 /// The unit tests wait for real retries: the same backoff at a tenth of the time.
@@ -40,7 +41,7 @@ pub struct Scheduler {
     completed: HashMap<u64, [u32; midnight_thumbnail_api::MAX_ANIMATION_FRAMES as usize]>,
     /// Items waiting for a retry after a failure, until their deadline.
     failed_until: HashMap<(u64, u32), Instant>,
-    /// Retries already scheduled per item (`RETRY_DELAYS`).
+    /// Retries already scheduled per item since its last success (`RETRY_DELAYS`).
     retries: HashMap<(u64, u32), usize>,
     /// Items not tried again while they stay in view.
     given_up: HashSet<(u64, u32)>,
@@ -50,7 +51,11 @@ pub struct Scheduler {
 }
 
 impl Scheduler {
-    /// Supply exactly the visible items; never an unbounded directory.
+    /// Supply exactly the visible items, in view order; never an unbounded directory.
+    /// The rotation over them starts at the top of the view whenever the visible items
+    /// change (a scroll serves the range it reaches from its top), and continues where
+    /// it was when only their state changes (hover, selection or size), so that every
+    /// selected video keeps its turn.
     pub fn set_view(&mut self, generation: u64, items: Vec<Item>) -> bool {
         if items.len() > midnight_core::MAX_THUMBNAIL_VIEW_TARGETS
             || items
@@ -64,8 +69,16 @@ impl Scheduler {
             self.failed_until.clear();
             self.retries.clear();
             self.given_up.clear();
-            self.cursor = 0;
             self.hover_turn = true;
+        }
+        let same_items = generation == self.generation
+            && self
+                .items
+                .iter()
+                .map(|item| item.token)
+                .eq(items.iter().map(|item| item.token));
+        if !same_items {
+            self.cursor = 0;
         }
         self.generation = generation;
         let visible = |token: u64| items.iter().any(|item| item.token == token);
@@ -76,6 +89,17 @@ impl Scheduler {
         self.items = items;
         // Stale active jobs still consume capacity until the process really exits.
         true
+    }
+
+    /// Start the view's work again after its cache was cleared: every completion, failure
+    /// and retry is forgotten, and the same items are served from the top of the view in
+    /// view order. Call it only once no job is active.
+    pub fn restart(&mut self) {
+        let generation = self.generation;
+        let items = std::mem::take(&mut self.items);
+        *self = Self::default();
+        self.generation = generation;
+        self.items = items;
     }
 
     fn pending(&self, item: Item) -> Option<Work> {
@@ -141,19 +165,23 @@ impl Scheduler {
             .iter()
             .filter(|item| item.hovered)
             .find_map(|item| self.pending(*item));
-        let selected = (0..self.items.len()).find_map(|offset| {
+        // Every item in rotation, hovered ones included: when none has work, no hovered
+        // item has any either.
+        let rotation = (0..self.items.len()).find_map(|offset| {
             let index = (self.cursor + offset) % self.items.len();
             self.pending(self.items[index]).map(|work| (index, work))
         });
-        let work = if self.hover_turn && hover.is_some() {
-            self.hover_turn = false;
-            hover?
-        } else if let Some((index, work)) = selected {
-            self.cursor = (index + 1) % self.items.len();
-            self.hover_turn = true;
-            work
-        } else {
-            hover?
+        let work = match (hover, rotation) {
+            (Some(work), _) if self.hover_turn => {
+                self.hover_turn = false;
+                work
+            }
+            (_, Some((index, work))) => {
+                self.cursor = (index + 1) % self.items.len();
+                self.hover_turn = true;
+                work
+            }
+            _ => return None,
         };
         self.active.push(work);
         Some(work)
@@ -226,6 +254,9 @@ impl Scheduler {
                 return true;
             }
         };
+        // A success shows the item's work passing again: a later failure gets every retry.
+        let key = self.failure_key(work);
+        self.retries.remove(&key);
         let completed = &mut self.completed.entry(work.token).or_default()[usize::from(work.frame)];
         *completed = (*completed).max(edge);
         self.items
@@ -333,6 +364,84 @@ mod tests {
         let first = plain.next_work().unwrap();
         assert!(plain.complete(first, true));
         assert_eq!(plain.next_work().unwrap().edge, 192);
+    }
+
+    /// A success restores the item's retry budget: a failure of a later cycle frame waits
+    /// the first delay again instead of the next, and is not given up early.
+    #[test]
+    fn a_success_restores_the_retry_budget() {
+        let mut scheduler = Scheduler::default();
+        scheduler.set_view(1, vec![video(1)]);
+        let mut now = Instant::now();
+        let first = scheduler.next_work_at(now).unwrap();
+        assert!(scheduler.finish_at(first, Err(true), now));
+        now += RETRY_DELAYS[0];
+        let retry = scheduler.next_work_at(now).unwrap();
+        assert!(scheduler.finish_at(retry, Ok(retry.edge), now));
+        for delay in RETRY_DELAYS {
+            let work = scheduler.next_work_at(now).expect("frame 1 is tried");
+            assert_eq!(work.frame, 1);
+            assert!(scheduler.finish_at(work, Err(true), now));
+            assert_eq!(scheduler.next_retry_at(), Some(now + delay));
+            now += delay;
+        }
+    }
+
+    fn still(token: u64) -> Item {
+        Item {
+            video: false,
+            selected: false,
+            ..video(token)
+        }
+    }
+
+    /// A scroll serves the range it reaches from its top; a change of state alone (hover,
+    /// selection) keeps the rotation where it was.
+    #[test]
+    fn a_changed_view_is_served_from_its_top_and_a_restyled_one_keeps_its_turn() {
+        let mut scheduler = Scheduler::default();
+        scheduler.set_view(1, (1..=4).map(still).collect());
+        let first = scheduler.next_work().unwrap();
+        assert_eq!(first.token, 1);
+        assert!(scheduler.complete(first, true));
+        scheduler.set_view(1, (5..=8).map(still).collect());
+        assert_eq!(
+            scheduler.next_work().unwrap().token,
+            5,
+            "the new range's top"
+        );
+
+        let mut videos = Scheduler::default();
+        videos.set_view(1, (1..=3).map(video).collect());
+        let first = videos.next_work().unwrap();
+        assert!(videos.complete(first, true));
+        let hovered = Item {
+            hovered: true,
+            ..video(3)
+        };
+        videos.set_view(1, vec![video(1), video(2), hovered]);
+        // The hovered item has its turn, then the rotation goes on after item 1.
+        assert_eq!(videos.next_work().unwrap().token, 3);
+        assert_eq!(videos.next_work().unwrap().token, 2);
+    }
+
+    /// After a cleared cache the same items are served again from the top, in view order.
+    #[test]
+    fn a_restart_serves_the_same_view_again_in_its_order() {
+        let mut scheduler = Scheduler::default();
+        let order = [8, 3, 5, 1];
+        scheduler.set_view(4, order.map(still).to_vec());
+        while let Some(work) = scheduler.next_work() {
+            assert!(scheduler.complete(work, true));
+        }
+        scheduler.restart();
+        let mut served = Vec::new();
+        while let Some(work) = scheduler.next_work() {
+            served.push(work.token);
+            assert_eq!(work.generation, 4);
+            assert!(scheduler.complete(work, true));
+        }
+        assert_eq!(served, order);
     }
 
     #[test]

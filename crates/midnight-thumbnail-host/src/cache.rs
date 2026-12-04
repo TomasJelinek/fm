@@ -1,4 +1,7 @@
-//! Private persistent RGBA cache; a successful write is required before a generated frame is used.
+//! Private persistent RGBA cache; a successful write is required before a generated frame is
+//! used. The exception is a frame of a source that must not persist (`Source::persistable`,
+//! content read through an authorization that ends): it is used without being kept anywhere
+//! (`Cache::transient_frame`), and such a source never reads the disk cache either.
 use crate::{
     cache_store::{Record, Store},
     decode::Source,
@@ -424,7 +427,10 @@ impl Cache {
                         self.disk.remove(&name);
                         return Ok(None);
                     }
-                    Err(error) => return Err(error),
+                    // A record that is there but cannot be touched (another program holds
+                    // it open, say) is not gone, and its recency only orders eviction: the
+                    // warm frame is still the key's. Its recency stays as it was.
+                    Err(_) => {}
                 }
             }
             return Ok(self.memory.get(&name, key));
@@ -501,7 +507,12 @@ impl Cache {
         let mut bytes = b"MTC1".to_vec();
         bytes.extend_from_slice(&(key.encoded.len() as u32).to_le_bytes());
         bytes.extend_from_slice(&key.encoded);
-        api::write_message(&mut bytes, &Message::Frame(frame.clone()))?;
+        // The message borrows the frame's pixels and hands them back: no copy of them.
+        let message = Message::Frame(frame);
+        api::write_message(&mut bytes, &message)?;
+        let Message::Frame(frame) = message else {
+            unreachable!("the message was made from a frame")
+        };
         let checksum = blake3::hash(&bytes);
         bytes.extend_from_slice(checksum.as_bytes());
         if bytes.len() as u64 > self.disk_limit {

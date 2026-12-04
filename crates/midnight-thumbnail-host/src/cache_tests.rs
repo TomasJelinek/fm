@@ -170,3 +170,26 @@ fn inventory_tracks_totals_and_the_oldest_record_across_touches() {
     assert_eq!(inventory.by_age.len(), 2);
     assert_eq!(inventory.oldest().as_deref(), Some("c"));
 }
+
+/// A warm hit verifies its record after another instance changed the store by touching
+/// it. A record that is there but cannot be touched still serves its frame: only a
+/// record that is gone ends the hit.
+#[test]
+fn a_warm_frame_whose_record_cannot_be_touched_is_still_a_hit() {
+    let root = directory();
+    let path = root.path().join("cache");
+    let mut cache = Cache::open(&path, 1024 * 1024, 1024).unwrap();
+    cache.put(&key(1), &Fixed, frame(1)).unwrap();
+    // Opening publishes a generation of its own, so the next hit touches its record.
+    drop(Cache::open(&path, 1024 * 1024, 0).unwrap());
+    let name = key(1).filename();
+    let record = path.join(&name[..2]).join(&name);
+    // A folder of the record's name: the store refuses to open it, and it is not missing.
+    std::fs::remove_file(&record).unwrap();
+    std::fs::create_dir(&record).unwrap();
+    assert_ne!(
+        cache.store.touch(&name).unwrap_err().kind(),
+        io::ErrorKind::NotFound
+    );
+    assert_eq!(cache.get(&key(1), &Fixed).unwrap().unwrap().rgba, [1; 4]);
+}
