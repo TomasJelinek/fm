@@ -172,8 +172,8 @@ by design and documented).
 - **Worker platform, not fixed:** WP2 and WP3 (PLAT-01), in the macOS plugin, which the
   host does not load and which cannot be built here. A link to a folder takes its
   parent's `statfs`; traversal opens need read permission.
-- **Plugin host, not changed:** PH5 (one registry mutex per callback, uncontended) and
-  PH10 (the trust walk runs twice at load, once per load, in security code).
+- **Plugin host, not changed:** PH5, one lock of the cookie registry per callback. It is
+  uncontended, and the integer cookies keep native pointers out of the callback ABI.
 - **Btrfs labels.** A Btrfs subvolume's device has no udev record, so Volume
   Information and the drive bar show no label for it.
 - **Snap licence:** `packaging/linux/snap.yaml` says `GPL-3.0-only` by the owner's
@@ -199,6 +199,12 @@ Findings that this record first left open, each fixed with a test that covers it
   removes the browser cgroups and temporary folders that crashed processes left, and
   the Linux broker no longer inherits descriptors without close-on-exec. Verified in
   WSL: worker platform lib 72 passed, 3 ignored; clippy clean.
+- **PH10, plugin host** (`f639ef23`): a load and every trusted executable capture walked
+  the installation's folders up to three times. The package walk covers the separate
+  library, package and executable checks, so they were dropped: one walk costs about
+  0.2 ms on Windows at depth 12, a single object's check 15 µs. Windows: plugin host
+  lib 147 passed, 8 ignored; real plugin loads 7 passed; native filesystem host 164
+  passed. WSL: plugin host lib 91 passed, 6 ignored.
 
 ## Validation
 
