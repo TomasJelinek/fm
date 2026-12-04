@@ -107,7 +107,7 @@ How to read it:
   ([release record](verification/2026-12-01-release-0.7.0.md#ci));
   CI times are in the [CI time record](verification/2026-11-21-ci-time.md) and the
   [CI split record](verification/2026-12-04-ci-split.md) (the `check` shards and the
-  `msi-install` job, not yet run in CI).
+  `msi-install` job; first run 47372452126 at `a0a02f76`, 29:35 from first to last job).
   Acceptance runs on Windows are listed in the
   [Windows acceptance record](developer/acceptance/windows.md); the area records linked
   in each section list the runs on both systems.
