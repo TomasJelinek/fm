@@ -127,3 +127,37 @@ fn the_profile_parent_resolves_a_linked_cache_base_and_ignores_an_unusable_varia
         );
     }
 }
+
+/// WP5 of the plugin review: a descriptor that the application holds without close-on-exec,
+/// as a C library may open one, does not reach the broker.
+#[test]
+fn descriptors_above_the_standard_streams_do_not_reach_the_broker() {
+    use std::os::{fd::AsRawFd, unix::process::CommandExt};
+    let leaked = rustix::fs::open(
+        "/dev/null",
+        rustix::fs::OFlags::RDONLY,
+        rustix::fs::Mode::empty(),
+    )
+    .unwrap();
+    let descriptor = leaked.as_raw_fd();
+    let child_sees = |closed: bool| {
+        let mut command = std::process::Command::new("/bin/sh");
+        command
+            .arg("-c")
+            .arg(format!(
+                "if [ -e /proc/self/fd/{descriptor} ]; then echo inherited; else echo closed; fi"
+            ))
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        if closed {
+            // SAFETY: the step makes one system call and allocates nothing.
+            unsafe {
+                command.pre_exec(super::close_inherited_on_exec);
+            }
+        }
+        let output = command.output().unwrap();
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    assert_eq!(child_sees(false), "inherited");
+    assert_eq!(child_sees(true), "closed");
+}

@@ -154,7 +154,16 @@ aggregate memory, no swap, and at most 256 tasks (threads count on Linux), joini
 it before executing Chromium. An eligible ancestor is detected automatically;
 `MIDNIGHT_WEB_VIEWER_CGROUP_PARENT` may specify an explicit delegated parent.
 The application does not enable controllers or change its own cgroup membership.
-Tree-wide cancellation uses `cgroup.kill`. These limits supplement Chromium's
+Tree-wide cancellation uses `cgroup.kill`. The broker inherits only its standard
+streams: before Chromium executes, every other descriptor of the application is marked
+close-on-exec (`close_range`), including one a library opened without that flag. The
+cgroup (`midnight-browser-<pid>-…`) and the browser's temporary folder
+(`mwv-<pid>-<nonce>` in `/run/user/<uid>`, or in `/tmp` without it) carry the application's
+process ID. After a crash, the first browser that a later application process starts
+ends, awaits and removes the browser cgroups of processes that no longer run, then
+removes their temporary folders; it touches only folders that the user owns and that
+grant no one else access, follows no link, and keeps a process's folder while its
+cgroup still holds a process. These limits supplement Chromium's
 sandbox. Failure to establish containment is an error, never an unsandboxed
 fallback. Native Linux rendering and containment were verified on Ubuntu 24.04
 under WSLg XWayland ([Linux record](../verification/2026-11-10-html-linux.md)). That

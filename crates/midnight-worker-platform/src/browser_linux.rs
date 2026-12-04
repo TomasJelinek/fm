@@ -99,6 +99,32 @@ pub(super) fn process_alive(pid: u32) -> bool {
     };
     rustix::process::test_kill_process(pid) != Err(rustix::io::Errno::SRCH)
 }
+/// Mark every descriptor above 2 close-on-exec, in a child between fork and exec: what the
+/// application holds without close-on-exec (a GUI or system library's descriptor) then does
+/// not reach the broker, as on Windows, where it inherits only its listed handles. std's own
+/// exec-status pipe is close-on-exec already. The browser needs Linux 5.14 (`cgroup.kill`),
+/// past the flag's 5.11; a seccomp filter that hides the call (ENOSYS) leaves the
+/// descriptors as they were. One system call and no allocation.
+fn close_inherited_on_exec() -> io::Result<()> {
+    // SAFETY: close_range only changes this process's descriptor table.
+    let marked = unsafe {
+        libc::syscall(
+            libc::SYS_close_range,
+            3u32,
+            u32::MAX,
+            libc::CLOSE_RANGE_CLOEXEC,
+        )
+    };
+    if marked == 0 {
+        return Ok(());
+    }
+    let error = io::Error::last_os_error();
+    if error.raw_os_error() == Some(libc::ENOSYS) {
+        Ok(())
+    } else {
+        Err(error)
+    }
+}
 pub(super) fn profile_parent() -> io::Result<PathBuf> {
     profile_parent_from(
         |name| std::env::var_os(name),
@@ -159,6 +185,12 @@ pub(super) fn spawn(
         }
     }
     cgroup.prepare_command(&mut command)?;
+    // SAFETY: `close_inherited_on_exec` makes one system call and allocates nothing, as a
+    // closure run after fork must. It runs after the cgroup write and the standard streams'
+    // setup.
+    unsafe {
+        command.pre_exec(close_inherited_on_exec);
+    }
     let child = command.spawn().map_err(|error| {
         io::Error::new(
             error.kind(),

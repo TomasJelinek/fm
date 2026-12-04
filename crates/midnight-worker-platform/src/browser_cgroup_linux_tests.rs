@@ -197,3 +197,63 @@ fn native_tree_membership_and_termination_include_independent_process_groups() {
     process.kill().unwrap();
     assert!(!process.wait().unwrap());
 }
+
+#[test]
+fn only_browser_cgroup_names_carry_their_process() {
+    assert_eq!(owner("midnight-browser-123-456-7"), Some(123));
+    for name in [
+        "midnight-browser-+1-2-3",
+        "midnight-browser--2-3",
+        "midnight-browser-1",
+        "mwv-1-0123456789abcdef",
+    ] {
+        assert_eq!(owner(name), None, "{name}");
+    }
+}
+
+/// A fixture cgroup: a folder with the two controls the sweep uses. On cgroupfs an emptied
+/// cgroup is then removed; this ordinary folder keeps its files and stays.
+fn fixture_cgroup(parent: &Path, name: &str, mode: u32) -> PathBuf {
+    let path = parent.join(name);
+    std::fs::create_dir(&path).unwrap();
+    std::fs::write(path.join("cgroup.kill"), "").unwrap();
+    std::fs::write(path.join("cgroup.events"), "populated 0\n").unwrap();
+    // As cgroupfs does: controls only their owner can change, whatever the umask.
+    for control in ["cgroup.kill", "cgroup.events"] {
+        std::fs::set_permissions(path.join(control), std::fs::Permissions::from_mode(0o644))
+            .unwrap();
+    }
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+    path
+}
+
+/// WP4 of the plugin review: the first launch ends the cgroups that crashed processes left,
+/// and only those: a running process's (this one's included), a shared one and another
+/// folder are not touched.
+#[test]
+fn the_sweep_ends_only_private_cgroups_of_ended_processes() {
+    // Above the kernel's process ID limit (4,194,304), so no process has them.
+    const ENDED: u32 = 4_200_001;
+    const RUNNING: u32 = 4_200_002;
+    let temporary = tempfile::tempdir().unwrap();
+    let parent_path = temporary.path();
+    let ended = fixture_cgroup(parent_path, &format!("{NAME_PREFIX}{ENDED}-1-1"), 0o700);
+    let kept = [
+        fixture_cgroup(parent_path, &format!("{NAME_PREFIX}{RUNNING}-1-1"), 0o700),
+        fixture_cgroup(
+            parent_path,
+            &format!("{NAME_PREFIX}{}-1-1", std::process::id()),
+            0o700,
+        ),
+        fixture_cgroup(parent_path, &format!("{NAME_PREFIX}{ENDED}-2-2"), 0o755),
+        fixture_cgroup(parent_path, "other-1-1", 0o700),
+    ];
+    let parent = File::open(parent_path).unwrap();
+    sweep(&parent, |pid| pid == RUNNING);
+    let request = |path: &Path| std::fs::read_to_string(path.join("cgroup.kill")).unwrap();
+    assert!(request(&ended).starts_with("1\n"));
+    for path in &kept {
+        assert_eq!(request(path), "", "{path:?}");
+    }
+    assert!(!survived(ENDED));
+}

@@ -13,7 +13,10 @@ use std::{
     os::unix::fs::MetadataExt,
     path::{Component, Path, PathBuf},
     process::Command,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Mutex, PoisonError,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
     time::{Duration, Instant, SystemTime},
 };
 
@@ -25,6 +28,14 @@ const DIRECTORY_FLAGS: OFlags = OFlags::RDONLY
 const PARENT_ENV: &str = "MIDNIGHT_WEB_VIEWER_CGROUP_PARENT";
 const CONTROL_LIMIT: u64 = 4096;
 static NEXT: AtomicU64 = AtomicU64::new(1);
+/// Each browser cgroup is named `midnight-browser-<pid>-<stamp>-<sequence>`, after the
+/// application process that made it.
+const NAME_PREFIX: &str = "midnight-browser-";
+/// Whether this process has swept its delegation of stale browser cgroups (`sweep`).
+static SWEPT: AtomicBool = AtomicBool::new(false);
+/// Application processes whose stale browser cgroups the sweep could not empty: their
+/// temporary folders may still be in use (`survived`).
+static SURVIVORS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 /// Bound for the whole Chromium tree, the broker included, to exit after the first
 /// termination of its cgroup, as on Windows (`browser_windows.rs`).
 pub(super) const TREE_EXIT: Duration = Duration::from_secs(2);
@@ -57,6 +68,9 @@ impl Session {
         } else {
             discover_parent().map_err(unavailable)?
         };
+        if !SWEPT.swap(true, Ordering::AcqRel) {
+            sweep(&parent, super::process_alive);
+        }
         Self::create(parent).map_err(unavailable)
     }
 
@@ -165,6 +179,78 @@ impl Drop for Session {
             remove_owned(&self.parent, &self.directory, &self.name);
         }
     }
+}
+
+/// The application process that made the browser cgroup `name`, if `name` is one.
+fn owner(name: &str) -> Option<u32> {
+    let (pid, _) = name.strip_prefix(NAME_PREFIX)?.split_once('-')?;
+    if pid.is_empty() || !pid.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    pid.parse().ok()
+}
+
+/// End and remove the browser cgroups that application processes which no longer run left
+/// in `parent`. After a crash nothing else would, and a broker that does not exit when its
+/// input closes would keep running there without an owner. A cgroup of a running process
+/// (this one, or another Midnight Explorer sharing the delegation) is left alone, and so is
+/// one that is not owned and private as [`Session::create`] makes them. All stale cgroups
+/// are ended first and then share one `TREE_EXIT` bound; one still populated after it stays,
+/// and its process is remembered (`survived`). Instances that share a delegation are
+/// assumed to share a process ID namespace, as on a desktop session.
+fn sweep(parent: &File, alive: impl Fn(u32) -> bool) {
+    let Ok(entries) = fs::Dir::read_from(parent) else {
+        return;
+    };
+    let mut stale = Vec::new();
+    for entry in entries.flatten() {
+        let Ok(name) = entry.file_name().to_str() else {
+            continue;
+        };
+        let Some(pid) = owner(name).filter(|&pid| pid != std::process::id() && !alive(pid)) else {
+            continue;
+        };
+        let Ok(directory) = fs::openat(parent, name, DIRECTORY_FLAGS, Mode::empty()) else {
+            continue;
+        };
+        let directory = File::from(directory);
+        let private = directory.metadata().is_ok_and(|metadata| {
+            metadata.uid() == geteuid().as_raw() && metadata.mode() & 0o077 == 0
+        });
+        let (true, Ok(kill), Ok(parent)) = (
+            private,
+            open_control(&directory, "cgroup.kill", OFlags::WRONLY),
+            parent.try_clone(),
+        ) else {
+            continue;
+        };
+        let mut session = Session {
+            parent,
+            directory,
+            name: name.to_owned(),
+            kill,
+            terminated: None,
+        };
+        let _ = session.kill();
+        stale.push((pid, session));
+    }
+    for (pid, session) in stale {
+        if session.wait_empty().is_err() {
+            SURVIVORS
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(pid);
+        }
+        // Dropping removes an emptied cgroup.
+    }
+}
+
+/// Whether the sweep left a populated browser cgroup of the application process `pid`.
+pub(super) fn survived(pid: u32) -> bool {
+    SURVIVORS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .contains(&pid)
 }
 
 fn remove_owned(parent: &File, directory: &File, name: &str) {

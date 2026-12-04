@@ -3310,6 +3310,7 @@ name = "midnight-worker-platform"
 version = "0.7.3"
 dependencies = [
  "crc32fast",
+ "libc",
  "midnight-worker-sdk",
  "rustix 1.1.6",
  "tempfile",
