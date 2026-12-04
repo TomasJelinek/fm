@@ -306,10 +306,11 @@ fn control_enter_appends_literal_basename_and_control_p_uses_active_panel() {
     window.invoke_set_command("echo ".into(), 5);
     control(&window, "p");
     control(&window, Key::Return);
+    // After a path the name is an argument: plain on every platform.
     assert_eq!(
         window.get_command_text().as_str(),
         format!(
-            "echo {}{}{token}",
+            "echo {}{}{name} ",
             left.to_str().unwrap(),
             std::path::MAIN_SEPARATOR
         )
