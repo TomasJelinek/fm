@@ -35,8 +35,10 @@ mod paths;
 type Cancel<'a> = &'a (dyn Fn() -> bool + Sync);
 
 trait Transport: Debug + Send + Sync {
-    /// Raw Cancelled proves admission ended before the native callback. Provider
-    /// refusals, including cancellation, remain encoded Response::Failed values.
+    /// Raw Cancelled proves admission ended before the native callback. Raw Busy,
+    /// ResourceLimit, Unsupported and StaleReference are a status the plugin returned
+    /// without output, so the call handed over nothing; a status with output is Invalid.
+    /// Provider refusals, including cancellation, remain encoded Response::Failed values.
     fn call(&self, request: &Request, cancelled: Cancel<'_>) -> Result<Response, Failure>;
 }
 

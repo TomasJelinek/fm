@@ -79,7 +79,14 @@ fn failed_call_does_not_adopt_or_release_a_nonzero_output_handle() {
         poisoned: AtomicBool::new(false),
         admission: crate::admission::Admission::default(),
     };
-    assert!(instance.call(&Request::Volumes, &|| false).is_err());
+    let failure = instance
+        .call(&Request::Volumes, &|| false)
+        .expect_err("a failure status fails the call");
+    assert_eq!(
+        failure.code,
+        midnight_filesystem_plugin_api::ErrorCode::Invalid,
+        "A status with output is not a plain status: it may have published"
+    );
     assert_eq!(
         RELEASES.load(Ordering::Relaxed),
         0,

@@ -575,6 +575,52 @@ fn prepared_rename_unknown_publication_retains_owner_without_blind_close() {
     }
 }
 
+/// A status without output hands over nothing (the Transport contract), so a failed
+/// Resolve leaves nothing to own and a failed PrepareRename closes the mount it opened.
+#[test]
+fn prepared_rename_status_failure_closes_what_it_opened() {
+    for code in [
+        api::ErrorCode::Busy,
+        api::ErrorCode::ResourceLimit,
+        api::ErrorCode::Unsupported,
+        api::ErrorCode::StaleReference,
+    ] {
+        for prepare_fails in [false, true] {
+            let steps = if prepare_fails {
+                let mut steps = opening(api::Kind::File, api::Kind::File);
+                steps.pop();
+                steps.push(Step::error(
+                    api::Request::PrepareRename {
+                        mount: MOUNT,
+                        node: NODE,
+                    },
+                    code,
+                ));
+                steps.push(Step::ok(
+                    api::Request::CloseMount { mount: MOUNT },
+                    api::Response::Unit,
+                ));
+                steps
+            } else {
+                vec![Step::error(
+                    api::Request::Resolve {
+                        address: test_path::address(&source_path()),
+                    },
+                    code,
+                )]
+            };
+            let fixture = Fixture::new(steps);
+            let failure = preparation_failure(&fixture, &Cancellation::default());
+            assert!(
+                failure.retained.is_none(),
+                "{code:?} after {}: nothing stays owned",
+                if prepare_fails { "Resolve" } else { "nothing" }
+            );
+            fixture.check();
+        }
+    }
+}
+
 #[test]
 fn prepared_rename_failed_validation_cleanup_returns_disposal_only_owner() {
     let mut steps = opening(api::Kind::File, api::Kind::File);

@@ -286,12 +286,21 @@ impl Owned {
     ) -> Result<api::Response, api::Failure> {
         lock(&self.resources).publication_unknown = true;
         let response = call(self, request, cancelled);
-        if response
-            .as_ref()
-            .is_err_and(|error| error.code == api::ErrorCode::Cancelled)
-        {
+        if response.as_ref().is_err_and(|error| {
+            matches!(
+                error.code,
+                api::ErrorCode::Cancelled
+                    | api::ErrorCode::Busy
+                    | api::ErrorCode::ResourceLimit
+                    | api::ErrorCode::Unsupported
+                    | api::ErrorCode::StaleReference
+            )
+        }) {
             // Private Transport contract: raw Cancelled is admission rejection
-            // before the native callback. Provider cancellation is encoded Failed.
+            // before the native callback, and these statuses came without output,
+            // so they handed over nothing. Provider cancellation is encoded Failed.
+            // A pin whose rollback failed behind such a status stays the plugin's:
+            // CloseMount answers Busy while it exists, and that keeps this owner.
             lock(&self.resources).publication_unknown = false;
         }
         response

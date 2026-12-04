@@ -169,14 +169,20 @@ impl Transport for Instance {
             // output can name somebody else's handle: never release it. A plugin
             // whose handler panicked, or that is shutting down, answers nothing
             // more: later requests fail here instead of reaching it.
+            let output = buffer.id != 0 || buffer.bytes.len != 0 || !buffer.bytes.data.is_null();
             if cleanup
                 || matches!(code, abi::PANICKED | abi::SHUTTING_DOWN)
                 || matches!(request, Request::CloseRename { .. })
-                || buffer.id != 0
-                || buffer.bytes.len != 0
-                || !buffer.bytes.data.is_null()
+                || output
             {
                 self.poisoned.store(true, Ordering::Release);
+            }
+            if output {
+                // Callers take a plain status as "nothing handed over"; this one
+                // broke the ABI, so what it published is unknown.
+                return Err(invalid(
+                    "Native filesystem failure status carried an output",
+                ));
             }
             return Err(failure);
         }

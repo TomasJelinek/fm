@@ -168,7 +168,11 @@ recorded separately.
 `RenamePrepareFailure { error, retained }` is an owned failure, even when no usable
 preview or known handle exists. Uncertain Resolve/Prepare resource publication
 requires `Some(retained)`; `None` is allowed only when no owned or potentially
-published resource remains. Attach the retained owner to the complete caller
+published resource remains. A plain failure status (Busy, ResourceLimit, Unsupported
+or StaleReference, which a plugin returns without output) published nothing: the
+mount a Resolve opened is closed, and the failure retains nothing unless that close
+is refused. A status that carries output (reported as Invalid), an undecodable reply
+or a panic leaves publication uncertain. Attach the retained owner to the complete caller
 job/capture/gate/retirement payload before reporting the error, and keep it until
 finish acknowledges Closed. Host Drop retains its own unclosed component; it
 cannot preserve the caller's outer owners by itself. See the
