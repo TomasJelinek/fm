@@ -1,5 +1,6 @@
 //! Navigation by pointer and by the keys the other scenarios leave out: the toolbar's
-//! Back, Forward, Parent and Refresh buttons (disabled without history) and the Back
+//! Back, Forward and Refresh buttons (disabled without history; Refresh lists both
+//! panels again) and Backspace to the parent folder; the Back
 //! and Forward history menus; Ctrl+PageUp, Ctrl+PageDown (into a folder, never opening
 //! a file), Shift+Backspace and Ctrl+Backslash; double clicks on a folder and on `..`;
 //! Tab and Shift+Tab between the panels; the path bar: a hovered segment highlights its
@@ -161,11 +162,11 @@ fn toolbar_history(
             }
         }
     }
-    // The buttons: Back, Forward, Parent (cursor on the folder left), Refresh.
+    // The buttons: Back, Forward, then Backspace to the parent folder (cursor on the
+    // folder left; the toolbar has no Parent folder button) and Refresh.
     for (prefix, wanted) in [
         ("Back (", trail[2].clone()),
         ("Forward (", trail[3].clone()),
-        ("Parent folder", trail[2].clone()),
     ] {
         match tool(app, prefix) {
             None => failures.push(format!("no toolbar button {prefix:?}")),
@@ -181,9 +182,18 @@ fn toolbar_history(
             }
         }
     }
+    let _ = panel::focus_list(app, LEFT);
+    input::key(app.slint(), Key::Backspace);
+    if !reached(app, &trail[2]) {
+        failures.push(format!(
+            "Backspace went to {:?}, expected {}",
+            at(app, LEFT),
+            trail[2].display()
+        ));
+    }
     if ps::cursor(app, LEFT).as_deref() != Some("page_files") {
         failures.push(format!(
-            "after the Parent button the cursor is on {:?}, not the folder left (page_files)",
+            "after Backspace the cursor is on {:?}, not the folder left (page_files)",
             ps::cursor(app, LEFT)
         ));
     }
@@ -218,15 +228,18 @@ fn toolbar_history(
             }
         }
     }
-    let listings = app.listings[0];
+    let listings = app.listings;
     match tool(app, "Refresh") {
         None => failures.push("no Refresh button".into()),
         Some(item) => {
             click(app, &item);
             if !ps::wait(app, Duration::from_secs(10), |app| {
-                app.listings[0] > listings
+                app.listings[0] > listings[0] && app.listings[1] > listings[1]
             }) {
-                failures.push("the Refresh button listed nothing again".into());
+                failures.push(format!(
+                    "the Refresh button did not list both panels again: {:?} after {listings:?}",
+                    app.listings
+                ));
             }
             if ps::cursor(app, LEFT).as_deref() != Some("page_files") {
                 failures.push(format!(

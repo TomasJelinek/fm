@@ -48,6 +48,7 @@ impl OpenWindow {
                 // from the last rendered generation cannot establish that boundary on its own.
                 self.comparison_generation.set(frame.comparison_generation);
                 self.comparison_requested.set(false);
+                self.adjacent.replace(frame.adjacent.clone());
                 window.set_identity_state(match frame.identity {
                     IdentityVerdict::Pending => 0,
                     IdentityVerdict::IdenticalFiles => 1,

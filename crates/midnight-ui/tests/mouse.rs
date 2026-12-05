@@ -335,6 +335,8 @@ fn actual_mouse_selection_and_activation_preserve_entry_identity() {
             entries()[1].clone(),
         ],
     );
+    // Refresh lists both panels again.
+    h.complete(PaneId::Right, entries());
     h.clear();
     h.advance(70);
     h.click(PaneId::Left, 1, PointerEventButton::Left);
@@ -344,6 +346,7 @@ fn actual_mouse_selection_and_activation_preserve_entry_identity() {
     );
     h.window.invoke_action(0, 3);
     h.complete(PaneId::Left, entries());
+    h.complete(PaneId::Right, entries());
     h.clear();
 
     // The global double-click counter must not retarget a row after refresh.
@@ -351,6 +354,7 @@ fn actual_mouse_selection_and_activation_preserve_entry_identity() {
     h.click(PaneId::Left, 1, PointerEventButton::Left);
     h.window.invoke_action(0, 3);
     h.complete(PaneId::Left, entries());
+    h.complete(PaneId::Right, entries());
     h.clear();
     h.advance(70);
     h.click(PaneId::Left, 1, PointerEventButton::Left);
@@ -382,6 +386,7 @@ fn actual_mouse_selection_and_activation_preserve_entry_identity() {
 
     h.window.invoke_action(1, 3);
     h.complete(PaneId::Right, entries());
+    h.complete(PaneId::Left, entries());
     h.clear();
     h.advance(800);
     h.click(PaneId::Right, 1, PointerEventButton::Left);
@@ -517,8 +522,11 @@ fn actual_mouse_selection_and_activation_preserve_entry_identity() {
 
             h.advance(800);
             h.click(pane, 2, PointerEventButton::Left);
+            // Refresh lists both panels again.
             h.window.invoke_action(pane.index() as i32, 3);
-            h.complete(pane, entries());
+            for pane in [PaneId::Left, PaneId::Right] {
+                h.complete(pane, entries());
+            }
             h.clear();
             h.advance(70);
             h.click(pane, 2, PointerEventButton::Left);
@@ -538,8 +546,11 @@ fn actual_mouse_selection_and_activation_preserve_entry_identity() {
             h.advance(70);
             h.click(pane, 2, PointerEventButton::Left);
             h.assert_no_activation("a stale folder press cannot arm the replacement file");
+            // Refresh lists both panels again.
             h.window.invoke_action(pane.index() as i32, 3);
-            h.complete(pane, entries());
+            for pane in [PaneId::Left, PaneId::Right] {
+                h.complete(pane, entries());
+            }
             h.clear();
         }
     }

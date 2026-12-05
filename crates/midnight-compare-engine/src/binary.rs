@@ -333,6 +333,8 @@ pub(crate) struct BinaryComparison {
     row_bytes: u64,
     /// Physical pixels scrolled to the right.
     pub horizontal: f32,
+    /// The farthest of them: a row then ends inside the narrower pane.
+    horizontal_end: f32,
     /// The part of the top row above the view (0 to 1).
     fraction: f64,
     /// Logical row height, fully visible rows and scale of the last painted frame.
@@ -363,6 +365,7 @@ impl BinaryComparison {
             top: 0,
             row_bytes: ROW_BYTES[0],
             horizontal: 0.0,
+            horizontal_end: 0.0,
             fraction: 0.0,
             row_height: 24.0,
             page_rows: 1,
@@ -435,7 +438,8 @@ impl BinaryComparison {
     /// Logical pixels to the right (negative: right).
     pub fn scroll_horizontal(&mut self, pixels: f32) {
         if pixels.is_finite() {
-            self.horizontal = (self.horizontal - pixels * self.scale).clamp(0.0, HORIZONTAL_LIMIT);
+            self.horizontal =
+                (self.horizontal - pixels * self.scale).clamp(0.0, self.horizontal_end);
         }
     }
 
@@ -616,6 +620,10 @@ impl BinaryComparison {
             .find(|&bytes| (line_chars(digits, bytes) + 1) as f32 * advance <= pane)
             .unwrap_or(ROW_BYTES[ROW_BYTES.len() - 1]);
         self.row_bytes = row_bytes;
+        // With one character of room, as the row width is chosen.
+        let row_width = (line_chars(digits, row_bytes) + 1) as f32 * advance;
+        self.horizontal_end = (row_width - pane).clamp(0.0, HORIZONTAL_LIMIT);
+        self.horizontal = self.horizontal.min(self.horizontal_end);
         if self.reveal
             && let Some(start) = self.current
         {
@@ -638,7 +646,7 @@ impl BinaryComparison {
                 self.horizontal.round().max(0.0) as u64,
                 self.row(self.top) * row + scroll_view::fraction_pixels(self.fraction, row_height),
             ],
-            [HORIZONTAL_LIMIT as u64, self.last_row() * row],
+            [self.horizontal_end.round() as u64, self.last_row() * row],
         );
         let surface_width = surface.width() as usize;
         let surface_height = u64::from(surface.surface_height());
@@ -744,6 +752,7 @@ impl BinaryComparison {
             position: surface.position[1] as f64 / surface.extent[1].max(1) as f64,
             text_navigation: None,
             scroll: Some(Box::new(surface.view(geometry.scale))),
+            adjacent: Default::default(),
         })
     }
 

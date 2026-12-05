@@ -990,6 +990,21 @@ impl Presenter {
             send,
         )
     }
+    /// Refresh, from the toolbar, its keys, the menu or the function bar: everything the
+    /// application shows of the file system, not just the active panel. Both panels read
+    /// their folders again, and with them their free space; the drive list, with each
+    /// drive's free space, and the desktop's places are listed again. The other panel
+    /// keeps Find results and a folder it is still loading.
+    pub(crate) fn refresh_all(&mut self, send: &dyn Fn(Command) -> bool) {
+        self.refresh_location(self.active, send);
+        let other = self.active.other();
+        if !self.panes[other.index()].loading && self.feed(other).is_none() {
+            self.refresh_location(other, send);
+        }
+        // A full queue leaves these to the periodic drive refresh and the next start.
+        let _ = send(Command::ListVolumes);
+        let _ = send(Command::ListDesktopContext);
+    }
     pub(super) fn archive_select_row(
         &mut self,
         pane: PaneId,

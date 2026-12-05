@@ -405,6 +405,77 @@ fn jumping_reveals_a_long_lines_edited_column_and_repaints_keep_manual_scroll() 
         "the short replacement starts in the first viewport"
     );
 }
+/// Horizontal scrolling ends where the widest line shows whole, one em inside the pane,
+/// not hundreds of thousands of pixels into empty space; the frame's extent says so for
+/// the scroll bar. Lines that fit do not scroll, and a painted line wider than the longest
+/// ones in bytes (tabs) extends the end.
+#[test]
+fn horizontal_scrolling_ends_with_the_widest_line() {
+    let cancel = AtomicBool::new(false);
+    let appearance = appearance(14.0);
+    let geometry = ViewerGeometry {
+        width: 400,
+        height: 120,
+        scale: 1.0,
+    };
+    let paint = |diff: &mut TextComparison| {
+        diff.paint(geometry, &appearance, Palette::from(&appearance), &cancel)
+            .unwrap()
+    };
+    let mut short = TextComparison::new("one\ntwo\n", "one\n2\n", &cancel).unwrap();
+    let frame = paint(&mut short);
+    assert_eq!(frame.scroll.unwrap().extent[0], 0.0);
+    short.scroll_horizontal(-500.0);
+    assert_eq!(
+        short.horizontal, 0.0,
+        "lines that fit do not scroll sideways"
+    );
+
+    let long = format!("short\n{}\nend\n", "x".repeat(300));
+    let mut diff = TextComparison::new(long.clone(), long.replace("end", "END"), &cancel).unwrap();
+    let frame = paint(&mut diff);
+    let end = diff.horizontal_end();
+    assert!(end > 1500.0, "{end}");
+    assert_eq!(frame.scroll.unwrap().extent[0], f64::from(end.round()));
+    diff.scroll_horizontal(-100_000.0);
+    assert_eq!(diff.horizontal, end);
+    paint(&mut diff);
+    assert_eq!(diff.horizontal, end, "a repaint keeps the end");
+    // A wider window: the end moves in, and so does the view.
+    diff.paint(
+        ViewerGeometry {
+            width: 800,
+            ..geometry
+        },
+        &appearance,
+        Palette::from(&appearance),
+        &cancel,
+    )
+    .unwrap();
+    assert!(
+        (diff.horizontal - (end - 200.0)).abs() < 0.01,
+        "{}",
+        diff.horizontal
+    );
+
+    // Twelve tabs are 13 bytes but wider than the 40-byte lines measured before painting.
+    let mut lines: Vec<String> = (0..6).map(|line| format!("{line:040}\n")).collect();
+    lines.push(format!("{}x\n", "\t".repeat(12)));
+    let text = lines.concat();
+    let mut tabs = TextComparison::new(text.clone(), text.replace("x\n", "y\n"), &cancel).unwrap();
+    let measured = {
+        let options = TextOptions {
+            family: "monospace",
+            size: 14.0,
+            ..TextOptions::default()
+        };
+        tabs.painted_width = 400;
+        tabs.measure_widest(&options).unwrap();
+        tabs.horizontal_end()
+    };
+    paint(&mut tabs);
+    assert!(tabs.horizontal_end() > measured, "{measured}");
+}
 #[test]
 fn captured_source_change_is_rejected() {
     let directory = tempfile::tempdir().unwrap();

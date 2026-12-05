@@ -349,11 +349,7 @@ fn icon_shell_picker_commits_only_on_enter_and_restores_editor_focus() {
         );
         window.set_left_locations(drives);
         draw(&mut pixels);
-        ui::click_root(
-            &window,
-            "Refresh (Ctrl+R / Ctrl+F9)",
-            AccessibleRole::Button,
-        );
+        ui::click_root(&window, "Refresh everything", AccessibleRole::Button);
         assert_eq!(action.get(), (0, 3), "drives cannot obscure Refresh");
         ui::click_root(&window, "Hot Paths", AccessibleRole::Combobox);
         draw(&mut pixels);

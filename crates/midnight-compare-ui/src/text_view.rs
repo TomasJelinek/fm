@@ -28,11 +28,11 @@ pub(super) struct Shown {
     /// The view's top edge and height.
     pub y: i32,
     pub height: i32,
-    /// The left pane's share of the content's width.
-    pub split: f32,
     /// The shown position and the farthest one, logical pixels per axis.
     pub position: [f64; 2],
     pub extent: [f64; 2],
+    /// The view's size, logical pixels per axis (the narrower pane's width).
+    pub view: [f64; 2],
 }
 
 impl TextView {
@@ -87,6 +87,20 @@ impl TextView {
         true
     }
 
+    /// The horizontal scroll delta (negative: right) that moves the view to the share
+    /// `amount`, from 0 to 1, of the farthest position: the scroll bar. It starts from
+    /// where the view is going, not where it waits at the painted margin, so a drag never
+    /// overshoots.
+    pub fn horizontal_delta(&self, amount: f64, queued: [f64; 2]) -> Option<f32> {
+        let frame = self.frame?;
+        if !amount.is_finite() {
+            return None;
+        }
+        let ahead = self.ahead(&frame, queued)[0];
+        let going = (frame.position[0] + ahead).clamp(0.0, frame.extent[0]);
+        Some((going - amount.clamp(0.0, 1.0) * frame.extent[0]) as f32)
+    }
+
     /// The scrolling moved here and not yet queued, for the worker.
     pub fn take(&mut self) -> Option<(f32, f32)> {
         if self.unsent == [0.0; 2] {
@@ -139,11 +153,14 @@ impl TextView {
             width: frame.panes.map(|value| value as i32),
             y: (above + offset[1]) as i32,
             height: frame.height as i32,
-            split: frame.panes[0] as f32 / (frame.panes[0] + frame.panes[1]).max(1) as f32,
             position: std::array::from_fn(|axis| {
                 frame.position[axis] + offset[axis] as f64 / scale
             }),
             extent: frame.extent,
+            view: [
+                f64::from(frame.panes[0].min(frame.panes[1])) / scale,
+                f64::from(frame.height) / scale,
+            ],
         })
     }
 }
@@ -221,5 +238,27 @@ mod tests {
         assert_eq!(view.shown([0.0; 2]).unwrap().x, [40, 640]);
         view.scroll(100.0, 0.0, [0.0; 2]);
         assert_eq!(view.shown([0.0; 2]).unwrap().x, [0, 600]);
+    }
+
+    /// The horizontal scroll bar moves the view to its share of the farthest position,
+    /// counted from where the view is going: while it waits at the painted margin, a
+    /// further drag does not add the wait to the distance.
+    #[test]
+    fn the_horizontal_bar_moves_the_view_to_its_share_without_overshooting() {
+        let mut view = TextView::default();
+        assert_eq!(view.horizontal_delta(0.5, [0.0; 2]), None, "no text frame");
+        let mut wide = frame(100.0, 0.0);
+        wide.extent[0] = 1000.0;
+        view.present(Some(wide));
+        let shown = view.shown([0.0; 2]).unwrap();
+        assert_eq!(shown.view, [400.0, 500.0]);
+        let delta = view.horizontal_delta(0.5, [0.0; 2]).unwrap();
+        assert_eq!(delta, -500.0);
+        view.scroll(delta, 0.0, [0.0; 2]);
+        // The painted margin ends 200 pixels to the right: the view waits there.
+        assert_eq!(view.shown([0.0; 2]).unwrap().position[0], 200.0);
+        assert_eq!(view.horizontal_delta(0.6, [0.0; 2]), Some(-100.0));
+        assert_eq!(view.horizontal_delta(2.0, [0.0; 2]), Some(-500.0));
+        assert_eq!(view.horizontal_delta(f64::NAN, [0.0; 2]), None);
     }
 }

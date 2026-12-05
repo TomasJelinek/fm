@@ -1148,7 +1148,8 @@ current keys. Terms such as [panel](glossary.md#panel), [tab](glossary.md#tab) a
   SSD or hard disk every five seconds while the window is not minimized. Network,
   removable and unclassified volumes are not read periodically. A re-read never
   blanks the shown value.
-- Backspace, Ctrl+PageUp or the toolbar's Parent folder: parent directory.
+- Backspace, Ctrl+PageUp or the menu's Parent folder: parent directory. The `..` row
+  and the path bar's segments also lead up.
   Shift+Backspace, Ctrl+Backspace or Ctrl+\ goes to the root: of the drive or
   filesystem, of the archive inside an archive, or of Network in a Network location.
   Ctrl+PageDown enters the focused folder and never opens a file.
@@ -1165,7 +1166,11 @@ current keys. Terms such as [panel](glossary.md#panel), [tab](glossary.md#tab) a
   move by the rows the panel shows.
 - Space / Insert: toggle selection and advance, clamped at the last row. Space
   also measures the focused folder's size; links inside it are not followed.
-- Ctrl+R, Ctrl+F9 or toolbar Refresh: reload the current directory.
+- Ctrl+R, Ctrl+F9, the toolbar's Refresh or the menu's Refresh everything: refresh
+  everything the application shows of the file system. Both panels read their folders
+  again, with their free space, and the drive list, with each drive's free space, and
+  the desktop's places are listed again. The other panel keeps Find results and a
+  folder it is still loading.
 
 ### Menus, command line and terminal
 
@@ -1325,8 +1330,8 @@ current keys. Terms such as [panel](glossary.md#panel), [tab](glossary.md#tab) a
 ### Toolbars and Custom Commands
 
 - One shared toolbar above both panels operates on the active panel: Back and
-  Forward with their history lists, Parent folder, Refresh, New empty file,
-  Attributes, Find, Compare files, Compare directories, Checksums, Make File List,
+  Forward with their history lists, Refresh (both panels and the drive list), New
+  empty file, Attributes, Find, Compare files, Compare directories, Checksums, Make File List,
   Folder sizes, Properties and Hot Paths. Drives, the filter, view and sort choices,
   tabs and paths remain per panel. Narrow windows scroll the shared toolbar.
   The Options gear and, at the right end, the application icon button stay fixed;
@@ -1558,7 +1563,14 @@ current keys. Terms such as [panel](glossary.md#panel), [tab](glossary.md#tab) a
   Text comparison opens at the first group of changed lines. When the decoded text
   matches, both files open at the top. On paired replacement lines, a stronger tint
   marks the changed portion. Jumping to an edit on a long line scrolls it into
-  view horizontally. The status shows your position, such as *Difference 2 of 5*.
+  view horizontally. While a line is wider than the panes, a horizontal scroll bar
+  below the text shows and moves both panes sideways; scrolling stops where the
+  widest line ends. The status shows your position, such as *Difference 2 of 5*.
+  **Space** and **Backspace** compare the next and previous file of the panel the
+  comparison was opened from with its same-name file in the other panel, as the
+  viewer steps through files: in the panel's order, around its end, skipping files
+  the other panel does not have. This works for a comparison opened from a panel's
+  focused file with nothing selected in the other panel.
   Any number of comparison windows can be open; at most two prepare a comparison at
   once, and the others show *Waiting for other comparisons to finish…* until their
   turn. Text comparison supports files up to 64 MiB and 1,000,000 lines of at most

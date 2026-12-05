@@ -8,6 +8,14 @@ pub enum FileCompareSource {
     /// The comparator offers manual selection instead of guessing a row.
     Unspecified,
     Focused(PathBuf),
+    /// The focused file of a plain native listing, with the listing as the panel shows
+    /// it: the comparator steps to the previous or next file in this order, each compared
+    /// with its same-name file in the other panel.
+    Listed {
+        path: PathBuf,
+        entries: Arc<[Entry]>,
+        view: Arc<DirectoryIndex>,
+    },
     Selected {
         entries: Arc<[Entry]>,
         view: Arc<DirectoryIndex>,

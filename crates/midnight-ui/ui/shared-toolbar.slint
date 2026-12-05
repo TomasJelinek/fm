@@ -41,7 +41,7 @@ export component SharedToolbar inherits Rectangle {
     private property <length> tool-width: Theme.tool-width;
     private property <length> arrow-width: Theme.touch ? 26px : 22px;
     private property <length> gap: Theme.touch ? 6px : 4px;
-    private property <length> full-width: 14 * root.tool-width + 3 * root.arrow-width + 13 * root.gap
+    private property <length> full-width: 13 * root.tool-width + 3 * root.arrow-width + 12 * root.gap
         + (root.show-custom-commands ? root.tool-width + root.gap : 0px);
     // Updates, Options and About stay at the right end. A toolbar too narrow to keep a
     // useful strip of actions beside all three (touch spacing at 320 px) leaves the
@@ -113,8 +113,7 @@ export component SharedToolbar inherits Rectangle {
                 selected(identity) => { root.history-choice(true, identity); root.focus-files(); }
                 dismissed => { root.focus-files(); }
             }
-            NavigationButton { width: root.tool-width; height: root.control-height; context: root.context-key; press-context: root.press-context; press-cancelled: root.press-cancelled; native-icon: root.action-icons.parent; icon: FallbackIcons.parent; hint: ShortcutHints.hint("Parent folder", "panel.parent"); clicked => { root.action(2); root.focus-files(); } }
-            NavigationButton { width: root.tool-width; height: root.control-height; context: root.context-key; press-context: root.press-context; press-cancelled: root.press-cancelled; native-icon: root.action-icons.refresh; icon: FallbackIcons.refresh; hint: ShortcutHints.hint("Refresh", "panel.refresh"); clicked => { root.action(3); root.focus-files(); } }
+            NavigationButton { width: root.tool-width; height: root.control-height; context: root.context-key; press-context: root.press-context; press-cancelled: root.press-cancelled; native-icon: root.action-icons.refresh; icon: FallbackIcons.refresh; accessible-label: "Refresh everything"; hint: ShortcutHints.hint("Refresh everything", "panel.refresh") + "\nRead both panels again, with their free space, and the drive list."; clicked => { root.action(3); root.focus-files(); } }
             NavigationButton { width: root.tool-width; height: root.control-height; context: root.context-key; press-context: root.press-context; press-cancelled: root.press-cancelled; native-icon: root.action-icons.new-file; icon: FallbackIcons.new-file; hint: ShortcutHints.hint("New empty file", "files.create-file"); enabled: root.native-filesystem; clicked => { root.mutation(4); root.focus-files(); } }
             NavigationButton { width: root.tool-width; height: root.control-height; context: root.context-key; press-context: root.press-context; press-cancelled: root.press-cancelled; icon: FallbackIcons.attributes; hint: ShortcutHints.hint("Attributes, times and case", "files.attributes"); enabled: root.native-filesystem && root.can-target-selection; clicked => { root.attributes(); } }
             NavigationButton { width: root.tool-width; height: root.control-height; context: root.context-key; press-context: root.press-context; press-cancelled: root.press-cancelled; native-icon: root.action-icons.find; icon: FallbackIcons.find; hint: ShortcutHints.hint("Find files and text", "files.find"); enabled: root.native-filesystem; clicked => { root.find-files(); } }

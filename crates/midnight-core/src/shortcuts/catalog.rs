@@ -115,7 +115,7 @@ fn build() -> Vec<ShortcutDefinition> {
     );
     add(
         "panel.refresh",
-        "Refresh active panel",
+        "Refresh both panels, drives and free space",
         FilesAny,
         &["Ctrl+R", "Ctrl+F9"],
     );
@@ -191,6 +191,18 @@ fn build() -> Vec<ShortcutDefinition> {
         "Last comparison difference",
         ComparisonContent,
         &["Alt+End"],
+    );
+    add(
+        "compare.next-file",
+        "Compare the panel's next file with its same-name file",
+        ComparisonContent,
+        &["Space"],
+    );
+    add(
+        "compare.previous-file",
+        "Compare the panel's previous file with its same-name file",
+        ComparisonContent,
+        &["Backspace"],
     );
     add(
         "viewer.next-file",

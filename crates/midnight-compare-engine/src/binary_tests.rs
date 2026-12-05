@@ -331,6 +331,17 @@ fn painting_shows_rows_of_both_files_and_marks_only_differing_bytes() {
     assert!(bytes.row_bytes < 16);
     assert_eq!(bytes.top, 32);
     assert!(frame.accessible_text.starts_with("0020  "));
+    // Rows that fit do not scroll sideways; in a pane narrower than the narrowest row,
+    // the scrolling ends where the row does.
+    bytes.scroll_horizontal(-1000.0);
+    assert_eq!(bytes.horizontal, 0.0);
+    assert_eq!(frame.scroll.unwrap().extent[0], 0.0);
+    let frame = paint(&mut bytes, &sources, 120);
+    assert_eq!(bytes.row_bytes, 4);
+    let end = frame.scroll.unwrap().extent[0];
+    assert!(end > 0.0 && end < 200.0, "{end}");
+    bytes.scroll_horizontal(-100_000.0);
+    assert_eq!(f64::from(bytes.horizontal.round()), end);
 }
 
 #[test]

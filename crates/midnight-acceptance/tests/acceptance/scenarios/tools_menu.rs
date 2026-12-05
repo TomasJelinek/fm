@@ -145,7 +145,7 @@ const MENU: [(&str, &[&str]); 5] = [
     (
         "Panels and navigation",
         &[
-            "Refresh active folder",
+            "Refresh everything",
             "Parent folder",
             "Filesystem root",
             "Back",
@@ -607,10 +607,10 @@ pub fn main_menu(context: &mut Context) -> Result<(), String> {
     })?;
 
     // Panels and navigation.
-    let listings = app.listings[0];
-    menu(&mut app, "Refresh active folder")?;
-    wait(&mut app, "the refreshed listing", |app| {
-        app.listings[0] > listings
+    let listings = app.listings;
+    menu(&mut app, "Refresh everything")?;
+    wait(&mut app, "both panels listed again", |app| {
+        app.listings[0] > listings[0] && app.listings[1] > listings[1]
     })?;
     for (label, target) in [
         ("Parent folder", &parent),

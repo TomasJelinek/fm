@@ -161,6 +161,36 @@ struct Row {
 
 const ABSENT: u32 = u32::MAX;
 
+/// The widest shown line laid out for one font, size and scale, physical pixels, and that
+/// font size's em.
+#[derive(Default)]
+struct Widest {
+    key: Option<(String, u32, u32)>,
+    pixels: f32,
+    em: f32,
+}
+
+/// Lines of one side measured for the horizontal scrolling's end before they are painted.
+const LONGEST_LINES: usize = 4;
+
+/// The indexes of `lines`' longest lines in bytes, longest first: with tabs or wide
+/// characters a slightly shorter line can be wider, and painting it widens the end.
+fn longest_lines(lines: &TextLines) -> Vec<usize> {
+    let mut longest: Vec<(u32, usize)> = Vec::with_capacity(LONGEST_LINES + 1);
+    let mut start = 0;
+    for (index, &end) in lines.ends.iter().enumerate() {
+        let length = end - start;
+        start = end;
+        if longest.len() == LONGEST_LINES && longest[LONGEST_LINES - 1].0 >= length {
+            continue;
+        }
+        let at = longest.partition_point(|&(other, _)| other >= length);
+        longest.insert(at, (length, index));
+        longest.truncate(LONGEST_LINES);
+    }
+    longest.into_iter().map(|(_, index)| index).collect()
+}
+
 struct DifferencePosition {
     previous_row: Option<usize>,
     next_row: Option<usize>,
@@ -206,6 +236,10 @@ pub(crate) struct TextComparison {
     page_rows: usize,
     scale: f32,
     painted_width: u32,
+    /// Each side's longest lines in bytes, measured before any row is painted.
+    longest: [Vec<usize>; 2],
+    /// The widest shown line laid out so far: horizontal scrolling ends with it.
+    widest: Widest,
     decoded_identity: DecodedText,
     pub encodings: Option<[TextEncoding; 2]>,
     /// The line alignment ran out of time: some unchanged lines may show as changed.
@@ -394,6 +428,7 @@ impl TextComparison {
             push_rows(op, &mut rows, &mut differences);
         }
         let top = differences.first().copied().unwrap_or(0);
+        let longest = [0, 1].map(|side| longest_lines(&lines[side]));
         Ok(Self {
             find: find::TextFind::default(),
             lines,
@@ -410,6 +445,8 @@ impl TextComparison {
             page_rows: 1,
             scale: 1.0,
             painted_width: 0,
+            longest,
+            widest: Widest::default(),
             decoded_identity: DecodedText::default(),
             encodings: None,
             approximate: alignment.approximate,
@@ -493,8 +530,45 @@ impl TextComparison {
     pub fn scroll_horizontal(&mut self, pixels: f32) {
         if pixels.is_finite() {
             self.reveal_difference = false;
-            self.horizontal = (self.horizontal - pixels * self.scale).clamp(0.0, HORIZONTAL_LIMIT);
+            self.horizontal =
+                (self.horizontal - pixels * self.scale).clamp(0.0, self.horizontal_end());
         }
+    }
+    /// The farthest horizontal position, physical pixels: the widest line laid out so far
+    /// then ends one em inside the narrower pane, never beyond `HORIZONTAL_LIMIT`.
+    fn horizontal_end(&self) -> f32 {
+        let pane = (self.painted_width / 2) as f32;
+        (self.widest.pixels + self.widest.em - pane).clamp(0.0, HORIZONTAL_LIMIT)
+    }
+    /// Measure each side's longest lines once per font, size and scale, so the scrolling
+    /// reaches the end of a long line before it is painted.
+    fn measure_widest(&mut self, options: &TextOptions<'_>) -> Result<(), String> {
+        let key = (
+            options.family.to_owned(),
+            options.size.to_bits(),
+            options.scale.to_bits(),
+        );
+        if self.widest.key.as_ref() == Some(&key) {
+            return Ok(());
+        }
+        let mut pixels = 0.0f32;
+        for side in 0..2 {
+            for &index in &self.longest[side] {
+                // With its ending symbol: a changed pair may show it.
+                let (value, _, _) = self.formatted_line(side, index, true, true);
+                let page = self
+                    .renderer
+                    .layout_with_options(&value, options, &[])
+                    .map_err(|error| format!("Cannot lay out comparison: {error:?}"))?;
+                pixels = pixels.max(page.width());
+            }
+        }
+        self.widest = Widest {
+            key: Some(key),
+            pixels,
+            em: options.size * options.scale,
+        };
+        Ok(())
     }
     /// A page moves by the rows that were fully visible, never skipping or repeating one.
     pub fn scroll_pages(&mut self, pages: i32) {
@@ -647,6 +721,8 @@ impl TextComparison {
         }
         self.reveal_difference = false;
         self.painted_width = width;
+        self.measure_widest(&options)?;
+        self.horizontal = self.horizontal.min(self.horizontal_end());
         self.top = self.top.min(self.last_row());
         if self.top == self.last_row() {
             self.fraction = 0.0;
@@ -661,7 +737,10 @@ impl TextComparison {
                 self.horizontal.round().max(0.0) as u64,
                 self.top as u64 * row + scroll_view::fraction_pixels(self.fraction, row_height),
             ],
-            [HORIZONTAL_LIMIT as u64, self.last_row() as u64 * row],
+            [
+                self.horizontal_end().round() as u64,
+                self.last_row() as u64 * row,
+            ],
         );
         let surface_width = surface.width() as usize;
         let surface_height = u64::from(surface.surface_height());
@@ -731,6 +810,9 @@ impl TextComparison {
                     .renderer
                     .layout_with_options(&value, &options, &marks)
                     .map_err(|error| format!("Cannot lay out comparison: {error:?}"))?;
+                // A painted line wider than the longest ones measured extends the scrolling
+                // from the next frame on.
+                self.widest.pixels = self.widest.pixels.max(page.width());
                 let (highlight, fill, ink) = if let Some(range) = selection {
                     self.find.horizontal_bounds = Some(shaped_hit_bounds(&page, range.clone())?);
                     (Some(range), palette.selection, palette.selection_text)
@@ -817,6 +899,7 @@ impl TextComparison {
                 next: position.next_row.is_some(),
             }),
             scroll: Some(Box::new(surface.view(geometry.scale))),
+            adjacent: Default::default(),
         })
     }
 

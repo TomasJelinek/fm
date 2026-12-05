@@ -96,8 +96,13 @@ impl Presenter {
                     .filter(|_| !pane.parent_cursor)
                     .and_then(|id| pane.entry_by_id(id))
                     .filter(|entry| entry.kind == EntryKind::File && entry.native_path().is_some());
+                // The listing goes along: the comparator steps through its files.
                 sources.push(entry.map_or(FileCompareSource::Unspecified, |entry| {
-                    FileCompareSource::Focused(entry.path.clone())
+                    FileCompareSource::Listed {
+                        path: entry.path.clone(),
+                        entries: pane.entries.clone(),
+                        view: pane.display_index().clone(),
+                    }
                 }));
             }
         }

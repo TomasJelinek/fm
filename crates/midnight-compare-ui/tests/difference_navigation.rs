@@ -1,7 +1,7 @@
 use midnight_compare_ui::{ComparatorWindow, ComparatorWindows};
 use midnight_core::{
-    FileCompareLaunch, FileCompareSource, ShortcutBinding, ShortcutContext, ShortcutMap,
-    ViewerAppearance,
+    DirectoryIndex, Entry, EntryId, EntryKind, FileCompareLaunch, FileCompareSource,
+    ShortcutBinding, ShortcutContext, ShortcutMap, ViewerAppearance,
 };
 use slint::{
     ComponentHandle,
@@ -155,9 +155,130 @@ fn real_keys_jump_both_sides_without_wrapping_losing_repeats_or_bypassing_overri
         renderer.render(&mut pixels, 800);
     });
     assert!(pixels.iter().any(|pixel| pixel.r != 0));
+    // A comparison of two typed files has no panel to step through.
+    chord(&window, None, Key::Space.into());
+    assert!(
+        window
+            .get_status()
+            .contains("Stepping to another file needs"),
+        "{}",
+        window.get_status()
+    );
     manager.close_all();
     drop(runtime);
     std::fs::remove_dir_all(directory).unwrap();
+}
+
+/// Space and Backspace compare the next and previous file of the panel the comparison
+/// came from with its same-name file in the other panel, as the viewer steps through
+/// files: in the panel's order, around its end, past files the other panel lacks.
+#[test]
+fn space_and_backspace_compare_the_panels_next_and_previous_files() {
+    let native = MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer);
+    slint::platform::set_platform(Box::new(TestPlatform(native.clone()))).unwrap();
+    let root = std::env::temp_dir().join(format!("comparator-file-steps-{}", std::process::id()));
+    let listing = |side: &str, names: &[&str]| {
+        let directory = root.join(side);
+        std::fs::create_dir_all(&directory).unwrap();
+        let entries: Arc<[Entry]> = names
+            .iter()
+            .enumerate()
+            .map(|(id, name)| {
+                let path = directory.join(name);
+                std::fs::write(&path, format!("{side} {name}\nshared\n")).unwrap();
+                Entry::new(EntryId(id as u64), path, EntryKind::File)
+            })
+            .collect();
+        let view = Arc::new(DirectoryIndex::from_entries(&entries));
+        (directory, entries, view)
+    };
+    let (left, entries, view) = listing("left", &["a.txt", "b.txt", "c.txt", "d.txt"]);
+    let (right, right_entries, right_view) = listing("right", &["a.txt", "c.txt", "d.txt"]);
+    let runtime = resident::TestRuntime::new(tokio::runtime::Runtime::new().unwrap());
+    let manager = ComparatorWindows::new(midnight_compare_engine::Service::new(
+        runtime.handle().clone(),
+        runtime.spawner(),
+    ));
+    let map = ShortcutMap::new(&[]).unwrap();
+    let comparator_snapshot = midnight_core::FileComparatorSnapshot::default();
+    let window = manager
+        .open(
+            FileCompareLaunch {
+                sources: vec![
+                    FileCompareSource::Listed {
+                        path: left.join("a.txt"),
+                        entries,
+                        view,
+                    },
+                    FileCompareSource::SameName {
+                        directory: right,
+                        entries: right_entries,
+                        view: right_view,
+                    },
+                ],
+                disabled_plugins: Arc::from([]),
+                comparators: comparator_snapshot.preferences.clone(),
+                comparator_policy: comparator_snapshot.id,
+            },
+            ViewerAppearance {
+                family: "monospace".into(),
+                font_size: 14.0,
+                foreground: [240, 240, 240, 255],
+                background: [20, 20, 20, 255],
+                selection: [60, 80, 120, 255],
+                selection_text: [0; 4],
+                accent: [100, 150, 220, 255],
+            },
+            slint::LogicalSize::new(800.0, 600.0),
+            Rc::new(move |chord, control| {
+                map.resolve(
+                    chord,
+                    if control {
+                        ShortcutContext::ComparisonSearch
+                    } else {
+                        ShortcutContext::Comparison
+                    },
+                )
+                .map(|action| action.id.clone())
+            }),
+        )
+        .unwrap()
+        .upgrade()
+        .unwrap();
+    native.set_size(slint::PhysicalSize::new(800, 600));
+    window.window().dispatch_event(WindowEvent::Resized {
+        size: slint::LogicalSize::new(800.0, 600.0),
+    });
+    window
+        .window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    let compared = |name: &str| {
+        wait_for(&window, &format!("compare {name}"), || {
+            let text = window.get_accessible_text();
+            window.get_left_name().ends_with(name)
+                && window.get_right_name().ends_with(name)
+                && text.contains(&format!("left {name}"))
+                && text.contains(&format!("right {name}"))
+        });
+    };
+    compared("a.txt");
+    window.invoke_focus_content();
+    // The other panel has no b.txt: the next pair is c.txt. A second press while that
+    // pair opens would reopen it, so it is dropped.
+    chord(&window, None, Key::Space.into());
+    chord(&window, None, Key::Space.into());
+    compared("c.txt");
+    chord(&window, None, Key::Space.into());
+    compared("d.txt");
+    chord(&window, None, Key::Space.into());
+    compared("a.txt");
+    chord(&window, None, Key::Backspace.into());
+    compared("d.txt");
+    chord(&window, None, Key::Backspace.into());
+    compared("c.txt");
+    manager.close_all();
+    drop(runtime);
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 fn chord(window: &ComparatorWindow, modifier: Option<Key>, text: slint::SharedString) {

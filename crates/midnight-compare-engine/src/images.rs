@@ -196,6 +196,7 @@ impl Images {
             position: 0.0,
             text_navigation: None,
             scroll: None,
+            adjacent: Default::default(),
         })
     }
 }

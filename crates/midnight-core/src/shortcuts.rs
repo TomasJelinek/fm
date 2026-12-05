@@ -520,6 +520,8 @@ impl ShortcutMap {
                         | "compare.previous-difference"
                         | "compare.first-difference"
                         | "compare.last-difference"
+                        | "compare.next-file"
+                        | "compare.previous-file"
                         | "panel.compare-clear"
                 ) || (definition.id == "viewer.next-file"
                     && chord.alt

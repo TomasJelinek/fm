@@ -54,8 +54,8 @@ combinations. Helpers of these scenarios are in
 | N-04 | Alt+Left and Alt+Right history; Alt+Left from the filesystem root returns to the folder before it | `files_navigation` | PASS (Windows `20261122-153059`, Linux `20261122-152841`) |
 | N-05 | Toolbar Back and Forward: disabled without history, step through it | `panels_paths` › toolbar | PASS |
 | N-06 | Back and Forward history menus list the folders newest first and jump several steps | `panels_paths` › history menus | PASS |
-| N-07 | Toolbar Parent folder, cursor on the folder left, keyboard back in the list | `panels_paths` › toolbar | PASS |
-| N-08 | Toolbar Refresh lists again and keeps the cursor | `panels_paths` › toolbar | PASS |
+| N-07 | Backspace after the toolbar's Back and Forward: the parent, cursor on the folder left, keyboard back in the list (the toolbar has no Parent folder button since 0.7.6) | `panels_paths` › toolbar | PENDING: changed in 0.7.6, scenario updated, not rerun |
+| N-08 | Toolbar Refresh lists both panels again and keeps the cursor | `panels_paths` › toolbar | PENDING: both panels since 0.7.6, scenario updated, not rerun |
 | N-09 | Ctrl+R lists an entry made behind the panel's back, keeps cursor and marks | `files_navigation` | PASS |
 | N-10 | Ctrl+PageUp goes to the parent with the cursor on the folder left | `panels_paths` › keys | PASS |
 | N-11 | Ctrl+PageDown enters a folder and never opens a file | `panels_paths` › keys | PASS |

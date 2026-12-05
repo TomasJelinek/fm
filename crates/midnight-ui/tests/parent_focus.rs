@@ -1,31 +1,10 @@
 //! Parent-route and viewport checks in a software window; no OS desktop automation.
 use crate::support::ui;
-use i_slint_core::{
-    accessibility::AccessibleStringProperty, item_tree::ItemRc, items::AccessibleRole,
-    window::WindowInner,
-};
+use i_slint_core::items::AccessibleRole;
 use midnight_core::*;
 use midnight_ui::{Presenter, Theme, install, refresh};
 use slint::{ComponentHandle, Model, platform::Key};
 use std::{cell::RefCell, path::Path, rc::Rc, sync::Arc};
-
-fn parent_button(item: ItemRc) -> Option<ItemRc> {
-    if item.accessible_role() == AccessibleRole::Button
-        && item
-            .accessible_string_property(AccessibleStringProperty::Label)
-            .is_some_and(|label| label.starts_with("Parent folder"))
-    {
-        return Some(item);
-    }
-    let mut child = item.first_child();
-    while let Some(item) = child {
-        child = item.next_sibling();
-        if let Some(found) = parent_button(item) {
-            return Some(found);
-        }
-    }
-    None
-}
 
 fn navigation(commands: &RefCell<Vec<Command>>) -> NavigationId {
     commands
@@ -172,17 +151,8 @@ fn parent_routes_focus_child_and_scroll_it_into_view_without_checking_it() {
                 ui::click(&ui.window, position.x, position.y);
                 ui::click(&ui.window, position.x, position.y);
             }
-            _ => {
-                let root = WindowInner::from_pub(ui.window.window()).component();
-                let button = parent_button(ItemRc::new_root(root)).unwrap();
-                let rect = button.geometry();
-                let origin = button.map_to_native_window(rect.origin);
-                ui::click(
-                    &ui.window,
-                    origin.x + rect.size.width / 2.0,
-                    origin.y + rect.size.height / 2.0,
-                );
-            }
+            // The menu's Parent folder and a configured key reach the panel's action.
+            _ => ui.window.invoke_action(0, 2),
         }
         assert_eq!(
             commands

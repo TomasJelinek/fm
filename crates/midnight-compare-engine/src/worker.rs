@@ -1,8 +1,8 @@
 use crate::discovery::{Deliver, FixedPitchFonts, ImageViewers};
 use crate::file_choice::{self, Picker, resolve};
 use crate::{
-    Command, ExternalCompareLauncher, FileChoice, IdentityVerdict, Inbox, Input, Mailbox, Message,
-    NativeCapture, Output, OwnedFileComparatorPolicy, StorageHint,
+    AdjacentPairs, Command, ExternalCompareLauncher, FileChoice, IdentityVerdict, Inbox, Input,
+    Mailbox, Message, NativeCapture, Output, OwnedFileComparatorPolicy, StorageHint,
     binary::BinaryComparison,
     check_cancel,
     external_compare::{self, Attempt},
@@ -385,6 +385,7 @@ pub(crate) fn run(
         Output::Status("Preparing file identities…".into()),
     );
     let mut pair = resolve(&launch, cancel);
+    let steps = file_choice::Steps::new(&launch, cancel)?;
     let mut viewport = Viewport::new(geometry, &appearance);
     loop {
         check_cancel(cancel)?;
@@ -425,6 +426,10 @@ pub(crate) fn run(
                             }
                         },
                         Target::BuiltIn(target) => {
+                            let adjacent = Arc::new(match &steps {
+                                Some(steps) => steps.adjacent(&paths, cancel)?,
+                                None => AdjacentPairs::default(),
+                            });
                             let mut viewers_unavailable = None;
                             let result =
                                 routing::plan(target, &paths, &launch.disabled_plugins, || {
@@ -437,7 +442,10 @@ pub(crate) fn run(
                                 })
                                 .and_then(|plan| {
                                     compare(
-                                        &paths,
+                                        Pair {
+                                            paths: &paths,
+                                            adjacent: &adjacent,
+                                        },
                                         &appearance,
                                         &mut viewport,
                                         generation,
@@ -536,8 +544,14 @@ fn replacement(
     }
 }
 
+/// The compared files and the pairs beside them in the panel they came from.
+struct Pair<'a> {
+    paths: &'a [std::path::PathBuf; 2],
+    adjacent: &'a Arc<AdjacentPairs>,
+}
+
 fn compare(
-    paths: &[std::path::PathBuf; 2],
+    Pair { paths, adjacent }: Pair<'_>,
     appearance: &ViewerAppearance,
     viewport: &mut Viewport,
     generation: u64,
@@ -747,6 +761,7 @@ fn compare(
                     view.scrolled = viewport.scrolled;
                 }
                 frame.identity = identity;
+                frame.adjacent = Arc::clone(adjacent);
                 frame.bytes_only = matches!(content, Content::Bytes(_));
                 frame.scanning = content.scanning().is_some();
                 content.describe_identity(identity, &mut frame.status);

@@ -197,7 +197,7 @@ or remove that assignment in Options › Keyboard to free the number.
 | F5 | Copy the captured selection or focused item, including selected nested native/archive folders in expanded trees; edit the destination folder, initially the other panel. Tab reaches the **Links** choice, where Up and Down choose between copying the files links point to and keeping links as links. Enter queues the copy; Escape cancels the dialog |
 | F6 | Move captured native files or folders, including selected nested directories in expanded native trees, to an editable destination initially set to the other panel. Same-volume native rename reads no content; copied files are verified before source removal. Links move as links, or (Copy the files links point to) their files are copied and only the links removed. Archive Move is unavailable |
 | Ctrl+F / Alt+F7 | Open a separate Find window for the active native folder: masks, multiple roots, subfolders and optional UTF-8 content text or per-line regular expression, optionally inside archives (every archive and member, however large, until the search ends or Stop). [Feed to panel](glossary.md#feed-to-panel) shows the results as a list in the panel: the panel keys (F3, F4, F5, F6, F8, Shift+F8, Insert, Space, Enter) act on the results, Backspace returns to the folder. Up/Down moves through the results; Ctrl+click, Shift+click, Shift with the cursor keys, Space, Insert, Ctrl+A and Ctrl+D select several (see [Find result actions](#find-result-actions)); Enter or Go to file validates the result and locates it in its originating panel; F1 shows or hides syntax help for the chosen match mode and moves the keyboard into it (Up/Down and Page Up/Page Down scroll it); Escape first closes the help or the Add folder entry, and otherwise closes that Find window. In a viewer, Ctrl+F searches the opened file instead. |
-| Ctrl+R / Ctrl+F9 | Refresh |
+| Ctrl+R / Ctrl+F9 | Refresh everything: both panels read their folders again, with their free space, and the drive list and its free space are listed again (also the toolbar's Refresh and the menu's Refresh everything). The other panel keeps Find results and a folder it is still loading |
 | Ctrl+F3 / Ctrl+F4 / Ctrl+F5 / Ctrl+F6 | Sort the active panel by name / extension / modified time / size; repeat to reverse the order. Each detailed panel also has a clickable Ext header next to Name, with the current sort arrow; repeat-click reverses the order. The drive-bar sort dropdown offers Extension in every view mode. |
 | Ctrl+F7 | Open the same metadata editor with filename case conversion enabled |
 | Ctrl+F8 | Open modeless Checksums: Calculate (SHA-256 default; optional SHA-512/MD5/SHA-1/CRC32 and recursion in the algorithm dropdown), Stop, copy, Save manifest… (confirms replacing an existing file) and Verify (`.sfv`, `.md5`, `.sha1`, `.sha256`, `.sha512`). Enter in the results or on the page runs Calculate or Verify when its button would, not from Details or while a save question waits |
@@ -566,6 +566,7 @@ Viewer windows have their own configurable shortcut context:
 | F7, Alt+Down, Alt+Right or N in file comparison | Next difference: changed lines, or the next region of differing bytes in the hex view; configurable as `compare.next-difference` |
 | Shift+F7, Alt+Up, Alt+Left or P in file comparison | Previous difference (lines or byte regions); configurable as `compare.previous-difference` |
 | Alt+Home / Alt+End in file comparison | First / last difference (lines or byte regions); configurable as `compare.first-difference` / `compare.last-difference`. Difference navigation stops at either end and aligns the changed rows in both sides. Editing controls retain their own keys. |
+| Space / Backspace in file comparison | Compare the next / previous file of the panel the comparison was opened from with its same-name file in the other panel, in the panel's order and around its end, as the viewer steps through files (`compare.next-file` / `compare.previous-file`). Files without an ordinary same-name file in the other panel are skipped. Only a comparison opened from a panel's focused file, with nothing selected in the other panel, steps; the search field keeps both keys for typing |
 
 ### Images and PDF documents
 
@@ -928,7 +929,7 @@ stored and its [scope](#scopes). "None" means that the action has no default key
 | `panel.enter-folder` | Enter focused folder without opening files | `Ctrl+PageDown` | File list and filename search |
 | `panel.back` | Previous folder in history | `Alt+Left` | File list and filename search |
 | `panel.forward` | Next folder in history | `Alt+Right` | File list and filename search |
-| `panel.refresh` | Refresh active panel | `Ctrl+R`, `Ctrl+F9` | File list and filename search |
+| `panel.refresh` | Refresh both panels, drives and free space | `Ctrl+R`, `Ctrl+F9` | File list and filename search |
 | `panel.path` | Focus path editor | `Ctrl+G` | File list and filename search |
 | `panel.swap` | Swap complete panels | `Ctrl+U` | File list and filename search |
 | `panel.compare` | Compare panel directories | `Ctrl+F10` | File list and filename search |
@@ -945,6 +946,8 @@ stored and its [scope](#scopes). "None" means that the action has no default key
 | `compare.previous-difference` | Previous comparison difference | `Shift+F7`, `Alt+Up`, `Alt+Left`, `P` | Comparison content |
 | `compare.first-difference` | First comparison difference | `Alt+Home` | Comparison content |
 | `compare.last-difference` | Last comparison difference | `Alt+End` | Comparison content |
+| `compare.next-file` | Compare the panel's next file with its same-name file | `Space` | Comparison content |
+| `compare.previous-file` | Compare the panel's previous file with its same-name file | `Backspace` | Comparison content |
 | `viewer.next-file` | View next captured file | `Space`, `Alt+Right` | Viewer content |
 | `viewer.previous-file` | View previous captured file | `Backspace`, `Alt+Left` | Viewer content |
 | `viewer.next-link` | Focus the next link in the viewed document | `Tab` | Viewer content |

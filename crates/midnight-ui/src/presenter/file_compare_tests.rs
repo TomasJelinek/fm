@@ -22,7 +22,7 @@ fn captures_right_active_same_name_or_two_active_selections_without_expanding_th
     let mut presenter = loaded();
     let launch = presenter.file_compare_launch(PaneId::Right).unwrap();
     assert!(
-        matches!(&launch.sources[..], [FileCompareSource::SameName { directory, .. }, FileCompareSource::Focused(right)] if directory == Path::new("left") && right == Path::new("right/one"))
+        matches!(&launch.sources[..], [FileCompareSource::SameName { directory, .. }, FileCompareSource::Listed { path: right, entries, view }] if directory == Path::new("left") && right == Path::new("right/one") && Arc::ptr_eq(entries, &presenter.panes[1].entries) && Arc::ptr_eq(view, presenter.panes[1].display_index()))
     );
     let pane = &mut presenter.panes[1];
     pane.selected = Arc::new(SelectionSnapshot::from_bits(pane.index.clone(), vec![3]).unwrap());
@@ -83,7 +83,7 @@ fn same_name_capture_ignores_opposite_cursor_and_keeps_the_active_source() {
     presenter.panes[1].cursor = Some(EntryId(2));
     let launch = presenter.file_compare_launch(PaneId::Left).unwrap();
     assert!(
-        matches!(&launch.sources[0], FileCompareSource::Focused(path) if path == Path::new("left/one"))
+        matches!(&launch.sources[0], FileCompareSource::Listed { path, .. } if path == Path::new("left/one"))
     );
     assert!(
         matches!(&launch.sources[1], FileCompareSource::SameName { directory, entries, view } if directory == Path::new("right") && Arc::ptr_eq(entries, &presenter.panes[1].entries) && Arc::ptr_eq(view, presenter.panes[1].display_index()))

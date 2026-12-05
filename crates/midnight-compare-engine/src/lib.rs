@@ -211,6 +211,20 @@ pub struct Frame {
     pub position: f64,
     /// Text and byte frames: where the view stands in the painted surface.
     pub scroll: Option<Box<ScrollView>>,
+    /// The pairs the previous and next file of the panel this comparison was opened
+    /// from would compare.
+    pub adjacent: Arc<AdjacentPairs>,
+}
+
+/// The previous and next file of the panel listing a comparison was opened from, each
+/// with its same-name file in the other panel, in the compared pair's A/B order. `None`
+/// where no other file of the listing has one, or the comparison came from elsewhere.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AdjacentPairs {
+    /// The compared file is in the panel listing the comparison steps through.
+    pub listed: bool,
+    pub previous: Option<[PathBuf; 2]>,
+    pub next: Option<[PathBuf; 2]>,
 }
 
 #[cfg(test)]

@@ -1578,9 +1578,7 @@ pub fn install_with_owned(
                 p.go_root(id, s);
             }
             5 => p.toggle_hidden_files(s),
-            _ => {
-                p.refresh_location(id, s);
-            }
+            _ => p.refresh_all(s),
         }
     });
     callback!(on_sort, |w, p, s, id, col| {

@@ -7,6 +7,7 @@ import { FileChoiceForm } from "file-choice.slint";
 import { PathText } from "../../midnight-ui/ui/path-text.slint";
 import { ImageComparison } from "image-comparison.slint";
 import { FindBar, FindButton } from "../../midnight-ui/ui/find-bar.slint";
+import { PositionBar } from "../../midnight-viewer-ui/ui/viewer-position-bar.slint";
 export { TooltipPlacement }
 
 component FontChoice inherits CompactPicker {
@@ -46,26 +47,6 @@ component SyntaxToggle inherits ActionButton {
     accessible-label: "Highlight syntax";
     accessible-checkable: true; accessible-checked: root.checked;
     Tooltip { TipBody { text: "Highlight syntax as the Source viewer does, for the file types it colours."; } }
-}
-
-component AmountBar inherits Rectangle {
-    in property <float> amount: 0.5;
-    in property <color> accent;
-    in property <bool> vertical;
-    callback changed(float);
-    background: Theme.secondary-surface;
-    Rectangle {
-        background: root.accent;
-        width: root.vertical ? parent.width : 8px;
-        height: root.vertical ? 20px : parent.height;
-        x: root.vertical ? 0px : (parent.width - self.width) * root.amount;
-        y: root.vertical ? (parent.height - self.height) * root.amount : 0px;
-    }
-    TouchArea {
-        function update() { root.changed(clamp(root.vertical ? self.mouse-y / max(1px, self.height) : self.mouse-x / max(1px, self.width), 0, 1)); }
-        pointer-event(event) => { if event.kind == PointerEventKind.down && event.button == PointerEventButton.left { self.update(); } }
-        moved => { if self.pressed { self.update(); } }
-    }
 }
 
 export component ComparatorWindow inherits Window {
@@ -171,9 +152,13 @@ export component ComparatorWindow inherits Window {
     in property <int> view-right-width;
     in property <int> view-y;
     in property <int> view-height;
-    in property <float> view-split: 0.5;
     // Logical pixels the shown text stands scrolled to the right.
     in property <float> shown-horizontal;
+    // The scroll bars, as the text viewer's: the share of the farthest position the view
+    // stands at sideways, and each axis's visible share of the content (1: all of it).
+    in property <float> horizontal-position;
+    in property <float> horizontal-extent: 1;
+    in property <float> vertical-extent: 1;
     in property <int> geometry-revision;
     in property <int> frame-revision: -1;
     in property <int> rendered-mode: -1;
@@ -183,6 +168,11 @@ export component ComparatorWindow inherits Window {
     out property <length> content-top: canvas.absolute-position.y;
     out property <length> content-width: canvas.width;
     out property <length> content-height: canvas.height;
+    // The canvas's sub-pixel phase. The panes start on whole physical pixels and show the
+    // painted surface texel for pixel, as in the viewer: resampled between two pixels, the
+    // text looked blurred and bold.
+    private property <length> canvas-phase-x: (root.content-left / 1phx - round(root.content-left / 1phx)) * 1phx;
+    private property <length> canvas-phase-y: (root.content-top / 1phx - round(root.content-top / 1phx)) * 1phx;
     // Physical pixels per logical pixel: a DPI change re-renders even at the same logical size.
     out property <float> window-scale: 1px / 1phx;
     // Pushes geometry to Rust when it changes; nothing samples the window periodically.
@@ -196,6 +186,7 @@ export component ComparatorWindow inherits Window {
     callback input-key(KeyEvent) -> bool;
     callback scroll(float, float);
     callback seek(float);
+    callback seek-horizontal(float);
     callback difference(bool);
     callback change-mode(int);
     callback change-amount(float);
@@ -369,57 +360,82 @@ export component ComparatorWindow inherits Window {
                 whole-words-changed => { root.search-options-changed(); }
                 close => { root.close-search(); }
             }
-            HorizontalLayout {
-                spacing: 4px;
-                canvas := Rectangle {
-                    horizontal-stretch: 1; vertical-stretch: 1; clip: true;
-                    background: root.background-color;
-                    accessible-role: text; accessible-label: "Compared file contents"; accessible-value: root.accessible-text;
-                    // The surfaces never size the canvas: a text surface is larger than its view.
-                    Image { source: root.surface; width: parent.width; height: parent.height; image-fit: fill; visible: !root.image-mode && !root.text-view; preferred-width: 0; preferred-height: 0; }
-                    Image {
-                        source: root.surface; x: 0; y: 0; width: parent.width * root.view-split; height: parent.height; image-fit: fill;
-                        preferred-width: 0; preferred-height: 0;
-                        source-clip-x: root.view-left-x; source-clip-y: root.view-y;
-                        source-clip-width: root.view-left-width; source-clip-height: root.view-height;
-                        visible: !root.image-mode && root.text-view;
-                    }
-                    Image {
-                        source: root.surface; x: parent.width * root.view-split; y: 0; width: parent.width - self.x; height: parent.height; image-fit: fill;
-                        preferred-width: 0; preferred-height: 0;
-                        source-clip-x: root.view-right-x; source-clip-y: root.view-y;
-                        source-clip-width: root.view-right-width; source-clip-height: root.view-height;
-                        visible: !root.image-mode && root.text-view;
-                    }
-                    if root.image-mode: ImageComparison {
-                        left-source: root.left-surface; right-source: root.right-surface;
-                        split-position: root.split-position;
-                        mode: root.rendered-mode; amount: root.amount;
-                    }
-                    if root.image-mode && root.rendered-mode == 1: Rectangle { x: parent.width * root.amount; width: 2px; height: parent.height; background: root.accent; }
-                    content := FocusScope {}
-                    TouchArea {
-                        property <length> previous-x;
-                        property <length> previous-y;
-                        pointer-event(event) => {
-                            if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
-                                content.focus(); self.previous-x = self.mouse-x; self.previous-y = self.mouse-y;
-                                if root.image-mode && root.mode == 1 { root.amount = clamp(self.mouse-x / max(1px, self.width), 0, 1); root.change-amount(root.amount); }
+            // The compared content, with a horizontal scroll bar below it only while a line
+            // is wider than the panes: otherwise the content keeps the whole height.
+            VerticalLayout {
+                spacing: 0px;
+                HorizontalLayout {
+                    spacing: 4px;
+                    canvas := Rectangle {
+                        horizontal-stretch: 1; vertical-stretch: 1; clip: true;
+                        background: root.background-color;
+                        accessible-role: text; accessible-label: "Compared file contents"; accessible-value: root.accessible-text;
+                        // The surfaces never size the canvas: a text surface is larger than its view.
+                        Image { source: root.surface; width: parent.width; height: parent.height; image-fit: fill; visible: !root.image-mode && !root.text-view; preferred-width: 0; preferred-height: 0; }
+                        Image {
+                            source: root.surface; x: -root.canvas-phase-x; y: -root.canvas-phase-y;
+                            width: root.view-left-width * 1phx; height: root.view-height * 1phx; image-fit: fill;
+                            preferred-width: 0; preferred-height: 0;
+                            source-clip-x: root.view-left-x; source-clip-y: root.view-y;
+                            source-clip-width: root.view-left-width; source-clip-height: root.view-height;
+                            visible: !root.image-mode && root.text-view;
+                        }
+                        Image {
+                            source: root.surface; x: root.view-left-width * 1phx - root.canvas-phase-x; y: -root.canvas-phase-y;
+                            width: root.view-right-width * 1phx; height: root.view-height * 1phx; image-fit: fill;
+                            preferred-width: 0; preferred-height: 0;
+                            source-clip-x: root.view-right-x; source-clip-y: root.view-y;
+                            source-clip-width: root.view-right-width; source-clip-height: root.view-height;
+                            visible: !root.image-mode && root.text-view;
+                        }
+                        if root.image-mode: ImageComparison {
+                            left-source: root.left-surface; right-source: root.right-surface;
+                            split-position: root.split-position;
+                            mode: root.rendered-mode; amount: root.amount;
+                        }
+                        if root.image-mode && root.rendered-mode == 1: Rectangle { x: parent.width * root.amount; width: 2px; height: parent.height; background: root.accent; }
+                        content := FocusScope {}
+                        TouchArea {
+                            property <length> previous-x;
+                            property <length> previous-y;
+                            pointer-event(event) => {
+                                if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                                    content.focus(); self.previous-x = self.mouse-x; self.previous-y = self.mouse-y;
+                                    if root.image-mode && root.mode == 1 { root.amount = clamp(self.mouse-x / max(1px, self.width), 0, 1); root.change-amount(root.amount); }
+                                }
+                            }
+                            moved => { if self.pressed && root.image-mode {
+                                if root.mode == 1 { root.amount = clamp(self.mouse-x / max(1px, self.width), 0, 1); root.change-amount(root.amount); }
+                                else { root.scroll((self.mouse-x - self.previous-x) / 1px, (self.mouse-y - self.previous-y) / 1px); }
+                                self.previous-x = self.mouse-x; self.previous-y = self.mouse-y;
+                            } }
+                            scroll-event(event) => {
+                                if root.image-mode && event.modifiers.control { root.zoom(event.delta-y > 0px ? 1.25 : 0.8); }
+                                else { root.scroll(event.delta-x / 1px, event.delta-y / 1px); }
+                                accept
                             }
                         }
-                        moved => { if self.pressed && root.image-mode {
-                            if root.mode == 1 { root.amount = clamp(self.mouse-x / max(1px, self.width), 0, 1); root.change-amount(root.amount); }
-                            else { root.scroll((self.mouse-x - self.previous-x) / 1px, (self.mouse-y - self.previous-y) / 1px); }
-                            self.previous-x = self.mouse-x; self.previous-y = self.mouse-y;
-                        } }
-                        scroll-event(event) => {
-                            if root.image-mode && event.modifiers.control { root.zoom(event.delta-y > 0px ? 1.25 : 0.8); }
-                            else { root.scroll(event.delta-x / 1px, event.delta-y / 1px); }
-                            accept
+                    }
+                    if !root.image-mode: Rectangle {
+                        width: 14px;
+                        PositionBar {
+                            width: parent.width; height: parent.height;
+                            position: root.position; extent: root.vertical-extent; accent: root.accent;
+                            visible: root.vertical-extent < 1;
+                            seek(value) => { root.seek(value); }
                         }
                     }
                 }
-                if !root.image-mode: AmountBar { vertical: true; width: 14px; amount: root.position; accent: root.accent; changed(value) => { root.seek(value); } }
+                // Lines wider than the panes scroll sideways; the bar shows where and how far.
+                if !root.image-mode && root.text-view && root.horizontal-extent < 1: HorizontalLayout {
+                    spacing: 4px; padding-top: 4px;
+                    PositionBar {
+                        horizontal: true; horizontal-stretch: 1;
+                        position: root.horizontal-position; extent: root.horizontal-extent; accent: root.accent;
+                        seek(value) => { root.seek-horizontal(value); }
+                    }
+                    Rectangle { width: 14px; }
+                }
             }
             Rectangle {
                 height: max(24px, root.effective-ui-size + 8px);

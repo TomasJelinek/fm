@@ -73,6 +73,22 @@ or `Input::Browse { side, paths, owner }`. Invalid paths, missing/nonregular fil
 comparison errors return the form with both draft paths intact. Native paths are
 absolute and literal: no shell, quotes, expansion, cwd inference or writes.
 
+**Stepping through a panel's files.** A comparison opened from a plain native listing's
+focused file, with nothing selected in the other panel, captures that listing with the
+file (`FileCompareSource::Listed`). Once per window the worker orders the listing's
+files as the panel shows them and indexes the other panel's shown entries by name
+(`file_choice::Steps`); for each comparison it finds the files before and after the
+compared one, around the listing's end as the viewer does, that have one ordinary
+same-name file in the other panel, and sends both pairs with every frame
+(`Frame::adjacent`, `AdjacentPairs`). Space and Backspace (`compare.next-file`,
+`compare.previous-file`) send the window's pair as an ordinary `Input::Compare`, so a
+step is a new comparison with its own generation; a press while that pair opens is
+dropped. A typed, browsed or selected pair, a tree's root, Find results and a pair the
+other panel's selection names do not step, and the status line says why. Tests:
+`steps_visit_the_listed_files_that_have_a_same_name_file_in_panel_order`
+(`file_choice_tests.rs`) and `space_and_backspace_compare_the_panels_next_and_previous_files`
+(`midnight-compare-ui` `difference_navigation`).
+
 ## Ownership and threading
 
 Production composition supplies `Service::with_native_capture` with the shared
@@ -362,6 +378,24 @@ so a wait for a surface is not taken for the end of the text. The text's positio
 row and the part of it above the view (`TextComparison::fraction`); a horizontal scroll
 of *n* logical pixels moves *n* × the scale in physical pixels (before, it moved *n*
 physical pixels).
+
+Sideways scrolling ends where the widest line ends, one character past it, in the
+narrower pane (`TextComparison::horizontal_end`). The four longest lines of each side,
+by bytes, are measured with the painted font and size before the first paint, and every
+painted row widens the end if it is wider (tabs and wide characters can make a shorter
+line wider); a byte comparison ends with its row (`BinaryComparison::horizontal_end`).
+Before, the view could move 262,144 physical pixels to the right of every line, and
+touchpad momentum carried it there. The frame's horizontal extent is that end, so a
+**horizontal scroll bar** shows below the text while a line is wider than the panes,
+and only then, so it never shortens the rows of a pair that fits; dragging it moves
+both panes to its share (`TextView::horizontal_delta`). The vertical bar is the viewer's
+`PositionBar`, with the visible share as its thumb. Touchpad momentum reads both edges
+of both axes. Each pane's image is drawn at its physical size and at whole physical
+pixels: drawn from the canvas's logical size at a fractional position, it was resampled
+and the text looked bold and blurred. Tests: `horizontal_scrolling_ends_with_the_widest_line`
+(`text_tests.rs`), the hex painting test (`binary_tests.rs`),
+`the_horizontal_bar_moves_the_view_to_its_share_without_overshooting` (`text_view.rs`)
+and `the_horizontal_bar_moves_the_text_sideways_to_its_share` (`scroll_parity_tests`).
 
 `Input::Lines` (one row) and `Input::Pages` (the rows that were fully visible) remain for
 other senders; the window no longer sends them for text or bytes. Images pan by pixels as

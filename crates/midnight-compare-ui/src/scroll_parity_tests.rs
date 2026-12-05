@@ -165,6 +165,9 @@ impl Harness {
                         .map(|line| {
                             if line == lines - 10 {
                                 format!("{} line {line}\n", ["old", "new"][side])
+                            } else if line == 3 {
+                                // Wide enough to scroll sideways, as far as any step goes.
+                                format!("shared line {line} {}\n", "of the text ".repeat(60))
                             } else {
                                 format!("shared line {line} of the text\n")
                             }
@@ -791,6 +794,36 @@ fn the_position_bar_moves_the_text_to_the_pixel() {
             "{pair:?}"
         );
     }
+}
+
+/// The horizontal bar shows while a line is wider than the panes, moves the text to its
+/// share of the sideways extent, from either end, and reports where the text stands.
+#[test]
+fn the_horizontal_bar_moves_the_text_sideways_to_its_share() {
+    let mut harness = Harness::new();
+    harness.reset();
+    let open = harness.open.clone();
+    let extent = open.window.get_horizontal_extent();
+    assert!(extent > 0.0 && extent < 1.0, "the bar's share: {extent}");
+    let seek = |harness: &mut Harness, fraction: f32| {
+        open.window.invoke_seek_horizontal(fraction);
+        harness.moving = true;
+        for _ in 0..40 {
+            harness.frame();
+        }
+        harness.settle();
+        harness.shown_horizontal()
+    };
+    let end = seek(&mut harness, 1.0);
+    assert!(end > 100.0, "the far right: {end}");
+    let position = open.window.get_horizontal_position();
+    assert!((position - 1.0).abs() < 0.01, "{position}");
+    let half = seek(&mut harness, 0.5);
+    assert!((half - end / 2.0).abs() <= 1.0, "{half} of {end}");
+    let position = open.window.get_horizontal_position();
+    assert!((position - 0.5).abs() < 0.01, "{position}");
+    let start = seek(&mut harness, 0.0);
+    assert!(start.abs() < 0.5, "back at the left: {start}");
 }
 
 /// One view moves both panes: during a glide over a painted margin, across a new surface

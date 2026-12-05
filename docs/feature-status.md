@@ -152,6 +152,12 @@ How to read it:
 
 ## Panels and navigation
 
+- **Refresh everything (0.7.6; Windows, unit- and window-tested; Linux and acceptance
+  not run):** the toolbar's Refresh, Ctrl+R, Ctrl+F9 and the menu's Refresh everything
+  read both panels again, with their free space, and list the drives and the desktop's
+  places again; the other panel keeps Find results and a folder it is still loading.
+  The toolbar no longer has a Parent folder button (Backspace, Ctrl+PageUp, `..`, the
+  path bar and the menu remain).
 - **Windows and Linux:** two panels with tabs; history (Alt+Left, Alt+Right and the
   toolbar menus); drives and mounted volumes, whose drive bars and dropdowns follow
   drives being added and removed (system notifications; a panel on a removed drive
@@ -509,6 +515,12 @@ How to read it:
   lock; meanwhile the view waits and, after 250 ms, says why, and Escape closes the
   Find bar whatever has the keyboard
   ([review record](verification/2026-12-03-review-since-nov-30.md)).
+- **Windows, 0.7.6 (unit- and window-tested; Linux and acceptance not run):** sideways
+  scrolling ends with the widest line (before, 262,144 px past it), with a horizontal
+  scroll bar below the text while a line is wider than the panes; the panes are drawn
+  at their exact size on whole pixels (before, resampled, so the text looked bold);
+  Space and Backspace compare the panel's next and previous file with its same-name
+  file in the other panel, for a comparison opened from a panel's focused file.
 - **Known issue (COMPARE-03, cause unknown):** once reported after a long comparison of
   two git working trees on Windows, the context menu said "Not enough quota is available
   to process this command." and Ctrl+Shift+C did nothing until a restart; not

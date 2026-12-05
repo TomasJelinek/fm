@@ -324,3 +324,50 @@ fn a_changed_value_changes_the_panel_text_and_an_equal_one_changes_nothing() {
         assert!(p.take_retired().is_empty());
     }
 }
+
+/// Refresh (toolbar, Ctrl+R, the menu) refreshes everything, not just the active panel:
+/// both panels read their folders again, and with them their free space, and the drive
+/// list and the desktop's places are listed again. The other panel keeps a folder it is
+/// still loading.
+#[test]
+fn refresh_reads_both_panels_the_drives_and_the_desktop_places_again() {
+    let (mut p, c, d) = two_volumes();
+    let refreshed = |p: &mut Presenter| {
+        let sent = RefCell::new(Vec::new());
+        p.refresh_all(&|command| {
+            sent.borrow_mut().push(command);
+            true
+        });
+        sent.into_inner()
+            .iter()
+            .filter_map(|command| match command {
+                Command::Navigate { pane, path, .. } | Command::Refresh { pane, path, .. } => {
+                    Some(format!("list {pane:?} {}", path.display()))
+                }
+                Command::ListVolumes => Some("drives".into()),
+                Command::ListDesktopContext => Some("places".into()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    p.active = PaneId::Right;
+    assert_eq!(
+        refreshed(&mut p),
+        [
+            format!("list Right {}", d.join("shown").display()),
+            format!("list Left {}", c.join("shown").display()),
+            "drives".into(),
+            "places".into(),
+        ]
+    );
+    let navigation = begin(&mut p, PaneId::Left, c.join("other").to_str().unwrap());
+    let _ = navigation;
+    assert_eq!(
+        refreshed(&mut p),
+        [
+            format!("list Right {}", d.join("shown").display()),
+            "drives".into(),
+            "places".into(),
+        ]
+    );
+}

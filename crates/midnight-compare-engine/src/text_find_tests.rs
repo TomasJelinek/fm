@@ -271,7 +271,9 @@ fn resize_reveals_a_visible_hit_but_preserves_intentional_vertical_and_horizonta
     let text: String = (0..100)
         .map(|line| {
             if line == 75 {
-                format!("\t{} needle\n", "Ž".repeat(70))
+                // A tail after the match: horizontal scrolling ends with the widest line,
+                // so a match at its very end could not be centred.
+                format!("\t{} needle {}\n", "Ž".repeat(70), "-".repeat(60))
             } else {
                 format!("ordinary {line}\n")
             }
@@ -342,13 +344,17 @@ fn resize_reveals_a_visible_hit_but_preserves_intentional_vertical_and_horizonta
     comparison
         .paint(wide, &appearance, palette, &cancel)
         .unwrap();
+    // Scrolled to the widest line's end, past the match.
+    let away = comparison.horizontal;
+    assert_eq!(away, comparison.horizontal_end());
+    assert!(away < 100_000.0);
     comparison.reveal_visible_find_on_resize();
     let frame = comparison
         .paint(narrow, &appearance, palette, &cancel)
         .unwrap();
     assert_eq!(
         (comparison.top, comparison.horizontal),
-        (75, 100_000.0),
+        (75, away),
         "a horizontally scrolled-away hit must stay away after resize"
     );
     assert!(!frame.view_pixels().2.contains(&appearance.selection));
@@ -357,7 +363,7 @@ fn resize_reveals_a_visible_hit_but_preserves_intentional_vertical_and_horizonta
 #[test]
 fn selected_hit_is_highlighted_and_centered_using_painted_gutter_tabs_and_unicode() {
     let mut lines: Vec<_> = (0..100).map(|line| format!("ordinary {line}\n")).collect();
-    lines[70] = format!("\t{} Straße\n", "Ž".repeat(90));
+    lines[70] = format!("\t{} Straße {}\n", "Ž".repeat(90), "-".repeat(60));
     let text = lines.concat();
     let mut comparison = TextComparison::new(&text, &text, &AtomicBool::new(false)).unwrap();
     let geometry = ViewerGeometry {

@@ -64,8 +64,9 @@ impl Harness {
             true
         });
         let begin = install(&ui.window, presenter.clone(), send.clone());
+        // Refresh lists both panels again.
+        ui.window.invoke_action(0, 3);
         for (pane, path) in [(PaneId::Left, left), (PaneId::Right, right.clone())] {
-            ui.window.invoke_action(pane.index() as i32, 3);
             let navigation = commands
                 .borrow()
                 .iter()

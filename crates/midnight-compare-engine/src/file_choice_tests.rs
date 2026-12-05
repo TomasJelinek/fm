@@ -101,6 +101,136 @@ fn missing_same_name_preserves_selected_source_but_does_not_pick_a_different_fil
     assert!(partial.message.contains("same-name"));
 }
 
+/// A listing and its index in another (the panel's) order.
+fn listing(directory: &str, names: &[(&str, EntryKind)], order: &[usize]) -> FileCompareSource {
+    let entries: Arc<[Entry]> = names
+        .iter()
+        .enumerate()
+        .map(|(id, (name, kind))| {
+            Entry::new(EntryId(id as u64), Path::new(directory).join(name), *kind)
+        })
+        .collect();
+    let shown: Vec<Entry> = order.iter().map(|index| entries[*index].clone()).collect();
+    FileCompareSource::SameName {
+        directory: directory.into(),
+        view: Arc::new(DirectoryIndex::from_entries(&shown)),
+        entries,
+    }
+}
+
+fn listed(source: FileCompareSource, focused: &str) -> FileCompareSource {
+    let FileCompareSource::SameName { entries, view, .. } = source else {
+        unreachable!()
+    };
+    FileCompareSource::Listed {
+        path: focused.into(),
+        entries,
+        view,
+    }
+}
+
+/// The comparator steps through the listing it was opened from in the panel's order,
+/// wrapping as the viewer does, and skips files without an ordinary same-name file in
+/// the other panel; the pair keeps the panels' A/B sides.
+#[test]
+fn steps_visit_the_listed_files_that_have_a_same_name_file_in_panel_order() {
+    use EntryKind::{Directory, File};
+    let opposite = listing(
+        "opposite",
+        &[("a", File), ("c", Directory), ("d", File), ("hidden", File)],
+        &[0, 1, 2],
+    );
+    // The panel shows d, a, the folder e, b, c.
+    let active = listing(
+        "active",
+        &[
+            ("a", File),
+            ("b", File),
+            ("c", File),
+            ("d", File),
+            ("e", Directory),
+        ],
+        &[3, 0, 4, 1, 2],
+    );
+    let opened = launch(vec![opposite.clone(), listed(active.clone(), "active/b")]);
+    let cancel = AtomicBool::new(false);
+    let steps = Steps::new(&opened, &cancel).unwrap().unwrap();
+    let pair = |name: &str| {
+        Some([
+            PathBuf::from("opposite").join(name),
+            PathBuf::from("active").join(name),
+        ])
+    };
+    let from = |name: &str| steps.adjacent(&pair(name).unwrap(), &cancel).unwrap();
+    // After b: c has only a folder opposite, so the next is d, around the end.
+    assert_eq!(
+        from("b"),
+        AdjacentPairs {
+            listed: true,
+            previous: pair("a"),
+            next: pair("d")
+        }
+    );
+    assert_eq!(
+        from("d"),
+        AdjacentPairs {
+            listed: true,
+            previous: pair("a"),
+            next: pair("a")
+        }
+    );
+    assert_eq!(
+        from("a"),
+        AdjacentPairs {
+            listed: true,
+            previous: pair("d"),
+            next: pair("d")
+        }
+    );
+    // A typed or browsed file is not in the listing.
+    let typed = [PathBuf::from("opposite/a"), PathBuf::from("elsewhere/a")];
+    assert_eq!(
+        steps.adjacent(&typed, &cancel).unwrap(),
+        AdjacentPairs::default()
+    );
+    // The listing on side A pairs the same way, the other way round.
+    let opened = launch(vec![listed(active.clone(), "active/b"), opposite.clone()]);
+    let steps = Steps::new(&opened, &cancel).unwrap().unwrap();
+    let swapped = |name: &str| pair(name).map(|[a, b]| [b, a]);
+    assert_eq!(
+        steps.adjacent(&swapped("b").unwrap(), &cancel).unwrap(),
+        AdjacentPairs {
+            listed: true,
+            previous: swapped("a"),
+            next: swapped("d")
+        }
+    );
+    // Only one file with a counterpart: nothing to step to.
+    let alone = launch(vec![
+        listed(listing("active", &[("a", File)], &[0]), "active/a"),
+        listing("opposite", &[("a", File)], &[0]),
+    ]);
+    let steps = Steps::new(&alone, &cancel).unwrap().unwrap();
+    let paths = [PathBuf::from("active/a"), PathBuf::from("opposite/a")];
+    assert_eq!(
+        steps.adjacent(&paths, &cancel).unwrap(),
+        AdjacentPairs {
+            listed: true,
+            ..AdjacentPairs::default()
+        }
+    );
+    // A focused file without its listing, or two selected files, do not step.
+    for sources in [
+        vec![
+            FileCompareSource::Focused("active/b".into()),
+            opposite.clone(),
+        ],
+        vec![listed(active, "active/b")],
+    ] {
+        assert!(Steps::new(&launch(sources), &cancel).unwrap().is_none());
+    }
+}
+
 #[test]
 fn manual_choice_retries_invalid_paths_and_compares_real_unicode_files_without_modifying_them() {
     let directory = tempfile::tempdir().unwrap();

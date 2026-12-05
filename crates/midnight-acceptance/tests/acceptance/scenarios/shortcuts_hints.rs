@@ -63,7 +63,7 @@ const MENU: [(&str, &str); 67] = [
         "Invert, folders as in Select by mask",
         "selection.mask-invert",
     ),
-    ("Refresh active folder", "panel.refresh"),
+    ("Refresh everything", "panel.refresh"),
     ("Parent folder", "panel.parent"),
     ("Filesystem root", "panel.root"),
     ("Back", "panel.back"),

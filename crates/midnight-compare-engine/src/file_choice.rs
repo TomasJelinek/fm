@@ -1,11 +1,13 @@
 //! Pair resolution and native picking stay on the bounded comparator worker.
-use crate::{FileChoice, check_cancel};
+use crate::{AdjacentPairs, FileChoice, check_cancel};
 use midnight_core::{
-    Cancellation, EntryKind, FileCompareLaunch, FileCompareSource, PathPickerKind, PathPickerOwner,
-    PathPickerRequest, PathPickerService,
+    Cancellation, DirectoryIndex, Entry, EntryId, EntryKind, FileCompareLaunch, FileCompareSource,
+    PathPickerKind, PathPickerOwner, PathPickerRequest, PathPickerService,
 };
 use std::{
-    path::PathBuf,
+    collections::HashMap,
+    ffi::OsStr,
+    path::{Path, PathBuf},
     sync::{Arc, atomic::AtomicBool},
 };
 
@@ -160,7 +162,9 @@ fn resolve_side(source: &FileCompareSource, cancel: &AtomicBool) -> Result<Vec<P
         FileCompareSource::Unspecified
         | FileCompareSource::SameName { .. }
         | FileCompareSource::RootSameName { .. } => Ok(Vec::new()),
-        FileCompareSource::Focused(path) => Ok(vec![path.clone()]),
+        FileCompareSource::Focused(path) | FileCompareSource::Listed { path, .. } => {
+            Ok(vec![path.clone()])
+        }
         FileCompareSource::Selected {
             entries,
             view,
@@ -195,25 +199,41 @@ fn resolve_side(source: &FileCompareSource, cancel: &AtomicBool) -> Result<Vec<P
 }
 
 fn same_name(
-    directory: &std::path::Path,
-    entries: &[midnight_core::Entry],
-    view: &midnight_core::DirectoryIndex,
-    visible: Option<&[midnight_core::EntryId]>,
-    source: &std::path::Path,
+    directory: &Path,
+    entries: &[Entry],
+    view: &DirectoryIndex,
+    visible: Option<&[EntryId]>,
+    source: &Path,
     cancel: &AtomicBool,
 ) -> Result<PathBuf, String> {
     let name = source
         .file_name()
         .ok_or("The active file has no native file name.")?;
-    let mut found = None;
+    let mut named = Vec::new();
     for entry in entries {
         check_cancel(cancel)?;
-        if entry.name != name
-            || !view.by_id.contains_key(&entry.id)
-            || visible.is_some_and(|ids| ids.binary_search_by_key(&entry.id.0, |id| id.0).is_err())
-        {
-            continue;
+        if entry.name == name && shown(entry, view, visible) {
+            named.push(entry);
         }
+    }
+    counterpart(directory, view, name, &named)
+}
+
+/// Whether the captured view shows this entry (and a tree's root, its visible files).
+fn shown(entry: &Entry, view: &DirectoryIndex, visible: Option<&[EntryId]>) -> bool {
+    view.by_id.contains_key(&entry.id)
+        && visible.is_none_or(|ids| ids.binary_search_by_key(&entry.id.0, |id| id.0).is_ok())
+}
+
+/// The one ordinary file among the shown entries called `name`, in listing order.
+fn counterpart(
+    directory: &Path,
+    view: &DirectoryIndex,
+    name: &OsStr,
+    named: &[&Entry],
+) -> Result<PathBuf, String> {
+    let mut found = None;
+    for &entry in named {
         if entry.kind != EntryKind::File || entry.virtual_node.is_some() {
             return Err(
                 "The same-name entry is not an ordinary native file. Choose another file below."
@@ -236,4 +256,117 @@ fn same_name(
         return Err("The captured comparison view has inconsistent file identities.".into());
     }
     Ok(entry.path.clone())
+}
+
+/// What stepping through the panel listing a comparison was opened from needs, prepared
+/// once per window: the listing's files in the panel's order and the other panel's shown
+/// entries by name. Only a comparison opened from one panel's focused file and the other
+/// panel's same-name file steps.
+pub(crate) struct Steps<'a> {
+    /// The compared side the listing belongs to.
+    side: usize,
+    files: Vec<&'a Path>,
+    directory: &'a Path,
+    view: &'a DirectoryIndex,
+    by_name: HashMap<&'a OsStr, Vec<&'a Entry>>,
+}
+
+impl<'a> Steps<'a> {
+    pub fn new(launch: &'a FileCompareLaunch, cancel: &AtomicBool) -> Result<Option<Self>, String> {
+        let [first, second] = &launch.sources[..] else {
+            return Ok(None);
+        };
+        let (side, entries, view, other) = match (first, second) {
+            (FileCompareSource::Listed { entries, view, .. }, other) => (0, entries, view, other),
+            (other, FileCompareSource::Listed { entries, view, .. }) => (1, entries, view, other),
+            _ => return Ok(None),
+        };
+        let (directory, other_entries, other_view, visible) = match other {
+            FileCompareSource::SameName {
+                directory,
+                entries,
+                view,
+            } => (directory, entries, view, None),
+            FileCompareSource::RootSameName {
+                directory,
+                entries,
+                view,
+                visible,
+            } => (directory, entries, view, Some(visible.as_ref())),
+            _ => return Ok(None),
+        };
+        // The files in the panel's order, as the viewer steps through them.
+        let mut files = Vec::new();
+        for entry in entries.iter() {
+            check_cancel(cancel)?;
+            if entry.kind == EntryKind::File
+                && let (Some(row), Some(path)) = (view.by_id.get(&entry.id), entry.native_path())
+            {
+                files.push((*row, path));
+            }
+        }
+        files.sort_unstable_by_key(|(row, _)| *row);
+        let mut by_name: HashMap<&OsStr, Vec<&Entry>> = HashMap::new();
+        for entry in other_entries.iter() {
+            check_cancel(cancel)?;
+            if shown(entry, other_view, visible) {
+                by_name
+                    .entry(entry.name.as_os_str())
+                    .or_default()
+                    .push(entry);
+            }
+        }
+        Ok(Some(Self {
+            side,
+            files: files.into_iter().map(|(_, path)| path).collect(),
+            directory,
+            view: other_view,
+            by_name,
+        }))
+    }
+
+    /// The files before and after the compared one that have a same-name file in the
+    /// other panel, wrapping around the listing as the viewer does. A compared file that
+    /// is not in the listing (typed or browsed) has none.
+    pub fn adjacent(
+        &self,
+        paths: &[PathBuf; 2],
+        cancel: &AtomicBool,
+    ) -> Result<AdjacentPairs, String> {
+        let count = self.files.len();
+        let Some(current) = self
+            .files
+            .iter()
+            .position(|path| *path == paths[self.side].as_path())
+        else {
+            return Ok(AdjacentPairs::default());
+        };
+        let pair = |backwards: bool| {
+            for step in 1..count {
+                check_cancel(cancel)?;
+                let index = if backwards {
+                    (current + count - step) % count
+                } else {
+                    (current + step) % count
+                };
+                let path = self.files[index];
+                let Some(name) = path.file_name() else {
+                    continue;
+                };
+                let named = self.by_name.get(name).map_or(&[][..], Vec::as_slice);
+                if let Ok(other) = counterpart(self.directory, self.view, name, named) {
+                    let mut pair: [PathBuf; 2] = Default::default();
+                    pair[self.side] = path.to_owned();
+                    pair[1 - self.side] = other;
+                    return Ok(Some(pair));
+                }
+            }
+            Ok::<_, String>(None)
+        };
+        Ok(AdjacentPairs {
+            listed: true,
+            previous: pair(true)?,
+            next: pair(false)?,
+        })
+    }
 }

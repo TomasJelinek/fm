@@ -41,7 +41,7 @@ mod tooltip;
 #[cfg(test)]
 mod wake_tests;
 use midnight_compare_engine::{
-    ExternalCompareChoiceOutcome, ImageMode, Input, Refused, Service, Session, Wake,
+    AdjacentPairs, ExternalCompareChoiceOutcome, ImageMode, Input, Refused, Service, Session, Wake,
 };
 use midnight_core::{FileCompareLaunch, ShortcutChord, ViewerAppearance, ViewerGeometry};
 use slint::{
@@ -112,6 +112,8 @@ struct OpenWindow {
     external_outcome: Cell<Option<ExternalCompareChoiceOutcome>>,
     pending: RefCell<Vec<Input>>,
     choice_paths: RefCell<[std::path::PathBuf; 2]>,
+    /// The pairs the panel's previous and next file compare, from the latest frame.
+    adjacent: RefCell<Arc<AdjacentPairs>>,
     fonts: RefCell<Option<midnight_compare_engine::FontChoices>>,
     requested_font: RefCell<Option<String>>,
     /// A loaded comparison font that waits for the font catalog (`fonts::restore`).
@@ -200,6 +202,7 @@ impl OpenWindow {
             external_outcome: Cell::new(None),
             pending: RefCell::new(Vec::new()),
             choice_paths: RefCell::new(Default::default()),
+            adjacent: RefCell::default(),
             fonts: RefCell::new(None),
             requested_font: RefCell::new(None),
             restored_font: RefCell::new(None),
@@ -245,6 +248,34 @@ impl OpenWindow {
         }
         true
     }
+    /// Compare the panel's next or previous file with its same-name file in the other
+    /// panel, as the viewer steps through files, or tell why there is none. Presses
+    /// while the next pair opens are dropped: they would reopen the same pair.
+    fn step_file(&self, backwards: bool) {
+        if self.comparison_requested.get() {
+            return;
+        }
+        let adjacent = self.adjacent.borrow().clone();
+        let pair = if backwards {
+            &adjacent.previous
+        } else {
+            &adjacent.next
+        };
+        match pair {
+            Some(paths) => {
+                self.send(Input::Compare(paths.clone()));
+            }
+            None => self.window.set_status(
+                if adjacent.listed {
+                    "No other file in the panel has a same-name file in the other panel."
+                } else {
+                    "Stepping to another file needs a comparison opened from a panel's \
+                     focused file and its same-name file in the other panel."
+                }
+                .into(),
+            ),
+        }
+    }
     /// An input other than scrolling, or a palette, that the worker answers was accepted.
     fn count_accepted(&self) {
         #[cfg(test)]
@@ -285,9 +316,17 @@ impl OpenWindow {
         window.set_view_right_width(shown.width[1]);
         window.set_view_y(shown.y);
         window.set_view_height(shown.height);
-        window.set_view_split(shown.split);
         window.set_position((shown.position[1] / shown.extent[1].max(1.0)) as f32);
         window.set_shown_horizontal(shown.position[0] as f32);
+        // The scroll bars: where the view stands and its share of the content.
+        let share = |view: f64, extent: f64| (view / (view + extent).max(1.0)).min(1.0) as f32;
+        window.set_horizontal_position(if shown.extent[0] > 0.0 {
+            (shown.position[0] / shown.extent[0]) as f32
+        } else {
+            0.0
+        });
+        window.set_horizontal_extent(share(shown.view[0], shown.extent[0]));
+        window.set_vertical_extent(share(shown.view[1], shown.extent[1]));
     }
     /// Send queued inputs while the session accepts them, then hold later inputs for one
     /// interval. The timer sends what arrived meanwhile or retries what the full queue
@@ -656,7 +695,7 @@ fn native_scroll(window: &ComparatorWindow) -> midnight_ui_input::NativeScroll {
                 .filter(|window| !window.get_image_mode())
                 .map_or([None; 2], |window| {
                     momentum_position(
-                        f64::from(window.get_shown_horizontal()),
+                        f64::from(window.get_horizontal_position()),
                         f64::from(window.get_position()),
                     )
                 })
@@ -665,16 +704,15 @@ fn native_scroll(window: &ComparatorWindow) -> midnight_ui_input::NativeScroll {
     scroll
 }
 
-/// Where the text stands for touchpad momentum, which stops an axis whose position stops
-/// changing: given only at an edge (the left edge, the start or the end), as the text
-/// viewer gives it. Between the edges the view may wait at the end of the painted margin
-/// for the worker's next surface, and momentum must not take that for the text's end.
+/// Where the text stands for touchpad momentum (each axis's share of its farthest
+/// position), which stops an axis whose position stops changing: given only at an edge
+/// (the start or the end; the right end is the widest line's), as the text viewer gives
+/// it. Between the edges the view may wait at the end of the painted margin for the
+/// worker's next surface, and momentum must not take that for the text's end.
 fn momentum_position(horizontal: f64, vertical: f64) -> [Option<f64>; 2] {
     const EDGE: f64 = 1e-6;
-    [
-        (horizontal <= EDGE).then_some(horizontal),
-        (vertical <= EDGE || vertical >= 1.0 - EDGE).then_some(vertical),
-    ]
+    let edge = |value: f64| (value <= EDGE || value >= 1.0 - EDGE).then_some(value);
+    [edge(horizontal), edge(vertical)]
 }
 
 fn bind(open: &Rc<OpenWindow>, keys: KeyResolver, service: Service) {
@@ -738,6 +776,16 @@ fn bind(open: &Rc<OpenWindow>, keys: KeyResolver, service: Service) {
     open.window.on_seek(move |value| {
         if let Some(open) = weak.upgrade() {
             open.send(Input::Seek(value.into()));
+        }
+    });
+    let weak = Rc::downgrade(open);
+    open.window.on_seek_horizontal(move |value| {
+        if let Some(open) = weak.upgrade() {
+            let queued = queued_scroll(&open.pending.borrow());
+            let delta = open.view.borrow().horizontal_delta(value.into(), queued);
+            if let Some(delta) = delta {
+                scroll_content(&open, delta, 0.0);
+            }
         }
     });
     let weak = Rc::downgrade(open);
@@ -1019,6 +1067,10 @@ fn key(open: &OpenWindow, action: &str) -> bool {
             if !open.window.get_image_mode() && !open.window.get_bytes_mode() =>
         {
             open.find(action == "viewer.find-previous");
+            return true;
+        }
+        "compare.next-file" | "compare.previous-file" => {
+            open.step_file(action == "compare.previous-file");
             return true;
         }
         "compare.next-difference" => Input::Difference { backwards: false },

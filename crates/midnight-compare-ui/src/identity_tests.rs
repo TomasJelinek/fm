@@ -202,6 +202,7 @@ pub(super) fn frame(generation: u64, identity: IdentityVerdict) -> Output {
             scanning: false,
             position: 0.0,
             scroll: None,
+            adjacent: Default::default(),
         },
         names: [format!("left-{generation}"), format!("right-{generation}")],
     }

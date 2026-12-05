@@ -31,8 +31,20 @@ fn viewer_file_cycling_and_comparison_differences_have_distinct_contexts() {
             assert_eq!(action(&map, key, context), None);
         }
     }
-    for key in ["Space", "Backspace"] {
-        assert_eq!(action(&map, key, ShortcutContext::Comparison), None);
+    // The viewer's file keys step through the panel's files in the comparison too; the
+    // search field keeps them for typing.
+    for (key, viewer, comparison) in [
+        ("Space", "viewer.next-file", "compare.next-file"),
+        ("Backspace", "viewer.previous-file", "compare.previous-file"),
+    ] {
+        assert_eq!(
+            action(&map, key, ShortcutContext::Viewer).as_deref(),
+            Some(viewer)
+        );
+        assert_eq!(
+            action(&map, key, ShortcutContext::Comparison).as_deref(),
+            Some(comparison)
+        );
         assert_eq!(action(&map, key, ShortcutContext::ComparisonSearch), None);
     }
     for context in [
