@@ -8,7 +8,7 @@ remain in the Git history (`git log -p -- docs/active-work.md`).
 
 ## Current checkpoint
 
-Main of 4 December 2026, after the [0.7.5 preview](releases/0.7.5.md), published on
+Main of 5 December 2026, after the [0.7.5 preview](releases/0.7.5.md), published on
 4 December from `0f5859cb` (tag `v0.7.5`, with a signed `SHA256SUMS`;
 [release record](verification/2026-12-04-release-0.7.5.md)): full screen in every viewer
 (its button, Alt+Enter and a double click on an image, a PDF page or a video), video at
@@ -17,6 +17,11 @@ breaks up, every CommonMark and GFM construct and a Full width switch in the Mar
 viewer, an Office preview closer to Office, and size fields that show their whole value;
 COMPARE-03 is a known issue. The Linux packages were not install-tested for this release
 and no whole-suite acceptance run was made (see the record).
+Main's version is 0.7.6, not yet published; its [notes](releases/0.7.6.md) list what
+main holds since 0.7.5: one Find bar for the text viewer, the file comparison and a
+command's output window, always one row and closed with its × or Escape, with the Find
+button above the text, Aa and Whole words in the output window's Find, and a right
+click on the status line's file name that copies its full path.
 The [0.7.4 preview](releases/0.7.4.md) was published on
 4 December from `4cab4c6e` (tag `v0.7.4`, with a signed `SHA256SUMS`;
 [release record](verification/2026-12-04-release-0.7.4.md)): a new name for one copied

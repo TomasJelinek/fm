@@ -199,7 +199,8 @@ from 0.7.0 a `.deb`, an `.rpm` and an AppImage made from the tar.gz
 [0.6.5](releases/0.6.5.md), [0.6.6](releases/0.6.6.md), [0.6.7](releases/0.6.7.md),
 [0.7.0](releases/0.7.0.md), the first to offer `.deb`, `.rpm` and AppImage packages,
 [0.7.1](releases/0.7.1.md), [0.7.2](releases/0.7.2.md), [0.7.3](releases/0.7.3.md),
-[0.7.4](releases/0.7.4.md), [0.7.5](releases/0.7.5.md), the current one. Linux archives
+[0.7.4](releases/0.7.4.md), [0.7.5](releases/0.7.5.md), the current one, and
+[0.7.6](releases/0.7.6.md), the next one. Linux archives
 are built on Ubuntu 24.04; native Fedora, openSUSE and other desktop tests are pending
 (PLAT-02). The Windows executable and the MSI are unsigned (REL-03): the checksums
 establish download integrity, not code signing.
@@ -234,7 +235,7 @@ Python 3.11 or later and its standard library. It neither builds nor publishes.
 The packager's tests run with `python -B -m unittest discover -s scripts/tests -v`, and
 CI's `scripts-and-lint` job runs them on Windows and Linux.
 
-Example after the Windows build and checks of 0.7.5, in PowerShell 7 at the repository
+Example after the Windows build and checks of 0.7.6, in PowerShell 7 at the repository
 root with Python installed. `$sysroot` holds the toolchain's sysroot, whose
 `share/doc/rust` folder `--rust-docs` names:
 
@@ -250,7 +251,7 @@ python -B scripts/package-release.py --binary _build/release/midnight-explorer.e
     --dependency-list _build/windows-dependencies.txt `
     --format zip --readme packaging/windows/README.txt `
     --revision (git rev-parse HEAD) --rust-docs "$sysroot/share/doc/rust" `
-    --license-overrides packaging/licenses --output _build/releases/v0.7.5
+    --license-overrides packaging/licenses --output _build/releases/v0.7.6
 ```
 
 For Linux, use the
@@ -294,7 +295,7 @@ one JSON object in UTF-8, indented, ending with a newline.
 
 | Field | Type | Meaning | Example |
 | --- | --- | --- | --- |
-| `version` | string | The workspace version. | `"0.7.5"` |
+| `version` | string | The workspace version. | `"0.7.6"` |
 | `target` | string | The Rust target of the build. | `"x86_64-pc-windows-msvc"` |
 | `revision` | string | The packaged commit, the full 40-character Git revision. | |
 | `profile` | string | Always `"release"`. | `"release"` |
@@ -444,8 +445,8 @@ published release must have its corresponding source available: push the release
    for example after unpacking into `_build/release-check`:
 
    ```powershell
-   Expand-Archive _build/releases/v0.7.5/midnight-explorer-0.7.5-x86_64-pc-windows-msvc.zip -DestinationPath _build/release-check
-   $env:MIDNIGHT_THUMBNAILERS_TEST_PACKAGE = (Resolve-Path _build/release-check/midnight-explorer-0.7.5-x86_64-pc-windows-msvc/thumbnailers).Path
+   Expand-Archive _build/releases/v0.7.6/midnight-explorer-0.7.6-x86_64-pc-windows-msvc.zip -DestinationPath _build/release-check
+   $env:MIDNIGHT_THUMBNAILERS_TEST_PACKAGE = (Resolve-Path _build/release-check/midnight-explorer-0.7.6-x86_64-pc-windows-msvc/thumbnailers).Path
    ```
 
 8. Set `HOST_TEST_INSTALL_ROOT` to a new private folder, as
@@ -471,14 +472,14 @@ objects.
 with Python 3.11 or later and needs nothing else: it writes the database with the
 Windows Installer API (`msi.dll`) and the cabinet with `makecab.exe`, and checks it with
 `expand.exe`, all part of Windows ([installer tooling decision](dependency-policy.md#current-decisions)).
-It neither builds nor publishes. For 0.7.5, in PowerShell at the repository root:
+It neither builds nor publishes. For 0.7.6, in PowerShell at the repository root:
 
 ```powershell
 python -B scripts/package-msi.py build `
-    --zip _build/releases/v0.7.5/midnight-explorer-0.7.5-x86_64-pc-windows-msvc.zip
+    --zip _build/releases/v0.7.6/midnight-explorer-0.7.6-x86_64-pc-windows-msvc.zip
 python -B scripts/package-msi.py verify `
-    --msi _build/releases/v0.7.5/midnight-explorer-0.7.5-x86_64-pc-windows-msvc.msi `
-    --zip _build/releases/v0.7.5/midnight-explorer-0.7.5-x86_64-pc-windows-msvc.zip
+    --msi _build/releases/v0.7.6/midnight-explorer-0.7.6-x86_64-pc-windows-msvc.msi `
+    --zip _build/releases/v0.7.6/midnight-explorer-0.7.6-x86_64-pc-windows-msvc.zip
 ```
 
 `build` writes below the checkout's `_build` (`--output` names another folder there) and
@@ -703,7 +704,7 @@ that the files the manifest names are where it names them. The commands:
      `AdminUISequence` closing dialogs; ICE57 for the `StartMenuShortcut` component
      (per-user data, scope-dependent key path).
 4. `previous` downloads the published per-user MSIs older than the workspace version
-   (0.6.1 to 0.7.4 for 0.7.5) and checks each against its release's signed
+   (0.6.1 to 0.7.5 for 0.7.6) and checks each against its release's signed
    `SHA256SUMS`.
 5. `run --disposable-machine --scenario scopes --scenario previous --ui-smoke` (CI
    runs each scenario in a leg of its own) installs with `msiexec /qn /l*v`:
@@ -788,16 +789,16 @@ for the `.rpm` (`rpm-build` on Fedora, the `rpm` package on Ubuntu, or a contain
 `--rpmbuild docker:fedora:44` runs it in a throwaway Fedora container with docker) and
 `mksquashfs` 4.6 or later (`squashfs-tools`) for the AppImage. The `.deb` is written by
 the script itself. `desktop-file-validate` and `appstreamcli`, where installed, check the
-desktop entry and the AppStream metadata. For 0.7.5, on Linux at the repository root:
+desktop entry and the AppStream metadata. For 0.7.6, on Linux at the repository root:
 
 ```sh
 python3 -B scripts/package-linux.py build \
-    --archive _build/releases/v0.7.5/midnight-explorer-0.7.5-x86_64-unknown-linux-gnu.tar.gz \
+    --archive _build/releases/v0.7.6/midnight-explorer-0.7.6-x86_64-unknown-linux-gnu.tar.gz \
     --formats deb,rpm,appimage
 python3 -B scripts/test-linux-packages.py \
-    --deb _build/releases/v0.7.5/midnight-explorer-0.7.5-x86_64-unknown-linux-gnu.deb \
-    --rpm _build/releases/v0.7.5/midnight-explorer-0.7.5-x86_64-unknown-linux-gnu.rpm \
-    --appimage _build/releases/v0.7.5/midnight-explorer-0.7.5-x86_64-unknown-linux-gnu.AppImage
+    --deb _build/releases/v0.7.6/midnight-explorer-0.7.6-x86_64-unknown-linux-gnu.deb \
+    --rpm _build/releases/v0.7.6/midnight-explorer-0.7.6-x86_64-unknown-linux-gnu.rpm \
+    --appimage _build/releases/v0.7.6/midnight-explorer-0.7.6-x86_64-unknown-linux-gnu.AppImage
 ```
 
 `--formats` takes any of `deb`, `rpm`, `appimage` and `snap`. `--output` selects another
@@ -922,37 +923,37 @@ and approval for classic confinement. Store reviewers have
 The update check installs only releases whose `SHA256SUMS` is signed with the
 project's release key ([Updates](developer/updates.md#trust)). Sign on the owner's
 machine (Python 3.11 or later, standard library only), in PowerShell at the repository
-root, for 0.7.5:
+root, for 0.7.6:
 
 1. Put both archives, the MSI and the Linux packages in one folder,
-   `_build/releases/v0.7.5/`.
+   `_build/releases/v0.7.6/`.
 2. Set `MIDNIGHT_RELEASE_KEY` to the path of the secret key file
    ([Keys](developer/updates.md#keys)).
 3. Write `SHA256SUMS`:
 
    ```powershell
    python -B scripts/release-signing.py checksums `
-       _build/releases/v0.7.5/midnight-explorer-0.7.5-x86_64-pc-windows-msvc.zip `
-       _build/releases/v0.7.5/midnight-explorer-0.7.5-x86_64-pc-windows-msvc.msi `
-       _build/releases/v0.7.5/midnight-explorer-0.7.5-x86_64-unknown-linux-gnu.tar.gz `
-       _build/releases/v0.7.5/midnight-explorer-0.7.5-x86_64-unknown-linux-gnu.deb `
-       _build/releases/v0.7.5/midnight-explorer-0.7.5-x86_64-unknown-linux-gnu.rpm `
-       _build/releases/v0.7.5/midnight-explorer-0.7.5-x86_64-unknown-linux-gnu.AppImage `
-       _build/releases/v0.7.5/midnight-explorer-0.7.5-appimage-runtime-source.tar
+       _build/releases/v0.7.6/midnight-explorer-0.7.6-x86_64-pc-windows-msvc.zip `
+       _build/releases/v0.7.6/midnight-explorer-0.7.6-x86_64-pc-windows-msvc.msi `
+       _build/releases/v0.7.6/midnight-explorer-0.7.6-x86_64-unknown-linux-gnu.tar.gz `
+       _build/releases/v0.7.6/midnight-explorer-0.7.6-x86_64-unknown-linux-gnu.deb `
+       _build/releases/v0.7.6/midnight-explorer-0.7.6-x86_64-unknown-linux-gnu.rpm `
+       _build/releases/v0.7.6/midnight-explorer-0.7.6-x86_64-unknown-linux-gnu.AppImage `
+       _build/releases/v0.7.6/midnight-explorer-0.7.6-appimage-runtime-source.tar
    ```
 
 4. Sign it. `sign` asks for the key's password, writes `SHA256SUMS.minisig` and
    verifies it:
 
    ```powershell
-   python -B scripts/release-signing.py sign --version 0.7.5 `
-       --secret-key $env:MIDNIGHT_RELEASE_KEY _build/releases/v0.7.5/SHA256SUMS
+   python -B scripts/release-signing.py sign --version 0.7.6 `
+       --secret-key $env:MIDNIGHT_RELEASE_KEY _build/releases/v0.7.6/SHA256SUMS
    ```
 
 5. Verify the pair against the repository's public key:
 
    ```powershell
-   python -B scripts/release-signing.py verify --version 0.7.5 _build/releases/v0.7.5/SHA256SUMS
+   python -B scripts/release-signing.py verify --version 0.7.6 _build/releases/v0.7.6/SHA256SUMS
    ```
 
 6. Upload `SHA256SUMS` and `SHA256SUMS.minisig` with the archives and the MSI. The
@@ -961,17 +962,17 @@ root, for 0.7.5:
 `checksums` takes files of one folder only and refuses an existing `SHA256SUMS`
 (`--force` replaces it); `sign` likewise refuses an existing signature. `SHA256SUMS`
 has one ASCII line per file, sorted by file name: the file's SHA-256 in 64 lowercase
-hexadecimal digits, two spaces and the file name. For 0.7.5 its lines name, in order:
+hexadecimal digits, two spaces and the file name. For 0.7.6 its lines name, in order:
 
 | Line | File |
 | --- | --- |
-| 1 | `midnight-explorer-0.7.5-appimage-runtime-source.tar` |
-| 2 | `midnight-explorer-0.7.5-x86_64-pc-windows-msvc.msi` |
-| 3 | `midnight-explorer-0.7.5-x86_64-pc-windows-msvc.zip` |
-| 4 | `midnight-explorer-0.7.5-x86_64-unknown-linux-gnu.AppImage` |
-| 5 | `midnight-explorer-0.7.5-x86_64-unknown-linux-gnu.deb` |
-| 6 | `midnight-explorer-0.7.5-x86_64-unknown-linux-gnu.rpm` |
-| 7 | `midnight-explorer-0.7.5-x86_64-unknown-linux-gnu.tar.gz` |
+| 1 | `midnight-explorer-0.7.6-appimage-runtime-source.tar` |
+| 2 | `midnight-explorer-0.7.6-x86_64-pc-windows-msvc.msi` |
+| 3 | `midnight-explorer-0.7.6-x86_64-pc-windows-msvc.zip` |
+| 4 | `midnight-explorer-0.7.6-x86_64-unknown-linux-gnu.AppImage` |
+| 5 | `midnight-explorer-0.7.6-x86_64-unknown-linux-gnu.deb` |
+| 6 | `midnight-explorer-0.7.6-x86_64-unknown-linux-gnu.rpm` |
+| 7 | `midnight-explorer-0.7.6-x86_64-unknown-linux-gnu.tar.gz` |
 
 The Linux packages' lines are new in 0.7.0; the updater reads only the archive's and
 the MSI's lines.

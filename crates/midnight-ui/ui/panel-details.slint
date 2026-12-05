@@ -11,7 +11,7 @@ component DetailField inherits Rectangle {
     out property <length> natural-width: value.preferred-width + 16px;
     callback copy-field(string);
     private property <string> copy-hint: "Click to copy this value."
-        + (field.label == "Name" ? "\nCtrl+click to copy the full path when a native path is available." : "");
+        + (field.label == "Name" ? "\nRight-click or Ctrl+click to copy the full path when a native path is available." : "");
     background: area.has-hover ? Theme.hover : transparent;
     border-width: 1px;
     border-color: focus.has-focus ? Theme.active-frame : transparent;
@@ -47,13 +47,30 @@ component DetailField inherits Rectangle {
             private property <string> pressed-id;
             private property <int> pressed-revision;
             private property <bool> pressed-full-path;
+            // A right click on the name copies the full path, as Ctrl+click does. It counts
+            // when it is released over the field that it pressed, before the model changes.
+            private property <string> right-pressed-id;
+            private property <int> right-pressed-revision;
             pointer-event(event) => {
                 if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
                     self.pressed-id = field.identity;
                     self.pressed-revision = root.revision;
                     self.pressed-full-path = event.modifiers.control && field.label == "Name";
+                } else if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                    self.right-pressed-id = field.label == "Name" ? field.identity : "";
+                    self.right-pressed-revision = root.revision;
+                } else if event.kind == PointerEventKind.up && event.button == PointerEventButton.right {
+                    if self.right-pressed-id != "" && self.right-pressed-id == field.identity
+                        && self.right-pressed-revision == root.revision
+                        && self.mouse-x >= 0px && self.mouse-x < self.width
+                        && self.mouse-y >= 0px && self.mouse-y < self.height {
+                        focus.focus();
+                        root.copy-field("path:" + self.right-pressed-id);
+                    }
+                    self.right-pressed-id = "";
                 } else if event.kind == PointerEventKind.cancel {
                     self.pressed-id = "";
+                    self.right-pressed-id = "";
                 }
             }
             clicked => {

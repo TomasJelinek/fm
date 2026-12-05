@@ -140,6 +140,55 @@ fn control_click_status_filename_captures_the_pressed_modifier_and_rejects_repla
     );
 }
 
+/// A right click on the name copies the full path, as Ctrl+click does. It counts only
+/// when released over the name it pressed, before the fields change; a right click on
+/// another field copies nothing.
+#[test]
+fn right_click_status_filename_requests_full_path_and_other_fields_ignore_it() {
+    use slint::platform::PointerEventButton;
+    let mut test = ui::TestUi::new();
+    test.window.set_left_details(status_fields("first.txt"));
+    test.draw();
+    let copied = Rc::new(RefCell::new(Vec::<String>::new()));
+    let received = copied.clone();
+    test.window
+        .on_detail_copy(move |_, identity| received.borrow_mut().push(identity.to_string()));
+    let name = ui::root_position(
+        &test.window,
+        "Name: first.txt. Copy to clipboard",
+        AccessibleRole::Button,
+    );
+    let size = ui::root_position(
+        &test.window,
+        "Bytes: 32. Copy to clipboard",
+        AccessibleRole::Button,
+    );
+    let right_click = |test: &ui::TestUi, press, release| {
+        ui::pointer_button(&test.window, press, PointerEventButton::Right, true);
+        ui::pointer_button(&test.window, release, PointerEventButton::Right, false);
+    };
+    right_click(&test, name, name);
+    assert_eq!(&*copied.borrow(), &["path:captured-name"]);
+    copied.borrow_mut().clear();
+
+    right_click(&test, size, size);
+    right_click(&test, name, size);
+    assert!(
+        copied.borrow().is_empty(),
+        "only a right click on the name, released there, copies: {:?}",
+        copied.borrow()
+    );
+
+    ui::pointer_button(&test.window, name, PointerEventButton::Right, true);
+    test.window.set_left_details(status_fields("other.txt"));
+    test.draw();
+    ui::pointer_button(&test.window, name, PointerEventButton::Right, false);
+    assert!(
+        copied.borrow().is_empty(),
+        "a held right click must not copy a replacement field"
+    );
+}
+
 #[test]
 fn status_filename_tooltip_and_accessibility_explain_control_click() {
     let time = Rc::new(Cell::new(Duration::ZERO));
@@ -152,8 +201,8 @@ fn status_filename_tooltip_and_accessibility_explain_control_click() {
         .accessible_string_property(AccessibleStringProperty::Description)
         .unwrap_or_default();
     assert!(
-        description.contains("Ctrl+click"),
-        "accessible instructions must explain the modified click: {description}"
+        description.contains("Right-click or Ctrl+click"),
+        "accessible instructions must explain the right and modified clicks: {description}"
     );
     let position = ui::root_position(&test.window, label, AccessibleRole::Button);
     test.window
@@ -175,7 +224,7 @@ fn status_filename_tooltip_and_accessibility_explain_control_click() {
     let text = ui::visible_text_values(ItemRc::new_root(tooltip.component.clone()));
     assert!(
         text.iter()
-            .any(|text| text.contains("Ctrl+click") && text.contains("full path")),
+            .any(|text| text.contains("Right-click or Ctrl+click") && text.contains("full path")),
         "actual tooltip must explain full-path copying: {text:?}"
     );
 }

@@ -1,6 +1,6 @@
 # Feature status
 
-This page says what Midnight Explorer 0.7.5 implements in the current source, per
+This page says what Midnight Explorer 0.7.6 implements in the current source, per
 feature area and platform, which document describes each area, and where it is
 verified. Planned work and known limits are rows of the
 [implementation backlog](implementation-backlog.md), named here by their IDs. The
@@ -410,7 +410,7 @@ How to read it:
   Escape also stops a whole-file copy before it leaves full screen or closes. Tested on
   Slint's software platform and in the shortcut map only; not yet seen on a real screen
   on any platform (VIEW-13).
-- **Find, after 0.7.5 (Windows, unit- and window-tested; Linux and acceptance not
+- **Find (0.7.6; Windows, unit- and window-tested; Linux and acceptance not
   run):** the text viewer (text, hex, source, Markdown, HTML), the text comparison and
   a Run directly command's output window share one Find bar, one row in every window
   size: the field, Aa, Whole words, Previous, Next and a × that closes it; Escape closes

@@ -3,8 +3,8 @@
 A two-panel desktop file manager for Windows and Linux, written in Rust with Slint and
 Tokio.
 
-Version **0.7.5**. The native window title shows
-`Midnight Explorer 0.7.5 — File Manager`. The displayed version is the package
+Version **0.7.6**. The native window title shows
+`Midnight Explorer 0.7.6 — File Manager`. The displayed version is the package
 version without a trailing `.0`.
 
 Prebuilt Windows/Linux previews are published on the
@@ -1138,8 +1138,9 @@ current keys. Terms such as [panel](glossary.md#panel), [tab](glossary.md#tab) a
   default application. Directory links stay inside the file manager.
 - Each panel's details strip shows the focused name, exact byte size, date/time and
   attributes: attribute letters on Windows, explained in the tooltip, or permissions
-  such as `-rwxr-xr-x (0755)` on Linux. Click a field to copy its value; Ctrl+click
-  the name to copy the full native path. The free space at the right copies too.
+  such as `-rwxr-xr-x (0755)` on Linux. Click a field to copy its value; right-click
+  or Ctrl+click the name to copy the full native path. The free space at the right
+  copies too.
   It follows the volume while the application runs: it is read again with every
   listing of the folder (including the automatic one after a change), while a Copy,
   Move, extraction or Delete writes to or removes from that volume and once it ends,
