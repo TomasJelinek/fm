@@ -162,7 +162,10 @@ export component CommandOutputWindow inherits ToolWindow {
                         accessible-role: text; accessible-label: "Status: " + root.status;
                     }
                     // Find sits above the output, as in the text viewer and the comparison.
+                    // It keeps its whole label; the status gives way and elides (a wide
+                    // font, such as Linux's at 32 px, in a 320 px window).
                     FindButton {
+                        min-width: self.preferred-width;
                         compact: true; hint: "Find text in the output (Ctrl+F; F3 finds the next line).";
                         clicked => { root.open-find(); }
                     }
